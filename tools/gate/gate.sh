@@ -1224,7 +1224,13 @@ wait_parallel() {
   for pid in "$@"; do
     wait_status=0
     wait "$pid" 2>/dev/null || wait_status=$?
-    [ "$wait_status" -eq 0 ] || status=1
+    # An interrupted lane (75) stays an abort, as in the serial order, unless
+    # another lane really failed.
+    case "$wait_status" in
+      0) ;;
+      75) [ "$status" -ne 0 ] || status=75 ;;
+      *) status=1 ;;
+    esac
     if gate_group_is_registered "$pid"; then
       retire_status=0
       lane_members=""
@@ -1275,6 +1281,7 @@ run_support_orchestration_tests() {
         'script/release-gate-evidence_test.sh' \
         'script/clean-checkout-canary_test.sh' \
         'tools/gate/race_prove_test.sh' \
+        'tools/gate/gate_go_lanes_test.sh' \
         'script/gate-affected_test.sh' \
         'python3 script/gate_disk_space_test.py' \
         'tools/gate/web_runner_test.sh' \
@@ -1294,6 +1301,136 @@ run_gate_scope_selftest() {
     tools/gate/gate_scope_test.sh
   )
 }
+
+# --- coverage and race lanes on a large host --------------------------------
+#
+# CORE-0980: the coverage step and race-short are the two longest steps and
+# leave most of a large host idle when they run one after the other. On a host
+# with room for both they run at the same time; every other host keeps the
+# serial order. The gate's environment allowlist drops custom variables, so the
+# choice comes from the host itself, and anything unreadable means serial.
+#
+# CPUs: race-short runs at most 4 packages x 2 parallel tests, so 24 leaves
+# coverage 16, more than the whole 12-core Mac that runs these steps in turn.
+# Memory: a whole passing Linux gate peaked at 6.7 GB RSS (gate-peak-rss.json,
+# 2026-12-23). Two of those is 13.3 GB; half as much again is 20 GiB.
+GATE_GO_LANES=serial
+GATE_GO_LANES_MIN_CPUS=24
+GATE_GO_LANES_MIN_AVAILABLE_KB=$((20 * 1024 * 1024))
+
+gate_host_capacity() {  # -> "<cpus> <available-kb>" usable by this process; non-zero = unknown
+  local memory
+  memory="$(gate_host_memory_snapshot)" || return 1
+  python3 - "$memory" <<'PY'
+import os
+from pathlib import Path
+import sys
+
+available_kb = int(sys.argv[1].split()[1])
+if sys.platform == "linux":
+    cpus = len(os.sched_getaffinity(0))
+    # A container's limits bind before the host's totals do. Every level from
+    # this process's cgroup up to the mount can hold one. Without cgroup v2 a
+    # limit could go unseen, so that is an unknown host.
+    top = Path("/sys/fs/cgroup")
+    if not (top / "cgroup.controllers").is_file():
+        raise SystemExit("cgroup v2 is not mounted")
+    path = next(line[3:] for line in Path("/proc/self/cgroup").read_text().splitlines()
+                if line.startswith("0::"))
+    level = top / path.lstrip("/")
+    if ".." in level.parts or not level.is_dir():
+        raise SystemExit("own cgroup is not visible")
+    while True:
+        if (level / "cpu.max").is_file():
+            quota, period = (level / "cpu.max").read_text().split()
+            if quota != "max":
+                cpus = min(cpus, int(quota) // int(period))
+        if (level / "memory.max").is_file():
+            limit = (level / "memory.max").read_text().strip()
+            if limit != "max":
+                stat = dict(line.split() for line in (level / "memory.stat").read_text().splitlines())
+                used = int((level / "memory.current").read_text()) - int(stat["inactive_file"])
+                available_kb = min(available_kb, max(0, int(limit) - used) // 1024)
+        if level == top:
+            break
+        level = level.parent
+else:
+    cpus = os.cpu_count() or 0
+print(cpus, available_kb)
+PY
+}
+
+# Zero when race-short may run the full suite of a heavy package, or when that
+# cannot be ruled out. Those shards already fill a 32-core host, and beside them
+# cmd/beamfall has hit its 1800 s race deadline (CORE-4955).
+gate_race_short_may_promote() (
+  configure_race_short_scope
+  # No usable diff means the full-tree scope, which promotes nothing.
+  [ -n "${GATE_DIFF_BASE:-}" ] || exit 1
+  packages="$(sed -nE '/^RACE_SHORT_(EXCLUDED|HOT)_PKGS=\(/,/^\)/s#^ *github.com/beamfall/core/##p' script/race-test.sh)" || exit 0
+  [ -n "$packages" ] || exit 0
+  paths="$(git diff --no-renames --name-only "$GATE_DIFF_BASE" "${GATE_DIFF_HEAD:-HEAD}" 2>/dev/null)" || exit 0
+  while IFS= read -r path; do
+    case "$path" in *.go) ;; *) continue ;; esac
+    while IFS= read -r package; do
+      [ "${path%/*}" != "$package" ] || exit 0
+    done <<<"$packages"
+  done <<<"$paths"
+  exit 1
+)
+
+gate_choose_go_lanes() {  # sets GATE_GO_LANES to overlap or serial and says why
+  local capacity cpus="" available_kb=""
+  GATE_GO_LANES=serial
+  capacity="$(gate_host_capacity 2>/dev/null)" || capacity=""
+  read -r cpus available_kb _ <<<"$capacity" || true
+  case "$cpus" in ''|*[!0-9]*) available_kb="" ;; esac
+  case "$available_kb" in
+    ''|*[!0-9]*)
+      echo "GO LANES serial: host CPU count and available memory could not be read"
+      return 0 ;;
+  esac
+  local seen="$cpus CPUs, $((available_kb / 1024)) MiB available"
+  local need="$GATE_GO_LANES_MIN_CPUS CPUs and $((GATE_GO_LANES_MIN_AVAILABLE_KB / 1024)) MiB"
+  if [ "$cpus" -lt "$GATE_GO_LANES_MIN_CPUS" ] || [ "$available_kb" -lt "$GATE_GO_LANES_MIN_AVAILABLE_KB" ]; then
+    echo "GO LANES serial: host has $seen; overlapping coverage and race-short needs $need"
+  elif gate_race_short_may_promote; then
+    echo "GO LANES serial: host has $seen, but race-short may run the full suite of a changed heavy package"
+  else
+    GATE_GO_LANES=overlap
+    echo "GO LANES overlap: coverage runs beside race-prove and race-short; host has $seen (needs $need)"
+  fi
+}
+
+# Runs coverage beside race-prove then race-short. Both lanes always finish and
+# both results are printed; a failure in either fails the gate. race-short still
+# starts only after race-prove shows that the detector is live.
+run_overlapped_go_lanes() {
+  local pid_line_coverage pid_race_prove pid_race_short
+  local coverage_status=0 prove_status=0 race_status=0 race_result
+  start_parallel_step pid_line_coverage "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json
+  start_parallel_step pid_race_prove "race-prove" make race-prove
+  wait_parallel "$pid_race_prove" || prove_status=$?
+  if [ "$prove_status" -eq 0 ]; then
+    # After coverage has started, so its environment matches the serial order.
+    configure_race_short_scope
+    start_parallel_step pid_race_short "race-short" make race-short
+    wait_parallel "$pid_race_short" || race_status=$?
+    race_result="$(gate_lane_result "$race_status")"
+  else
+    race_result="not run (race-prove failed)"
+  fi
+  wait_parallel "$pid_line_coverage" || coverage_status=$?
+  echo "GO LANES results: coverage $(gate_lane_result "$coverage_status"); race-prove $(gate_lane_result "$prove_status"); race-short $race_result"
+  # wait_parallel reports 0, 1 or 75, so without a 1 only aborts are left.
+  case " $coverage_status $prove_status $race_status " in
+    " 0 0 0 ") return 0 ;;
+    *" 1 "*) return 1 ;;
+    *) return 75 ;;
+  esac
+}
+
+gate_lane_result() { [ "$1" -eq 0 ] && printf 'passed' || printf 'failed'; }
 
 # --- overlapped script-scoped lanes ----------------------------------------
 #
@@ -1847,9 +1984,17 @@ wait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_scenario_ledger"
 # peaking together and lets both reuse the persistent Go build cache.
 run_step "go test -tags beamfall_appstore conformance capabilities graph" go test -tags beamfall_appstore -count=1 ./internal/conformance ./internal/capabilities ./internal/graph
 run_scoped_step "ADR-0122 cross-repo wire conformance" contract make crossrepo-conformance
-run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json
+# CORE-0980: a large enough host runs this step beside race-prove and
+# race-short; any other host runs it alone and the race steps further down.
+gate_choose_go_lanes
+if [ "$GATE_GO_LANES" = overlap ]; then
+  run_overlapped_go_lanes
+else
+  run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json
+fi
 
-# Real-encoder wall-clock SLOs run only after mandatory parallel work drains;
+# Real-encoder wall-clock SLOs run only after mandatory parallel work drains,
+# the overlapped lanes above included;
 # coverage still exercises the deterministic budget classification above.
 run_step "playback transcode latency budgets" env BEAMFALL_PERF=1 BEAMFALL_PERF_LOAD_WORKERS=1 GOMAXPROCS=2 go test ./internal/playback -run '^Test(TranscodeLatencyBudgetsOnReferenceClip|InjectedPlaybackLatencyRegressionReds)$' -v -count=1 -timeout 45s
 run_docker_step "pinned FFmpeg tone-map conformance" tonemap make ffmpeg-tonemap-conforming
@@ -1858,7 +2003,7 @@ run_docker_step "pinned FFmpeg tone-map conformance" tonemap make ffmpeg-tonemap
 run_step "Live TV Dev tagged tests" go test -tags beamfall_dev_live -count=1 ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview|LiveReadV1)'
 
 # The script-scoped orchestration suites are process-heavy. Keep them in the
-# serial tail: overlapping roadmap fixtures with race-short previously made
+# serial tail on every host: overlapping roadmap fixtures with race-short made
 # both slower and multiplied their resident-memory demand on swapless hosts.
 
 # ADR-0121 §3 (TEST-CORE-1): the `-race` subset runs IN this gate. It was
@@ -1873,9 +2018,13 @@ run_step "Live TV Dev tagged tests" go test -tags beamfall_dev_live -count=1 ./i
 # race-prove runs FIRST and is nearly free: it asserts the detector actually
 # fires on a deliberately-racy fixture. Without it a green race-short cannot be
 # distinguished from a detector that silently is not running.
-run_step "race-prove" make race-prove
-configure_race_short_scope
-run_step "race-short" make race-short
+#
+# On a large host both already ran beside coverage (run_overlapped_go_lanes).
+if [ "$GATE_GO_LANES" != overlap ]; then
+  run_step "race-prove" make race-prove
+  configure_race_short_scope
+  run_step "race-short" make race-short
+fi
 
 # ADR-0121 §5 (TEST-CORE-4): E2E smoke — io-ops ledger completeness check.
 # Runs `cmd/ioe2e check`: cross-references every exported *ffmpeg.Runner method,
