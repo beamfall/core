@@ -22,6 +22,7 @@ const (
 	undoFollowsReason     = "it stays with its file, which could not go back"
 	undoNoMediaReason     = "its item is no longer in the Library"
 	undoTagsChangedReason = "its tags changed after this edit, so they stay as they are"
+	undoCoreReason        = "this batch did not record which of the title, year and summary it changed, so they stay as they are"
 	undoTagsReason        = "the earlier text of these tags is damaged, so they stay as written: "
 )
 
@@ -130,7 +131,7 @@ type batchUndo struct {
 	journal  tagwrite.Journal
 	moves    []pathUndoMove
 	problems []UndoProblem
-	// updated is the Media in the folders put back.
+	// updated is the Media whose files or details this undo put back.
 	updated []MediaID
 	// stays holds the files that could not be put back, by where they really
 	// are: nothing else can be put there.
@@ -566,6 +567,15 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 			if err := restoreManagedMediaTx(ctx, u.tx, path, manifest.Kind, foldCase, manifest.DeletedAt); err != nil {
 				return "", err
 			}
+			back, err := managedMediaPaths(ctx, u.tx, path, manifest.Kind, foldCase)
+			if err != nil {
+				return "", err
+			}
+			media, err := mediaAtPathsTx(ctx, u.tx, back)
+			if err != nil {
+				return "", err
+			}
+			u.updated = append(u.updated, media...)
 		}
 	}
 	if kept {
@@ -611,6 +621,45 @@ func (u *batchUndo) undoWriteTags(ctx context.Context, item opBatchPathItem) err
 		u.report(item.SourcePath, undoTagsReason+strings.Join(kept, ", "))
 	}
 	return err
+}
+
+// undoCoreMetadataTx puts back the title, year and summary a batch changed, and
+// no other: an edit since of one it left alone is not part of this undo.
+func (u *batchUndo) undoCoreMetadataTx(ctx context.Context, item opBatchPathItem) error {
+	var state pathItemCoreMetadataState
+	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil || state.MediaID == "" {
+		return err
+	}
+	if state.Changed == nil {
+		// An older journal has the values from before the batch, not the ones it
+		// wrote, so nothing tells its value from a later edit.
+		now, err := coreMetadataTx(ctx, u.tx, state.MediaID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err == nil && len(now.changedFrom(state)) > 0 {
+			u.report(item.SourcePath, undoCoreReason)
+		}
+		return err
+	}
+	for _, field := range state.Changed {
+		var err error
+		switch field {
+		case "title":
+			_, err = u.tx.ExecContext(ctx, `UPDATE media SET title = ? WHERE id = ?`, state.Title, state.MediaID)
+		case "year":
+			_, err = u.tx.ExecContext(ctx, `UPDATE media SET year = ? WHERE id = ?`, state.Year, state.MediaID)
+		case "summary":
+			_, err = u.tx.ExecContext(ctx, `UPDATE media SET summary = ? WHERE id = ?`, state.Summary, state.MediaID)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if len(state.Changed) > 0 {
+		u.updated = append(u.updated, state.MediaID)
+	}
+	return nil
 }
 
 // pathItemLibrary names the Library of a journaled path. Older organizer
@@ -707,13 +756,8 @@ func (u *batchUndo) undoPathItemsTx(ctx context.Context, items []opBatchPathItem
 				continue // counted with its item
 			}
 		case "media-core":
-			var state pathItemCoreMetadataState
-			if err := json.Unmarshal([]byte(item.PriorState), &state); err == nil && state.MediaID != "" {
-				if _, err := u.tx.ExecContext(ctx,
-					`UPDATE media SET title = ?, year = ?, summary = ? WHERE id = ?`,
-					state.Title, state.Year, state.Summary, state.MediaID); err != nil {
-					return reverted, dirs, err
-				}
+			if err := u.undoCoreMetadataTx(ctx, item); err != nil {
+				return reverted, dirs, err
 			}
 		case opNoMedia:
 			u.report(item.SourcePath, undoNoMediaReason)

@@ -587,6 +587,13 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 		}
 
 		// 10. So does undoing titles taken from filenames.
+		unlockTitle := func() {
+			t.Helper()
+			if _, err := st.SetMediaFieldLock(ctx, current.ID, "title", false, store.LibraryFilter{Revealed: true, AllLibraries: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		unlockTitle()
 		var parsed ParseFilenamesApplyResultInfo
 		execGraph(t, handler, authorizeManager,
 			`mutation($libraryID:String!,$mediaIDs:[String!]!,$mask:String!){ parseFilenamesApply(libraryID:$libraryID, mediaIDs:$mediaIDs, mask:$mask){ batchID updatedCount } }`,
@@ -596,6 +603,29 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 		}
 		if undone := undo(parsed.BatchID); len(undone.NotRestored) != 0 || !slices.Equal(title(), []string{"Second"}) {
 			t.Fatalf("undo = %+v, TITLE = %v, want Second", undone, title())
+		}
+
+		// 11. Only the items the mask changed are written: none that it does not
+		// match, and those of the whole library when the request names none.
+		drifted := "Drifted"
+		if err := st.UpdateMediaMetadata(ctx, current.ID, store.MediaMetadata{Title: &drifted}); err != nil {
+			t.Fatal(err)
+		}
+		parse := func(mask string, mediaIDs []string) {
+			t.Helper()
+			var got ParseFilenamesApplyResultInfo
+			execGraph(t, handler, authorizeManager,
+				`mutation($libraryID:String!,$mediaIDs:[String!]!,$mask:String!){ parseFilenamesApply(libraryID:$libraryID, mediaIDs:$mediaIDs, mask:$mask){ batchID updatedCount } }`,
+				map[string]any{"libraryID": "library-local", "mediaIDs": mediaIDs, "mask": mask}, "parseFilenamesApply", &got)
+		}
+		parse("{artist} ~~ {title}", []string{string(current.ID)})
+		if !slices.Equal(title(), []string{"Second"}) {
+			t.Fatalf("a mask that matches nothing wrote TITLE = %v", title())
+		}
+		unlockTitle()
+		parse("{title}", []string{})
+		if slices.Equal(title(), []string{"Second"}) {
+			t.Fatal("parsing the whole library wrote no file")
 		}
 		return
 	}

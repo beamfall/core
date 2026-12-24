@@ -373,7 +373,15 @@ func (s *Store) DuplicateMergeMembers(ctx context.Context, libraryID LibraryID, 
 	if err != nil {
 		return nil, err
 	}
-	return append([]MediaID(nil), members...), nil
+	seen, err := visibleLibraryWriteMedia(ctx, mediaReaders{catalog: s.catalogR}, members, filter, filter)
+	if err != nil {
+		return nil, err
+	}
+	members = slices.DeleteFunc(members, func(id MediaID) bool { _, ok := seen[id]; return !ok })
+	if len(members) < 2 || !slices.Contains(members, keepID) {
+		return nil, nil
+	}
+	return members, nil
 }
 
 // MergeApply resolves a duplicate cluster by keeping keepID and routing every

@@ -893,7 +893,8 @@ func (h *Handler) parseFilenamesApply(ctx context.Context, scope auth.Scope, req
 	if err != nil {
 		return ParseFilenamesApplyResultInfo{}, err
 	}
-	h.writeTagsOnEdit(ctx, scope, mediaIDs, res.BatchID)
+	// The request may name items the mask does not match, or none for all.
+	h.writeTagsOnEdit(ctx, scope, res.Changed, res.BatchID)
 	return ParseFilenamesApplyResultInfo{
 		BatchID:      res.BatchID,
 		UpdatedCount: res.UpdatedCount,

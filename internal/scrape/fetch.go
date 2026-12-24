@@ -307,8 +307,14 @@ func (e *Engine) fetchDocumentRaw(ctx context.Context, rawURL string, headers ma
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
-	if err != nil {
+	// The status of a failed request says more than its body does, so an error
+	// page that is too long or breaks off keeps what fits.
+	failed := resp.StatusCode >= http.StatusBadRequest && ctx.Err() == nil
+	if err != nil && !failed {
 		return DocumentResponse{}, safeFetchError("reading response", err)
+	}
+	if int64(len(data)) > maxBytes && failed {
+		data = data[:maxBytes]
 	}
 	if int64(len(data)) > maxBytes {
 		return DocumentResponse{}, fmt.Errorf("%w: response from %s exceeds the %d-byte cap", ErrResponseTooLarge, parsed.Hostname(), maxBytes)

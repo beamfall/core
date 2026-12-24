@@ -66,6 +66,8 @@ type ParseFilenamesApplyResult struct {
 	BatchID      string `json:"batchID"`
 	UpdatedCount int    `json:"updatedCount"`
 	LockedCount  int    `json:"lockedCount"`
+	// Changed is the Media whose fields this wrote.
+	Changed []MediaID `json:"-"`
 }
 
 func mediaCatalogTagMapSQL(ctx context.Context, q rowsQueryer, mediaID MediaID) (map[string][]string, error) {
@@ -903,16 +905,12 @@ func (s *Store) ParseFilenamesApply(
 	items := make([]batchItemInsert, len(matchedRows))
 	lockedCount := 0
 	pathSeq := 0
+	var changed []MediaID
 	for i, r := range matchedRows {
-		state, mErr := json.Marshal(bulkEditItemState{Edited: editedNames, Fields: prior[r.MediaID]})
-		if mErr != nil {
-			return ParseFilenamesApplyResult{}, mErr
+		core, err := coreMetadataTx(ctx, tx, r.MediaID)
+		if err != nil {
+			return ParseFilenamesApplyResult{}, err
 		}
-		items[i] = batchItemInsert{Seq: i, MediaID: r.MediaID, PriorState: state}
-
-		var origTitle, origSummary string
-		var origYear int
-		_ = tx.QueryRowContext(ctx, `SELECT COALESCE(title, ''), COALESCE(year, 0), COALESCE(summary, '') FROM media WHERE id = ?`, r.MediaID).Scan(&origTitle, &origYear, &origSummary)
 
 		fields := make([]MediaField, 0, len(r.Fields))
 		var written []string
@@ -958,23 +956,32 @@ func (s *Store) ParseFilenamesApply(
 			}
 		}
 		if coreUpdated {
-			corePrior, _ := json.Marshal(pathItemCoreMetadataState{
-				LibraryID: libraryID,
-				MediaID:   r.MediaID,
-				Title:     origTitle,
-				Year:      origYear,
-				Summary:   origSummary,
-			})
+			after, err := coreMetadataTx(ctx, tx, r.MediaID)
+			if err != nil {
+				return ParseFilenamesApplyResult{}, err
+			}
+			core.LibraryID, core.Changed = libraryID, after.changedFrom(core)
+			corePrior, _ := json.Marshal(core)
 			if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "media-core", string(r.MediaID), "", corePrior); err != nil {
 				return ParseFilenamesApplyResult{}, err
 			}
 			pathSeq++
 		}
+		fieldNames := make([]string, len(fields))
+		for j, ff := range fields {
+			fieldNames[j] = ff.Name
+		}
+		// Only what this item had written: the others lock different fields.
+		state, err := json.Marshal(bulkEditItemState{Edited: fieldNames,
+			Fields: slices.DeleteFunc(slices.Clone(prior[r.MediaID]), func(f MediaField) bool { return !slices.Contains(fieldNames, f.Name) })})
+		if err != nil {
+			return ParseFilenamesApplyResult{}, err
+		}
+		items[i] = batchItemInsert{Seq: i, MediaID: r.MediaID, PriorState: state}
+		if len(written) > 0 {
+			changed = append(changed, r.MediaID)
+		}
 		if len(fields) > 0 {
-			fieldNames := make([]string, len(fields))
-			for j, ff := range fields {
-				fieldNames[j] = ff.Name
-			}
 			if err := clearMediaFieldsBatchTx(ctx, tx, []MediaID{r.MediaID}, fieldNames); err != nil {
 				return ParseFilenamesApplyResult{}, err
 			}
@@ -994,8 +1001,8 @@ func (s *Store) ParseFilenamesApply(
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return ParseFilenamesApplyResult{}, err
 	}
-	if eventErr := s.appendMediaEventsLocked(ctx, MediaEventUpdated, editIDs, nil, now); eventErr != nil {
-		slog.Warn("media outbox events append failed", "kind", MediaEventUpdated, "count", len(editIDs), "error", eventErr)
+	if eventErr := s.appendMediaEventsLocked(ctx, MediaEventUpdated, changed, nil, now); eventErr != nil {
+		slog.Warn("media outbox events append failed", "kind", MediaEventUpdated, "count", len(changed), "error", eventErr)
 	}
 	if err := appendActivitySQL(ctx, s.eventsW, ActivityEntry{
 		OccurredAt: now.UTC(),
@@ -1010,5 +1017,6 @@ func (s *Store) ParseFilenamesApply(
 		BatchID:      batchID,
 		UpdatedCount: len(matchedRows),
 		LockedCount:  lockedCount,
+		Changed:      changed,
 	}, nil
 }
