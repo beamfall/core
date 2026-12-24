@@ -76,37 +76,14 @@ func PreviewRoots(ctx context.Context, st *store.Store, libraryID store.LibraryI
 	if limit <= 0 || limit > MaxPreviewChangeLimit {
 		limit = DefaultPreviewChangeLimit
 	}
-	stored := map[string]store.MediaFile{}
-	if err := st.ForEachMediaFileForLibrary(ctx, libraryID, func(file store.MediaFile) error {
-		stored[file.Path] = file
-		return nil
-	}); err != nil {
+	p := previewState{preview: Preview{Changes: []PreviewChange{}, MissingSkipped: []string{}}, limit: limit, stored: map[string]store.MediaFile{}, imageRule: rule}
+	var err error
+	if p.files, err = listCataloged(ctx, st, libraryID, rule, time.Time{}, func(file store.MediaFile) { p.stored[file.Path] = file }); err != nil {
 		return Preview{}, err
 	}
-	copies := []string{}
-	if err := st.ForEachMediaFileCopyForLibrary(ctx, libraryID, func(path string, _ time.Time) error {
-		copies = append(copies, path)
-		return nil
-	}); err != nil {
+	if p.mounts, _, err = recordedMounts(ctx, st, libraryID, p.catalog, roots...); err != nil {
 		return Preview{}, err
 	}
-	mounts, err := st.LibraryScanMounts(ctx, libraryID)
-	if err != nil {
-		return Preview{}, err
-	}
-	if mounts == nil {
-		var files []catalogedFile
-		for path, file := range stored {
-			files = append(files, catalogedFile{path: path, device: file.Device})
-		}
-		for _, path := range copies {
-			files = append(files, catalogedFile{path: path, further: true})
-		}
-		if mounts, err = placeFiles(ctx, st, libraryID, files, roots...); err != nil {
-			return Preview{}, err
-		}
-	}
-	p := previewState{preview: Preview{Changes: []PreviewChange{}, MissingSkipped: []string{}}, limit: limit, stored: stored, copies: copies, imageRule: rule, mounts: mounts}
 	var missing []PreviewChange
 	for _, root := range roots {
 		rootMissing, err := p.walkRoot(ctx, root)
@@ -125,10 +102,12 @@ type previewState struct {
 	preview   Preview
 	limit     int
 	stored    map[string]store.MediaFile
-	copies    []string
+	files     []catalogedFile
 	imageRule ImageRule
 	mounts    map[string]store.ScanMount
 }
+
+func (p *previewState) catalog() ([]catalogedFile, error) { return p.files, nil }
 
 func (p *previewState) record(change PreviewChange) {
 	switch change.Kind {
@@ -160,7 +139,12 @@ func (p *previewState) walkRoot(ctx context.Context, root string) ([]PreviewChan
 	// would add count as present.
 	var files []catalogedFile
 	ignores := newScanIgnores(root)
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	settled, away, err := settleMounts(root, p.mounts, map[string]bool{}, p.catalog, ignores.matcher.RulesSkip)
+	if err != nil {
+		return nil, err
+	}
+	p.mounts = settled
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -201,18 +185,14 @@ func (p *previewState) walkRoot(ctx context.Context, root string) ([]PreviewChan
 	if err != nil {
 		return nil, err
 	}
-	for path, file := range p.stored {
-		if seen[path] || !p.imageRule.skips(path) {
-			files = append(files, catalogedFile{path: path, device: file.Device, unseen: !seen[path]})
-		}
+	for _, file := range p.files {
+		file.unseen = !seen[file.path]
+		files = append(files, file)
 	}
-	for _, path := range p.copies {
-		files = append(files, catalogedFile{path: path, unseen: !seen[path], further: true})
-	}
-	plan := planMissing(root, files, walked, p.mounts, ignores.matcher.RulesSkip)
+	plan := planMissing(root, files, walked, p.mounts, away, ignores.matcher.RulesSkip)
 	folders, others := plan.keptFolders()
 	for _, folder := range folders {
-		p.preview.MissingSkipped = append(p.preview.MissingSkipped, folder+": "+plan.keep[folder])
+		p.preview.MissingSkipped = append(p.preview.MissingSkipped, folder.path+": "+folder.reason)
 	}
 	if others > 0 {
 		p.preview.MissingSkipped = append(p.preview.MissingSkipped, fmt.Sprintf("%s: files are kept under %d more folders", root, others))

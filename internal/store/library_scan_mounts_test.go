@@ -22,8 +22,9 @@ func TestLibraryScanMounts(t *testing.T) {
 		if got, err := st.LibraryScanMounts(ctx, id); err != nil || got == nil || len(got) != 0 {
 			t.Fatalf("after a scan without mounts = %v, %v; want empty", got, err)
 		}
-		nas, usb := ScanMount{Filesystem: "6969", Files: 7}, ScanMount{Filesystem: "ef53:0a"}
-		for mount, record := range map[string]ScanMount{"/media/nas": nas, "/media/usb": usb, "/media/gone": {Files: 2}} {
+		nas := ScanMount{Filesystem: "6969", Devices: []int64{41, 42}, Held: []byte("\x00\xffpaths")}
+		usb, unknown := ScanMount{Filesystem: "ef53:0a"}, ScanMount{Held: []byte("path")}
+		for mount, record := range map[string]ScanMount{"/media/nas": nas, "/media/usb": usb, "/media/gone": unknown} {
 			if _, err := st.UpdateLibraryScanMounts(ctx, id, func(mounts map[string]ScanMount) {
 				mounts[mount] = record
 			}); err != nil {
@@ -40,9 +41,9 @@ func TestLibraryScanMounts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := map[string]ScanMount{"/media/nas": nas, "/media/gone": {Files: 2}}
+		want := map[string]ScanMount{"/media/nas": nas, "/media/gone": unknown}
 		for _, mounts := range []map[string]ScanMount{got, stored} {
-			if !maps.Equal(mounts, want) {
+			if !maps.EqualFunc(mounts, want, ScanMount.Equal) {
 				t.Fatalf("mounts = %v, want %v", mounts, want)
 			}
 		}

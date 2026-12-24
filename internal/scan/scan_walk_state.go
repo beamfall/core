@@ -241,7 +241,8 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	if s.imageRule.skips(path) {
 		return nil, nil
 	}
-	if err := s.noteMount(path); err != nil {
+	identity := walkedIdentity(path, info)
+	if err := s.noteMount(path, identity.Device); err != nil {
 		return nil, err
 	}
 	currentNow := now()
@@ -250,7 +251,7 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 			"library", string(s.req.LibraryID), "path", path, "mtime", info.ModTime(), "now", currentNow)
 		// A ctime older than the window means no recent write, so only a
 		// recently changed file pays the wait.
-		ctime := fileIdentityOf(info).CtimeNS
+		ctime := identity.CtimeNS
 		settled := ctime != 0 && currentNow.Sub(time.Unix(0, ctime)) >= stabilityWindow
 		if !settled && !s.stableAcrossWait(path, info, futureMtimeStabilityWait) {
 			s.keepPresent(path)
@@ -266,7 +267,7 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	mtime := time.UnixMilli(info.ModTime().UnixNano() / int64(time.Millisecond))
 	return &workerTask{
 		path: path,
-		info: fileStat{size: info.Size(), modTime: mtime, identity: fileIdentityOf(info)},
+		info: fileStat{size: info.Size(), modTime: mtime, identity: identity},
 		done: make(chan struct{}),
 	}, nil
 }

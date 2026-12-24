@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,9 +78,6 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	}
 	state.minFileBytes = minFileBytes
 	state.ignores = newScanIgnores(req.Root)
-	if err := state.loadMounts(); err != nil {
-		return Result{}, err
-	}
 	for _, dir := range checkpoint.SplitVersionDirs {
 		state.splitVersionDirs[dir] = true
 	}
@@ -138,6 +134,9 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 				state.metadataCapability = state.metadataHydrator.Capability()
 			}
 		}
+	}
+	if err := state.loadMounts(); err != nil {
+		return Result{}, err
 	}
 	// An interrupted tag refresh leaves its marker unset. Replay must finish
 	// hydration even when the ordinary scan now sees an unchanged file.
@@ -363,24 +362,17 @@ func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
 	if s.prunedBeforeCheckpoint {
 		walked++
 	}
-	recorded := s.mounts.recorded
-	plan := planMissing(filepath.Clean(s.req.Root), files, walked, recorded, s.ignores.matcher.RulesSkip)
-	if !maps.Equal(recorded, plan.mounts) {
-		if err := s.updateMounts(func(mounts map[string]store.ScanMount) {
-			for mount, before := range recorded {
-				if after, ok := plan.mounts[mount]; !ok {
-					delete(mounts, mount)
-				} else if after != before {
-					mounts[mount] = after
-				}
-			}
-		}); err != nil {
-			return err
-		}
+	// Drives may have left since the walk.
+	if err := s.settleMounts(func() ([]catalogedFile, error) { return files, nil }); err != nil {
+		return err
 	}
+	if err := s.forgetOldDevices(files); err != nil {
+		return err
+	}
+	plan := planMissing(filepath.Clean(s.req.Root), files, walked, s.mounts.recorded, s.mounts.away, s.ignores.matcher.RulesSkip)
 	folders, others := plan.keptFolders()
 	for _, folder := range folders {
-		slog.Warn("scan: keeping unseen files listed; to give them up, list them or their folder in "+scanignore.RulesFileName+" in the Library folder", "library", string(s.req.LibraryID), "root", s.req.Root, "folder", folder, "reason", plan.keep[folder])
+		slog.Warn("scan: keeping unseen files listed; to give them up, list them or their folder in "+scanignore.RulesFileName+" in the Library folder", "library", string(s.req.LibraryID), "root", s.req.Root, "folder", folder.path, "reason", folder.reason)
 	}
 	if others > 0 {
 		slog.Warn("scan: keeping unseen files listed under more folders", "library", string(s.req.LibraryID), "root", s.req.Root, "folders", others)
@@ -418,27 +410,36 @@ func checkScanRootReadable(root string) error {
 
 // catalogedFiles lists the Library's present files and which of them this scan
 // has not refreshed (under the scan root, the rows the missing pass would
-// flip), using the same millisecond cut as the store. Unrefreshed rows that are
-// artwork companions, catalogued before CORE-1708, are left out: the walk skips
-// them on purpose, so they say nothing about the root's health, and counting
-// them would let a library with more artwork than media trip the guard on every
-// rescan and never drop them.
+// flip), using the same millisecond cut as the store.
 func (s *scanWalkState) catalogedFiles() ([]catalogedFile, error) {
-	cutoff := s.scanStarted.UnixMilli()
+	return listCataloged(s.ctx, s.st, s.req.LibraryID, s.imageRule, s.scanStarted, nil)
+}
+
+// listCataloged lists the Library's present files, further copies included, and
+// which of them no scan saw since then; all of them when since is zero. visit,
+// if any, gets each file's row. Unseen rows that are artwork companions,
+// catalogued before CORE-1708, are left out: the walk skips them on purpose, so
+// they say nothing about the root's health, and counting them would let a
+// library with more artwork than media trip the guard on every rescan and never
+// drop them.
+func listCataloged(ctx context.Context, st *store.Store, libraryID store.LibraryID, rule ImageRule, since time.Time, visit func(store.MediaFile)) ([]catalogedFile, error) {
 	var files []catalogedFile
 	add := func(file catalogedFile, lastSeen time.Time) {
-		file.unseen = lastSeen.IsZero() || lastSeen.UnixMilli() < cutoff
-		if !file.unseen || !s.imageRule.skips(file.path) {
+		file.unseen = since.IsZero() || lastSeen.IsZero() || lastSeen.UnixMilli() < since.UnixMilli()
+		if !file.unseen || !rule.skips(file.path) {
 			files = append(files, file)
 		}
 	}
-	if err := s.st.ForEachMediaFileForLibrary(s.ctx, s.req.LibraryID, func(file store.MediaFile) error {
+	if err := st.ForEachMediaFileForLibrary(ctx, libraryID, func(file store.MediaFile) error {
+		if visit != nil {
+			visit(file)
+		}
 		add(catalogedFile{path: file.Path, device: file.Device}, file.LastSeenAt)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	err := s.st.ForEachMediaFileCopyForLibrary(s.ctx, s.req.LibraryID, func(path string, lastSeen time.Time) error {
+	err := st.ForEachMediaFileCopyForLibrary(ctx, libraryID, func(path string, lastSeen time.Time) error {
 		add(catalogedFile{path: path, further: true}, lastSeen)
 		return nil
 	})

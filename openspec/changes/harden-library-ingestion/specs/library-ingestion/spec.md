@@ -20,7 +20,7 @@ Core SHALL batch unchanged file observations.
 
 ### Requirement: Recorded drives
 
-Core SHALL record the mount point and filesystem of each media file's drive before the file can enter the catalog, and keep the record across crashes, yields and restarts. A mount point is the nearest folder at or above the file whose device number differs from its parent folder's at that moment. Core SHALL NOT compare device numbers between scans, except once for files catalogued before it kept records, because a reboot changes them and another drive can take one over.
+Core SHALL record the mount point, filesystem and device number of each media file's drive before the file can enter the catalog, and keep the record across crashes, yields and restarts. A mount point is the nearest folder at or above the file whose device number differs from its parent folder's at that moment. Device numbers SHALL only tell which files were last seen together, never which drive is mounted, because a reboot changes them and another drive can take one over.
 
 #### Scenario: A scan is abandoned
 
@@ -34,13 +34,19 @@ Core SHALL record the mount point and filesystem of each media file's drive befo
 
 ### Requirement: Files on an absent drive stay listed
 
-Before marking files missing, a scan SHALL check each recorded mount at, above or below its root. A mount is present when its folder is still a mount point with the recorded filesystem. If it is not, and more than half of the files it held are gone, Core SHALL keep the files whose nearest recorded mount it is listed and judge the rest of the root as usual. Files that `.beamfallignore` leaves out SHALL NOT count and are not kept.
+Before it catalogs a file, a scan SHALL check each recorded mount at, above or below its root. A mount is present when its folder is still a mount point with the recorded filesystem. If it is not, and more than half of the files it held are gone, Core SHALL keep the files whose nearest recorded mount it is listed and judge the rest of the root as usual. Files that `.beamfallignore` leaves out SHALL NOT count and are not kept.
 
 #### Scenario: A drive is absent
 
 - **WHEN** a recorded drive below the root is unmounted, whether its mount folder is empty, gone, a dangling symlink or holds other files, and whether or not another drive now has its device number
 - **THEN** its files stay listed on every scan until it returns
 - **AND** files deleted elsewhere under the root are marked missing
+
+#### Scenario: Which files a drive held
+
+- **WHEN** a scan first finds a recorded drive absent
+- **THEN** it records the files listed there that carry the drive's device number or are gone, before it catalogs any file from the bare mount folder
+- **AND** until the drive is found again, only those of them that are still listed and not left out by `.beamfallignore` decide whether it is away
 
 #### Scenario: A drive leaves during a scan
 
@@ -49,8 +55,9 @@ Before marking files missing, a scan SHALL check each recorded mount at, above o
 
 #### Scenario: A drive returns before the scan ends
 
-- **WHEN** the walk finds a recorded mount gone
-- **THEN** its files stay listed for that scan, even if it is back when the scan ends
+- **WHEN** a scan finds a recorded mount gone, at its start or during the walk
+- **THEN** its files, and those of any drive mounted inside it that the walk missed, stay listed for that scan even if it is back when the scan ends
+- **AND** the next scan checks it again
 
 #### Scenario: A drive known by type alone looks empty
 
@@ -72,8 +79,7 @@ Before marking files missing, a scan SHALL check each recorded mount at, above o
 - **WHEN** a drive never returns
 - **THEN** its files stay listed, each scan logs the folder and the reason, and deletions elsewhere are still marked
 - **AND** listing the folder, or the missing files, in `.beamfallignore` in the Library folder and scanning again marks those files missing, also when the drive is the Library folder itself or lies above it
-- **AND** a record without files is dropped once its drive is not mounted
-- **AND** moving the drive's remaining items to the trash and scanning again drops the record too
+- **AND** the record is dropped once none of the files the drive held is listed, as after moving them to the trash
 
 #### Scenario: A drive is replaced
 
@@ -83,13 +89,15 @@ Before marking files missing, a scan SHALL check each recorded mount at, above o
 #### Scenario: New files arrive where a drive is absent
 
 - **WHEN** the bare mount folder receives new files, even more than the drive held
-- **THEN** they do not count as the drive's, whose files stay listed
+- **THEN** they do not count as the drive's, whose files stay listed, also when the operator ignores the new files or some of the drive's, and when the only scan that found the drive was stopped
 
 #### Scenario: Libraries scanned before mounts were recorded
 
 - **WHEN** a Library without recorded mounts is scanned
-- **THEN** Core first records the mount of each catalogued file that exists or whose folder is on the device it was last seen on, even when the drive cannot be listed
-- **AND** it records an unknown drive for the other files, those without a device number included, unless they are on a drive inside the Library folder that still has files
+- **THEN** Core first records the mount of each catalogued file that exists, even when the drive cannot be listed
+- **AND** a file that is gone counts as deleted when its device number is one that the files still on its folder's drive were last seen with, or the number of that drive when none is left there
+- **AND** a file without a device number counts as deleted only on a drive inside the Library folder that still has files
+- **AND** Core records an unknown drive for the other files, so those of a drive absent from inside a mounted one stay listed
 
 #### Scenario: Where an unknown drive is recorded
 
@@ -111,10 +119,10 @@ Before marking files missing, a scan SHALL check each recorded mount at, above o
 - A mount that loses more than half of at least 20 files stays listed until enough files return or the operator gives it up, even when the deletion was intended.
 - A drive that was reformatted, or replaced by one with less than half of the files, stays listed until half are back or the operator gives it up.
 - Files written again to the same paths in the bare mount folder count as the drive's. Once they are half of them, the others are marked missing.
-- The size of a drive is taken from the last finished scan that found it. If the drive's items are moved to the trash after new files arrived in its bare mount folder, those files can count as the drive's.
+- A file catalogued without a device number, by an importer or as the last one before a scan was stopped, counts for its drive only while it is gone, so a drive can stay away longer than its files suggest.
 - A drive that leaves and returns between two entries of one scan, without the walk finding it gone, can have files marked missing. The next scan lists them again.
 - Windows reports no device numbers, so only the root check and the ratio guards apply there.
-- Files last seen before mounts were recorded are judged by their old device number once. A file whose drive is away and whose number has since gone to the drive of its nearest existing folder is marked missing. A deleted file whose own drive was renumbered in the meantime, or that has no device number, stays listed until the operator gives it up.
+- Files last seen before mounts were recorded are judged by their old device numbers once. A file whose drive is away is marked missing if a file still on the drive around it was last seen with the same number, as when a restart between two scans passed it on. A deleted file with a number that no file left on its drive has, or without one, stays listed until the operator gives it up.
 - Moving an absent drive's items to the trash drops its record, so items restored while it is still away are marked missing.
 - A `.beamfallignore` file is read from the scanned folder, so giving up a drive takes a scan of the Library folder that holds the file.
 

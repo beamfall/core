@@ -691,8 +691,8 @@ type MediaFile struct {
 	// "not recorded" and never matches a real stat.
 	SizeBytes int64
 	ModTime   time.Time
-	// Device is the recorded stat_device (0 when unknown), used by the scan's
-	// per-device missing guard to detect dropped sub-mounts.
+	// Device is the recorded stat_device (0 when unknown). Scans use it to tell
+	// which files were last seen on the same drive.
 	Device int64
 }
 

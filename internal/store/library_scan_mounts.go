@@ -1,11 +1,13 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"time"
 )
 
@@ -23,8 +25,17 @@ type ScanMount struct {
 	// Filesystem is an opaque ID of the filesystem mounted there, "" when files
 	// may be on a drive that no scan has seen.
 	Filesystem string `json:"filesystem,omitempty"`
-	// Files counts the Library's files there when a scan last found the drive.
-	Files int `json:"files,omitempty"`
+	// Devices are the device numbers its files were seen with since every one of
+	// them last carried the same.
+	Devices []int64 `json:"devices,omitempty"`
+	// Held is the set of the Library's files there, as the scan that first
+	// missed the drive wrote it. It is empty while the drive is there.
+	Held []byte `json:"held,omitempty"`
+}
+
+// Equal reports whether both records say the same.
+func (m ScanMount) Equal(other ScanMount) bool {
+	return m.Filesystem == other.Filesystem && slices.Equal(m.Devices, other.Devices) && bytes.Equal(m.Held, other.Held)
 }
 
 type scanMountsRecord struct {
@@ -71,7 +82,7 @@ func (s *Store) UpdateLibraryScanMounts(ctx context.Context, libraryID LibraryID
 	mounts := map[string]ScanMount{}
 	maps.Copy(mounts, before)
 	update(mounts)
-	if before != nil && maps.Equal(before, mounts) {
+	if before != nil && maps.EqualFunc(before, mounts, ScanMount.Equal) {
 		return mounts, nil
 	}
 	value, err := json.Marshal(scanMountsRecord{Mounts: mounts})
