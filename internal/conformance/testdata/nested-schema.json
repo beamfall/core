@@ -57309,6 +57309,24 @@
     ]
   },
   {
+    "field": "profilepingrid",
+    "kind": "object",
+    "children": [
+      {
+        "name": "positions",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        }
+      }
+    ]
+  },
+  {
     "field": "profiles",
     "kind": "object",
     "children": [

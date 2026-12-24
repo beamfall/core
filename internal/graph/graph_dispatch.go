@@ -166,6 +166,12 @@ func authorizeDispatchOrder(dispatch *fieldDispatchContext, order fieldDispatchO
 					authorizationRefused: true,
 				}
 			}
+			if field == "profilepingrid" {
+				return response{
+					Errors:               []graphError{newGraphError(ErrorCodeForbidden, "bound player device cannot switch profiles")},
+					authorizationRefused: true,
+				}
+			}
 			if field == "switchprofile" {
 				return response{
 					Errors:               []graphError{newGraphError(ErrorCodeForbidden, "bound player device cannot switch profiles")},
@@ -803,6 +809,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"pluginworker":                       newFieldHandler("pluginWorker", "pluginWorker", fieldRead, roleSession|roleAdmin, 66),
 	"precomputeplaybackrenditions":       newFieldHandler("precomputePlaybackRenditions", "precomputePlaybackRenditions", fieldMutation, roleSession|roleAdmin, 75),
 	"profiles":                           newFieldHandler("profiles", "profiles", fieldRead, roleSession, 2),
+	"profilepingrid":                     newFieldHandler("profilePinGrid", "profilePinGrid", fieldRead, roleSession, 2),
 	"reorderprofiles":                    newFieldHandler("reorderProfiles", "reorderProfiles", fieldMutation, roleSession|roleAdmin, 38),
 	"setprofileavatar":                   newFieldHandler("setProfileAvatar", "setProfileAvatar", fieldMutation, roleSession|roleAdmin, 38),
 	"profilesessions":                    newFieldHandler("profileSessions", "profileSessions", fieldRead, roleSession, 129),
@@ -1118,6 +1125,12 @@ func dispatchFieldBlock002(dispatch *fieldDispatchContext) response {
 	if fields["profiles"] {
 		profiles, err := h.profiles(ctx)
 		if resp := resolveField(dispatch, "profiles", profiles, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["profilepingrid"] {
+		grid, err := h.profilePinGrid(ctx, dispatch.scope, dispatch.req)
+		if resp := resolveField(dispatch, "profilepingrid", grid, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

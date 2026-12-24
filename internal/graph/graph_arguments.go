@@ -854,9 +854,12 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"precomputeplaybackrenditions": {
 		{Name: "mediaID", Kind: "string"},
 	},
-	"preplayclips":    {},
-	"preplayqueue":    fieldArguments["preplayqueue"],
-	"profiles":        {},
+	"preplayclips": {},
+	"preplayqueue": fieldArguments["preplayqueue"],
+	"profiles":     {},
+	"profilepingrid": {
+		{Name: "profileID", Kind: "string"},
+	},
 	"profilesessions": {},
 	"provisionencryptedlibrary": {
 		{Name: "libraryID", Kind: "string"},

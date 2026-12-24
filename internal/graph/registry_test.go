@@ -293,6 +293,7 @@ var originalScopedFields = []string{
 	"pinartworkcandidate",
 	"plugins",
 	"profiles",
+	"profilepingrid",
 	"profilesessions", // AV-3 (ADR-0035 §7): Profile-scoped active-session enumeration
 	"purgetrash",
 	"qualitypolicy",

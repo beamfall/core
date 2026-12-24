@@ -171,8 +171,8 @@ func (s *Store) IssueDeviceSession(ctx context.Context, req IssueDeviceSessionRe
 			return IssuedDeviceSession{}, ErrProfileEntryThrottled
 		}
 		if admitted.verifier != "" {
-			if err := verifyProfileEntryPINVerifier(ctx, admitted.verifier, req.EnterPIN); err != nil {
-				if errors.Is(err, ErrCredentialKDFBusy) {
+			if err := s.checkProfileEntryPIN(ctx, target, admitted.verifier, req.EnterPIN); err != nil {
+				if errors.Is(err, ErrCredentialKDFBusy) || errors.Is(err, ErrProfileEntryThrottled) {
 					return IssuedDeviceSession{}, err
 				}
 				return IssuedDeviceSession{}, ErrProfileEntryPINMismatch
@@ -203,6 +203,9 @@ func (s *Store) IssueDeviceSession(ctx context.Context, req IssueDeviceSessionRe
 	}
 	if err := tx.Commit(); err != nil {
 		return IssuedDeviceSession{}, err
+	}
+	if len(pinLanes) > 0 && admitted.verifier != "" {
+		s.storePINGrid(ctx, target, admitted.verifier, req.EnterPIN)
 	}
 	for _, pinLane := range pinLanes {
 		if err := s.insertAuthAttempt(ctx, AuthAttempt{OccurredAt: req.AttemptAt.UTC(), Action: ProfileEntryAttemptAction, Key: pinLane, Success: true}); err != nil {

@@ -1370,6 +1370,11 @@
     "tier": "session"
   },
   {
+    "field": "profilepingrid",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "profiles",
     "effect": "read",
     "tier": "session"

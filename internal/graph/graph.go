@@ -3146,6 +3146,12 @@ type ProfileSummary struct {
 	EntryPinSet bool `json:"entryPinSet"`
 }
 
+// ProfilePinGrid is the four options offered for each entry PIN position, in
+// the order up, down, left, right.
+type ProfilePinGrid struct {
+	Positions [][]string `json:"positions"`
+}
+
 // profilePictureURL is the versioned path a client fetches a Profile's
 // picture from, empty when the Profile has none (CORE-1240). The version
 // prefix bypasses entries cached before compatibility revalidation.
@@ -3321,7 +3327,7 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		if errors.Is(switchErr, store.ErrNoProfileEntryPIN) || errors.Is(switchErr, store.ErrProfileEntryPINMismatch) {
 			return SessionInfo{}, clientError("profile PIN required")
 		}
-		if errors.Is(switchErr, store.ErrCredentialKDFBusy) {
+		if errors.Is(switchErr, store.ErrCredentialKDFBusy) || errors.Is(switchErr, store.ErrProfileEntryThrottled) {
 			return SessionInfo{}, clientError("profile PIN attempts throttled")
 		}
 		if errors.Is(switchErr, store.ErrProfileDisabled) {
@@ -3352,6 +3358,24 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		RevealPinSet: pinSet,
 		ExpiresAt:    expiresAt,
 	}, nil
+}
+
+// profilePinGrid serves the TV "pick from four" grid to an enrolled Device
+// session that may switch into the Profile. Every other case the Device cannot
+// act on answers null, so a client falls back to normal PIN entry.
+func (h *Handler) profilePinGrid(ctx context.Context, scope auth.Scope, req request) (*ProfilePinGrid, error) {
+	if !scope.IsEnrolledDeviceSession() || scope.IsPlayerBound() || scope.SessionFixed {
+		return nil, clientError("a paired device session that can switch profiles is required")
+	}
+	profileID := trimmedVariable(req, "profileID")
+	if profileID == "" {
+		return nil, clientError("profileID is required")
+	}
+	positions, err := h.store.ProfilePINGrid(ctx, store.ProfileID(profileID))
+	if err != nil || positions == nil {
+		return nil, err
+	}
+	return &ProfilePinGrid{Positions: positions}, nil
 }
 
 // createProfile inserts a Profile granted Libraries from the creating scope:
@@ -8240,6 +8264,7 @@ var queryFields = map[string]bool{
 	"ambientqueue":           true,
 	"currentsession":         true,
 	"profiles":               true,
+	"profilepingrid":         true,
 	"search":                 true,
 	"searchresult":           true,
 	"semanticcapability":     true,

@@ -1,0 +1,152 @@
+package store
+
+import (
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const gridTestProfile ProfileID = "profile-default"
+
+// wrongFromGrid returns a wrong PIN drawn entirely from the grid; n varies it.
+func wrongFromGrid(grid [][]string, pin string, n int) string {
+	out := strings.Split(pin, "")
+	position := n % len(out)
+	others := slices.DeleteFunc(slices.Clone(grid[position]), func(o string) bool { return o == out[position] })
+	out[position] = others[(n/len(out))%len(others)]
+	return strings.Join(out, "")
+}
+
+func TestPINGridDerivation(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	pin := "a7Bq29"
+	grid := derivePINGrid(secret, gridTestProfile, pin)
+	for position, options := range grid {
+		character := rune(pin[position])
+		if len(options) != 4 || !slices.Contains(options, string(character)) {
+			t.Fatalf("position %d options %v", position, options)
+		}
+		for _, option := range options {
+			if !strings.Contains(pinGridAlphabet(character), option) {
+				t.Fatalf("decoy %q is not of the class and case of %q", option, character)
+			}
+		}
+		if len(slices.Compact(slices.Sorted(slices.Values(options)))) != 4 {
+			t.Fatalf("repeated option in %v", options)
+		}
+	}
+	// An option set depends only on its own position and character.
+	other := derivePINGrid(secret, gridTestProfile, "a1Cz29")
+	for _, position := range []int{0, 4, 5} {
+		if !slices.Equal(grid[position], other[position]) {
+			t.Fatalf("position %d changed with other positions", position)
+		}
+	}
+	if slices.EqualFunc(grid, derivePINGrid(secret, "profile-other", pin), slices.Equal) {
+		t.Fatal("grid is not per Profile")
+	}
+	for _, refused := range []string{"12345", "é12345", "123456789012345678901"} {
+		if derivePINGrid(secret, gridTestProfile, refused) != nil {
+			t.Fatalf("PIN %q must have no grid", refused)
+		}
+	}
+}
+
+func TestPINGridLifecycle(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	read := func() [][]string {
+		grid, err := st.ProfilePINGrid(ctx, gridTestProfile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return grid
+	}
+	if err := st.SetProfileEntryPIN(ctx, gridTestProfile, "a7Bq29"); err != nil {
+		t.Fatal(err)
+	}
+	first := read()
+	if len(first) != 6 {
+		t.Fatalf("grid = %v", first)
+	}
+	info, err := os.Stat(st.pinGridPath(gridTestProfile))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("grid file = %v, %v", info, err)
+	}
+	if err := st.SetProfileEntryPIN(ctx, gridTestProfile, "135790"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.EqualFunc(first, read(), slices.Equal) {
+		t.Fatal("grid survived a PIN change")
+	}
+	if err := st.SetProfileEntryPIN(ctx, gridTestProfile, "a7Bq29"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.EqualFunc(first, read(), slices.Equal) {
+		t.Fatal("same PIN gave a different grid")
+	}
+
+	// Backfill: a PIN stored before grids gains one on its next success only.
+	if err := st.removePINGrid(gridTestProfile); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.VerifyProfileEntryPIN(ctx, gridTestProfile, "000000"); !errors.Is(err, ErrProfileEntryPINMismatch) {
+		t.Fatal(err)
+	}
+	if read() != nil {
+		t.Fatal("a wrong PIN stored a grid")
+	}
+	if err := st.VerifyProfileEntryPIN(ctx, gridTestProfile, "a7Bq29"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.EqualFunc(first, read(), slices.Equal) {
+		t.Fatal("backfill gave a different grid")
+	}
+
+	// A grid never outlives the verifier it was made for.
+	if _, err := st.catalogW.ExecContext(ctx, `DELETE FROM server_config WHERE key = ?`, profileEntryPINConfigKey(gridTestProfile)); err != nil {
+		t.Fatal(err)
+	}
+	if read() != nil {
+		t.Fatal("grid served with no PIN")
+	}
+}
+
+func TestPINGridGuessBudget(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	const pin = "246813"
+	if err := st.SetProfileEntryPIN(ctx, gridTestProfile, pin); err != nil {
+		t.Fatal(err)
+	}
+	grid, err := st.ProfilePINGrid(ctx, gridTestProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range pinGridGuessLimit {
+		// Successes neither count nor give guesses back.
+		if err := st.VerifyProfileEntryPIN(ctx, gridTestProfile, pin); err != nil {
+			t.Fatalf("correct PIN before guess %d: %v", i, err)
+		}
+		if err := st.VerifyProfileEntryPIN(ctx, gridTestProfile, wrongFromGrid(grid, pin, i)); !errors.Is(err, ErrProfileEntryPINMismatch) {
+			t.Fatalf("guess %d: %v", i, err)
+		}
+	}
+	for _, attempt := range []string{pin, wrongFromGrid(grid, pin, 0)} {
+		if err := st.VerifyProfileEntryPIN(ctx, gridTestProfile, attempt); !errors.Is(err, ErrProfileEntryThrottled) {
+			t.Fatalf("over budget: %v", err)
+		}
+	}
+	if spent, err := st.ProfilePINGrid(ctx, gridTestProfile); err != nil || spent != nil {
+		t.Fatalf("spent budget still serves a grid: %v, %v", spent, err)
+	}
+	// Changing the PIN restarts the budget.
+	if err := st.SetProfileEntryPIN(ctx, gridTestProfile, "975310"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.VerifyProfileEntryPIN(ctx, gridTestProfile, "975310"); err != nil {
+		t.Fatal(err)
+	}
+}

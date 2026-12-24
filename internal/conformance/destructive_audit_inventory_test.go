@@ -260,6 +260,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"ProfileAccessWindows":                    {},
 	"ProfileAvatars":                          {},
 	"ProfileEntryPINsSet":                     {},
+	"ProfilePINGrid":                          {},
 	"ProfileIsOwner":                          {},
 	"ProfileRevealPINSet":                     {},
 	"Profiles":                                {},

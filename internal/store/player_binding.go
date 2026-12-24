@@ -314,6 +314,9 @@ func (s *Store) DeleteProfile(ctx context.Context, id ProfileID) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	if err := s.removePINGrid(id); err != nil && s.logger != nil {
+		s.logger.WarnContext(ctx, "deleted Profile's PIN grid not removed", "error", err)
+	}
 	if err := s.eraseProfileFromUnsealedPlanesLocked(ctx); err != nil && s.logger != nil {
 		s.logger.WarnContext(ctx, "deleted Profile's encrypted-library rows not yet erased; the next unseal retries", "error", err)
 	}
