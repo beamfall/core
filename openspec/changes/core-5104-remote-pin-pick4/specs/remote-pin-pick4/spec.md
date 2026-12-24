@@ -33,8 +33,6 @@ The server SHALL count wrong entry PINs whose every character is offered by the 
 
 Callers with no Device share one budget. A success does not reset a count; a changed PIN does. `switchProfile` answers `profile PIN guess limit throttled`.
 
-A Profile may use one PIN for entry and Reveal. A reveal PIN guess the grid offers therefore SHALL spend the same budgets, reserved before the check. Once they are spent, the server SHALL refuse such a guess with the ordinary reveal throttle, right or wrong. A Profile without a grid is unaffected.
-
 #### Scenario: One Device spends its budget
 
 - **WHEN** one TV made 10 grid-consistent wrong entries in the last 24 hours
@@ -44,6 +42,10 @@ A Profile may use one PIN for entry and Reveal. A reveal PIN guess the grid offe
 
 - **WHEN** 20 grid-consistent wrong entries were made across Devices in the last 24 hours
 - **THEN** a further Device, a new session or a Device-less caller is refused too
+
+### Requirement: Reveal guesses from the grid spend the same budgets
+
+A Profile may use one PIN for entry and Reveal. A reveal PIN guess the grid offers therefore SHALL spend the same budgets, reserved before the check. Once they are spent, the server SHALL refuse such a guess with the ordinary reveal throttle, right or wrong. A Profile without a grid is unaffected.
 
 #### Scenario: The grid is tried against Reveal
 
