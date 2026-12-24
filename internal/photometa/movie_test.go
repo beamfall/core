@@ -38,6 +38,12 @@ func readMovieView(t *testing.T, in []byte) []byte {
 	return out
 }
 
+// xmpUUID is the Adobe XMP extended box type.
+var xmpUUID = []byte{
+	0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8,
+	0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC,
+}
+
 func TestStripMovie(t *testing.T) {
 	ftyp := isoBox("ftyp", []byte("qt  \x00\x00\x00\x00qt  "))
 	mvhd := isoBox("mvhd", []byte("MVHD-KEEP-BYTES"))
@@ -53,7 +59,7 @@ func TestStripMovie(t *testing.T) {
 	topUdta := isoBox("udta", []byte("MARKER-TOP-UDTA"))
 	topMeta := isoBox("meta", []byte("\x00\x00\x00\x00MARKER-TOP-META"))
 	xmpBox := isoBox("uuid", xmpUUID, []byte("<x:xmpmeta>MARKER-XMP</x:xmpmeta>"))
-	otherUUID := isoBox("uuid", bytes.Repeat([]byte{0x42}, 16), []byte("OTHER-UUID-KEEP"))
+	otherUUID := isoBox("uuid", bytes.Repeat([]byte{0x42}, 16), []byte("MARKER-OTHER-UUID"))
 	mdat := isoBox("mdat", []byte("MDAT-KEEP-FRAMES"))
 
 	var in []byte
@@ -68,11 +74,10 @@ func TestStripMovie(t *testing.T) {
 
 	// Verify untouched boxes remain identical at their original offsets.
 	for name, want := range map[string][]byte{
-		"ftyp":      ftyp,
-		"mvhd":      mvhd,
-		"tkhd":      tkhd,
-		"otherUUID": otherUUID,
-		"mdat":      mdat,
+		"ftyp": ftyp,
+		"mvhd": mvhd,
+		"tkhd": tkhd,
+		"mdat": mdat,
 	} {
 		off := bytes.Index(in, want)
 		if off < 0 {
@@ -92,6 +97,7 @@ func TestStripMovie(t *testing.T) {
 		"top/udta":  topUdta,
 		"top/meta":  topMeta,
 		"top/xmp":   xmpBox,
+		"top/uuid":  otherUUID,
 	} {
 		off := bytes.Index(in, orig)
 		if off < 0 {
@@ -200,7 +206,7 @@ func TestStripMovieNestedUUIDAndFragments(t *testing.T) {
 	styp := isoBox("styp", []byte("msdh\x00\x00\x00\x00msdh"))
 	moovUUID := isoBox("uuid", xmpUUID, []byte("MARKER-MOOV-UUID"))
 	trakUUID := isoBox("uuid", xmpUUID, []byte("MARKER-TRAK-UUID"))
-	otherUUID := isoBox("uuid", bytes.Repeat([]byte{0x42}, 16), []byte("OTHER-UUID-KEEP"))
+	otherUUID := isoBox("uuid", bytes.Repeat([]byte{0x42}, 16), []byte("MARKER-OTHER-UUID"))
 	moofUdta := isoBox("udta", []byte("MARKER-MOOF-UDTA"))
 	moofMeta := isoBox("meta", []byte("\x00\x00\x00\x00MARKER-MOOF-META"))
 	moofUUID := isoBox("uuid", xmpUUID, []byte("MARKER-MOOF-UUID"))
@@ -234,13 +240,26 @@ func TestStripMovieNestedUUIDAndFragments(t *testing.T) {
 		t.Fatal("stripped fragmented movie still contains metadata marker")
 	}
 	for name, want := range map[string][]byte{
-		"otherUUID": otherUUID,
-		"mdat":      mdat,
+		"mdat": mdat,
 	} {
 		off := bytes.Index(in, want)
 		if !bytes.Equal(out[off:off+len(want)], want) {
 			t.Errorf("%s altered", name)
 		}
+	}
+}
+
+func TestStripMovieDeeplyNestedUUID(t *testing.T) {
+	uuid := func(marker string) []byte {
+		return isoBox("uuid", bytes.Repeat([]byte{0x42}, 16), []byte(marker))
+	}
+	in := isoBox("ftyp", []byte("mp42\x00\x00\x00\x00mp42"))
+	in = append(in, isoBox("moov", isoBox("trak",
+		isoBox("edts", uuid("MARKER-EDTS")),
+		isoBox("mdia", hdlrBox("vide"), uuid("MARKER-MDIA"),
+			isoBox("minf", uuid("MARKER-MINF"), isoBox("stbl", uuid("MARKER-STBL"))))))...)
+	if out := readMovieView(t, in); bytes.Contains(out, []byte("MARKER")) {
+		t.Fatal("nested uuid box survived")
 	}
 }
 

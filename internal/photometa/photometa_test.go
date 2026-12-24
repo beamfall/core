@@ -385,6 +385,8 @@ func TestStripTIFFDeepAndSensitiveTags(t *testing.T) {
 			{0x8298, 2, 10, []byte("SENS-COPY\x00"), 0},   // Copyright
 			{0x83BB, 1, 12, []byte("SENS-IPTC-1\x00"), 0}, // IPTC
 			{0x8769, 4, 1, nil, 0},                        // ExifIFD (patched below)
+			{0xC62F, 2, 11, []byte("SENS-CAMSN\x00"), 0},  // CameraSerialNumber (DNG)
+			{0xC634, 1, 12, []byte("SENS-DNGPRIV"), 0},    // DNGPrivateData
 		}
 		subIFDPtrPos := ifd0Off + 2 + 12*8 + 8
 		exifPtrPos := ifd0Off + 2 + 12*12 + 8

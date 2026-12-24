@@ -59,7 +59,7 @@ func (f *stubFetcher) FetchDocumentLimited(_ context.Context, _ string, _ map[st
 
 func serve(p *Proxy, path string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	p.Serve(rec, httptest.NewRequest(http.MethodGet, path, nil), strings.TrimPrefix(path, RoutePrefix))
+	p.Serve(rec, httptest.NewRequest(http.MethodGet, path, nil), strings.TrimPrefix(path, RoutePrefix), "")
 	return rec
 }
 
@@ -164,7 +164,7 @@ func TestServePerUserBudgetDoesNotStarveOtherUsers(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.RemoteAddr = user + ":1234"
 		rec := httptest.NewRecorder()
-		p.Serve(rec, req, strings.TrimPrefix(path, RoutePrefix))
+		p.Serve(rec, req, strings.TrimPrefix(path, RoutePrefix), "")
 		return rec
 	}
 	for i := range userFetchesPerMin {
@@ -227,5 +227,42 @@ func TestPrivateAddressArtworkIsRefused(t *testing.T) {
 	}
 	if rec := serve(p, path); rec.Code != http.StatusNotFound || hits.Load() != 0 {
 		t.Fatalf("status %d hits %d, want 404 with no request reaching the private listener", rec.Code, hits.Load())
+	}
+}
+
+func TestServeAcceptsWebPAndRefusesTruncatedWebP(t *testing.T) {
+	// 1x1 lossless WebP.
+	webp := []byte("RIFF\x1a\x00\x00\x00WEBPVP8L\x0d\x00\x00\x00\x2f\x00\x00\x00\x10\x07\x10\x11\x11\x88\x88\xfe\x07\x00")
+	for name, tc := range map[string]struct {
+		body []byte
+		want int
+	}{
+		"valid":     {webp, http.StatusOK},
+		"truncated": {webp[:18], http.StatusNotFound},
+	} {
+		p := New(&stubFetcher{body: tc.body}, nil)
+		if rec := serve(p, p.Register("https://img.example.com/a.webp")); rec.Code != tc.want {
+			t.Errorf("%s: status %d, want %d", name, rec.Code, tc.want)
+		}
+	}
+}
+
+func TestFetchBudgetFollowsUserNotRemoteHost(t *testing.T) {
+	p := New(&stubFetcher{body: validPNG}, nil)
+	get := func(user string, i int) int {
+		path := p.Register("https://img.example.com/" + strconv.Itoa(i) + ".png")
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		p.Serve(rec, req, strings.TrimPrefix(path, RoutePrefix), user)
+		return rec.Code
+	}
+	for i := range userFetchesPerMin {
+		get("alice", i)
+	}
+	if code := get("alice", userFetchesPerMin); code != http.StatusServiceUnavailable {
+		t.Fatalf("over budget user: status %d, want 503", code)
+	}
+	if code := get("bob", userFetchesPerMin+1); code != http.StatusOK {
+		t.Fatalf("other user behind the same host: status %d, want 200", code)
 	}
 }

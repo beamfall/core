@@ -15,6 +15,9 @@ type assetKey struct {
 type assetFlightCall struct {
 	done chan struct{}
 	err  error
+	// abandoned marks a failure caused by the leader's own cancellation, which
+	// waiters must not inherit (and so never cache as an asset failure).
+	abandoned bool
 }
 
 // assetFlight deduplicates concurrent asset generations for the same
@@ -29,6 +32,7 @@ func (f *assetFlight) Do(ctx context.Context, fingerprint, asset string, fn func
 		return fn()
 	}
 	key := assetKey{fingerprint: fingerprint, asset: asset}
+retry:
 	f.mu.Lock()
 	if f.inflight == nil {
 		f.inflight = make(map[assetKey]*assetFlightCall)
@@ -37,6 +41,9 @@ func (f *assetFlight) Do(ctx context.Context, fingerprint, asset string, fn func
 		f.mu.Unlock()
 		select {
 		case <-c.done:
+			if c.abandoned && ctx.Err() == nil {
+				goto retry
+			}
 			return c.err
 		case <-ctx.Done():
 			return ctx.Err()
@@ -53,6 +60,7 @@ func (f *assetFlight) Do(ctx context.Context, fingerprint, asset string, fn func
 		close(c.done)
 	}()
 	c.err = fn()
+	c.abandoned = c.err != nil && ctx.Err() != nil
 	return c.err
 }
 

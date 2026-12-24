@@ -63,8 +63,8 @@ func TestCommitMediaIdentificationPurgesResidueAndClearsUnmatched(t *testing.T) 
 		t.Fatalf("artwork_candidate count = %d, want 2 on same-candidate refresh", acCount)
 	}
 
-	// Changing candidate to "cand-2" purges scraper-owned artwork_candidate and
-	// auto-derived media_external_id, while keeping operator artwork and feed-guid.
+	// Changing candidate to "cand-2" purges scraper-owned artwork_candidate,
+	// while keeping operator artwork and the operator and feed external IDs.
 	if _, err := st.CommitMediaIdentification(ctx, "media-alpha", IdentificationCommit{
 		Metadata:   MediaMetadata{Title: &title},
 		Provenance: MediaMetadataProvenance{PluginID: "demo", ScraperID: "lookup", CandidateID: "cand-2"},
@@ -85,7 +85,7 @@ func TestCommitMediaIdentificationPurgesResidueAndClearsUnmatched(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ids) != 1 || ids[0].Scheme != subscriptionFeedGUIDScheme {
-		t.Fatalf("external IDs = %+v, want only feed-guid preserved", ids)
+	if len(ids) != 2 {
+		t.Fatalf("external IDs = %+v, want feed-guid and operator ID preserved", ids)
 	}
 }

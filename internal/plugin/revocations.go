@@ -187,6 +187,12 @@ func (c *RevocationConsumer) Check(ctx context.Context) (RevocationStatus, error
 		if cacheErr != nil {
 			return RevocationStatus{}, errors.Join(cacheErr, err)
 		}
+		if errors.Is(err, errRevocationNotFound) && cached.Version != 0 {
+			// The endpoint has published a list before, so it is no longer
+			// optional: the joined error keeps installs from treating it so.
+			return RevocationStatus{List: cached, Stale: true},
+				errors.Join(fmt.Errorf("%w: previously published revocation list disappeared", ErrRevocationUnavailable), err)
+		}
 		return RevocationStatus{}, err
 	}
 	candidate, err := ParseAndVerifyRevocationList(candidateRaw, c.roots)
