@@ -17,6 +17,8 @@ needs an approved device, so they do not cover this.
 Guest links and share links stay separate. A share link conveys no authorization and its recipient
 follows normal enrollment. A guest link conveys access to one item only, and never enrolls a device.
 The remote enrollment setting is unchanged and does not affect guest links.
+While it is off, the relay answers only approved devices (CORE-5116). A guest link is admitted there
+by the verified secret in its address, before any page is sent.
 
 The owner approved this on 2026-12-23. The sharing ADR (ADR-0259) records the decision, and
 `docs/glossary/product-distinctions.md` changes with this proposal. Commercial Deployments keep

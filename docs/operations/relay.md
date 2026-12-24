@@ -59,6 +59,9 @@ A guest link lets someone with no Beamfall device play one item in a browser, wi
 the link expires or you stop it. Only an administrator can make one. Guest links work through the
 relay even when remote enrollment is off, and they enroll nothing.
 
+The server checks the link itself before it sends the password page. A link that is wrong, expired or
+stopped gets no answer, so the browser reports that the site did not respond.
+
 Guests use an ordinary browser, so a guest link through the relay needs the
 [public certificate](#public-certificate). Casting from the guest page needs it too, and works in
 Chrome on a computer or an Android phone.

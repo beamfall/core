@@ -42,6 +42,40 @@ create a Profile or depend on the remote enrollment setting.
 - **WHEN** a guest opens a link through the relay while remote enrollment is off
 - **THEN** the link works and no device is enrolled
 
+### Requirement: Answer a guest over the relay only after the link verifies
+
+The server SHALL verify the secret in a guest link's address before it answers a relayed request for
+that link's page, while the relay answers only approved devices. A link verifies while it can be
+opened, or while a guest is finishing the item they were watching when it expired. The password page
+SHALL be sent only for a verified link; any other SHALL end without an HTTP response.
+
+#### Scenario: Valid link
+- **WHEN** a visitor without an approved device opens an active guest link over the relay
+- **THEN** the server sends the password page, and then the files that page needs
+
+#### Scenario: Unknown, expired or stopped link
+- **WHEN** a visitor opens an unknown, expired or stopped guest link over the relay
+- **THEN** the connection ends without an HTTP response
+
+### Requirement: Limit what a verified link opens over the relay
+
+The server SHALL answer a relayed request for the web app's files or the guest routes only for a browser
+that holds the secret of a verified link, while the relay answers only approved devices. The guest
+routes SHALL also answer a guest credential this server issued. Admission SHALL NOT replace the
+password or the authorization of the route itself.
+
+#### Scenario: Files without a link
+- **WHEN** a visitor without a verified link requests a file of the web app over the relay
+- **THEN** the connection ends without an HTTP response
+
+#### Scenario: Verified link on another route
+- **WHEN** a browser that holds a verified link requests any page or route outside the guest surface over the relay
+- **THEN** the connection ends without an HTTP response
+
+#### Scenario: Link stopped while a guest watches
+- **WHEN** a guest's page asks over the relay whether its stopped link is still active
+- **THEN** the server refuses it with an answer, so the player closes
+
 ### Requirement: Confine a guest to the shared item
 
 A guest credential SHALL work only on the guest routes. It SHALL allow the guest to see and play the
