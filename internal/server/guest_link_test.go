@@ -469,7 +469,7 @@ func TestGuestLinkExpiry(t *testing.T) {
 	_, address := f.share(`"entityID":"` + string(f.entity) + `","expiresInHours":1,"maxViewers":2`)
 	watching, idle := f.open(address), f.open(address)
 	f.advance(59 * time.Minute)
-	stream := f.stream(watching, f.first)
+	f.stream(watching, f.first)
 	f.advance(2 * time.Minute)
 
 	f.want(f.tryOpen(address, guestTestPassword), http.StatusUnauthorized, "open after expiry")
@@ -480,7 +480,7 @@ func TestGuestLinkExpiry(t *testing.T) {
 		t.Fatalf("items after expiry = %v", got)
 	}
 	// Seeking and resuming the same item still work.
-	stream = f.stream(watching, f.first)
+	stream := f.stream(watching, f.first)
 	for elapsed := 2 * time.Minute; elapsed < store.GuestLinkFinishWindow; elapsed += 5 * time.Minute {
 		if code := f.bytes(stream); code != http.StatusOK {
 			// Signed addresses are shorter-lived than the window, so renew.
