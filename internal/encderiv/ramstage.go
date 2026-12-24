@@ -33,9 +33,16 @@ const (
 // The budget is reserved up front at the job's worst case (MaxBytes plus
 // encryption overhead), so concurrent jobs cannot together fill the
 // filesystem.
+//
+// Servers may share a root; each keeps its own budget. A job directory job-N
+// exists only while its server holds the OS lock on job-N.lock, made before the
+// directory and removed after it. The OS drops the lock with the process, so
+// Sweep can tell a crashed server's directory from a live one's.
 type RAMStage struct {
 	root  string
 	limit int64
+	// makeJobHook runs between making a lock file and locking it, in tests.
+	makeJobHook func()
 
 	mu   sync.Mutex
 	used int64
@@ -91,7 +98,7 @@ func (r *RAMStage) Acquire(maxBytes int64) (dir string, release func(), err erro
 	}
 	r.used += need
 	r.mu.Unlock()
-	dir, err = os.MkdirTemp(r.root, "job-")
+	dir, lock, err := r.makeJobDir()
 	if err != nil {
 		r.give(need)
 		return "", nil, fmt.Errorf("encderiv: RAM staging job directory: %w", err)
@@ -99,7 +106,8 @@ func (r *RAMStage) Acquire(maxBytes int64) (dir string, release func(), err erro
 	var once sync.Once
 	return dir, func() {
 		once.Do(func() {
-			_ = os.RemoveAll(dir)
+			_ = os.RemoveAll(dir) // A later Sweep takes what this leaves.
+			dropStageLock(lock)
 			r.give(need)
 		})
 	}, nil
@@ -111,25 +119,109 @@ func (r *RAMStage) give(n int64) {
 	r.mu.Unlock()
 }
 
+const (
+	stageJobPrefix  = "job-"
+	stageLockSuffix = ".lock"
+)
+
+// makeJobDir makes a job directory and returns it with its held lock. A Sweep
+// in another server can take a new lock file before this one locks it; the
+// name is then abandoned for another.
+func (r *RAMStage) makeJobDir() (string, *os.File, error) {
+	var last error
+	for range 100 {
+		lock, err := os.CreateTemp(r.root, stageJobPrefix+"*"+stageLockSuffix)
+		if err != nil {
+			return "", nil, err
+		}
+		if r.makeJobHook != nil {
+			r.makeJobHook()
+		}
+		if err := lockStageFile(lock); err != nil {
+			_ = lock.Close()
+			if errors.Is(err, errStageLockHeld) {
+				last = err
+				continue // The sweeper that holds it removes it.
+			}
+			_ = os.Remove(lock.Name())
+			return "", nil, err
+		}
+		if !isStageFile(lock) {
+			_ = lock.Close()
+			last = os.ErrNotExist
+			continue
+		}
+		dir := strings.TrimSuffix(lock.Name(), stageLockSuffix)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			dropStageLock(lock)
+			if errors.Is(err, os.ErrExist) {
+				last = err
+				continue
+			}
+			return "", nil, err
+		}
+		return dir, lock, nil
+	}
+	return "", nil, last
+}
+
+// isStageFile reports whether the open lock is still the file at its path.
+func isStageFile(lock *os.File) bool {
+	held, err := lock.Stat()
+	if err != nil {
+		return false
+	}
+	named, err := os.Lstat(lock.Name())
+	return err == nil && os.SameFile(held, named)
+}
+
 // Sweep removes the job directories a crashed server left in the RAM
-// directory (a tmpfs that survived the process). Call it at startup, before
-// any job.
+// directory (a tmpfs that survived the process), and leaves those a running
+// server holds. A directory with no lock file belongs to nobody. Call it at
+// startup, before any job.
 func (r *RAMStage) Sweep() error {
 	entries, err := os.ReadDir(r.root)
 	if err != nil {
 		return fmt.Errorf("encderiv: sweep RAM staging: %w", err)
 	}
-	var errs []error
+	jobs := map[string]bool{}
 	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "job-") {
-			continue
+		name, isLock := strings.CutSuffix(entry.Name(), stageLockSuffix)
+		if strings.HasPrefix(name, stageJobPrefix) && (entry.IsDir() && !isLock || entry.Type().IsRegular() && isLock) {
+			jobs[filepath.Join(r.root, name)] = true
 		}
-		if err := os.RemoveAll(filepath.Join(r.root, entry.Name())); err != nil {
+	}
+	var errs []error
+	for dir := range jobs {
+		if err := sweepJobDir(dir); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("encderiv: sweep RAM staging: %w", err)
 	}
+	return nil
+}
+
+func sweepJobDir(dir string) error {
+	lock, err := os.OpenFile(dir+stageLockSuffix, os.O_RDWR, 0) // #nosec G304 -- a listed name in the private staging root
+	if errors.Is(err, os.ErrNotExist) {
+		return os.RemoveAll(dir)
+	}
+	if err != nil {
+		return err
+	}
+	if err := lockStageFile(lock); err != nil {
+		_ = lock.Close()
+		if errors.Is(err, errStageLockHeld) {
+			return nil
+		}
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		_ = lock.Close() // The lock file stays for the next Sweep.
+		return err
+	}
+	dropStageLock(lock)
 	return nil
 }

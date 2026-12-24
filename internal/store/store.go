@@ -1297,6 +1297,8 @@ type Store struct {
 	offlinePackListHook func()
 	// libraryWriteCommitHook pauses a field lock immediately before commit in tests.
 	libraryWriteCommitHook func()
+	// unitFolderReadHook runs for each folder listed to resolve file units.
+	unitFolderReadHook func(dir string)
 	// operatorRelationWriteHook, when non-nil, fires inside an operator
 	// Media relation write after the visibility pre-check and before the
 	// write transaction opens. Test-only, like convertStepHook: it lets a
