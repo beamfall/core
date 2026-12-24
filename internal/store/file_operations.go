@@ -293,6 +293,7 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 		if err == nil {
 			trashedList[len(trashedList)-1].prior, err = json.Marshal(pathItemTrashState{
 				movedFileState: movedState(realRoot, existing, trPath), TrashID: trID, LibraryID: libraryID, Root: realRoot, Kind: "file",
+				Companions: []managedTrashCompanion{},
 			})
 		}
 		if err != nil {

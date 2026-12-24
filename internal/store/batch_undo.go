@@ -24,6 +24,7 @@ const (
 	undoTagsChangedReason = "its tags changed after this edit, so they stay as they are"
 	undoCoreReason        = "this batch did not record which of the title, year and summary it changed, so they stay as they are"
 	undoHeldReason        = "these fields were locked or changed after this batch, so they stay as they are: "
+	undoUnlistedReason    = "it is back, but the catalog lists it only after the next scan"
 	undoTagsReason        = "the earlier text of these tags is damaged, so they stay as written: "
 )
 
@@ -124,14 +125,16 @@ func mountOf(path string) string {
 // place is no longer inside its Library, is listed in problems and the rest go
 // on. Any other failure stops the undo, and rollback returns what moved.
 type batchUndo struct {
-	kind     string
-	store    *Store
-	tx       *sql.Tx
-	places   *libraryPlaces
-	now      time.Time
-	journal  tagwrite.Journal
-	moves    []pathUndoMove
-	problems []UndoProblem
+	kind   string
+	store  *Store
+	tx     *sql.Tx
+	places *libraryPlaces
+	now    time.Time
+	// appliedAt is when the batch ran, and so when the files it trashed left.
+	appliedAt time.Time
+	journal   tagwrite.Journal
+	moves     []pathUndoMove
+	problems  []UndoProblem
 	// updated is the Media whose files or details this undo put back.
 	updated []MediaID
 	// stays holds the files that could not be put back, by where they really
@@ -561,7 +564,21 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 	named, namedRefusal := u.places.owner(library, manifest.OriginalPath)
 	if (refusal == nil) != (namedRefusal == nil) || nameKey(named.real, true, true) != nameKey(own.real, true, true) ||
 		state.Kind != "" && manifest.Kind != state.Kind {
-		return "", ValidationError("managed trash manifest does not match the change to undo: " + item.SourcePath)
+		return "", errTrashManifestMismatch(item)
+	}
+	kind := state.Kind
+	if kind == "" {
+		kind = "file"
+		if pinned.entry != nil && pinned.entry.IsDir() {
+			kind = "folder"
+		}
+	}
+	companions := state.Companions
+	if companions == nil {
+		companions = manifest.Companions
+		if err := u.checkOlderCompanions(ctx, item, library, kind, companions); err != nil {
+			return "", err
+		}
 	}
 	realRoot, err := filepath.EvalSymlinks(state.Root)
 	if err != nil {
@@ -576,7 +593,7 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 	if err != nil {
 		return "", err
 	}
-	result, err := u.putBackBy(library, manifest.TrashPath, manifest.OriginalPath, state.Stamp, func(move managedMove, target ownedPath) error {
+	result, err := u.putBackBy(library, manifest.TrashPath, item.SourcePath, state.Stamp, func(move managedMove, target ownedPath) error {
 		rel, err := managedRootRelative(realRoot, target.real)
 		if err != nil {
 			return err
@@ -587,13 +604,14 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 		return "", err
 	}
 	kept := result == putBackRefused
-	for _, c := range manifest.Companions {
+	for _, c := range companions {
+		original := filepath.Join(filepath.Dir(item.SourcePath), filepath.Base(c.OriginalPath))
 		if result == putBackRefused || result == putBackUnknown {
-			u.report(c.OriginalPath, undoFollowsReason)
+			u.report(original, undoFollowsReason)
 			kept = true
 			continue
 		}
-		companion, err := u.putBackBy(library, filepath.Join(trashDir, managedTrashCompanionsName, c.TrashName), c.OriginalPath, "", func(move managedMove, target ownedPath) error {
+		companion, err := u.putBackBy(library, filepath.Join(trashDir, managedTrashCompanionsName, c.TrashName), original, "", func(move managedMove, target ownedPath) error {
 			rel, err := managedRootRelative(realRoot, target.real)
 			if err != nil {
 				return err
@@ -606,27 +624,11 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 		kept = kept || companion == putBackRefused
 	}
 	if result == putBackDone || result == putBackFound {
-		own, err := u.places.owner(library, manifest.OriginalPath)
-		if err != nil {
+		if err := u.relistTrashedTx(ctx, item.SourcePath, library, kind); err != nil {
 			return "", err
 		}
-		foldCase := u.store.managedPathFoldsCase(manifest.OriginalPath)
-		for _, path := range u.places.spellings(own) {
-			if err := restoreManagedMediaTx(ctx, u.tx, path, manifest.Kind, foldCase, manifest.DeletedAt); err != nil {
-				return "", err
-			}
-			back, err := managedMediaPaths(ctx, u.tx, path, manifest.Kind, foldCase)
-			if err != nil {
-				return "", err
-			}
-			media, err := mediaAtPathsTx(ctx, u.tx, back)
-			if err != nil {
-				return "", err
-			}
-			u.updated = append(u.updated, media...)
-		}
 	}
-	// A companion the manifest left out is still there, and stays.
+	// A companion the record left out is still there, and stays.
 	beside, err := os.ReadDir(filepath.Join(trashDir, managedTrashCompanionsName))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
@@ -637,11 +639,75 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 	return trashDir, nil
 }
 
-// undoWriteTags restores the tags of one file, or reports a file that is gone.
-func (u *batchUndo) undoWriteTags(ctx context.Context, item opBatchPathItem) error {
+func errTrashManifestMismatch(item opBatchPathItem) error {
+	return ValidationError("managed trash manifest does not match the change to undo: " + item.SourcePath)
+}
+
+// checkOlderCompanions refuses companions of a batch that did not record them
+// itself, unless each has a name that a companion of the trashed file can have.
+func (u *batchUndo) checkOlderCompanions(ctx context.Context, item opBatchPathItem, library LibraryID, kind string, companions []managedTrashCompanion) error {
+	if len(companions) == 0 {
+		return nil
+	}
+	folders := u.store.newUnitFolders(u.tx, library, nil, nil, false)
+	if err := folders.prepare(ctx); err != nil {
+		return err
+	}
+	base := filepath.Base(item.SourcePath)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	for _, c := range companions {
+		_, ok := matchCompanionEntry(filepath.Base(c.OriginalPath), lowerName(base), lowerName(stem), 0, folders.rules, true)
+		if !ok || stem == "" || kind != "file" {
+			return errTrashManifestMismatch(item)
+		}
+	}
+	return nil
+}
+
+// relistTrashedTx lists a file or folder that is back from the trash again, and
+// reports one that the catalog still has as missing.
+func (u *batchUndo) relistTrashedTx(ctx context.Context, back string, library LibraryID, kind string) error {
+	own, err := u.places.owner(library, back)
+	if err != nil {
+		return err
+	}
+	foldCase := u.store.managedPathFoldsCase(back)
+	// A folder may also hold rows of files that were gone before.
+	gone, args := `missing_at_ms IS NOT NULL`, []any(nil)
+	if kind == "folder" {
+		gone, args = `missing_at_ms = ?`, []any{timeToMillis(u.appliedAt)}
+	}
+	unlisted := false
+	for _, path := range u.places.spellings(own) {
+		if err := restoreManagedMediaTx(ctx, u.tx, path, kind, foldCase, u.appliedAt); err != nil {
+			return err
+		}
+		listed, err := managedMediaPaths(ctx, u.tx, path, kind, foldCase)
+		if err != nil {
+			return err
+		}
+		media, err := mediaAtPathsTx(ctx, u.tx, listed)
+		if err != nil {
+			return err
+		}
+		u.updated = append(u.updated, media...)
+		rows, err := managedMediaRows(ctx, u.tx, path, kind, foldCase, gone, args...)
+		if err != nil {
+			return err
+		}
+		unlisted = unlisted || slices.ContainsFunc(rows, func(row managedMediaRow) bool { return !slices.Contains(listed, row.path) })
+	}
+	if unlisted {
+		u.report(back, undoUnlistedReason)
+	}
+	return nil
+}
+
+// undoWriteTags restores the tags of one file, or reports why it left them.
+func (u *batchUndo) undoWriteTags(ctx context.Context, item opBatchPathItem) (restored bool, err error) {
 	var state pathItemWriteTagsState
 	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
-		return err
+		return false, err
 	}
 	// What became of one file later does not stop the undo of a bulk edit, which
 	// is about the catalog first.
@@ -649,15 +715,15 @@ func (u *batchUndo) undoWriteTags(ctx context.Context, item opBatchPathItem) err
 	// Writing through a folder that was replaced would change another file.
 	if _, refusal, err := u.place(state.LibraryID, item.SourcePath); joined && err == nil && refusal != nil {
 		u.report(item.SourcePath, refusal.Error())
-		return nil
+		return false, nil
 	} else if err != nil || refusal != nil {
-		return errors.Join(err, refusal)
+		return false, errors.Join(err, refusal)
 	}
 	for _, path := range []string{item.SourcePath, filepath.Join(filepath.Dir(item.SourcePath), filepath.Base(item.TargetPath))} {
 		info, err := os.Lstat(path) //nolint:gosec // checked by place above.
 		if errors.Is(err, os.ErrNotExist) || joined && err == nil && !info.Mode().IsRegular() {
 			u.report(path, undoGoneReason)
-			return nil
+			return false, nil
 		}
 	}
 	written := u.journal.Len()
@@ -668,12 +734,12 @@ func (u *batchUndo) undoWriteTags(ctx context.Context, item opBatchPathItem) err
 			reason = errSameContents.Error()
 		}
 		u.report(item.SourcePath, reason)
-		return u.journal.RollbackTo(written)
+		return false, u.journal.RollbackTo(written)
 	}
 	if len(kept) > 0 {
 		u.report(item.SourcePath, undoTagsReason+strings.Join(kept, ", "))
 	}
-	return err
+	return err == nil, err
 }
 
 // undoCoreMetadataTx puts back the title, year and summary a batch changed, and
@@ -818,7 +884,7 @@ func (u *batchUndo) undoPathItemsTx(ctx context.Context, items []opBatchPathItem
 				dirs = append(dirs, emptied)
 			}
 		case "write-tags":
-			err := u.undoWriteTags(ctx, item)
+			restored, err := u.undoWriteTags(ctx, item)
 			if errors.Is(err, errEmbeddedTagUndoOff) {
 				u.report(item.SourcePath, errEmbeddedTagUndoOff.Error())
 				u.embeddedKept = true
@@ -827,8 +893,8 @@ func (u *batchUndo) undoPathItemsTx(ctx context.Context, items []opBatchPathItem
 			if err != nil {
 				return reverted, dirs, err
 			}
-			if u.kind == opKindBulkEdit {
-				continue // counted with its item
+			if !restored || u.kind == opKindBulkEdit {
+				continue // a bulk edit counts its items
 			}
 		case "media-core":
 			if err := u.undoCoreMetadataTx(ctx, item); err != nil {
