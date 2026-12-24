@@ -771,3 +771,33 @@ func (s *Store) GuestTargetHolds(ctx context.Context, target ItemTarget, mediaID
 	}
 	return slices.ContainsFunc(media, func(item itemMedia) bool { return item.id == mediaID }), nil
 }
+
+// GuestLinkAdmits reports whether an address names a link that still serves
+// anyone: it can be opened, or a guest is finishing what they were watching.
+// Callers must not disclose the answer to a request it refuses.
+func (s *Store) GuestLinkAdmits(ctx context.Context, tokenHash string, now time.Time) (admits bool, err error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	nowMS := timeToMillis(now)
+	err = s.catalogR.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM guest_link k
+		JOIN library l ON l.id = k.library_id AND l.is_restricted = 0 AND l.encrypted = 0
+		WHERE k.token_hash = ? AND k.stopped_at_ms IS NULL AND (k.expires_at_ms > ? OR k.expires_at_ms > ? AND EXISTS (
+			SELECT 1 FROM guest_session g WHERE g.link_id = k.id AND g.current_media_id IS NOT NULL AND g.last_active_ms >= ?)))`,
+		tokenHash, nowMS, nowMS-GuestLinkFinishWindow.Milliseconds(), nowMS-guestFinishIdle.Milliseconds()).Scan(&admits)
+	return admits, err
+}
+
+// GuestCredentialIssued reports whether this server issued a guest credential,
+// even one whose link has since ended. It grants nothing.
+func (s *Store) GuestCredentialIssued(ctx context.Context, secretHash string) (issued bool, err error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	err = s.catalogR.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM guest_session WHERE secret_hash = ?)`, secretHash).Scan(&issued)
+	return issued, err
+}

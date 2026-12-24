@@ -45,6 +45,8 @@ type GuestLinkStore interface {
 	CreateGuestLink(ctx context.Context, input store.GuestLinkInput, now time.Time) (store.GuestLink, error)
 	GuestLinks(ctx context.Context, filter store.LibraryFilter, now time.Time) ([]store.GuestLink, error)
 	StopGuestLink(ctx context.Context, id string, now time.Time) (store.GuestLink, []store.SessionID, error)
+	GuestLinkAdmits(ctx context.Context, tokenHash string, now time.Time) (bool, error)
+	GuestCredentialIssued(ctx context.Context, secretHash string) (bool, error)
 	GuestLinkOpenable(ctx context.Context, tokenHash string, now time.Time) (bool, error)
 	OpenGuestLink(ctx context.Context, tokenHash, password, secretHash string, now time.Time) (store.GuestLink, store.GuestSession, error)
 	GuestItems(ctx context.Context, target store.ItemTarget, filter store.LibraryFilter) ([]store.GuestItem, error)
