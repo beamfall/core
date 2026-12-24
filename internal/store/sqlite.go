@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -3386,12 +3387,16 @@ func (s *Store) upsertMediaFile(ctx context.Context, file MediaFile, now time.Ti
 
 // mediaFileCopyRecordedTx reports whether path holds a further copy of the
 // bytes of a live file recorded at another path that is still on disk, and
-// returns that recorded path when it does (CORE-2775).
+// returns that recorded path when it does (CORE-2775). When files trade or
+// shift names the recorded path is still on disk but holds another file, and
+// the recorded one is now at path: a move, not a copy.
 func mediaFileCopyRecordedTx(ctx context.Context, tx *sql.Tx, fingerprint, path string) (string, bool, error) {
 	var recorded string
+	var row recordedFileStat
 	err := tx.QueryRowContext(ctx, `
-		SELECT path FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL
-	`, fingerprint).Scan(&recorded)
+		SELECT path, size_bytes, mtime_ms, stat_inode
+		FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL
+	`, fingerprint).Scan(&recorded, &row.size, &row.mtime, &row.inode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -3402,7 +3407,26 @@ func mediaFileCopyRecordedTx(ctx context.Context, tx *sql.Tx, fingerprint, path 
 	if err != nil || !info.Mode().IsRegular() {
 		return "", false, nil
 	}
+	if !row.matches(info) {
+		if moved, err := os.Stat(path); err == nil && row.matches(moved) {
+			return "", false, nil
+		}
+	}
 	return recorded, true, nil
+}
+
+// recordedFileStat is the stat a media_file row keeps of its file.
+type recordedFileStat struct{ size, mtime, inode int64 }
+
+// matches reports whether info can be the recorded file. A rename keeps the
+// inode and mtime; a copy gets a new inode, so a backup made beside an edit does
+// not take the edited file's Media. A cleared field is unknown and matches.
+func (r recordedFileStat) matches(info os.FileInfo) bool {
+	if r.size != 0 && r.size != info.Size() || r.mtime != 0 && r.mtime != mediaFileTimeToMillis(info.ModTime()) {
+		return false
+	}
+	identity, ok := mountProbeFileIdentity(info)
+	return !ok || r.inode == 0 || strings.HasSuffix(identity, ":"+strconv.FormatUint(uint64(r.inode), 10)) // #nosec G115 -- raw inode bits
 }
 
 // mediaFileCopyTx reports whether path holds a further copy of the bytes of
@@ -4154,10 +4178,30 @@ func mintImportMediaIDTx(ctx context.Context, tx *sql.Tx, fingerprint, path stri
 	if err != nil {
 		return "", err
 	}
+	seed := fingerprint
 	if superseded {
-		return mediaIDForFingerprint(HashMediaFilePath(fingerprint + "\x00copy\x00" + path)), nil
+		seed = HashMediaFilePath(seed + "\x00copy\x00" + path)
 	}
-	return mediaIDForFingerprint(fingerprint), nil
+	// The Media these bytes would name can still be playing other bytes: a file
+	// edited in place keeps the Media its first bytes minted, and the superseded
+	// row that says so is gone once a copy took it over. One slot holds one live
+	// file, so the returning bytes mint another Media.
+	for {
+		id := mediaIDForFingerprint(seed)
+		var taken bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (
+			  SELECT 1 FROM media_file WHERE media_id = ? AND version_label = '' AND part_ordinal = 0
+			    AND missing_at_ms IS NULL AND content_fingerprint <> ?
+			)
+		`, id, fingerprint).Scan(&taken); err != nil {
+			return "", err
+		}
+		if !taken {
+			return id, nil
+		}
+		seed = HashMediaFilePath(seed + "\x00copy\x00" + path)
+	}
 }
 
 // fingerprintSupersededInPlaceTx reports whether fingerprint's file row is
