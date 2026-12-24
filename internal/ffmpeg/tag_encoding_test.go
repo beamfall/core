@@ -23,7 +23,7 @@ func TestDecodeLegacyText(t *testing.T) {
 		"undefined Windows-1252 byte":  {"\xfc\x81", "ü\uFFFD"},
 		"stored replacement character": {"J\uFFFDrgens", "J\uFFFDrgens"},
 	} {
-		if got := string(decodeLegacyText([]byte(tc.in))); got != tc.want {
+		if got := string(DecodeLegacyText([]byte(tc.in))); got != tc.want {
 			t.Errorf("%s: got %q, want %q", name, got, tc.want)
 		}
 	}

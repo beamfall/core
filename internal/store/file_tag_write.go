@@ -10,11 +10,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/tagwrite"
 )
+
+// tagDamagedReason starts the message for the tags that a write leaves alone,
+// because the catalog lost some of their characters.
+const tagDamagedReason = "the catalog text is damaged, so the file keeps its own: "
 
 // openTagParent pins the library first, then descends through the descriptor.
 // A catalog path may use the configured spelling or its canonical spelling.
@@ -111,72 +116,83 @@ func rekeyWrittenFile(ctx context.Context, tx *sql.Tx, root *os.Root, name, oldF
 	})
 }
 
-func (s *Store) undoTagWrite(ctx context.Context, tx *sql.Tx, item opBatchPathItem, state pathItemWriteTagsState, journal *tagwrite.Journal, now time.Time) error {
+// undoTagWrite puts the tags of one file back. It returns the fields that keep
+// the written value, because only damaged text is known of the one before.
+func (s *Store) undoTagWrite(ctx context.Context, tx *sql.Tx, item opBatchPathItem, state pathItemWriteTagsState, journal *tagwrite.Journal, now time.Time) (kept []string, err error) {
 	if err := s.rejectEncryptedFileManagementTx(ctx, tx, state.LibraryID); err != nil {
-		return err
+		return nil, err
 	}
 	name, redirected, err := tagwrite.ResolveWriteTarget(filepath.Base(item.SourcePath), tagwrite.WriteOptions{})
 	if state.Companion {
 		name = item.TargetPath
 		redirected = false
 		if filepath.Base(name) != name || strings.Contains(name, `\`) || !strings.HasSuffix(tagwriteFormatFamily(filepath.Ext(name)), "-sidecar") {
-			return ValidationError("invalid companion undo target")
+			return nil, ValidationError("invalid companion undo target")
 		}
 	}
 	if err != nil || name != item.TargetPath || redirected != state.RedirectedToSidecar || state.Prior == nil || (state.SidecarCreated && !redirected) {
-		return ValidationError("invalid tag undo target")
+		return nil, ValidationError("invalid tag undo target")
 	}
 	root, err := openTagParent(ctx, tx, state.LibraryID, item.SourcePath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer root.Close()
 	var currentFP string
 	if err := tx.QueryRowContext(ctx, `SELECT f.content_fingerprint FROM media_file f JOIN media m ON m.id=f.media_id
 		WHERE f.path=? AND f.missing_at_ms IS NULL AND m.library_id=? AND m.trashed_at_ms IS NULL`, item.SourcePath, state.LibraryID).Scan(&currentFP); err != nil {
-		return err
+		return nil, err
 	}
 	if currentFP != state.NewFingerprint {
-		return ValidationError("tag target changed since writeback")
+		return nil, ValidationError("tag target changed since writeback")
 	}
 	if state.SidecarHash != "" {
 		if _, err := tagwrite.StatIdentity(root, name); err != nil {
-			return err
+			return nil, err
 		}
 		f, err := root.Open(name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		h := sha256.New()
 		_, err = io.Copy(h, f)
 		_ = f.Close()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if fmt.Sprintf("%x", h.Sum(nil)) != state.SidecarHash {
-			return tagwrite.ErrConcurrentModification
+			return nil, tagwrite.ErrConcurrentModification
 		}
 	}
 	if state.SidecarCreated {
-		return journal.Remove(root, name)
+		return nil, journal.Remove(root, name)
 	}
-	restore := buildTagRestoreMap(state.Prior.Tags, state.WrittenKeys)
+	restore := buildTagRestoreMap(state.Prior.RestoreTags(), state.WrittenKeys)
 	opts := tagwrite.WriteOptions{Journal: journal, PreserveTimestamps: true, AllowClear: true}
 	if strings.HasSuffix(tagwriteFormatFamily(filepath.Ext(name)), "-sidecar") {
 		id, err := tagwrite.StatIdentity(root, name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := tagwrite.AtomicWriteFile(root, name, state.Prior.RawSidecar, &id, opts); err != nil {
-			return err
+			return nil, err
 		}
-	} else if _, err := tagwrite.WriteTags(ctx, tagwrite.TagWriteRequest{
-		Root: root, RelPath: name, Tags: restore, Options: opts,
-	}); err != nil {
-		return err
+	} else {
+		for key, vals := range restore {
+			if _, exact := state.Prior.Original[key]; !exact && tagwrite.DamagedText(vals) {
+				kept = append(kept, key)
+				delete(restore, key)
+			}
+		}
+		slices.Sort(kept)
+		if _, err := tagwrite.WriteTags(ctx, tagwrite.TagWriteRequest{
+			Root: root, RelPath: name, Tags: restore, Options: opts,
+		}); err != nil {
+			return nil, err
+		}
 	}
 	if !redirected && !state.Companion {
 		_, err = rekeyWrittenFile(ctx, tx, root, name, currentFP, state.Prior.Tags, now)
 	}
-	return err
+	return kept, err
 }

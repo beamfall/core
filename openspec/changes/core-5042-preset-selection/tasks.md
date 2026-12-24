@@ -17,6 +17,7 @@
 - [x] 1.15 Refuse a plan when a companion or anything in a folder it takes changed
 - [x] 1.16 Keep an undo waiting for a missing drive, and never adopt another file
 - [x] 1.17 Wait only while a place looks away, and refuse only the unreadable row
+- [x] 1.18 Keep legacy tag text through tag plans and undo, and refuse the mount point of an absent drive
 
 ## 2. Releases
 

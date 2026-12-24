@@ -229,6 +229,8 @@ func WriteTags(ctx context.Context, req TagWriteRequest) (*TagWriteResult, error
 		return nil, fmt.Errorf("%w: unsupported format %q", ErrMutationRefused, format)
 	}
 
+	prior.Tags, prior.Original = decodeLegacyTags(prior.Tags)
+	newTags, _ = decodeLegacyTags(newTags)
 	diffs := computeTagDiffs(prior.Tags, newTags)
 	changed := len(diffs) > 0 || req.CoverArt != nil || !bytes.Equal(origBytes, updatedBytes)
 

@@ -15,7 +15,14 @@ import (
 // ReadTags reads on-disk embedded or sidecar tags from relPath inside root.
 // For proprietary camera RAW files, it checks for an accompanying .xmp sidecar
 // (<stem>.xmp or <file>.xmp) without mutating the RAW file.
+// Text that is not UTF-8 is read as a scan reads it.
 func ReadTags(root *os.Root, relPath string) (map[string][]string, string, error) {
+	raw, format, err := readRawTags(root, relPath)
+	tags, _ := decodeLegacyTags(raw)
+	return tags, format, err
+}
+
+func readRawTags(root *os.Root, relPath string) (map[string][]string, string, error) {
 	if root == nil {
 		return nil, "", errors.New("tagwrite: nil os.Root")
 	}
