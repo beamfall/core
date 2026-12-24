@@ -277,6 +277,33 @@ export function jobEventDetail(
     };
     return jobProgressCount(progress, labels);
   }
+  if (event.type === "scan-summary") {
+    const n = (value: unknown) => (typeof value === "number" && value >= 0 ? value : 0);
+    const added = n(payload.added);
+    const changed = n(payload.changed);
+    const missing = n(payload.missing);
+    const unchanged = Math.max(0, n(payload.filesChecked) - added - changed);
+    const template = labels
+      ? lookup(labels, "jobScanSummaryDetail")
+      : "+{added} / ~{changed} / -{missing} ({unchanged} unchanged)";
+    const extraTemplate = labels
+      ? lookup(labels, "jobScanSummaryExtra")
+      : "{modified} modified in place, {unmatched} unmatched, {dropped} dropped";
+    const modified = n(payload.modifiedInPlace);
+    const unmatched = n(payload.unmatched);
+    const dropped = n(payload.dropped);
+    const summary = template
+      .replace("{added}", String(added))
+      .replace("{changed}", String(changed))
+      .replace("{missing}", String(missing))
+      .replace("{unchanged}", String(unchanged));
+    if (!modified && !unmatched && !dropped) return summary;
+    const extra = extraTemplate
+      .replace("{modified}", String(modified))
+      .replace("{unmatched}", String(unmatched))
+      .replace("{dropped}", String(dropped));
+    return `${summary} · ${extra}`;
+  }
   if (payload.status === event.type && keys.every((key) => key === "status" || key === "reason")) {
     return typeof payload.reason === "string" ? payload.reason : "";
   }

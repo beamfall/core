@@ -265,8 +265,8 @@ test.describe("ADR-0034 text-expansion browser overflow arm", () => {
 
   for (const surface of [
     { name: "Viewer", path: "/web/" },
-    { name: "Manage", path: "/web/manage/libraries" },
-    { name: "Console", path: "/web/console/config" },
+    { name: "Content", path: "/web/manage/folders" },
+    { name: "Server", path: "/web/console/config" },
   ]) {
     test(`${surface.name} clip-risk utilities stay recoverable under real layout`, async ({
       page,
@@ -432,7 +432,7 @@ const STRESS_SURFACES: {
     },
   },
   {
-    name: "Console",
+    name: "Server",
     path: "/web/console/plugins",
     ready: (page) => expect(page.locator("h1").first()).toBeVisible(),
   },

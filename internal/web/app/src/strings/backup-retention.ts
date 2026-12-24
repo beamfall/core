@@ -28,7 +28,7 @@ export const backupRetentionStrings = {
     backupRestoreStepStart:
       "Start Beamfall again and keep the pre-restore snapshot until the restored server is verified.",
     backupRestoreSafety:
-      "The Console never overwrites a live database: a staged restore applies on the next start, before the database opens.",
+      "Beamfall never overwrites a live database: a staged restore applies on the next start, before the database opens.",
   },
   fr: {
     backupHeading: "Sauvegardes",
@@ -59,7 +59,7 @@ export const backupRetentionStrings = {
     backupRestoreStepStart:
       "Redémarrez Beamfall et conservez l’instantané préalable à la restauration jusqu’à ce que le serveur restauré soit vérifié.",
     backupRestoreSafety:
-      "La Console n’écrase jamais une base de données active : une restauration planifiée s’applique au prochain démarrage, avant l’ouverture de la base.",
+      "Beamfall n’écrase jamais une base de données active : une restauration planifiée s’applique au prochain démarrage, avant l’ouverture de la base.",
   },
   de: {
     backupHeading: "Backups",
@@ -89,7 +89,7 @@ export const backupRetentionStrings = {
     backupRestoreStepStart:
       "Starte Beamfall wieder und behalte den Snapshot vor der Wiederherstellung, bis der wiederhergestellte Server überprüft ist.",
     backupRestoreSafety:
-      "Die Konsole überschreibt nie eine laufende Datenbank: Eine vorbereitete Wiederherstellung wird beim nächsten Start angewendet, bevor die Datenbank geöffnet wird.",
+      "Beamfall überschreibt nie eine laufende Datenbank: Eine vorbereitete Wiederherstellung wird beim nächsten Start angewendet, bevor die Datenbank geöffnet wird.",
   },
   es: {
     backupHeading: "Copias de seguridad",
@@ -119,7 +119,7 @@ export const backupRetentionStrings = {
     backupRestoreStepStart:
       "Vuelve a iniciar Beamfall y conserva la instantánea previa a la restauración hasta verificar el servidor restaurado.",
     backupRestoreSafety:
-      "La Consola nunca sobrescribe una base de datos activa: una restauración preparada se aplica en el próximo inicio, antes de abrir la base de datos.",
+      "Beamfall nunca sobrescribe una base de datos activa: una restauración preparada se aplica en el próximo inicio, antes de abrir la base de datos.",
   },
   pt: {
     backupHeading: "Backups",
@@ -149,6 +149,6 @@ export const backupRetentionStrings = {
     backupRestoreStepStart:
       "Inicie o Beamfall novamente e mantenha o snapshot anterior à restauração até que o servidor restaurado seja verificado.",
     backupRestoreSafety:
-      "O Console nunca sobrescreve um banco de dados em uso: uma restauração preparada é aplicada na próxima inicialização, antes de o banco de dados ser aberto.",
+      "O Beamfall nunca sobrescreve um banco de dados em uso: uma restauração preparada é aplicada na próxima inicialização, antes de o banco de dados ser aberto.",
   },
 } as const;

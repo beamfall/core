@@ -7,7 +7,7 @@ export const powerToolStrings = {
     convertQueueTitle: "Conversion queue",
     convertLibrariesUnavailable: "Libraries are unavailable.",
     convertUnavailableNotice:
-      "This server does not accept conversions from the web Console yet. Existing conversion jobs are still shown below.",
+      "This server does not accept conversions from the web app yet. Existing conversion jobs are still shown below.",
     // PowerTools: Batch rename page (POWERTOOLS-8).
     renameBatchTitle: "Batch rename",
     renameLead: "Pick a folder, preview a rename pattern, then apply it as one reversible batch.",
@@ -78,7 +78,7 @@ export const powerToolStrings = {
     convertQueueTitle: "File de conversion",
     convertLibrariesUnavailable: "Les bibliothèques sont indisponibles.",
     convertUnavailableNotice:
-      "Ce serveur n’accepte pas encore les conversions depuis la console web. Les tâches de conversion existantes restent affichées ci-dessous.",
+      "Ce serveur n’accepte pas encore les conversions depuis l’application web. Les tâches de conversion existantes restent affichées ci-dessous.",
     renameBatchTitle: "Renommage par lot",
     renameLead:
       "Choisissez un dossier, prévisualisez un modèle de renommage, puis appliquez-le en un seul lot réversible.",
@@ -149,7 +149,7 @@ export const powerToolStrings = {
     convertQueueTitle: "Konvertierungswarteschlange",
     convertLibrariesUnavailable: "Bibliotheken sind nicht verfügbar.",
     convertUnavailableNotice:
-      "Dieser Server nimmt Konvertierungen aus der Web-Console noch nicht an. Bestehende Konvertierungsaufträge werden unten weiterhin angezeigt.",
+      "Dieser Server nimmt Konvertierungen aus der Web-App noch nicht an. Bestehende Konvertierungsaufträge werden unten weiterhin angezeigt.",
     renameBatchTitle: "Stapelumbenennung",
     renameLead:
       "Wähle einen Ordner, sieh dir ein Umbenennungsmuster in der Vorschau an und wende es dann als einen rückgängig machbaren Stapel an.",
@@ -220,7 +220,7 @@ export const powerToolStrings = {
     convertQueueTitle: "Cola de conversión",
     convertLibrariesUnavailable: "Las bibliotecas no están disponibles.",
     convertUnavailableNotice:
-      "Este servidor aún no acepta conversiones desde la Console web. Los trabajos de conversión existentes se siguen mostrando abajo.",
+      "Este servidor aún no acepta conversiones desde la aplicación web. Los trabajos de conversión existentes se siguen mostrando abajo.",
     renameBatchTitle: "Renombrado por lotes",
     renameLead:
       "Elige una carpeta, previsualiza un patrón de renombrado y aplícalo como un único lote reversible.",
@@ -291,7 +291,7 @@ export const powerToolStrings = {
     convertQueueTitle: "Fila de conversão",
     convertLibrariesUnavailable: "As bibliotecas estão indisponíveis.",
     convertUnavailableNotice:
-      "Este servidor ainda não aceita conversões pelo Console web. Os trabalhos de conversão existentes continuam aparecendo abaixo.",
+      "Este servidor ainda não aceita conversões pelo aplicativo web. Os trabalhos de conversão existentes continuam aparecendo abaixo.",
     renameBatchTitle: "Renomeação em lote",
     renameLead:
       "Escolha uma pasta, visualize um padrão de renomeação e aplique-o como um único lote reversível.",

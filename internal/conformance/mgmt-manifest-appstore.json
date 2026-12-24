@@ -478,6 +478,10 @@
       "effect": "write"
     },
     {
+      "field": "setlibrarywatchhistory",
+      "effect": "write"
+    },
+    {
       "field": "setplayercontrollers",
       "effect": "write"
     },

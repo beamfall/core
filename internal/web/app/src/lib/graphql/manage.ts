@@ -53,6 +53,7 @@ import type {
   LibrarySetupValueInput,
   LibraryShowOnHomeResult,
   LibraryTypeInfo,
+  LibraryWatchHistoryResult,
   ManagedPathInfo,
   ManagedTrashInfo,
   MarkerInfo,
@@ -101,7 +102,7 @@ import type {
 // --- Libraries ------------------------------------------------------------
 
 const LIBRARIES_QUERY =
-  "query Libraries { libraries { id title pluginID mediaClasses capabilities previewClips showOnHome restricted roots icon iconChoice defaultIcon sourceHealth { state lastSuccessAt } } }";
+  "query Libraries { libraries { id title pluginID mediaClasses capabilities previewClips showOnHome watchHistory restricted roots icon iconChoice defaultIcon sourceHealth { state lastSuccessAt } } }";
 
 /** Libraries — the manageable Library list with roots + preview-clip toggle. */
 export async function fetchLibraries(signal?: AbortSignal): Promise<LibraryInfo[]> {
@@ -156,6 +157,23 @@ export async function setLibraryShowOnHome(
     setLibraryShowOnHome: LibraryShowOnHomeResult;
   }>(SET_LIBRARY_SHOW_ON_HOME_MUTATION, { libraryID, enabled });
   return data.setLibraryShowOnHome;
+}
+
+const SET_LIBRARY_WATCH_HISTORY_MUTATION =
+  "mutation SetLibraryWatchHistory($libraryID: String!, $enabled: Boolean!) { setLibraryWatchHistory(libraryID: $libraryID, enabled: $enabled) { id watchHistory } }";
+
+/**
+ * SetLibraryWatchHistory — record plays from a Library or not (CORE-5034). Off
+ * stops new history and resume positions; what was recorded before stays.
+ */
+export async function setLibraryWatchHistory(
+  libraryID: string,
+  enabled: boolean,
+): Promise<LibraryWatchHistoryResult> {
+  const data = await graphql<{
+    setLibraryWatchHistory: LibraryWatchHistoryResult;
+  }>(SET_LIBRARY_WATCH_HISTORY_MUTATION, { libraryID, enabled });
+  return data.setLibraryWatchHistory;
 }
 
 // The icon write rides the console-config mutation: the published management

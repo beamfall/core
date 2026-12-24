@@ -25,9 +25,7 @@ describe("ConvertPage", () => {
     vi.mocked(fetchConvertJobs).mockResolvedValue([]);
     renderPage();
     expect(await screen.findByText("Conversion queue")).toBeInTheDocument();
-    expect(
-      screen.getByText(/does not accept conversions from the web Console/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/does not accept conversions from the web app/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Convert" })).not.toBeInTheDocument();
   });
 

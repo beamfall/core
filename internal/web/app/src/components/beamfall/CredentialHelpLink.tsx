@@ -12,7 +12,9 @@ export function useProviderKeyFieldLabel(): (key: ProviderKey) => string {
   const locale = useDisplayLocale();
   return (key) =>
     displayString(key.credentialHelp?.label, locale) ||
-    (key.label ? t("pluginKeyField", { provider: key.label }) : t("pluginKeyFieldGeneric"));
+    (key.label
+      ? t(key.personal ? "pluginPersonalKeyName" : "pluginKeyField", { provider: key.label })
+      : t("pluginKeyFieldGeneric"));
 }
 
 /** The provider's name for prose, never the credential ref (CORE-2190). */

@@ -36,8 +36,9 @@ import type {
 } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { playMethodLabel, watched } from "@/lib/playReporting";
+import { revealErrorKey } from "@/lib/revealError";
 import { useSession } from "@/lib/session";
-import { RevealPinDialog, revealErrorKey } from "../components/RevealControls";
+import { RevealPinDialog } from "../components/RevealControls";
 import { ViewerActions } from "../components/ViewerActions";
 import { mediaPath } from "../lib/mediaAddress";
 

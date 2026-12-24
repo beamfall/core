@@ -208,6 +208,12 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
     "activityNounLibrary",
     "library",
   ),
+  "library.watch_history": label(
+    "library",
+    "activityEventLibraryWatchHistory",
+    "activityNounLibrary",
+    "library",
+  ),
   "media.trash": label("library", "activityEventMediaTrash", "activityNounItem", "media"),
   "media.restore": label("library", "activityEventMediaRestore", "activityNounItem", "media"),
   "trash.purge": label("library", "activityEventTrashPurge"),

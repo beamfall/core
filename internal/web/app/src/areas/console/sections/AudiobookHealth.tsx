@@ -17,6 +17,10 @@ import { Section } from "../Section";
 import { useAsync } from "../useAsync";
 import { useEventRefresh } from "./Dashboard";
 
+// The one Library plugin this check reads; Library health shows it when a
+// Library uses that plugin.
+export const AUDIOBOOK_PLUGIN_ID = "audiobook";
+
 const KINDS = {
   "missing-cover": "bookHealthMissingCover",
   unmatched: "healthUnmatched",
@@ -72,7 +76,7 @@ export function AudiobookHealth() {
     (signal) =>
       fetchLibraryHealthIssues(
         {
-          pluginID: "audiobook",
+          pluginID: AUDIOBOOK_PLUGIN_ID,
           creditRelation: "credited-on",
           creditRole: "author",
           kind,
@@ -95,6 +99,7 @@ export function AudiobookHealth() {
   return (
     <Section
       heading="bookHealthHeading"
+      lead="bookHealthLead"
       actions={
         <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
           {t("libraryHealthRefresh")}

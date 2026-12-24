@@ -234,6 +234,10 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 	}
 	var latest []byte
 	filesThisRun := 0
+	var lastCheckpointWrite time.Time
+	writtenCounts := checkpoint.counts()
+	const checkpointWriteEvery = 25
+	const checkpointWriteInterval = 2 * time.Second
 	// The budget counts from the run's first checkpoint, not from the claim:
 	// a resumed run walks the whole tree up to its checkpoint again before it
 	// reaches new work, and on a large slow share that walk alone outlasted
@@ -248,15 +252,23 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 			return err
 		}
 		latest = data
-		if err := st.UpdateJobCheckpoint(ctx, job.ID, job.LeaseOwner, data, progress, time.Now().UTC()); err != nil {
-			return err
-		}
 		filesThisRun++
 		now := scanJobClock()
 		if workStarted.IsZero() {
 			workStarted = now
 		}
-		if filesThisRun >= scanJobFileBatchSize || now.Sub(workStarted) >= scanJobRunBudget {
+		yielding := filesThisRun >= scanJobFileBatchSize || now.Sub(workStarted) >= scanJobRunBudget
+		// A file that moved a summary count is saved at once: after a crash it
+		// replays as unchanged and would never be counted again.
+		counts := checkpoint.counts()
+		if checkpoint.mustSave || counts != writtenCounts || filesThisRun == 1 || yielding || filesThisRun%checkpointWriteEvery == 0 || now.Sub(lastCheckpointWrite) >= checkpointWriteInterval {
+			if err := st.UpdateJobCheckpoint(ctx, job.ID, job.LeaseOwner, data, progress, time.Now().UTC()); err != nil {
+				return err
+			}
+			lastCheckpointWrite = now
+			writtenCounts = counts
+		}
+		if yielding {
 			return jobs.ErrYielded
 		}
 		return nil

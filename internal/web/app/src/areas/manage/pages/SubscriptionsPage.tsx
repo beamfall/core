@@ -27,15 +27,14 @@ import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { AddFeedDialog } from "./AddFeedDialog";
 import type { FeedEdit } from "./EditFeedDialog";
-import { FeedSettingsSection } from "./FeedSettingsSection";
 import { FeedSubscriptionRow, type RefreshOutcome } from "./FeedSubscriptionRow";
 import { SeedFolderSection } from "./SeedFolderSection";
 
 const COLUMNS = 11;
 
 // Feeds (ADR-0030, CORE-2962): every feed in every Library in one table, with
-// each feed's downloads, retention, size and health, plus the household feed
-// settings. Feed URLs can carry private-feed credentials, so error text is
+// each feed's downloads, retention, size and health. The household feed settings
+// are read here only for what a new feed starts with. Feed URLs can carry private-feed credentials, so error text is
 // always a fixed client string and the URL is never echoed outside the row.
 export function SubscriptionsPage() {
   const t = useT();
@@ -48,6 +47,8 @@ export function SubscriptionsPage() {
   const [loading, setLoading] = useState(libraries.length > 0);
   const [error, setError] = useState("");
   const [loadFailed, setLoadFailed] = useState(false);
+  const [settingsFailed, setSettingsFailed] = useState(false);
+  const [settingsAttempt, setSettingsAttempt] = useState(0);
   const [notice, setNotice] = useState("");
   const [adding, setAdding] = useState(false);
   const [refreshingAll, setRefreshingAll] = useState(false);
@@ -87,13 +88,14 @@ export function SubscriptionsPage() {
 
   useEffect(() => {
     let live = true;
+    setSettingsFailed(false);
     fetchFeedSettings()
       .then((next) => live && setSettings(next))
-      .catch(() => live && setError(t("feedsManageSettingsLoadFailed")));
+      .catch(() => live && setSettingsFailed(true));
     return () => {
       live = false;
     };
-  }, [t]);
+  }, [settingsAttempt]);
 
   const libraryTitle = (id: string | undefined) =>
     libraries.find((lib) => lib.id === id)?.title ?? "";
@@ -288,10 +290,14 @@ export function SubscriptionsPage() {
         {loadFailed && (
           <ErrorState message="subscriptionsUnavailable" onRetry={() => void load()} />
         )}
+        {settingsFailed && (
+          <ErrorState
+            message="feedsManageSettingsLoadFailed"
+            onRetry={() => setSettingsAttempt((n) => n + 1)}
+          />
+        )}
         <ErrorLine message={error} />
       </ManageSection>
-
-      {settings && <FeedSettingsSection settings={settings} onChange={setSettings} />}
 
       {libraries.length > 0 && (
         <SeedFolderSection key={libraryKey} libraries={libraries} onAccepted={() => void load()} />

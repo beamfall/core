@@ -11,7 +11,7 @@ test.describe("player profiles", () => {
     test.skip(!harnessState().adminAvailable, "the Console needs an Admin Session");
     const errors = collectFatalErrors(page);
     await page.goto("/web/console/access");
-    await expect(page.getByRole("navigation", { name: "Console" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Server" })).toBeVisible();
 
     await expect(page.getByRole("heading", { name: "Player Profiles" })).toBeVisible();
 

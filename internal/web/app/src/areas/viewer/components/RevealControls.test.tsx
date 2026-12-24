@@ -57,12 +57,12 @@ describe("RevealControls relock failure handling", () => {
         </I18nProvider>,
       );
 
-      const button = screen.getByRole("button", { name: /relock/i });
+      const button = screen.getByRole("button", { name: "Lock" });
       await user.click(button);
 
       expect(relock).toHaveBeenCalledOnce();
       expect(await screen.findByRole("alert")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /relock/i })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Lock" })).toBeEnabled();
       expect(unhandled).toEqual([]);
     } finally {
       window.removeEventListener("unhandledrejection", onUnhandled);
@@ -103,7 +103,7 @@ describe("RevealControls relock ends playback", () => {
     expect(screen.getByTestId("hosted-player")).toHaveAttribute("data-docked", "true");
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /relock/i }));
+    await user.click(screen.getByRole("button", { name: "Lock" }));
 
     // The player is gone while the relock request is still in flight.
     expect(relock).toHaveBeenCalledOnce();

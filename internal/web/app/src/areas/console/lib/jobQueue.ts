@@ -42,6 +42,9 @@ export function jobTime(job: JobInfo): number {
 }
 
 function targetKey(job: JobInfo): string {
+  if (!job.target && job.kind === "scan") {
+    return [job.kind, job.id].join("\u0000");
+  }
   return [job.kind, job.target?.libraryID ?? "", job.target?.root ?? ""].join("\u0000");
 }
 

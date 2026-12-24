@@ -255,7 +255,7 @@ describe("CollectionPage", () => {
     await user.click(screen.getByRole("button", { name: "Move to trash" }));
     expect(deleteCollection).not.toHaveBeenCalled();
     const confirm = screen.getByRole("group", { name: "Move to trash" });
-    expect(confirm).toHaveTextContent("You can restore it from Manage.");
+    expect(confirm).toHaveTextContent("You can restore it from Content › Trash.");
     await user.click(within(confirm).getByRole("button", { name: "Move to trash" }));
 
     expect(deleteCollection).toHaveBeenCalledWith("c1");

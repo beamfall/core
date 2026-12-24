@@ -64,9 +64,14 @@ export function useEventRefresh(
     let timer: number | undefined;
     let reading = false;
     let again = false;
+    let pendingWhileHidden = false;
     let closed = false;
     const read = async () => {
       timer = undefined;
+      if (document.visibilityState === "hidden") {
+        pendingWhileHidden = true;
+        return;
+      }
       if (reading) {
         again = true;
         return;
@@ -82,13 +87,25 @@ export function useEventRefresh(
         }
       }
     };
+    const onVisibility = () => {
+      if (document.visibilityState !== "hidden" && pendingWhileHidden && !closed) {
+        pendingWhileHidden = false;
+        if (timer === undefined) timer = window.setTimeout(read, 0);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     const unsubscribe = subscribeEvents((event) => {
       if (matches && !matches(event)) return;
+      if (document.visibilityState === "hidden") {
+        pendingWhileHidden = true;
+        return;
+      }
       if (timer === undefined) timer = window.setTimeout(read, EVENT_SETTLE_MS);
     });
     return () => {
       closed = true;
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
       unsubscribe();
     };
   }, [refresh, matches]);
@@ -680,7 +697,23 @@ export function HostGraphs() {
   }
 
   return (
-    <Section heading="hostMetricsHeading" lead="hostMetricsLead">
+    <Section
+      heading="hostMetricsHeading"
+      lead="hostMetricsLead"
+      collapsible
+      defaultOpen={failed && samples.length === 0}
+      status={
+        newest?.cpuKnown && newest.memoryTotalBytes > 0
+          ? t("foldCpuMemory", {
+              cpu: `${Math.round(newest.cpuPercent)}%`,
+              memory: t("hostMetricsOf", {
+                used: formatBytes(newest.memoryUsedBytes),
+                total: formatBytes(newest.memoryTotalBytes),
+              }),
+            })
+          : undefined
+      }
+    >
       {body}
     </Section>
   );

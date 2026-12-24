@@ -19,7 +19,7 @@ const (
 	designTokensFile        = embeddedWebClientSrcDir + "/styles/tokens.css"
 	designPresetTokensFile  = embeddedWebClientSrcDir + "/styles/tokens-preset.css"
 	generatedThemeFile      = embeddedWebClientSrcDir + "/lib/theme/theme.generated.ts"
-	navOverridePageFile     = embeddedWebClientSrcDir + "/areas/manage/pages/NavOverridePage.tsx"
+	navOverridePageFile     = embeddedWebClientSrcDir + "/areas/console/sections/NavOverridePage.tsx"
 	brandAccentPrimitiveVar = "beam-gold-500"
 	defaultAccentRoleVar    = "theme-dark-accent"
 )

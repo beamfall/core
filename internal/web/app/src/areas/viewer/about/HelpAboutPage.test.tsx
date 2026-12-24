@@ -41,7 +41,7 @@ describe("HelpAboutPage (CORE-2015)", () => {
     const help = screen.getByRole("link", { name: /Open the Beamfall help site/ });
     expect(help).toHaveAttribute("href", HELP_URL);
     expect(help).toHaveAttribute("rel", "noopener noreferrer");
-    expect(screen.getByRole("link", { name: /log bundle from the Console/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /log bundle from server settings/ })).toHaveAttribute(
       "href",
       "/console/logs",
     );
@@ -51,7 +51,7 @@ describe("HelpAboutPage (CORE-2015)", () => {
     session.profile = "child";
     renderPage();
     await screen.findByText("Beamfall server 1.4.2");
-    expect(screen.queryByRole("link", { name: /from the Console/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /from server settings/ })).toBeNull();
     expect(screen.getByText(/Ask an adult on this server/)).toBeInTheDocument();
   });
 

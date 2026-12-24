@@ -7,7 +7,7 @@ export const sharedStateStrings = {
     enrollHandshakeIncomplete:
       "Connected, but the server handshake did not complete. Beamfall will retry it after reloading.",
     adminUnlockHandshakeIncomplete:
-      "Unlocked, but the server handshake did not complete. Reload the page if Console requests fail.",
+      "Unlocked, but the server handshake did not complete. Reload the page if server settings don't load.",
     remove: "Remove",
     couldNotRemoveSubscription: "Could not remove the subscription.",
     pickLibraryFeedRoot: "Pick a library and enter a feed URL.",
@@ -18,9 +18,9 @@ export const sharedStateStrings = {
     codeExpiresPrefix: " (expires ",
     codeExpiresSuffix: ")",
     couldNotMintPairingCode: "Could not mint a pairing code.",
-    viewerPairingCodesDisabled: "Disable Viewer pairing codes",
-    viewerPairingCodesDisabledHelp:
-      "New Viewer codes cannot be created and unused ones stop working. Manager pairing and demo enrollment stay enabled.",
+    viewerPairingCodesAllowed: "Allow Viewer pairing codes",
+    viewerPairingCodesAllowedHelp:
+      "When off, new Viewer codes can't be created and unused ones stop working. Manager pairing and demo enrollment still work.",
     lanViewerAutoJoin: "Let devices on this network join as Viewers",
     lanViewerAutoJoinHelp:
       "On: a device on your local network that asks to join is approved as a Viewer on the owner profile without waiting for you, and each join is recorded in Activity. Remote, relayed and Manager requests always wait for an admin, and disabling Viewer pairing codes stops it. Off: every request waits for an admin.",
@@ -42,7 +42,7 @@ export const sharedStateStrings = {
     enrollHandshakeIncomplete:
       "Connecté, mais la négociation avec le serveur n’a pas abouti. Beamfall réessaiera après le rechargement.",
     adminUnlockHandshakeIncomplete:
-      "Déverrouillé, mais la négociation avec le serveur n’a pas abouti. Rechargez la page si les requêtes de la console échouent.",
+      "Déverrouillé, mais la négociation avec le serveur n’a pas abouti. Rechargez la page si les réglages du serveur ne se chargent pas.",
     remove: "Supprimer",
     couldNotRemoveSubscription: "Impossible de supprimer l’abonnement.",
     pickLibraryFeedRoot: "Choisissez une bibliothèque et entrez une URL de flux.",
@@ -53,9 +53,9 @@ export const sharedStateStrings = {
     codeExpiresPrefix: " (expire ",
     codeExpiresSuffix: ")",
     couldNotMintPairingCode: "Impossible de créer un code de jumelage.",
-    viewerPairingCodesDisabled: "Désactiver les codes de jumelage visionneuse",
-    viewerPairingCodesDisabledHelp:
-      "Aucun nouveau code de visionneuse ne peut être créé et les codes inutilisés cessent de fonctionner. Le jumelage gestionnaire et l’inscription de démonstration restent activés.",
+    viewerPairingCodesAllowed: "Autoriser les codes de jumelage visionneuse",
+    viewerPairingCodesAllowedHelp:
+      "Si cette option est désactivée, aucun nouveau code de visionneuse ne peut être créé et les codes inutilisés cessent de fonctionner. Le jumelage gestionnaire et l’inscription de démonstration fonctionnent toujours.",
     lanViewerAutoJoin: "Laisser les appareils de ce réseau rejoindre en visionneuse",
     lanViewerAutoJoinHelp:
       "Activé : un appareil de votre réseau local qui demande à rejoindre est approuvé comme visionneuse sur le profil propriétaire sans attendre votre accord, et chaque ajout est consigné dans l’activité. Les demandes distantes, relayées ou de gestionnaire attendent toujours un administrateur, et désactiver les codes visionneuse l’arrête. Désactivé : chaque demande attend un administrateur.",
@@ -77,7 +77,7 @@ export const sharedStateStrings = {
     enrollHandshakeIncomplete:
       "Verbunden, aber der Server-Handshake wurde nicht abgeschlossen. Beamfall versucht es nach dem Neuladen erneut.",
     adminUnlockHandshakeIncomplete:
-      "Entsperrt, aber der Server-Handshake wurde nicht abgeschlossen. Lade die Seite neu, falls Konsolenanfragen fehlschlagen.",
+      "Entsperrt, aber der Server-Handshake wurde nicht abgeschlossen. Lade die Seite neu, falls die Servereinstellungen nicht laden.",
     remove: "Entfernen",
     couldNotRemoveSubscription: "Das Abonnement konnte nicht entfernt werden.",
     pickLibraryFeedRoot: "Wähle eine Bibliothek aus und gib eine Feed-URL ein.",
@@ -88,9 +88,9 @@ export const sharedStateStrings = {
     codeExpiresPrefix: " (läuft ab ",
     codeExpiresSuffix: ")",
     couldNotMintPairingCode: "Es konnte kein Kopplungscode erstellt werden.",
-    viewerPairingCodesDisabled: "Viewer-Kopplungscodes deaktivieren",
-    viewerPairingCodesDisabledHelp:
-      "Neue Viewer-Codes können nicht erstellt werden, und unbenutzte Codes funktionieren nicht mehr. Manager-Kopplung und Demo-Registrierung bleiben aktiviert.",
+    viewerPairingCodesAllowed: "Viewer-Kopplungscodes erlauben",
+    viewerPairingCodesAllowedHelp:
+      "Wenn ausgeschaltet, können keine neuen Viewer-Codes erstellt werden, und unbenutzte Codes funktionieren nicht mehr. Manager-Kopplung und Demo-Registrierung funktionieren weiterhin.",
     lanViewerAutoJoin: "Geräte in diesem Netzwerk als Viewer beitreten lassen",
     lanViewerAutoJoinHelp:
       "An: Ein Gerät im lokalen Netzwerk, das beitreten möchte, wird ohne Ihre Freigabe als Viewer im Besitzerprofil zugelassen, und jeder Beitritt wird in der Aktivität protokolliert. Entfernte, weitergeleitete und Manager-Anfragen warten immer auf einen Admin, und deaktivierte Viewer-Kopplungscodes stoppen es. Aus: Jede Anfrage wartet auf einen Admin.",
@@ -112,7 +112,7 @@ export const sharedStateStrings = {
     enrollHandshakeIncomplete:
       "Conectado, pero la negociación con el servidor no se completó. Beamfall lo reintentará al recargar.",
     adminUnlockHandshakeIncomplete:
-      "Desbloqueado, pero la negociación con el servidor no se completó. Recarga la página si fallan las solicitudes de la consola.",
+      "Desbloqueado, pero la negociación con el servidor no se completó. Recarga la página si no se cargan los ajustes del servidor.",
     remove: "Eliminar",
     couldNotRemoveSubscription: "No se pudo eliminar la suscripción.",
     pickLibraryFeedRoot: "Elige una biblioteca e introduce una URL de feed.",
@@ -123,9 +123,9 @@ export const sharedStateStrings = {
     codeExpiresPrefix: " (vence ",
     codeExpiresSuffix: ")",
     couldNotMintPairingCode: "No se pudo crear un código de emparejamiento.",
-    viewerPairingCodesDisabled: "Desactivar los códigos de emparejamiento de visor",
-    viewerPairingCodesDisabledHelp:
-      "No se pueden crear nuevos códigos de visor y los que no se han usado dejan de funcionar. El emparejamiento de administrador y la inscripción de demostración siguen activos.",
+    viewerPairingCodesAllowed: "Permitir códigos de emparejamiento de visor",
+    viewerPairingCodesAllowedHelp:
+      "Si se desactiva, no se pueden crear nuevos códigos de visor y los que no se han usado dejan de funcionar. El emparejamiento de administrador y la inscripción de demostración siguen funcionando.",
     lanViewerAutoJoin: "Permitir que los dispositivos de esta red se unan como visores",
     lanViewerAutoJoinHelp:
       "Activado: un dispositivo de tu red local que pide unirse se aprueba como visor en el perfil del propietario sin esperarte, y cada unión queda registrada en la actividad. Las solicitudes remotas, retransmitidas o de gestor siempre esperan a un administrador, y desactivar los códigos de visor lo detiene. Desactivado: cada solicitud espera a un administrador.",
@@ -147,7 +147,7 @@ export const sharedStateStrings = {
     enrollHandshakeIncomplete:
       "Conectado, mas a negociação com o servidor não foi concluída. O Beamfall tentará novamente após recarregar.",
     adminUnlockHandshakeIncomplete:
-      "Desbloqueado, mas a negociação com o servidor não foi concluída. Recarregue a página se as solicitações do console falharem.",
+      "Desbloqueado, mas a negociação com o servidor não foi concluída. Recarregue a página se as configurações do servidor não carregarem.",
     remove: "Remover",
     couldNotRemoveSubscription: "Não foi possível remover a assinatura.",
     pickLibraryFeedRoot: "Escolha uma biblioteca e insira uma URL de feed.",
@@ -158,9 +158,9 @@ export const sharedStateStrings = {
     codeExpiresPrefix: " (expira ",
     codeExpiresSuffix: ")",
     couldNotMintPairingCode: "Não foi possível criar um código de pareamento.",
-    viewerPairingCodesDisabled: "Desativar códigos de pareamento de visualizador",
-    viewerPairingCodesDisabledHelp:
-      "Novos códigos de visualizador não podem ser criados e os não usados deixam de funcionar. O pareamento de gerente e o cadastro de demonstração continuam ativos.",
+    viewerPairingCodesAllowed: "Permitir códigos de pareamento de visualizador",
+    viewerPairingCodesAllowedHelp:
+      "Quando desativado, novos códigos de visualizador não podem ser criados e os não usados deixam de funcionar. O pareamento de gerente e o cadastro de demonstração continuam funcionando.",
     lanViewerAutoJoin: "Permitir que dispositivos desta rede entrem como visualizadores",
     lanViewerAutoJoinHelp:
       "Ativado: um dispositivo da sua rede local que pede para entrar é aprovado como visualizador no perfil do proprietário sem esperar por você, e cada entrada fica registrada na atividade. Pedidos remotos, retransmitidos ou de gerente sempre esperam um administrador, e desativar os códigos de visualizador o interrompe. Desativado: todo pedido espera um administrador.",

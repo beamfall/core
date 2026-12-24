@@ -34,6 +34,7 @@ export const CAST_RECEIVER_PROFILE: CapabilityProfile = {
     },
   ],
   audioCodecs: [{ codec: "aac", maxChannels: 2 }],
+  hdrFormats: ["sdr"],
   subtitleFormats: ["webvtt"],
   downstreamAudio: "stereo",
 };

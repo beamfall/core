@@ -21,7 +21,7 @@ export const setupStrings = {
       "Setup needs HTTPS or this server's local network. Open the setup link from a device on the same network.",
     setupAccountTitle: "Create the owner account",
     setupAdminPasswordLead:
-      "It unlocks the Console and owner-only tools. Use something strong and keep it in a password manager.",
+      "It unlocks server settings and owner-only tools. Use something strong and keep it in a password manager.",
     setupAdminPassword: "Admin password",
     setupAdminPasswordConfirm: "Confirm password",
     setupAdminPasswordMismatch: "The passwords don't match. Type the same password in both fields.",
@@ -66,7 +66,7 @@ export const setupStrings = {
       "La configuration exige le HTTPS ou le réseau local de ce serveur. Ouvrez le lien de configuration depuis un appareil du même réseau.",
     setupAccountTitle: "Créer le compte propriétaire",
     setupAdminPasswordLead:
-      "Il déverrouille la Console et les outils réservés au propriétaire. Choisissez-en un robuste et gardez-le dans un gestionnaire de mots de passe.",
+      "Il déverrouille les réglages du serveur et les outils réservés au propriétaire. Choisissez-en un robuste et gardez-le dans un gestionnaire de mots de passe.",
     setupAdminPassword: "Mot de passe admin",
     setupAdminPasswordConfirm: "Confirmer le mot de passe",
     setupAdminPasswordMismatch:
@@ -114,7 +114,7 @@ export const setupStrings = {
       "Die Einrichtung braucht HTTPS oder das lokale Netzwerk dieses Servers. Öffne den Einrichtungslink auf einem Gerät im selben Netzwerk.",
     setupAccountTitle: "Eigentümerkonto anlegen",
     setupAdminPasswordLead:
-      "Es entsperrt die Console und Werkzeuge nur für den Eigentümer. Wähle ein starkes Passwort und bewahre es in einem Passwortmanager auf.",
+      "Es entsperrt die Servereinstellungen und Werkzeuge nur für den Eigentümer. Wähle ein starkes Passwort und bewahre es in einem Passwortmanager auf.",
     setupAdminPassword: "Admin-Passwort",
     setupAdminPasswordConfirm: "Passwort bestätigen",
     setupAdminPasswordMismatch:
@@ -161,7 +161,7 @@ export const setupStrings = {
       "La configuración necesita HTTPS o la red local de este servidor. Abre el enlace de configuración desde un dispositivo de la misma red.",
     setupAccountTitle: "Crea la cuenta del propietario",
     setupAdminPasswordLead:
-      "Desbloquea la Console y las herramientas exclusivas del propietario. Usa una contraseña segura y guárdala en un gestor de contraseñas.",
+      "Desbloquea los ajustes del servidor y las herramientas exclusivas del propietario. Usa una contraseña segura y guárdala en un gestor de contraseñas.",
     setupAdminPassword: "Contraseña de admin",
     setupAdminPasswordConfirm: "Confirmar contraseña",
     setupAdminPasswordMismatch:
@@ -208,7 +208,7 @@ export const setupStrings = {
       "A configuração precisa de HTTPS ou da rede local deste servidor. Abra o link de configuração em um dispositivo da mesma rede.",
     setupAccountTitle: "Crie a conta do proprietário",
     setupAdminPasswordLead:
-      "Ela desbloqueia o Console e as ferramentas exclusivas do proprietário. Use uma senha forte e guarde-a em um gerenciador de senhas.",
+      "Ela desbloqueia as configurações do servidor e as ferramentas exclusivas do proprietário. Use uma senha forte e guarde-a em um gerenciador de senhas.",
     setupAdminPassword: "Senha de admin",
     setupAdminPasswordConfirm: "Confirmar senha",
     setupAdminPasswordMismatch: "As senhas não coincidem. Digite a mesma senha nos dois campos.",

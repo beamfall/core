@@ -59,6 +59,144 @@ func TestInfoPassthroughFollowsSelectedAudioTrack(t *testing.T) {
 	}
 }
 
+func fillPartyEncoderCapacity(t *testing.T, service *Service) {
+	t.Helper()
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	t.Cleanup(func() {
+		if err := sessions.Close(); err != nil {
+			t.Errorf("close party sessions: %v", err)
+		}
+	})
+	sessions.SetTranscodeCap(1)
+	service.SetSessions(sessions)
+	service.SetPartyRoster(stubRoster{member: true})
+	startTranscode(t, sessions, SessionKey{SessionID: "session-managed", MediaID: "media-alpha"})
+}
+
+func TestSelectedAudioOnlyNeverCopiesVideo(t *testing.T) {
+	for name, degraded := range map[string]bool{"normal": false, "degraded": true} {
+		t.Run(name, func(t *testing.T) {
+			service, st, scope := capabilityTestService(t)
+			if degraded {
+				fillPartyEncoderCapacity(t, service)
+			}
+			// A declared container lets the track override reach the copy
+			// predicate without first being rejected by remuxPreservesHDR.
+			path := filepath.Join(t.TempDir(), "song.m4a")
+			if err := os.WriteFile(path, []byte("beamfall audio bytes"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			picked := 1
+			media, _, err := st.ImportMediaFile(t.Context(), store.ImportMediaFile{
+				LibraryID: "library-local", Path: path, Title: "Song", Container: "mp4", Codec: "aac",
+				Class: store.MediaClassAudio, ContentFingerprint: "fp-audio-pick", DurationSecondsHint: 30,
+				Streams: []store.MediaFileStream{audioStream(0, "aac", 2), audioStream(picked, "aac", 2)},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := service.Info(t.Context(), scope, InfoRequest{MediaID: string(media.ID), CapabilityProfile: main10_1080p, SelectedAudioIndex: &picked})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(resp.Streams) != 1 || resp.Streams[0].Kind != "hls" {
+				t.Fatalf("want one HLS stream, got %s/%s", resp.Decision, resp.Reason)
+			}
+			grant := hlsGrant(t, resp.Streams[0].Token)
+			if grant.AudioCopy || grant.HLSCopyPeakBPS != 0 || grant.AudioStreamIndex != picked+1 || grant.Degraded != degraded {
+				t.Errorf("video copy=%v peak=%d index=%d degraded=%v", grant.AudioCopy, grant.HLSCopyPeakBPS, grant.AudioStreamIndex, grant.Degraded)
+			}
+			if rungs := resp.Streams[0].Renditions; len(rungs) != 1 || rungs[0].ID != audioOnlyRungID {
+				t.Errorf("want only the audio rendition, got %+v", rungs)
+			}
+		})
+	}
+}
+
+func TestSilentVideoRemuxClassification(t *testing.T) {
+	for name, degraded := range map[string]bool{"normal": false, "degraded": true} {
+		t.Run(name, func(t *testing.T) {
+			service, st, scope := capabilityTestService(t)
+			reason, cause := "container-remux", PlayReasonContainer
+			if degraded {
+				fillPartyEncoderCapacity(t, service)
+				reason, cause = "capacity-degraded", PlayReasonCapacity
+			}
+			profile := main10_1080p
+			profile.Containers = []string{"mp4"}
+			id := importProbedMedia(t, st, "fp-silent-remux", "mkv", "hevc", 1920, 1080,
+				[]store.MediaFileStream{videoStream("hevc", "Main 10", 0, "")})
+			resp, err := service.Info(t.Context(), scope, InfoRequest{MediaID: string(id), CapabilityProfile: profile})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.Decision != "direct-stream" || resp.Reason != reason {
+				t.Errorf("got %s/%s, want direct-stream/%s", resp.Decision, resp.Reason, reason)
+			}
+			if len(resp.Streams) != 1 || resp.Streams[0].Kind != "hls" {
+				t.Fatal("want one HLS stream")
+			}
+			grant := hlsGrant(t, resp.Streams[0].Token)
+			if !grant.AudioCopy || grant.Degraded != degraded || grant.AudioStreamIndex != 0 {
+				t.Errorf("video copy=%v degraded=%v audio index=%d", grant.AudioCopy, grant.Degraded, grant.AudioStreamIndex)
+			}
+			if obs, ok := service.PlayObservation(scope.SessionID, id); !ok || obs.Method != PlayMethodRemux || obs.Reason != cause {
+				t.Errorf("observation = %+v, want remux/%s", obs, cause)
+			}
+		})
+	}
+}
+
+func TestSelectedAudioCopyClassification(t *testing.T) {
+	for _, tc := range []struct {
+		codec, output, reason string
+		degraded              bool
+	}{
+		{"ac3", "copy", "container-remux", false},
+		{"dts", "eac3", "audio-transcode-only", false},
+		{"ac3", "copy", "capacity-degraded", true},
+		{"dts", "eac3", "capacity-degraded", true},
+	} {
+		t.Run(tc.codec+"/"+tc.reason, func(t *testing.T) {
+			service, st, scope := capabilityTestService(t)
+			if tc.degraded {
+				fillPartyEncoderCapacity(t, service)
+			}
+			profile := main10_1080p
+			profile.AudioCodecs = append([]AudioCodecCap{{Codec: "ac3", MaxChannels: 6}}, profile.AudioCodecs...)
+			picked := 2
+			id := importProbedMedia(t, st, "fp-selected-copy", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+				videoStream("hevc", "Main 10", 0, ""), audioStream(1, "aac", 2), audioStream(picked, tc.codec, 6),
+			})
+			resp, err := service.Info(t.Context(), scope, InfoRequest{MediaID: string(id), CapabilityProfile: profile, SelectedAudioIndex: &picked})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(resp.Streams) != 1 || resp.Streams[0].Kind != "hls" {
+				t.Fatalf("want one HLS choice, got %s/%s", resp.Decision, resp.Reason)
+			}
+			grant, err := service.tokens.UnverifiedGrant(resp.Streams[0].Token, streamtoken.TargetMediaHLS)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !grant.AudioCopy || grant.AudioStreamIndex != picked+1 || grant.HLSAudioCodec != tc.output || grant.Degraded != tc.degraded {
+				t.Fatalf("video copy=%v index=%d codec=%q degraded=%v", grant.AudioCopy, grant.AudioStreamIndex, grant.HLSAudioCodec, grant.Degraded)
+			}
+			want := Decision("direct-stream")
+			if tc.degraded && tc.output != "copy" {
+				want = "transcode"
+			}
+			if resp.Decision != want || resp.Reason != tc.reason {
+				t.Errorf("got %s/%s, want %s/%s", resp.Decision, resp.Reason, want, tc.reason)
+			}
+			obs, ok := service.PlayObservation(scope.SessionID, id)
+			if !ok || (tc.output == "copy" && obs.Method != PlayMethodRemux) || (tc.output != "copy" && obs.Method != PlayMethodTranscode) || (tc.degraded && obs.Reason != PlayReasonCapacity) {
+				t.Errorf("unexpected observation: %+v (found=%v)", obs, ok)
+			}
+		})
+	}
+}
+
 func TestChosenStreamsKeepsOnlyTheChosenAudio(t *testing.T) {
 	streams := multiAudioStreams()
 	picked := 2
@@ -151,4 +289,105 @@ func TestComposedPictureFollowsSelectedAudioTrack(t *testing.T) {
 	if _, ok := rendition.Picture(); !ok || rendition.AudioStreamIndex == nil || *rendition.AudioStreamIndex != selected {
 		t.Fatalf("composed rendition audio = %v, want stream %d", rendition.AudioStreamIndex, selected)
 	}
+}
+
+func TestChosenStreamsConsistencyAcrossRoutes(t *testing.T) {
+	ctx := context.Background()
+	truehd := audioStream(1, "truehd", 8)
+	ac3 := audioStream(2, "ac3", 6)
+	ac3.Default = true
+	baseProfile := main10_1080p
+	baseProfile.AudioCodecs = []AudioCodecCap{{Codec: "ac3", MaxChannels: 6}}
+
+	t.Run("direct-play with unsupported track 0 and default supported track 1", func(t *testing.T) {
+		service, st, scope := capabilityTestService(t)
+		mediaID := importProbedMedia(t, st, "fp-chosen-dp", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+			videoStream("hevc", "Main 10", 0, ""),
+			truehd,
+			ac3,
+		})
+		resp, err := service.Info(ctx, scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: baseProfile})
+		if err != nil {
+			t.Fatalf("Info: %v", err)
+		}
+		if resp.Decision != "direct-play" {
+			t.Fatalf("Decision = %q/%q, want direct-play", resp.Decision, resp.Reason)
+		}
+		obs, ok := service.PlayObservation(scope.SessionID, mediaID)
+		if !ok || obs.Method != PlayMethodDirect || obs.Reason != "" {
+			t.Fatalf("observation = %+v (%v), want direct with empty reason", obs, ok)
+		}
+	})
+
+	t.Run("container-remux with unsupported track 0 and default supported track 1", func(t *testing.T) {
+		service, st, scope := capabilityTestService(t)
+		mediaID := importProbedMedia(t, st, "fp-chosen-remux", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+			videoStream("hevc", "Main 10", 0, ""),
+			truehd,
+			ac3,
+		})
+		mp4Profile := baseProfile
+		mp4Profile.Containers = []string{"mp4"}
+		resp, err := service.Info(ctx, scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: mp4Profile})
+		if err != nil {
+			t.Fatalf("Info: %v", err)
+		}
+		if resp.Decision != "direct-stream" || resp.Reason != "container-remux" {
+			t.Fatalf("Decision = %q/%q, want direct-stream/container-remux", resp.Decision, resp.Reason)
+		}
+		obs, ok := service.PlayObservation(scope.SessionID, mediaID)
+		if !ok || obs.Method != PlayMethodRemux || obs.Reason != PlayReasonContainer {
+			t.Fatalf("observation = %+v (%v), want remux/%s", obs, ok, PlayReasonContainer)
+		}
+	})
+
+	t.Run("bitrate-ceiling fallback with unsupported track 0 and default supported track 1", func(t *testing.T) {
+		service, st, scope := capabilityTestService(t)
+		mediaID := importProbedMediaSized(t, st, "fp-chosen-ceil-def", "mkv", "hevc", 1920, 1080, ceilingSourceBytes, []store.MediaFileStream{
+			videoStream("hevc", "Main 10", 0, ""),
+			truehd,
+			ac3,
+		})
+		ceilProfile := withCeiling(baseProfile, 5_000_000)
+		resp, err := service.Info(ctx, scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: ceilProfile})
+		if err != nil {
+			t.Fatalf("Info: %v", err)
+		}
+		if resp.Decision != "transcode" || resp.Reason != bitrateCeilingReason {
+			t.Fatalf("Decision = %q/%q, want transcode/%s", resp.Decision, resp.Reason, bitrateCeilingReason)
+		}
+		obs, ok := service.PlayObservation(scope.SessionID, mediaID)
+		if !ok || obs.Method != PlayMethodTranscode || obs.Reason != PlayReasonBitrate {
+			t.Fatalf("observation = %+v (%v), want transcode/%s", obs, ok, PlayReasonBitrate)
+		}
+	})
+
+	t.Run("bitrate-ceiling fallback with default unsupported track 0 and selected supported track 1", func(t *testing.T) {
+		service, st, scope := capabilityTestService(t)
+		defaultTrueHD := audioStream(1, "truehd", 8)
+		defaultTrueHD.Default = true
+		altAC3 := audioStream(2, "ac3", 6)
+		mediaID := importProbedMediaSized(t, st, "fp-chosen-ceil-sel", "mkv", "hevc", 1920, 1080, ceilingSourceBytes, []store.MediaFileStream{
+			videoStream("hevc", "Main 10", 0, ""),
+			defaultTrueHD,
+			altAC3,
+		})
+		ceilProfile := withCeiling(baseProfile, 5_000_000)
+		selected := 2
+		resp, err := service.Info(ctx, scope, InfoRequest{
+			MediaID:            string(mediaID),
+			CapabilityProfile:  ceilProfile,
+			SelectedAudioIndex: &selected,
+		})
+		if err != nil {
+			t.Fatalf("Info: %v", err)
+		}
+		if resp.Decision != "transcode" || resp.Reason != bitrateCeilingReason {
+			t.Fatalf("Decision = %q/%q, want transcode/%s", resp.Decision, resp.Reason, bitrateCeilingReason)
+		}
+		obs, ok := service.PlayObservation(scope.SessionID, mediaID)
+		if !ok || obs.Method != PlayMethodTranscode || obs.Reason != PlayReasonBitrate {
+			t.Fatalf("observation = %+v (%v), want transcode/%s", obs, ok, PlayReasonBitrate)
+		}
+	})
 }

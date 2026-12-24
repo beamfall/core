@@ -184,6 +184,20 @@ async function routeAdminSessionExpiry(page: Page): Promise<void> {
 export async function routeVolatileData(page: Page): Promise<void> {
   const at = (hours: number) => new Date(Date.UTC(2026, 11, 1, 12 - hours)).toISOString();
   await routeAdminSessionExpiry(page);
+  // Due times count from the server's real start, so the seeded Schedules keep their rows only.
+  await page.route("**/api/graphql", async (route) => {
+    const query = (route.request().postDataJSON() as { query?: string } | null)?.query ?? "";
+    if (!/\bquery Schedules\b/.test(query)) return route.fallback();
+    const response = await route.fetch();
+    const json = (await response.json()) as {
+      data?: { schedules?: { nextDue: string | null; lastEnqueued: string | null }[] | null };
+    };
+    for (const schedule of json.data?.schedules ?? []) {
+      if (schedule.nextDue) schedule.nextDue = at(-1);
+      if (schedule.lastEnqueued) schedule.lastEnqueued = at(23);
+    }
+    return route.fulfill({ response, json });
+  });
   await routeOperation(page, "ActivityRecords", {
     data: {
       activityLog: [

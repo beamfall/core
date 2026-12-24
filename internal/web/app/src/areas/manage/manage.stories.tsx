@@ -6,7 +6,6 @@ import { TableBody, TableHead, TableHeader, TableRow } from "@/components/ui/tab
 import type {
   BackupKeyStatusInfo,
   BackupStatusInfo,
-  FeedSettingsInfo,
   FolderEntryInfo,
   LibraryInfo,
   LibraryTypeInfo,
@@ -23,13 +22,10 @@ import { SessionContext } from "@/lib/sessionContext";
 import { BackupKeySection } from "./pages/BackupKeySection";
 import { BackupOpsSection } from "./pages/BackupOpsSection";
 import { BulkOpsPage } from "./pages/BulkOpsPage";
-import { FeedSettingsSection } from "./pages/FeedSettingsSection";
 import { FeedSubscriptionRow } from "./pages/FeedSubscriptionRow";
-import { LibrariesPage } from "./pages/LibrariesPage";
+import { FoldersPage } from "./pages/FoldersPage";
 import { RenamePage } from "./pages/RenamePage";
-import { RestrictionsPage } from "./pages/RestrictionsPage";
 import { SeedFolderSection } from "./pages/SeedFolderSection";
-import { SourceHealthNote } from "./pages/SourceHealthNote";
 import { UnmatchedPage } from "./pages/UnmatchedPage";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
@@ -65,14 +61,14 @@ const MANAGE_MANIFEST: NavigationManifest = {
   theme: { accentColor: "var(--beam-gold-500)" },
 };
 
-function makeSession(revealed: boolean, revealPinSet = true): SessionState {
+function makeSession(): SessionState {
   return {
     session: {
       profileID: "profile-owner",
       profile: "adult",
       deviceRole: "manager",
-      revealed,
-      revealPinSet,
+      revealed: false,
+      revealPinSet: true,
     },
     manifest: MANAGE_MANIFEST,
     profiles: [{ id: "profile-owner", name: "Ada", kind: "adult", avatar: "star" }],
@@ -81,7 +77,7 @@ function makeSession(revealed: boolean, revealPinSet = true): SessionState {
     accessEnded: false,
     error: null,
     isManager: true,
-    revealed,
+    revealed: false,
     refresh: async () => {},
     promote: async () => {},
     reveal: async () => true,
@@ -277,7 +273,7 @@ const MOCK_UNMATCHED_ITEMS: UnmatchedItemInfo[] = [
 ];
 
 function MockManageBackend({
-  session = makeSession(false),
+  session = makeSession(),
   backupStatus = MOCK_BACKUP_STATUS,
   children,
 }: {
@@ -380,18 +376,6 @@ function MockManageBackend({
           case "LibraryTypes":
             data = { libraryTypes: MOCK_LIBRARY_TYPES };
             break;
-          case "SetFeedSettings":
-            data = {
-              setFeedSettings: {
-                viewerFollowAllowed: parsed.variables?.viewerFollowAllowed ?? true,
-                defaultDownloadPolicy: parsed.variables?.defaultDownloadPolicy ?? "latest",
-                defaultLatestN: parsed.variables?.defaultLatestN ?? 3,
-                directoryCredentialSupported: true,
-                directoryCredentialConfigured: true,
-                directoryProvider: "Podcast Index",
-              },
-            };
-            break;
           case "UnmatchedQueue":
             data = { unmatchedQueue: MOCK_UNMATCHED_ITEMS };
             break;
@@ -483,27 +467,6 @@ const meta: Meta = {
 export default meta;
 
 type Story = StoryObj;
-
-export const SourceHealthNotes: Story = {
-  render: () => (
-    <MockManageBackend>
-      <ManageSection title="Library Source Health">
-        <div className="space-y-3">
-          <div>
-            <p className="m-0 text-sm font-medium">Mounted NAS Archive (Offline)</p>
-            <SourceHealthNote
-              sourceHealth={{ state: "notAnswering", lastSuccessAt: "2026-12-14T22:10:00Z" }}
-            />
-          </div>
-          <div>
-            <p className="m-0 text-sm font-medium">Remote Feed Mirror (Never reached)</p>
-            <SourceHealthNote sourceHealth={{ state: "notAnswering", lastSuccessAt: null }} />
-          </div>
-        </div>
-      </ManageSection>
-    </MockManageBackend>
-  ),
-};
 
 const SUBSCRIPTION_ROWS: SubscriptionInfo[] = [
   {
@@ -639,30 +602,10 @@ export const BackupKeyAndOperations: Story = {
   ),
 };
 
-function FeedSettingsStory() {
-  const [settings, setSettings] = useState<FeedSettingsInfo>({
-    viewerFollowAllowed: true,
-    defaultDownloadPolicy: "latest",
-    defaultLatestN: 3,
-    directoryCredentialSupported: true,
-    directoryCredentialConfigured: true,
-    directoryProvider: "Podcast Index",
-  });
-  return <FeedSettingsSection settings={settings} onChange={setSettings} />;
-}
-
-export const FeedSettingsView: Story = {
+export const FoldersView: Story = {
   render: () => (
     <MockManageBackend>
-      <FeedSettingsStory />
-    </MockManageBackend>
-  ),
-};
-
-export const LibrariesManagerView: Story = {
-  render: () => (
-    <MockManageBackend>
-      <LibrariesPage renameEnabled />
+      <FoldersPage renameEnabled />
     </MockManageBackend>
   ),
 };
@@ -680,19 +623,6 @@ export const BulkOperationsView: Story = {
     <MockManageBackend>
       <BulkOpsPage />
     </MockManageBackend>
-  ),
-};
-
-export const RestrictionsStates: Story = {
-  render: () => (
-    <div className="space-y-6">
-      <MockManageBackend session={makeSession(false, true)}>
-        <RestrictionsPage />
-      </MockManageBackend>
-      <MockManageBackend session={makeSession(true, true)}>
-        <RestrictionsPage />
-      </MockManageBackend>
-    </div>
   ),
 };
 

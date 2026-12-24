@@ -1,12 +1,10 @@
 // Continues settings-help-manage.ts (CORE-2445), split to keep each string file under 20 KB.
 export const settingsHelpManage2Strings = {
   en: {
-    manageProfileSettings: "Profile settings",
     manageProfileSettingsOpen: "Open settings",
     manageProfileEntryPin: "Profile PIN",
     manageProfileEntryPinHelp:
       "An adult profile can require a PIN when someone switches to it. Set or change that PIN here.",
-    manageProfileChoose: "Choose a profile",
     manageProfileEntryPinUnavailable: "Profile PIN settings are unavailable.",
     manageProfileSubtitleLanguages: "Preferred subtitle languages for your current profile",
     manageProfileSubtitleLanguagesHelp:
@@ -37,19 +35,13 @@ export const settingsHelpManage2Strings = {
       "The highlight color for buttons, links and selections. Type a hex code such as #e6be68 or use the color picker, then Apply. Use default restores the standard color.",
     manageNavEveryoneNote:
       "Changes on this page apply to everyone on this server, on every device.",
-    manageLibPreviewClipsHelp:
-      "Plays a short, silent clip when you rest the pointer on an item while browsing. Clips are made in the background. On by default; turn it off to save processing time and disk space.",
-    manageLibConsoleNote:
-      "Show on Home, scan options and the other library settings are in the Server console.",
     manageLibConsoleLink: "Open library settings",
   },
   fr: {
-    manageProfileSettings: "Paramètres du profil",
     manageProfileSettingsOpen: "Ouvrir les paramètres",
     manageProfileEntryPin: "Code PIN du profil",
     manageProfileEntryPinHelp:
       "Un profil adulte peut demander un code PIN lorsque quelqu’un le sélectionne. Définissez ou modifiez ce code ici.",
-    manageProfileChoose: "Choisir un profil",
     manageProfileEntryPinUnavailable: "Les paramètres du code PIN du profil sont indisponibles.",
     manageProfileSubtitleLanguages: "Langues de sous-titres préférées pour votre profil actuel",
     manageProfileSubtitleLanguagesHelp:
@@ -81,19 +73,13 @@ export const settingsHelpManage2Strings = {
       "La couleur de mise en avant des boutons, liens et sélections. Saisissez un code hexadécimal comme #e6be68 ou utilisez le sélecteur de couleur, puis Appliquer. Utiliser la valeur par défaut rétablit la couleur standard.",
     manageNavEveryoneNote:
       "Les modifications de cette page s'appliquent à tous les utilisateurs de ce serveur, sur tous les appareils.",
-    manageLibPreviewClipsHelp:
-      "Lit un court extrait muet quand vous laissez le pointeur sur un élément en parcourant. Les extraits sont créés en arrière-plan. Activé par défaut ; désactivez-le pour économiser du temps de calcul et de l'espace disque.",
-    manageLibConsoleNote:
-      "Afficher sur l'accueil, les options d'analyse et les autres réglages de bibliothèque se trouvent dans la console du serveur.",
     manageLibConsoleLink: "Ouvrir les réglages de bibliothèque",
   },
   de: {
-    manageProfileSettings: "Profileinstellungen",
     manageProfileSettingsOpen: "Einstellungen öffnen",
     manageProfileEntryPin: "Profil-PIN",
     manageProfileEntryPinHelp:
       "Beim Wechsel zu einem Erwachsenenprofil kann eine PIN erforderlich sein. Legen Sie diese PIN hier fest oder ändern Sie sie.",
-    manageProfileChoose: "Profil auswählen",
     manageProfileEntryPinUnavailable: "Die Einstellungen für die Profil-PIN sind nicht verfügbar.",
     manageProfileSubtitleLanguages: "Bevorzugte Untertitelsprachen für Ihr aktuelles Profil",
     manageProfileSubtitleLanguagesHelp:
@@ -126,19 +112,13 @@ export const settingsHelpManage2Strings = {
       "Die Hervorhebungsfarbe für Schaltflächen, Links und Auswahlen. Geben Sie einen Hex-Code wie #e6be68 ein oder nutzen Sie die Farbauswahl, dann Anwenden. Standard verwenden stellt die übliche Farbe wieder her.",
     manageNavEveryoneNote:
       "Änderungen auf dieser Seite gelten für alle auf diesem Server, auf jedem Gerät.",
-    manageLibPreviewClipsHelp:
-      "Spielt einen kurzen, stummen Ausschnitt ab, wenn Sie beim Stöbern den Zeiger auf einem Element ruhen lassen. Die Ausschnitte entstehen im Hintergrund. Standardmäßig an; schalten Sie es aus, um Rechenzeit und Speicherplatz zu sparen.",
-    manageLibConsoleNote:
-      "Auf der Startseite zeigen, Scan-Optionen und die übrigen Bibliothekseinstellungen finden Sie in der Serverkonsole.",
     manageLibConsoleLink: "Bibliothekseinstellungen öffnen",
   },
   es: {
-    manageProfileSettings: "Ajustes del perfil",
     manageProfileSettingsOpen: "Abrir ajustes",
     manageProfileEntryPin: "PIN del perfil",
     manageProfileEntryPinHelp:
       "Un perfil de adulto puede pedir un PIN al cambiar a él. Configura o cambia ese PIN aquí.",
-    manageProfileChoose: "Elegir un perfil",
     manageProfileEntryPinUnavailable: "Los ajustes del PIN del perfil no están disponibles.",
     manageProfileSubtitleLanguages: "Idiomas de subtítulos preferidos para tu perfil actual",
     manageProfileSubtitleLanguagesHelp:
@@ -170,19 +150,13 @@ export const settingsHelpManage2Strings = {
       "El color de resalte de botones, enlaces y selecciones. Escribe un código hexadecimal como #e6be68 o usa el selector de color y luego Aplicar. Usar valor predeterminado restaura el color estándar.",
     manageNavEveryoneNote:
       "Los cambios de esta página se aplican a todos en este servidor, en todos los dispositivos.",
-    manageLibPreviewClipsHelp:
-      "Reproduce un clip corto y sin sonido cuando dejas el puntero sobre un elemento al explorar. Los clips se crean en segundo plano. Activado por defecto; desactívalo para ahorrar tiempo de proceso y espacio en disco.",
-    manageLibConsoleNote:
-      "Mostrar en Inicio, las opciones de análisis y el resto de ajustes de biblioteca están en la consola del servidor.",
     manageLibConsoleLink: "Abrir ajustes de biblioteca",
   },
   pt: {
-    manageProfileSettings: "Configurações do perfil",
     manageProfileSettingsOpen: "Abrir configurações",
     manageProfileEntryPin: "PIN do perfil",
     manageProfileEntryPinHelp:
       "Um perfil de adulto pode exigir um PIN ao mudar para ele. Defina ou altere esse PIN aqui.",
-    manageProfileChoose: "Escolher um perfil",
     manageProfileEntryPinUnavailable: "As configurações do PIN do perfil não estão disponíveis.",
     manageProfileSubtitleLanguages: "Idiomas de legenda preferidos para o seu perfil atual",
     manageProfileSubtitleLanguagesHelp:
@@ -214,10 +188,6 @@ export const settingsHelpManage2Strings = {
       "A cor de destaque de botões, ligações e seleções. Escreva um código hexadecimal como #e6be68 ou use o seletor de cor e depois Aplicar. Usar padrão repõe a cor normal.",
     manageNavEveryoneNote:
       "As alterações nesta página aplicam-se a todos neste servidor, em todos os dispositivos.",
-    manageLibPreviewClipsHelp:
-      "Reproduz um clip curto e sem som quando deixa o ponteiro sobre um item ao navegar. Os clips são criados em segundo plano. Ativado por padrão; desative para poupar tempo de processamento e espaço em disco.",
-    manageLibConsoleNote:
-      "Mostrar no Início, as opções de análise e as restantes definições da biblioteca estão na consola do servidor.",
     manageLibConsoleLink: "Abrir definições da biblioteca",
   },
 };

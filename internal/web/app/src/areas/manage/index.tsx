@@ -1,27 +1,18 @@
 import {
-  Bookmark,
   FileCog,
   FilePen,
   FileQuestion,
   FolderKanban,
   FolderTree,
-  ImageIcon,
   LibraryBig,
   ListTodo,
-  Lock,
   type LucideProps,
   Music,
-  PanelsTopLeft,
   PencilLine,
-  RadioTower,
   Rss,
-  Shapes,
-  ShieldAlert,
-  Sparkles,
   Tags,
   Trash2,
   Upload,
-  UserCog,
 } from "lucide-react";
 import {
   type ComponentType,
@@ -33,7 +24,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { matchRoutes, Navigate, NavLink, Route, Routes, useLocation } from "react-router";
+import {
+  matchPath,
+  matchRoutes,
+  Navigate,
+  NavLink,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { SectionMenu } from "@/components/chrome/SectionMenu";
@@ -48,13 +47,9 @@ import { useSession } from "@/lib/session";
 import type { StringKey } from "@/strings";
 import { AdminGate, type AdminGateCopy } from "../console/AdminGate";
 import "./manage.css";
-import { LibrariesPage } from "./pages/LibrariesPage";
+import { FoldersPage } from "./pages/FoldersPage";
+import { MOVED_TO_ITEM_EDITOR, MovedToItemEditor } from "./pages/item-editor/MovedToItemEditor";
 
-const ArtworkPage = lazyRoute(() =>
-  import("./pages/ArtworkPage").then((m) => ({
-    default: m.ArtworkPage as ComponentType<never>,
-  })),
-);
 const BulkOpsPage = lazyRoute(() =>
   import("./pages/BulkOpsPage").then((m) => ({
     default: m.BulkOpsPage as ComponentType<never>,
@@ -70,29 +65,9 @@ const ConvertPage = lazyRoute(() =>
     default: m.ConvertPage as ComponentType<never>,
   })),
 );
-const CurationPage = lazyRoute(() =>
-  import("./pages/CurationPage").then((m) => ({
-    default: m.CurationPage as ComponentType<never>,
-  })),
-);
-const EntityPage = lazyRoute(() =>
-  import("./pages/EntityPage").then((m) => ({
-    default: m.EntityPage as ComponentType<never>,
-  })),
-);
-const FieldLocksPage = lazyRoute(() =>
-  import("./pages/FieldLocksPage").then((m) => ({
-    default: m.FieldLocksPage as ComponentType<never>,
-  })),
-);
-const ItemMetadataPage = lazyRoute(() =>
-  import("./pages/ItemMetadataPage").then((m) => ({
-    default: m.ItemMetadataPage as ComponentType<never>,
-  })),
-);
-const MarkersPage = lazyRoute(() =>
-  import("./pages/MarkersPage").then((m) => ({
-    default: m.MarkersPage as ComponentType<never>,
+const ItemEditorPage = lazyRoute(() =>
+  import("./pages/item-editor/ItemEditorPage").then((m) => ({
+    default: m.ItemEditorPage as ComponentType<never>,
   })),
 );
 const MediaManagerPage = lazyRoute(() =>
@@ -100,24 +75,9 @@ const MediaManagerPage = lazyRoute(() =>
     default: m.MediaManagerPage as ComponentType<never>,
   })),
 );
-const NavOverridePage = lazyRoute(() =>
-  import("./pages/NavOverridePage").then((m) => ({
-    default: m.NavOverridePage as ComponentType<never>,
-  })),
-);
-const ProfilePage = lazyRoute(() =>
-  import("./pages/ProfilePage").then((m) => ({
-    default: m.ProfilePage as ComponentType<never>,
-  })),
-);
 const RenamePage = lazyRoute(() =>
   import("./pages/RenamePage").then((m) => ({
     default: m.RenamePage as ComponentType<never>,
-  })),
-);
-const RestrictionsPage = lazyRoute(() =>
-  import("./pages/RestrictionsPage").then((m) => ({
-    default: m.RestrictionsPage as ComponentType<never>,
   })),
 );
 const SongbookPage = lazyRoute(() =>
@@ -162,9 +122,8 @@ const UnmatchedRecordPage = lazyRoute(() =>
 // strings render as React text only (never HTML, ADR-0012 §5). The nested routes
 // are disjoint manage surfaces; this index wires them together and owns the
 // register.
-// The left-nav, grouped into operator clusters (Library / Curation / Access).
-// Grouping is visual only — a keyline between clusters — so no new domain
-// strings are introduced; the labels stay the existing localized keys.
+// The left-nav, in three headed groups (CORE-5036): Files for what is on disk,
+// Organize for how the catalog is arranged, Fix for items that came in wrong.
 // A nav item labels itself either by a localized string key (`label`) or, for the
 // powertools surfaces that have no global string key yet, a literal `text`. Its
 // icon, label and one-line `lead` also make the page's heading (CORE-1125).
@@ -177,131 +136,116 @@ type NavItem = {
   advanced?: true;
 } & ({ label: StringKey; text?: undefined } | { text: string; label?: undefined });
 // Exported so the test can check the settings search's MENU_PAGES against it.
-export const MANAGE_NAV_GROUPS: NavItem[][] = [
-  [
-    { to: "/manage/libraries", icon: LibraryBig, label: "libraries", lead: "manageLibrariesLead" },
-    { to: "/manage/sources", icon: RadioTower, label: "librarySources", lead: "manageSourcesLead" },
-    {
-      to: "/manage/media-manager",
-      icon: FolderKanban,
-      label: "mediaManagerTitle",
-      lead: "mediaManagerLead",
-    },
-    {
-      to: "/manage/convert",
-      icon: FileCog,
-      label: "convert",
-      lead: "convertLead",
-      advanced: true,
-    },
-    {
-      to: "/manage/upload",
-      icon: Upload,
-      label: "mediaUpload",
-      lead: "mediaUploadLead",
-    },
-    {
-      to: "/manage/rename",
-      icon: PencilLine,
-      label: "rename",
-      lead: "renameLead",
-      advanced: true,
-    },
-    { to: "/manage/trash", icon: Trash2, label: "navTrash", lead: "manageTrashLead" },
-    {
-      to: "/manage/subscriptions",
-      icon: Rss,
-      label: "subscriptions",
-      lead: "manageSubscriptionsLead",
-    },
-    {
-      to: "/manage/unmatched",
-      icon: FileQuestion,
-      label: "unmatchedHeading",
-      lead: "unmatchedLead",
-    },
-  ],
-  [
-    {
-      to: "/manage/collections",
-      icon: FolderTree,
-      label: "collections",
-      lead: "manageCollectionsLead",
-    },
-    {
-      to: "/manage/bulk",
-      icon: ListTodo,
-      label: "bulkOpsHeading",
-      lead: "bulkOpsLead",
-      advanced: true,
-    },
-    {
-      to: "/manage/songbook",
-      icon: Music,
-      label: "songbookHeading",
-      lead: "songbookLead",
-      advanced: true,
-    },
-    { to: "/manage/tags", icon: Tags, label: "tagsHeading", lead: "tagsLead" },
-    {
-      to: "/manage/curation",
-      icon: Sparkles,
-      label: "curationHeading",
-      lead: "curationLead",
-      advanced: true,
-    },
-    {
-      to: "/manage/entities",
-      icon: Shapes,
-      label: "manageEntitiesTitle",
-      lead: "manageEntitiesLead",
-    },
-    { to: "/manage/items", icon: FilePen, label: "itemMetadataHeading", lead: "itemMetadataLead" },
-    {
-      to: "/manage/artwork",
-      icon: ImageIcon,
-      label: "artworkCandidates",
-      lead: "manageArtworkLead",
-    },
-    {
-      to: "/manage/markers",
-      icon: Bookmark,
-      label: "markersHeading",
-      lead: "markersLead",
-      advanced: true,
-    },
-    {
-      to: "/manage/field-locks",
-      icon: Lock,
-      label: "fieldLocksHeading",
-      lead: "fieldLocksLead",
-      advanced: true,
-    },
-    {
-      to: "/manage/navigation",
-      icon: PanelsTopLeft,
-      label: "navOverrideHeading",
-      lead: "navOverrideLead",
-      advanced: true,
-    },
-  ],
-  [
-    {
-      to: "/manage/restrictions",
-      icon: ShieldAlert,
-      label: "navUnlockRestricted",
-      lead: "restrictionsLead",
-    },
-    { to: "/manage/profile", icon: UserCog, label: "navSwitchProfile", lead: "profilesLead" },
-  ],
+export const MANAGE_NAV_GROUPS: { label: StringKey; items: NavItem[] }[] = [
+  {
+    label: "contentGroupFiles",
+    items: [
+      {
+        to: "/manage/folders",
+        icon: LibraryBig,
+        label: "libraryFolders",
+        lead: "manageLibrariesLead",
+      },
+      {
+        to: "/manage/media-manager",
+        icon: FolderKanban,
+        label: "mediaManagerTitle",
+        lead: "mediaManagerLead",
+      },
+      {
+        to: "/manage/upload",
+        icon: Upload,
+        label: "mediaUpload",
+        lead: "mediaUploadLead",
+      },
+      {
+        to: "/manage/rename",
+        icon: PencilLine,
+        label: "rename",
+        lead: "renameLead",
+        advanced: true,
+      },
+      {
+        to: "/manage/trash",
+        icon: Trash2,
+        label: "navTrash",
+        lead: "manageTrashLead",
+      },
+      {
+        to: "/manage/subscriptions",
+        icon: Rss,
+        label: "subscriptions",
+        lead: "manageSubscriptionsLead",
+      },
+    ],
+  },
+  {
+    label: "contentGroupOrganize",
+    items: [
+      {
+        to: "/manage/collections",
+        icon: FolderTree,
+        label: "collections",
+        lead: "manageCollectionsLead",
+      },
+      {
+        to: "/manage/tags",
+        icon: Tags,
+        label: "tagsHeading",
+        lead: "tagsLead",
+      },
+      {
+        to: "/manage/songbook",
+        icon: Music,
+        label: "songbookHeading",
+        lead: "songbookLead",
+        advanced: true,
+      },
+      {
+        to: "/manage/bulk",
+        icon: ListTodo,
+        label: "bulkOpsHeading",
+        lead: "bulkOpsLead",
+        advanced: true,
+      },
+    ],
+  },
+  {
+    label: "contentGroupFix",
+    items: [
+      {
+        to: "/manage/unmatched",
+        icon: FileQuestion,
+        label: "unmatchedHeading",
+        lead: "unmatchedLead",
+      },
+      {
+        to: "/manage/items",
+        icon: FilePen,
+        label: "itemMetadataHeading",
+        lead: "itemEditorLead",
+      },
+    ],
+  },
 ];
 
-// One admin area (CORE-2014): a task the Server console owns has its one page
-// there, so Manage keeps no copy of it. Each old Manage URL lands on the
-// Console page that now owns the task, so a bookmark still opens it.
-export const MOVED_TO_CONSOLE = [
+// Pages with a route and a heading but no menu entry: nothing in the menu or
+// the settings search opens them (CORE-5036).
+const OFF_MENU_ROUTES: NavItem[] = [
+  { to: "/manage/convert", icon: FileCog, label: "convert", lead: "convertLead" },
+];
+
+// One admin area (CORE-2014): each task has one page. An old URL of a page that
+// moved lands on the page that now owns the task, so a bookmark still opens it.
+// `reveal` names the control to show there, in a card that may be closed.
+export const MOVED_PAGES: { path: string; to: string; reveal?: string }[] = [
   { path: "operations", to: "/console/operations" },
   { path: "backups", to: "/console/backups" },
+  { path: "libraries", to: "/manage/folders" },
+  { path: "sources", to: "/console/sources" },
+  { path: "navigation", to: "/console/navigation" },
+  { path: "restrictions", to: "/settings", reveal: "settings.restrictions.pin" },
+  { path: "profile", to: "/profiles" },
 ];
 
 // The nav item of the current route: the one whose path the location is on or
@@ -312,10 +256,10 @@ const AREA_ROUTE: NavItem = {
   label: "manageTitle",
   lead: "manageLead",
 };
-const MANAGE_NAV_ROUTES = MANAGE_NAV_GROUPS.flat().map((item) => ({
-  path: `${item.to}/*`,
-  item,
-}));
+const MANAGE_NAV_ROUTES = [
+  ...MANAGE_NAV_GROUPS.flatMap((group) => group.items),
+  ...OFF_MENU_ROUTES,
+].map((item) => ({ path: `${item.to}/*`, item }));
 
 function currentRoute(pathname: string): NavItem {
   // Use the same path decoding and case matching as the rendered Routes.
@@ -329,13 +273,14 @@ function visibleNavGroups(
   advanced: boolean,
   current: NavItem,
   enabled: (id: string | undefined) => boolean,
-): NavItem[][] {
-  return MANAGE_NAV_GROUPS.map((group) =>
-    group.filter(
+): typeof MANAGE_NAV_GROUPS {
+  return MANAGE_NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter(
       (item) =>
         enabled(manageWorkflow(item.to)) && (advanced || !item.advanced || current === item),
     ),
-  ).filter((group) => group.length > 0);
+  })).filter((group) => group.items.length > 0);
 }
 
 const MANAGE_LOCK_COPY: AdminGateCopy = {
@@ -357,7 +302,10 @@ type ManageAdminLockProps = { children: ReactNode; onUnlock: () => void };
 
 function ManageAdminLock(props: ManageAdminLockProps) {
   const { pathname } = useLocation();
-  return <PageAdminLock key={pathname} {...props} />;
+  // The Edit item tabs share one page, so moving between them must not start
+  // it afresh and drop unsaved edits.
+  const item = matchPath("/manage/items/:mediaID/*", pathname)?.pathnameBase;
+  return <PageAdminLock key={item ?? pathname} {...props} />;
 }
 
 function PageAdminLock({ children, onUnlock }: ManageAdminLockProps) {
@@ -435,19 +383,8 @@ function AdminUnlocked({ onChange }: { onChange: (unlocked: boolean) => void }) 
 
 export function ManageArea() {
   const { setRegister } = useRegister();
-  const { isManager, loading, needsEnroll, session, switchProfile } = useSession();
-  const { key: locationKey } = useLocation();
+  const { isManager, loading, needsEnroll, session } = useSession();
   const t = useT();
-  const [switchFailure, setSwitchFailure] = useState<{
-    locationKey: string;
-    profileID: string;
-    reason: StringKey;
-  } | null>(null);
-  const [pinPrompt, setPinPrompt] = useState<{
-    locationKey: string;
-    profileID: string;
-    targetID: string;
-  } | null>(null);
   useEffect(() => setRegister("manage"), [setRegister]);
 
   if (loading) {
@@ -462,60 +399,12 @@ export function ManageArea() {
     return <Navigate to="/" replace />;
   }
 
-  const { profileID } = session;
-  const switchError =
-    switchFailure?.locationKey === locationKey && switchFailure.profileID === profileID
-      ? t(switchFailure.reason)
-      : "";
-
-  // A switch reloads the session and unmounts the workspace, even on refusal.
-  // Keep only the localized failure reason, scoped to the originating visit.
-  async function onSwitch(targetID: string, pin?: string) {
-    setSwitchFailure(null);
-    setPinPrompt(null);
-    try {
-      await switchProfile(targetID, pin);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "";
-      // An entry PIN set elsewhere after the roster loaded: the refused switch has
-      // reloaded the roster, so ask for the PIN instead of reporting a wrong one.
-      if (message === "profile PIN required" && pin === undefined) {
-        setPinPrompt({ locationKey, profileID, targetID });
-        return;
-      }
-      let reason: StringKey = "couldNotSwitchProfile";
-      if (message === "profile PIN attempts throttled") reason = "whosWatchingPinThrottled";
-      if (message === "profile PIN required") reason = "whosWatchingPinWrong";
-      setSwitchFailure({ locationKey, profileID, reason });
-    }
-  }
-
-  const pinPromptTarget =
-    pinPrompt?.locationKey === locationKey && pinPrompt.profileID === profileID
-      ? pinPrompt.targetID
-      : "";
-
-  return (
-    <ManageWorkspace
-      key={profileID}
-      onSwitch={onSwitch}
-      switchError={switchError}
-      pinPromptTarget={pinPromptTarget}
-    />
-  );
+  // Keyed so a Profile switch starts every page afresh.
+  return <ManageWorkspace key={session.profileID} />;
 }
 
-function ManageWorkspace({
-  onSwitch,
-  switchError,
-  pinPromptTarget,
-}: {
-  onSwitch: (id: string, pin?: string) => Promise<void>;
-  switchError: string;
-  pinPromptTarget: string;
-}) {
+function ManageWorkspace() {
   const { pathname } = useLocation();
-  const { session } = useSession();
   const t = useT();
   const [advanced] = useAdvancedSettings();
   const [unlockCount, setUnlockCount] = useState(0);
@@ -528,10 +417,6 @@ function ManageWorkspace({
   const route = currentRoute(pathname);
   const capability = manageWorkflow(route.to);
   const routeTitle = route.text ?? t(route.label);
-  const routeLead =
-    route.to === "/manage/restrictions" && session?.revealPinSet === false
-      ? "restrictionsSetupSubtitle"
-      : route.lead;
   if (capability && capabilitiesLoading) {
     return (
       <AppShell>
@@ -539,7 +424,7 @@ function ManageWorkspace({
       </AppShell>
     );
   }
-  if (!enabled(capability)) return <Navigate to="/manage/libraries" replace />;
+  if (!enabled(capability)) return <Navigate to="/manage/folders" replace />;
 
   return (
     <AppShell>
@@ -552,9 +437,10 @@ function ManageWorkspace({
         >
           <SettingsMenuIntro area="manage" visibleManagePage={visibleManagePage} />
           <div className="manage-nav">
-            {visibleNavGroups(advanced, route, enabled).map((group, i) => (
-              <div key={i} className="manage-nav-group">
-                {group.map((item) => (
+            {visibleNavGroups(advanced, route, enabled).map((group) => (
+              <div key={group.label} className="manage-nav-group">
+                <p className="manage-nav-group-label">{t(group.label)}</p>
+                {group.items.map((item) => (
                   // NavLink sets aria-current="page" on the active <a>; the
                   // Workbench active treatment (raised fill) keys off that attribute in manage.css — so the visual
                   // state and the assistive-tech state share one source of truth.
@@ -570,25 +456,16 @@ function ManageWorkspace({
 
         <div className="min-w-0 grow">
           {/* The route's one h1 and its lead; each ManageSection card title below is an h2. */}
-          <IconHeading icon={route.icon} title={routeTitle} lead={t(routeLead)} />
+          <IconHeading icon={route.icon} title={routeTitle} lead={t(route.lead)} />
           <ManageAdminLock onUnlock={onUnlock}>
             <RevealSetting />
             <Suspense fallback={<p className="text-sm text-muted-foreground">{t("loading")}</p>}>
               <Routes>
-                <Route index element={<Navigate to="/manage/libraries" replace />} />
+                <Route index element={<Navigate to="/manage/folders" replace />} />
                 <Route
-                  path="libraries"
+                  path="folders"
                   element={
-                    <LibrariesPage renameEnabled={!capabilitiesLoading && enabled("rename")} />
-                  }
-                />
-                <Route
-                  path="sources"
-                  element={
-                    <LibrariesPage
-                      sourcesOnly
-                      renameEnabled={!capabilitiesLoading && enabled("rename")}
-                    />
+                    <FoldersPage renameEnabled={!capabilitiesLoading && enabled("rename")} />
                   }
                 />
                 <Route path="convert" element={<ConvertPage />} />
@@ -601,35 +478,27 @@ function ManageWorkspace({
                 <Route path="bulk" element={<BulkOpsPage />} />
                 <Route path="songbook" element={<SongbookPage />} />
                 <Route path="tags" element={<TagsPage />} />
-                <Route path="curation" element={<CurationPage />} />
-                <Route path="entities" element={<EntityPage />} />
-                <Route path="items" element={<ItemMetadataPage />} />
-                <Route path="items/:mediaID" element={<ItemMetadataPage />} />
-                <Route path="artwork" element={<ArtworkPage />} />
-                <Route path="markers" element={<MarkersPage />} />
-                <Route path="field-locks" element={<FieldLocksPage />} />
-                <Route path="navigation" element={<NavOverridePage />} />
+                <Route path="items" element={<ItemEditorPage />} />
+                <Route path="items/:mediaID/:tab?" element={<ItemEditorPage />} />
+                {MOVED_TO_ITEM_EDITOR.map(({ path, tab }) => (
+                  <Route key={path} path={path} element={<MovedToItemEditor tab={tab} />} />
+                ))}
                 <Route path="unmatched" element={<UnmatchedPage />} />
                 <Route path="unmatched/:recordID" element={<UnmatchedRecordPage />} />
-                <Route path="restrictions" element={<RestrictionsPage />} />
-                <Route
-                  path="profile"
-                  element={
-                    <ProfilePage
-                      onSwitch={onSwitch}
-                      error={switchError}
-                      pinPromptTarget={pinPromptTarget}
-                    />
-                  }
-                />
-                {MOVED_TO_CONSOLE.map((route) => (
+                {MOVED_PAGES.map(({ path, to, reveal }) => (
                   <Route
-                    key={route.path}
-                    path={route.path}
-                    element={<Navigate to={route.to} replace />}
+                    key={path}
+                    path={path}
+                    element={
+                      <Navigate
+                        to={to}
+                        replace
+                        state={reveal ? { revealSetting: reveal } : undefined}
+                      />
+                    }
                   />
                 ))}
-                <Route path="*" element={<Navigate to="/manage/libraries" replace />} />
+                <Route path="*" element={<Navigate to="/manage/folders" replace />} />
               </Routes>
             </Suspense>
           </ManageAdminLock>

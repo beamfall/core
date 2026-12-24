@@ -465,6 +465,13 @@ export function Devices() {
       <Section
         heading="devicesHeading"
         lead="devicesLead"
+        collapsible
+        defaultOpen={devices.failed || expiryError}
+        status={
+          devices.data
+            ? t("foldDevices", { active: active.length, revoked: revoked.length })
+            : undefined
+        }
         actions={
           revocableCount > 0 ? (
             <ConfirmButton

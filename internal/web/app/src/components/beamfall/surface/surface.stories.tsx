@@ -52,7 +52,7 @@ export const EmbeddedPageShell: Story = {
         <GlassCard>
           <SurfaceHeading
             level={2}
-            title="Unlock Server Console"
+            title="Unlock server settings"
             lead="Confirm the administrator password to access host settings and system logs."
           />
           <form onSubmit={(event) => event.preventDefault()} className="flex flex-col gap-5">

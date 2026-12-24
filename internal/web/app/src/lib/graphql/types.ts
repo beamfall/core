@@ -771,6 +771,8 @@ export interface LibraryInfo {
   previewClips: boolean;
   /** False when a manager keeps this Library off Home (CORE-2360); absent or true = shown. */
   showOnHome?: boolean;
+  /** False when this Library records no new plays (CORE-5034); absent or true = recorded. */
+  watchHistory?: boolean;
   restricted: boolean;
   roots?: string[];
   /** The icon clients draw: the owner's choice, else the default. */
@@ -824,6 +826,12 @@ export interface LibraryRestrictedResult {
 export interface LibraryShowOnHomeResult {
   id: string;
   showOnHome: boolean;
+}
+
+/** The setLibraryWatchHistory result (CORE-5034). */
+export interface LibraryWatchHistoryResult {
+  id: string;
+  watchHistory: boolean;
 }
 
 /**

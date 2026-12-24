@@ -3,7 +3,7 @@ import { jellyfinCompatStrings } from "./jellyfin-compat";
 export const consoleAccessStrings = {
   en: {
     ...jellyfinCompatStrings.en,
-    consoleHeading: "Console",
+    consoleHeading: "Server",
     consoleOverviewHeading: "Overview",
     consoleOverviewLead: "Server status, attention queue, and first-run progress.",
     consoleMonitorGroup: "Monitor",
@@ -14,21 +14,21 @@ export const consoleAccessStrings = {
     consoleOverviewReady: "Ready",
     consoleOperationsDestination: "Operations",
     consoleNeedsAttentionHeading: "Needs attention",
-    consoleNeedsAttentionLead: "Actionable conditions link to the destination that owns the fix.",
+    consoleNeedsAttentionLead: "Open an item to see what is wrong and fix it.",
     consoleNeedsAttentionEmpty: "Nothing needs attention.",
     consoleOverviewNeedsLibrary: "Create or connect a Library.",
     consoleOverviewNeedsOwner: "Create the owner Profile.",
     showAdvancedSettings: "Show advanced settings",
     consoleLead: "Operator settings. Enter the server admin password to unlock.",
     adminPasswordLabel: "Admin password",
-    adminUnlockSubmit: "Unlock Console",
+    adminUnlockSubmit: "Unlock server settings",
     // The Manage area's in-place unlock (CORE-1197): the same Admin Session
     // gate as the Console, worded for a page rather than the Console.
     manageLockedTitle: "Admin password needed",
     manageLockedLead:
       "This page changes settings for everyone on the server, so it asks for the admin password first.",
     manageUnlockSubmit: "Unlock",
-    consoleActiveLead: "Console unlocked. The admin session is active.",
+    consoleActiveLead: "Server settings unlocked. The admin session is active.",
     adminSessionBadge: "Admin session",
     adminSessionTimeLeft: "{time} left",
     adminSessionSeconds: "{count, plural, one {# second} other {# seconds}}",
@@ -39,24 +39,24 @@ export const consoleAccessStrings = {
     sessionLifetimeLabel: "Sign-in session length",
     sessionLifetimeHelp:
       "How long a device stays signed in before it has to renew or sign in again.",
-    adminSessionLengthLabel: "Console unlock length",
+    adminSessionLengthLabel: "Server settings unlock length",
     adminSessionLengthHelp:
-      "How long the Console stays unlocked after you enter the admin password.",
+      "How long server settings stay unlocked after you enter the admin password.",
     sessionNeverExpire: "Never expire",
     sessionNeverExpireWarning:
-      "With Never expire, anyone who gets hold of a signed-in device keeps that access until you lock the Console, sign out or revoke the device.",
+      "With Never expire, anyone who gets hold of a signed-in device keeps that access until you lock server settings, sign out or revoke the device.",
     sessionLengthDays: "{count, plural, one {# day} other {# days}}",
     sessionLengthHours: "{count, plural, one {# hour} other {# hours}}",
     sessionLengthMinutes: "{count, plural, one {# minute} other {# minutes}}",
     couldNotSaveSessionLength: "Could not save the session length.",
-    adminLock: "Lock Console",
+    adminLock: "Lock server settings",
     adminUnlockRejected: "The admin password was not accepted.",
     accessSchedulePickProfile: "Choose a profile",
-    enforcedFiltersPickProfile: "Choose a profile above to set its rating ceilings.",
+    enforcedFiltersPickProfile: "Choose a profile above to set its rating limits.",
   },
   fr: {
     ...jellyfinCompatStrings.fr,
-    consoleHeading: "Console",
+    consoleHeading: "Serveur",
     consoleOverviewHeading: "Vue d’ensemble",
     consoleOverviewLead:
       "État du serveur, file d’attention et progression de la première configuration.",
@@ -68,8 +68,7 @@ export const consoleAccessStrings = {
     consoleOverviewReady: "Prêt",
     consoleOperationsDestination: "Opérations",
     consoleNeedsAttentionHeading: "À traiter",
-    consoleNeedsAttentionLead:
-      "Les situations à traiter renvoient vers la section qui permet de les corriger.",
+    consoleNeedsAttentionLead: "Ouvrez un élément pour voir le problème et le corriger.",
     consoleNeedsAttentionEmpty: "Rien à traiter.",
     consoleOverviewNeedsLibrary: "Créez ou connectez une bibliothèque.",
     consoleOverviewNeedsOwner: "Créez le profil du propriétaire.",
@@ -77,12 +76,12 @@ export const consoleAccessStrings = {
     consoleLead:
       "Réglages d’exploitation. Saisissez le mot de passe administrateur du serveur pour déverrouiller.",
     adminPasswordLabel: "Mot de passe administrateur",
-    adminUnlockSubmit: "Déverrouiller la console",
+    adminUnlockSubmit: "Déverrouiller les réglages du serveur",
     manageLockedTitle: "Mot de passe administrateur requis",
     manageLockedLead:
       "Cette page modifie les réglages pour tous les utilisateurs du serveur ; elle demande donc d’abord le mot de passe administrateur.",
     manageUnlockSubmit: "Déverrouiller",
-    consoleActiveLead: "Console déverrouillée. La session administrateur est active.",
+    consoleActiveLead: "Réglages du serveur déverrouillés. La session administrateur est active.",
     adminSessionBadge: "Session admin",
     adminSessionTimeLeft: "Temps restant : {time}",
     adminSessionSeconds: "{count, plural, one {# seconde} other {# secondes}}",
@@ -93,25 +92,25 @@ export const consoleAccessStrings = {
     sessionLifetimeLabel: "Durée de la session de connexion",
     sessionLifetimeHelp:
       "Durée pendant laquelle un appareil reste connecté avant de devoir renouveler sa session ou se reconnecter.",
-    adminSessionLengthLabel: "Durée de déverrouillage de la console",
+    adminSessionLengthLabel: "Durée de déverrouillage des réglages du serveur",
     adminSessionLengthHelp:
-      "Durée pendant laquelle la console reste déverrouillée après la saisie du mot de passe administrateur.",
+      "Durée pendant laquelle les réglages du serveur restent déverrouillés après la saisie du mot de passe administrateur.",
     sessionNeverExpire: "Ne jamais expirer",
     sessionNeverExpireWarning:
-      "Avec Ne jamais expirer, toute personne qui met la main sur un appareil connecté conserve cet accès jusqu’à ce que vous verrouilliez la console, vous déconnectiez ou révoquiez l’appareil.",
+      "Avec Ne jamais expirer, toute personne qui met la main sur un appareil connecté conserve cet accès jusqu’à ce que vous verrouilliez les réglages du serveur, vous déconnectiez ou révoquiez l’appareil.",
     sessionLengthDays: "{count, plural, one {# jour} other {# jours}}",
     sessionLengthHours: "{count, plural, one {# heure} other {# heures}}",
     sessionLengthMinutes: "{count, plural, one {# minute} other {# minutes}}",
     couldNotSaveSessionLength: "Impossible d’enregistrer la durée de session.",
-    adminLock: "Verrouiller la console",
+    adminLock: "Verrouiller les réglages du serveur",
     adminUnlockRejected: "Le mot de passe administrateur a été refusé.",
     accessSchedulePickProfile: "Choisir un profil",
     enforcedFiltersPickProfile:
-      "Choisissez un profil ci-dessus pour définir ses plafonds de classification.",
+      "Choisissez un profil ci-dessus pour définir ses limites de classification.",
   },
   de: {
     ...jellyfinCompatStrings.de,
-    consoleHeading: "Konsole",
+    consoleHeading: "Server",
     consoleOverviewHeading: "Übersicht",
     consoleOverviewLead: "Serverstatus, Aufgabenliste und Fortschritt der Ersteinrichtung.",
     consoleMonitorGroup: "Überwachung",
@@ -122,20 +121,19 @@ export const consoleAccessStrings = {
     consoleOverviewReady: "Bereit",
     consoleOperationsDestination: "Betrieb",
     consoleNeedsAttentionHeading: "Handlungsbedarf",
-    consoleNeedsAttentionLead:
-      "Handlungsbedarf verlinkt auf den Bereich, in dem sich das Problem beheben lässt.",
+    consoleNeedsAttentionLead: "Öffne einen Eintrag, um das Problem zu sehen und zu beheben.",
     consoleNeedsAttentionEmpty: "Es besteht kein Handlungsbedarf.",
     consoleOverviewNeedsLibrary: "Erstelle eine Bibliothek oder verbinde eine.",
     consoleOverviewNeedsOwner: "Erstelle das Profil des Eigentümers.",
-    showAdvancedSettings: "Erweiterte Einstellungen anzeigen",
+    showAdvancedSettings: "Erweiterte Einstellungen",
     consoleLead: "Betriebseinstellungen. Gib das Server-Admin-Passwort ein, um zu entsperren.",
     adminPasswordLabel: "Admin-Passwort",
-    adminUnlockSubmit: "Konsole entsperren",
+    adminUnlockSubmit: "Servereinstellungen entsperren",
     manageLockedTitle: "Admin-Passwort erforderlich",
     manageLockedLead:
       "Diese Seite ändert Einstellungen für alle auf dem Server, deshalb fragt sie zuerst nach dem Admin-Passwort.",
     manageUnlockSubmit: "Entsperren",
-    consoleActiveLead: "Konsole entsperrt. Die Admin-Sitzung ist aktiv.",
+    consoleActiveLead: "Servereinstellungen entsperrt. Die Admin-Sitzung ist aktiv.",
     adminSessionBadge: "Admin-Sitzung",
     adminSessionTimeLeft: "Verbleibend: {time}",
     adminSessionSeconds: "{count, plural, one {# Sekunde} other {# Sekunden}}",
@@ -146,17 +144,17 @@ export const consoleAccessStrings = {
     sessionLifetimeLabel: "Dauer der Anmeldesitzung",
     sessionLifetimeHelp:
       "Wie lange ein Gerät angemeldet bleibt, bevor es die Sitzung erneuern oder sich erneut anmelden muss.",
-    adminSessionLengthLabel: "Dauer der Konsolenentsperrung",
+    adminSessionLengthLabel: "Entsperrdauer der Servereinstellungen",
     adminSessionLengthHelp:
-      "Wie lange die Konsole nach Eingabe des Admin-Passworts entsperrt bleibt.",
+      "Wie lange die Servereinstellungen nach Eingabe des Admin-Passworts entsperrt bleiben.",
     sessionNeverExpire: "Nie ablaufen",
     sessionNeverExpireWarning:
-      "Mit „Nie ablaufen“ behält jeder, der an ein angemeldetes Gerät gelangt, diesen Zugriff, bis Sie die Konsole sperren, sich abmelden oder das Gerät widerrufen.",
+      "Mit „Nie ablaufen“ behält jeder, der an ein angemeldetes Gerät gelangt, diesen Zugriff, bis Sie die Servereinstellungen sperren, sich abmelden oder das Gerät widerrufen.",
     sessionLengthDays: "{count, plural, one {# Tag} other {# Tage}}",
     sessionLengthHours: "{count, plural, one {# Stunde} other {# Stunden}}",
     sessionLengthMinutes: "{count, plural, one {# Minute} other {# Minuten}}",
     couldNotSaveSessionLength: "Die Sitzungsdauer konnte nicht gespeichert werden.",
-    adminLock: "Konsole sperren",
+    adminLock: "Servereinstellungen sperren",
     adminUnlockRejected: "Das Admin-Passwort wurde nicht akzeptiert.",
     accessSchedulePickProfile: "Profil auswählen",
     enforcedFiltersPickProfile:
@@ -164,7 +162,7 @@ export const consoleAccessStrings = {
   },
   es: {
     ...jellyfinCompatStrings.es,
-    consoleHeading: "Consola",
+    consoleHeading: "Servidor",
     consoleOverviewHeading: "Resumen",
     consoleOverviewLead:
       "Estado del servidor, cola de atención y progreso de la primera configuración.",
@@ -176,8 +174,7 @@ export const consoleAccessStrings = {
     consoleOverviewReady: "Listo",
     consoleOperationsDestination: "Operaciones",
     consoleNeedsAttentionHeading: "Requiere atención",
-    consoleNeedsAttentionLead:
-      "Las situaciones que requieren acción enlazan al apartado donde se solucionan.",
+    consoleNeedsAttentionLead: "Abre un elemento para ver el problema y solucionarlo.",
     consoleNeedsAttentionEmpty: "Nada requiere atención.",
     consoleOverviewNeedsLibrary: "Crea o conecta una biblioteca.",
     consoleOverviewNeedsOwner: "Crea el perfil del propietario.",
@@ -185,12 +182,13 @@ export const consoleAccessStrings = {
     consoleLead:
       "Ajustes del operador. Introduce la contraseña de administrador del servidor para desbloquear.",
     adminPasswordLabel: "Contraseña de administrador",
-    adminUnlockSubmit: "Desbloquear la consola",
+    adminUnlockSubmit: "Desbloquear los ajustes del servidor",
     manageLockedTitle: "Se necesita la contraseña de administrador",
     manageLockedLead:
       "Esta página cambia ajustes para todos en el servidor, así que primero pide la contraseña de administrador.",
     manageUnlockSubmit: "Desbloquear",
-    consoleActiveLead: "Consola desbloqueada. La sesión de administrador está activa.",
+    consoleActiveLead:
+      "Ajustes del servidor desbloqueados. La sesión de administrador está activa.",
     adminSessionBadge: "Sesión de administrador",
     adminSessionTimeLeft: "Tiempo restante: {time}",
     adminSessionSeconds: "{count, plural, one {# segundo} other {# segundos}}",
@@ -201,24 +199,24 @@ export const consoleAccessStrings = {
     sessionLifetimeLabel: "Duración de la sesión iniciada",
     sessionLifetimeHelp:
       "Cuánto tiempo permanece un dispositivo con la sesión iniciada antes de tener que renovarla o volver a iniciarla.",
-    adminSessionLengthLabel: "Duración del desbloqueo de la consola",
+    adminSessionLengthLabel: "Duración del desbloqueo de los ajustes del servidor",
     adminSessionLengthHelp:
-      "Cuánto tiempo permanece desbloqueada la consola después de introducir la contraseña de administrador.",
+      "Cuánto tiempo permanecen desbloqueados los ajustes del servidor después de introducir la contraseña de administrador.",
     sessionNeverExpire: "No caducar nunca",
     sessionNeverExpireWarning:
-      "Con No caducar nunca, cualquiera que se haga con un dispositivo con la sesión iniciada conserva ese acceso hasta que bloquees la consola, cierres la sesión o revoques el dispositivo.",
+      "Con No caducar nunca, cualquiera que se haga con un dispositivo con la sesión iniciada conserva ese acceso hasta que bloquees los ajustes del servidor, cierres la sesión o revoques el dispositivo.",
     sessionLengthDays: "{count, plural, one {# día} other {# días}}",
     sessionLengthHours: "{count, plural, one {# hora} other {# horas}}",
     sessionLengthMinutes: "{count, plural, one {# minuto} other {# minutos}}",
     couldNotSaveSessionLength: "No se pudo guardar la duración de la sesión.",
-    adminLock: "Bloquear la consola",
+    adminLock: "Bloquear los ajustes del servidor",
     adminUnlockRejected: "No se aceptó la contraseña de administrador.",
     accessSchedulePickProfile: "Elige un perfil",
     enforcedFiltersPickProfile: "Elige un perfil arriba para fijar sus límites de clasificación.",
   },
   pt: {
     ...jellyfinCompatStrings.pt,
-    consoleHeading: "Console",
+    consoleHeading: "Servidor",
     consoleOverviewHeading: "Visão geral",
     consoleOverviewLead:
       "Status do servidor, fila de atenção e progresso da primeira configuração.",
@@ -230,21 +228,21 @@ export const consoleAccessStrings = {
     consoleOverviewReady: "Pronto",
     consoleOperationsDestination: "Operações",
     consoleNeedsAttentionHeading: "Requer atenção",
-    consoleNeedsAttentionLead:
-      "As condições que exigem ação levam à área onde elas são resolvidas.",
+    consoleNeedsAttentionLead: "Abra um item para ver o problema e corrigi-lo.",
     consoleNeedsAttentionEmpty: "Nada requer atenção.",
     consoleOverviewNeedsLibrary: "Crie ou conecte uma biblioteca.",
     consoleOverviewNeedsOwner: "Crie o perfil do proprietário.",
-    showAdvancedSettings: "Mostrar configurações avançadas",
+    showAdvancedSettings: "Configurações avançadas",
     consoleLead:
       "Configurações do operador. Digite a senha de administrador do servidor para desbloquear.",
     adminPasswordLabel: "Senha de administrador",
-    adminUnlockSubmit: "Desbloquear o console",
+    adminUnlockSubmit: "Desbloquear as configurações do servidor",
     manageLockedTitle: "Senha de administrador necessária",
     manageLockedLead:
       "Esta página altera configurações para todos no servidor, por isso pede primeiro a senha de administrador.",
     manageUnlockSubmit: "Desbloquear",
-    consoleActiveLead: "Console desbloqueado. A sessão de administrador está ativa.",
+    consoleActiveLead:
+      "Configurações do servidor desbloqueadas. A sessão de administrador está ativa.",
     adminSessionBadge: "Sessão de administrador",
     adminSessionTimeLeft: "Tempo restante: {time}",
     adminSessionSeconds: "{count, plural, one {# segundo} other {# segundos}}",
@@ -255,17 +253,17 @@ export const consoleAccessStrings = {
     sessionLifetimeLabel: "Duração da sessão iniciada",
     sessionLifetimeHelp:
       "Por quanto tempo um dispositivo permanece conectado antes de precisar renovar a sessão ou entrar novamente.",
-    adminSessionLengthLabel: "Duração do desbloqueio do console",
+    adminSessionLengthLabel: "Duração do desbloqueio das configurações do servidor",
     adminSessionLengthHelp:
-      "Por quanto tempo o console permanece desbloqueado depois que você digita a senha de administrador.",
+      "Por quanto tempo as configurações do servidor permanecem desbloqueadas depois que você digita a senha de administrador.",
     sessionNeverExpire: "Nunca expirar",
     sessionNeverExpireWarning:
-      "Com Nunca expirar, qualquer pessoa que tenha acesso a um dispositivo conectado mantém esse acesso até você bloquear o console, sair ou revogar o dispositivo.",
+      "Com Nunca expirar, qualquer pessoa que tenha acesso a um dispositivo conectado mantém esse acesso até você bloquear as configurações do servidor, sair ou revogar o dispositivo.",
     sessionLengthDays: "{count, plural, one {# dia} other {# dias}}",
     sessionLengthHours: "{count, plural, one {# hora} other {# horas}}",
     sessionLengthMinutes: "{count, plural, one {# minuto} other {# minutos}}",
     couldNotSaveSessionLength: "Não foi possível salvar a duração da sessão.",
-    adminLock: "Bloquear o console",
+    adminLock: "Bloquear as configurações do servidor",
     adminUnlockRejected: "A senha de administrador não foi aceita.",
     accessSchedulePickProfile: "Escolha um perfil",
     enforcedFiltersPickProfile:

@@ -445,6 +445,22 @@ button.path-browser-crumb:hover {
   border-top: 0;
 }
 
+/* One row of a list of settings: title and status share a line. */
+.collapsible-card.is-row > .collapsible-card-summary {
+  align-items: center;
+  padding: 6px 0;
+}
+
+.collapsible-card.is-row > .collapsible-card-summary .collapsible-card-text {
+  flex-flow: row wrap;
+  align-items: baseline;
+  gap: 0 12px;
+}
+
+.collapsible-card.is-row .collapsible-card-lead {
+  overflow-wrap: anywhere;
+}
+
 .collapsible-card-summary {
   display: flex;
   align-items: flex-start;

@@ -59,7 +59,8 @@ describe("PlaybackCache", () => {
     expect(await screen.findByText("Configured")).toBeVisible();
     expect(screen.getByText("128")).toBeVisible();
     expect(screen.getByText("Ready")).toBeVisible();
-    expect(screen.getByText("17.1 GB / 29.8 GB")).toBeVisible();
+    // The fold status and the body both say it; failed copies open the fold.
+    expect(screen.getAllByText("17.1 GB / 29.8 GB")[1]).toBeVisible();
     expect(fetchPlaybackCache).toHaveBeenCalled();
   });
 
@@ -86,9 +87,9 @@ describe("PlaybackCache", () => {
     renderPanel();
 
     expect(
-      await screen.findByText("The playback rendition cache is not configured."),
+      (await screen.findAllByText("Prepared playback copies are not set up."))[0],
     ).toBeVisible();
-    expect(screen.queryByText("Precompute")).toBeNull();
+    expect(screen.queryByText("Prepare")).toBeNull();
   });
 
   it("renders the unavailable state when the query fails", async () => {
@@ -96,7 +97,7 @@ describe("PlaybackCache", () => {
     renderPanel();
 
     expect(
-      await screen.findByText("The playback rendition cache is unavailable right now."),
+      await screen.findByText("Prepared playback copies are unavailable right now."),
     ).toBeVisible();
   });
 
@@ -105,8 +106,8 @@ describe("PlaybackCache", () => {
     renderPanel();
     await screen.findByText("Configured");
 
-    await user.type(screen.getByLabelText("Media ID"), "media-7f3a{Enter}");
-    await user.click(screen.getByRole("button", { name: "Precompute" }));
+    await user.type(screen.getByLabelText("Title"), "media-7f3a{Enter}");
+    await user.click(screen.getByRole("button", { name: "Prepare" }));
 
     expect(precomputePlaybackRenditions).toHaveBeenCalledWith("media-7f3a");
     await waitFor(() => expect(fetchPlaybackCache).toHaveBeenCalledTimes(2));
@@ -117,10 +118,10 @@ describe("PlaybackCache", () => {
     renderPanel();
     await screen.findByText("Configured");
 
-    await user.click(screen.getByRole("button", { name: "Evict over budget" }));
+    await user.click(screen.getByRole("button", { name: "Free up space" }));
     await user.click(
       await screen.findByRole("button", {
-        name: "Evict over budget",
+        name: "Free up space",
         hidden: false,
       }),
     );

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -69,6 +69,13 @@ const devices: DeviceInfo[] = [
   },
 ];
 
+/** Opens a folded card, as someone using its controls would. */
+async function openCard(title: string) {
+  const heading = await screen.findByRole("heading", { name: title });
+  fireEvent.click(heading);
+  expect(heading.closest("details")).toHaveAttribute("open");
+}
+
 function renderDevices() {
   return render(
     <I18nProvider>
@@ -114,6 +121,7 @@ afterEach(cleanup);
 describe("Devices (ADR-0081 administration)", () => {
   it("lists devices with roles and marks this device — never offering to revoke it", async () => {
     renderDevices();
+    await openCard("Devices");
 
     const currentRow = (await screen.findByText("My Browser")).closest("tr")!;
     expect(screen.queryByRole("combobox", { name: "Revoke inactive devices" })).toBeNull();
@@ -139,6 +147,7 @@ describe("Devices (ADR-0081 administration)", () => {
 
   it("promotes a non-current device behind a confirm", async () => {
     renderDevices();
+    await openCard("Devices");
     const otherRow = (await screen.findByText("Living Room TV")).closest("tr")!;
     await userEvent.click(within(otherRow).getByRole("button", { name: /^promote$/i }));
     const dialog = await screen.findByRole("alertdialog");
@@ -153,6 +162,7 @@ describe("Devices (ADR-0081 administration)", () => {
 
   it("demotes a non-current manager device behind a confirm", async () => {
     renderDevices();
+    await openCard("Devices");
     const otherRow = (await screen.findByText("Kitchen Tablet")).closest("tr")!;
     await userEvent.click(within(otherRow).getByRole("button", { name: /^demote$/i }));
     const dialog = await screen.findByRole("alertdialog");
@@ -167,6 +177,7 @@ describe("Devices (ADR-0081 administration)", () => {
 
   it("revokes a non-current device behind a confirm", async () => {
     renderDevices();
+    await openCard("Devices");
     const otherRow = (await screen.findByText("Living Room TV")).closest("tr")!;
     await userEvent.click(within(otherRow).getByRole("button", { name: /^revoke$/i }));
     // The confirm dialog opens; click its action (scoped to the dialog so we
@@ -186,7 +197,7 @@ describe("Devices (ADR-0081 administration)", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(
       within(dialog).getByRole("heading", {
-        name: /whoever redeems it can manage this server/i,
+        name: /whoever uses it can manage this server/i,
       }),
     ).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: /manager code/i }));
@@ -281,7 +292,7 @@ describe("Devices (ADR-0081 administration)", () => {
     await userEvent.click(screen.getByRole("button", { name: /viewer code/i }));
 
     expect(
-      await screen.findByText(/open this Console at the server's network address/),
+      await screen.findByText(/open this page at the server's network address/),
     ).toBeInTheDocument();
     expect(screen.queryByRole("img", { name: /QR code/ })).toBeNull();
   });
@@ -302,6 +313,7 @@ describe("Devices (ADR-0081 administration)", () => {
   it("shows a browser that signed out as signed out, not active", async () => {
     vi.mocked(fetchDevices).mockResolvedValue([devices[0], { ...devices[1], signedIn: false }]);
     renderDevices();
+    await openCard("Devices");
 
     const row = (await screen.findByText("Living Room TV")).closest("tr")!;
     expect(within(row).getByText("Signed out")).toBeInTheDocument();
@@ -335,17 +347,19 @@ describe("Devices (ADR-0081 administration)", () => {
       },
     ]);
     renderDevices();
+    await openCard("Devices");
 
     expect(await screen.findByText("ID …aaa111")).toBeInTheDocument();
     expect(screen.getByText("ID …bbb222")).toBeInTheDocument();
     const fold = screen.getByText("1 revoked device").closest("details")!;
     expect(fold).not.toHaveAttribute("open");
     expect(within(fold).getByText("Old Phone")).toBeInTheDocument();
-    expect(screen.getByText("ID …bbb222").closest("details")).toBeNull();
+    expect(fold).not.toContainElement(screen.getByText("ID …bbb222"));
   });
 
   it("persists the remote-enrollment toggle", async () => {
     renderDevices();
+    await openCard("Remote enrollment");
     const toggle = await screen.findByRole("switch", {
       name: /allow remote enrollment/i,
     });
@@ -359,6 +373,7 @@ describe("Devices (ADR-0081 administration)", () => {
 
   it("explains pairing codes and remote enrollment and links to remote access (CORE-2445)", async () => {
     renderDevices();
+    await openCard("Remote enrollment");
     await screen.findByRole("switch", { name: /allow remote enrollment/i });
     expect(screen.getByText(/pairing code or use demo enrollment/i)).toBeInTheDocument();
     expect(
@@ -379,6 +394,7 @@ it("persists the selected inactivity period", async () => {
   vi.mocked(fetchConsoleConfig).mockResolvedValue({ ...config, deviceExpiryDays: 0 });
   vi.mocked(setConsoleConfig).mockResolvedValue({ ...config, deviceExpiryDays: 30 });
   renderDevices();
+  await openCard("Devices");
   const trigger = await screen.findByRole("combobox", { name: "Revoke inactive devices" });
   await user.click(trigger);
   await user.click(await screen.findByRole("option", { name: "30 days" }));
@@ -398,6 +414,8 @@ it("serializes remote enrollment and expiry saves so older responses cannot rese
     return { ...config, remoteEnrollmentEnabled: false };
   });
   renderDevices();
+  await openCard("Devices");
+  await openCard("Remote enrollment");
   const trigger = await screen.findByRole("combobox", { name: "Revoke inactive devices" });
   const toggle = await screen.findByRole("switch", { name: /allow remote enrollment/i });
   await user.click(toggle);

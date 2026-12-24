@@ -39,6 +39,7 @@ const LEGACY_CROSS_AREA_IMPORTS = [
   "areas/console/index.tsx",
   "areas/console/lib/previewMedia.ts",
   "areas/console/sections/Config.tsx",
+  "areas/console/sections/FeedDefaults.tsx",
   "areas/manage/index.tsx",
   "areas/manage/pages/AddFeedDialog.tsx",
   "areas/manage/pages/BackupExportPage.tsx",
@@ -46,9 +47,7 @@ const LEGACY_CROSS_AREA_IMPORTS = [
   "areas/manage/pages/BackupOpsSection.tsx",
   "areas/manage/pages/BulkOpsPage.tsx",
   "areas/manage/pages/EditFeedDialog.tsx",
-  "areas/manage/pages/FeedSettingsSection.tsx",
   "areas/manage/pages/FeedSubscriptionRow.tsx",
-  "areas/manage/pages/ProfileSettings.tsx",
   "areas/manage/pages/SeedFolderSection.tsx",
   "areas/manage/pages/SongbookPage.tsx",
   "areas/manage/pages/SubscriptionsPage.tsx",
@@ -60,6 +59,7 @@ const LEGACY_CROSS_AREA_IMPORTS = [
   "areas/viewer/index.tsx",
   "areas/viewer/pages/CollectionPage.tsx",
   "areas/viewer/pages/LibraryBrowsePage.tsx",
+  "areas/viewer/pages/ProfileAdminSettings.tsx",
   "areas/viewer/pages/ProfilePickerPage.tsx",
 ] as const;
 

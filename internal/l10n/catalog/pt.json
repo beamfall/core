@@ -62,5 +62,5 @@
   "station.reason.shared": "Relacionada por {title}",
   "station.short": "Poucas faixas correspondem, então esta rádio é curta.",
   "watch_party.participant_fallback": "Participante",
-  "workflow.capability_disabled": "Esta ferramenta está desativada em Console → Recursos opcionais."
+  "workflow.capability_disabled": "Esta ferramenta está desativada em Servidor → Recursos opcionais."
 }

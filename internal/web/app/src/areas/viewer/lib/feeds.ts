@@ -17,6 +17,9 @@ import type { StringKey } from "@/strings";
 /** The latest-N count the server applies when a follow names none. */
 export const DEFAULT_LATEST_N = 3;
 
+// The counts the feed forms offer for "newest N" choices.
+export const COUNT_PRESETS = [1, 3, 5, 10, 25, 50].map((n) => ({ value: n, label: String(n) }));
+
 /** Policies a follow can start with. Everything needs a confirmation that
  * shows the catalogue size, so it is offered only on a followed feed. */
 export const FOLLOW_POLICIES = ["latest", "new-only", "stream-only"] as const;

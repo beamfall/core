@@ -31,7 +31,7 @@ async function unlock() {
     </I18nProvider>,
   );
   await userEvent.type(await screen.findByLabelText("Admin password"), "correct horse");
-  await userEvent.click(screen.getByRole("button", { name: "Unlock Console" }));
+  await userEvent.click(screen.getByRole("button", { name: "Unlock server settings" }));
 }
 
 describe("AdminSessionGate", () => {

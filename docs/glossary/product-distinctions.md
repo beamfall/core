@@ -112,7 +112,8 @@ The single server-embedded web app (`go:embed`, AGPL), in three areas: **Viewer*
 client at the root — Layouts, Profiles, the Reveal contract), **Manage** (the Manager
 surfaces, for a promoted MANAGER browser + adult Profile), **Admin** (the **Console**, behind
 an **Admin Session**). Also owns first-run onboarding (a fresh server's root URL is the setup
-wizard). Installable PWA (shell caching only).
+wizard). Installable PWA (shell caching only). On screen the Manage area is labelled **Content**
+and the Admin area **Server**; routes keep `/manage` and `/console`.
 _Avoid_: "the PWA" as a separate product (it's one app), treating the web Viewer as a lesser
 client (it honors every contract the native clients do).
 

@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Label } from "@/components/ui/label";
+import { SessionContext } from "@/lib/sessionContext";
 import {
   createAvatarSvgDataUri,
   STORY_LIBRARIES,
@@ -15,13 +16,17 @@ import { LibraryIconPicker } from "./LibraryIconPicker";
 import { RescanAllButton, RescanButton, RescanStatus } from "./LibraryRescan";
 import { MediaMetadataEditor } from "./MediaMetadataEditor";
 import { MetadataAttributionText } from "./MetadataAttributionText";
+import { PinEntryForm } from "./PinEntryForm";
+import { PinField } from "./PinField";
 import { PinSetupForm } from "./PinSetupForm";
 import { AvatarChooser } from "./profile/AvatarChooser";
 import { AVATAR_PICTURES, AVATAR_TONES, avatarToken } from "./profile/avatar";
 import { type AvatarSize, ProfileAvatar } from "./profile/ProfileAvatar";
 import { ProfilePhotoEditor } from "./profile/ProfilePhotoEditor";
 import { QrCode } from "./QrCode";
+import { RestrictionsPin } from "./RestrictionsPin";
 import { ServerActivity } from "./ServerActivity";
+import { SourceHealthNote } from "./SourceHealthNote";
 import { PathPickerField } from "./workbench/PathPickerField";
 
 const meta: Meta = {
@@ -408,4 +413,56 @@ export const ProfileAndPinControls: Story = {
       </div>
     );
   },
+};
+
+export const PinEntry: Story = {
+  render: () => {
+    const [error, setError] = useState<string | null>(null);
+    return (
+      <div className="max-w-sm space-y-6">
+        <PinEntryForm
+          submitLabel="Unlock"
+          error={error}
+          onSubmitPin={() => setError("That PIN is not right.")}
+        />
+        <PinField id="story-pin" label="New PIN" hint="Use at least 4 characters." />
+      </div>
+    );
+  },
+};
+
+export const SourceHealthNotes: Story = {
+  render: () => (
+    <div className="space-y-3">
+      <SourceHealthNote
+        sourceHealth={{ state: "notAnswering", lastSuccessAt: "2026-12-14T22:10:00Z" }}
+      />
+      <SourceHealthNote sourceHealth={{ state: "notAnswering", lastSuccessAt: null }} />
+    </div>
+  ),
+};
+
+/** The Restrictions controls with the story session in one state. */
+function RestrictionsState({ revealed, pinSet }: { revealed: boolean; pinSet: boolean }) {
+  const base = useContext(SessionContext);
+  if (!base?.session) return null;
+  return (
+    <SessionContext.Provider
+      value={{ ...base, revealed, session: { ...base.session, revealed, revealPinSet: pinSet } }}
+    >
+      <RestrictionsPin setting="settings.restrictions.pin" librariesLink />
+    </SessionContext.Provider>
+  );
+}
+
+export const RestrictionsNoPin: Story = {
+  render: () => <RestrictionsState revealed={false} pinSet={false} />,
+};
+
+export const RestrictionsLocked: Story = {
+  render: () => <RestrictionsState revealed={false} pinSet />,
+};
+
+export const RestrictionsUnlocked: Story = {
+  render: () => <RestrictionsState revealed pinSet />,
 };

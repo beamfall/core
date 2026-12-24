@@ -64,20 +64,44 @@ describe("settings index anchors", () => {
     const manageIndex = readFileSync(join(AREAS, "manage/index.tsx"), "utf8");
     for (const page of SETTINGS_INDEX) {
       if (page.area === "console") expect(consoleIndex).toContain(`path: "${page.path}"`);
-      else expect(manageIndex).toContain(`to: "/manage/${page.path}"`);
+      else if (page.area === "manage") {
+        expect(manageIndex).toContain(`to: "/manage/${page.path}"`);
+      } else expect(page).toMatchObject({ area: "settings", path: "" });
     }
   });
 });
 
 describe("searchSettings", () => {
   const pages: SearchablePage[] = [
-    { area: "console", path: "config", label: "navPlaybackSignIn" },
+    { area: "console", path: "config", label: "consolePlaybackHeading" },
     { area: "manage", path: "trash", label: "navTrash", lead: "manageTrashLead" },
   ];
 
   it("finds the Console Sources page by name, Live TV or playlist", () => {
     for (const query of ["sources", "live tv", "playlist"]) {
       expect(searchSettings(query, t).some((r) => r.key === "console:sources")).toBe(true);
+    }
+  });
+
+  it("leads Audiobook health to Library health (CORE-5036)", () => {
+    const [first] = searchSettings("audiobook health", t);
+    expect(first).toMatchObject({ area: "console", path: "health" });
+  });
+
+  it("does not offer Convert, whose page is off the menu (CORE-5036)", () => {
+    expect(searchSettings("convert", t, { limit: 50 }).some((r) => r.path === "convert")).toBe(
+      false,
+    );
+  });
+
+  it("finds a person's own PIN and subtitle languages in their settings (CORE-5036)", () => {
+    for (const [query, setting] of [
+      ["profile pin", "settings.profile.entryPin"],
+      ["subtitle languages", "settings.profile.subtitleLanguages"],
+    ]) {
+      expect(searchSettings(query, t, { limit: 50 })).toContainEqual(
+        expect.objectContaining({ area: "settings", path: "", setting }),
+      );
     }
   });
 
@@ -91,7 +115,7 @@ describe("searchSettings", () => {
       area: "console",
       path: "config",
       setting: "console.playback.maxTranscodes",
-      page: "Playback & sign-in",
+      page: "Playback",
     });
   });
 

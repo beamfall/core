@@ -100,6 +100,10 @@ func (s *scanWalkState) deferUnprobedTags(task *workerTask) (bool, error) {
 }
 
 func (s *scanWalkState) consumeTask(task *workerTask) error {
+	if task.dropped {
+		s.result.FilesDropped++
+		return nil
+	}
 	if task.err != nil {
 		return task.err
 	}
@@ -270,7 +274,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// parser fields, or a Media without a duration) refreshes them.
 	if task.probe.succeeded {
 		applyProbeFacts(&imported, task.probe.value)
-		if _, stale := s.backfillStale[stored.MediaID]; stale {
+		if s.owesHydration(stored.MediaID) {
 			imported.TagHydrationMarker = s.tagHydrationMarker
 		}
 	} else {
@@ -369,7 +373,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// The unchanged import refreshed caption files. A failed tag probe
 	// must not replace metadata with filename hints or trigger a retry
 	// against potentially different bytes during this scan.
-	if _, stale := s.backfillStale[stored.MediaID]; stale && s.parserReadsTags && s.tagHydrationMarker != "" && !task.probe.succeeded {
+	if s.owesHydration(stored.MediaID) && s.parserReadsTags && s.tagHydrationMarker != "" && !task.probe.succeeded {
 		if err := s.refreshAttachedSidecars(media.ID, path, stored.ContentFingerprint); err != nil {
 			return err
 		}
@@ -394,7 +398,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		return err
 	}
 	s.noteVersion(versionKey, path, media.ID)
-	if err := s.hydrateUnchanged(media, path, stored.ContentFingerprint, task.probe); err != nil {
+	if err := s.hydrateUnchanged(media, path, stored.ContentFingerprint, task.probe, s.owesHydration(stored.MediaID, media.ID)); err != nil {
 		return err
 	}
 	if err := s.queueCompletion(path, media.ID, stored.ContentFingerprint, imported.Class == store.MediaClassImage); err != nil {
@@ -693,15 +697,17 @@ func applyProbeFacts(imported *store.ImportMediaFile, probe ffmpeg.Probe) {
 // hydrateUnchanged hydrates an unchanged file again when a backfill scan owes
 // it hydration, and otherwise, or when its probe fails, refreshes its sidecar
 // alone, which needs no probe.
-func (s *scanWalkState) hydrateUnchanged(media store.Media, path, fingerprint string, cached probeOutcome) error {
-	if _, stale := s.backfillStale[media.ID]; stale && s.metadataHydrator != nil && s.prober != nil {
+func (s *scanWalkState) hydrateUnchanged(media store.Media, path, fingerprint string, cached probeOutcome, owed bool) error {
+	if owed && s.metadataHydrator != nil && s.prober != nil {
 		if media.Class == store.MediaClassImage {
 			return s.hydrateMetadata(media, path, fingerprint, nil, false, false)
 		}
 		if cached.succeeded {
 			return s.hydrateMetadata(media, path, fingerprint, cached.value.Tags, true, false)
 		}
-		probe, probeErr := s.prober.Probe(s.ctx, path)
+		probeCtx, probeCancel := context.WithTimeout(s.ctx, probeTimeout)
+		probe, probeErr := s.prober.Probe(probeCtx, path)
+		probeCancel()
 		if probeErr == nil {
 			media.Class = mediaClassFromProbe(probe)
 			return s.hydrateMetadata(media, path, fingerprint, probe.Tags, true, false)

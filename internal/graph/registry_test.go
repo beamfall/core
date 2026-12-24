@@ -435,6 +435,7 @@ var originalScopedFields = []string{
 	"setlibrarybacking",
 	"setlibrarypreviewclips",
 	"setlibraryshowonhome",
+	"setlibrarywatchhistory",
 	"setlibraryrestricted",
 	"setlibraryroots",
 	"setmediafieldlock",
@@ -1222,6 +1223,7 @@ func TestAdminAPITokenDiscoversLibraries(t *testing.T) {
 		"setLibraryRestricted":   `{"query":"mutation { setLibraryRestricted(libraryID:\"` + id + `\", restricted:true) { id } }"}`,
 		"setLibraryPreviewClips": `{"query":"mutation { setLibraryPreviewClips(libraryID:\"` + id + `\", enabled:true) { id } }"}`,
 		"setLibraryShowOnHome":   `{"query":"mutation { setLibraryShowOnHome(libraryID:\"` + id + `\", enabled:false) { id } }"}`,
+		"setLibraryWatchHistory": `{"query":"mutation { setLibraryWatchHistory(libraryID:\"` + id + `\", enabled:false) { id } }"}`,
 		"deleteLibrary":          `{"query":"mutation { deleteLibrary(libraryID:\"` + id + `\") { id } }"}`,
 	} {
 		_, errs := post(t, handler, body, authorize)

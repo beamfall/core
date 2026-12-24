@@ -1,6 +1,5 @@
 export const pluginStrings = {
   en: {
-    consoleConfigHeading: "Server configuration",
     consoleConfigBackgroundWorkers: "Background workers",
     consoleConfigPlugins: "Plugins",
     consoleConfigActivate: "Activate",
@@ -72,7 +71,6 @@ export const pluginStrings = {
     pluginWorkerActionFailed: "Worker operation failed.",
   },
   fr: {
-    consoleConfigHeading: "Configuration du serveur",
     consoleConfigBackgroundWorkers: "Processus en arrière-plan",
     consoleConfigPlugins: "Modules",
     consoleConfigActivate: "Activer",
@@ -145,7 +143,6 @@ export const pluginStrings = {
     pluginWorkerActionFailed: "L'opération du worker a échoué.",
   },
   de: {
-    consoleConfigHeading: "Serverkonfiguration",
     consoleConfigBackgroundWorkers: "Hintergrundprozesse",
     consoleConfigPlugins: "Plugins",
     consoleConfigActivate: "Aktivieren",
@@ -218,7 +215,6 @@ export const pluginStrings = {
     pluginWorkerActionFailed: "Worker-Vorgang fehlgeschlagen.",
   },
   es: {
-    consoleConfigHeading: "Configuración del servidor",
     consoleConfigBackgroundWorkers: "Procesos en segundo plano",
     consoleConfigPlugins: "Complementos",
     consoleConfigActivate: "Activar",
@@ -291,7 +287,6 @@ export const pluginStrings = {
     pluginWorkerActionFailed: "Falló la operación del worker.",
   },
   pt: {
-    consoleConfigHeading: "Configuração do servidor",
     consoleConfigBackgroundWorkers: "Processos em segundo plano",
     consoleConfigPlugins: "Plugins",
     consoleConfigActivate: "Ativar",

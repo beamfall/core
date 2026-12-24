@@ -39,7 +39,10 @@ func PHash(ctx context.Context, grabber FrameGrabber, path string, durationSecon
 	}
 	defer os.RemoveAll(dir)
 	frame := filepath.Join(dir, "frame.jpg")
-	if err := grabber.FrameGrab(ctx, path, float64(durationSeconds)/2, phashFrameWidth, frame); err != nil {
+	grabCtx, grabCancel := context.WithTimeout(ctx, probeTimeout)
+	err = grabber.FrameGrab(grabCtx, path, float64(durationSeconds)/2, phashFrameWidth, frame)
+	grabCancel()
+	if err != nil {
 		return "", err
 	}
 	f, err := os.Open(frame) //nolint:gosec // frame file in the temp directory this function created

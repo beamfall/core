@@ -73,6 +73,7 @@ const (
 	ActivityPathPickerRootAdded = "path_picker.root_added"
 	ActivityLibraryPreviewClips = "library.preview_clips"
 	ActivityLibraryShowOnHome   = "library.show_on_home"
+	ActivityLibraryWatchHistory = "library.watch_history"
 	ActivityLibraryRestriction  = "library.restriction"
 	ActivityLibraryIcon         = "library.icon"
 	// ActivityLibraryRestore audits bringing a soft-deleted Library back;

@@ -433,7 +433,7 @@ func (s *scanWalkState) flushPendingParts() error {
 		if err := s.hydrateMetadata(media, first.imported.Path, first.imported.ContentFingerprint, first.tags, first.probed, true); err != nil {
 			return err
 		}
-	} else if err := s.hydrateUnchanged(media, first.imported.Path, first.imported.ContentFingerprint, probeOutcome{}); err != nil {
+	} else if err := s.hydrateUnchanged(media, first.imported.Path, first.imported.ContentFingerprint, probeOutcome{}, s.owesHydration(media.ID)); err != nil {
 		return err
 	}
 	if s.folderPosters {

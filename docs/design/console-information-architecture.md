@@ -1,7 +1,11 @@
 # Beamfall Console — Information Architecture
 
-Status: accepted v1.0
-Date: 2026-06-20
+Status: accepted v1.1
+Date: 2026-06-20, amended 2026-12-23 (CORE-5036)
+
+> **Amendment v1.1 (CORE-5036).** The Console is shown to people as **Server** and Manage as
+> **Content**. This document keeps the names Console and Manage for the areas in code and routes.
+> §2.1 gives the ownership rule and wins over any older placement below.
 
 This document is the binding information-architecture (IA) contract for the **Beamfall Console**
 — the server-shaped administration area of the Core Web UI (ADR-0060, ADR-0061). It does not add
@@ -78,6 +82,27 @@ content-shaped correction starts in Manage; preview/playback deep-links into Vie
 **Admin Session** (ADR-0085) is Console chrome — it gates the whole area and is shown, with its
 expiry, in the top bar; MANAGER Device Role never substitutes for it (§8).
 
+### 2.1 One owner per task (v1.1)
+
+Every task has one page. The test for where it goes:
+
+- **Server** (`/console`): how the server runs and what it may do, for the whole household. Libraries
+  and sources, navigation, feed defaults, restrictions, access, backups. Needs the owner and the
+  admin password.
+- **Content** (`/manage`): changing the media itself. Folders, uploads, items, collections, tags,
+  subscriptions, trash. Needs a manager device, not the admin password.
+- **Profile settings** (`/settings`): one person's own choices. Their PINs, subtitle languages,
+  appearance and playback. Switching Profile is in the profile menu.
+
+Content has no page of server settings and Server has no page that edits an item. A page that moves
+leaves a redirect at its old address.
+
+Content groups its pages as Files, Organize and Fix. Details, artwork, markers, versions, field locks
+and lookup of one item are tabs of one item editor, not separate destinations.
+
+A Server page with several independent sections opens with its main controls visible and folds the
+rest (§5). A folded section names what it holds and never hides a problem that needs attention.
+
 ---
 
 ## 3. The Console groups (canonical rail)
@@ -102,7 +127,8 @@ The keystone landing (§4). Not a group; always first.
 | Libraries | `/web/console/libraries` | 0064 (folder browser/file ops), scan/Watcher/schedules |
 | Plugins | `/web/console/plugins` | 0070 |
 | Identification | `/web/console/identification` | 0069 (scraper credentials/endpoints) |
-| Layout & Navigation | `/web/console/layouts` | 0071 |
+| Navigation | `/web/console/navigation` | 0071 |
+| Feed defaults | `/web/console/feeds` | 0030 |
 
 ### Access — who connects (occasional)
 | Destination | Route (ADR-0060) | Owning child ADR(s) |
@@ -134,8 +160,8 @@ The keystone landing (§4). Not a group; always first.
 - The destination names above are the design's. The rail shows plain-language labels for some of
   them (CORE-2445): Schedules & Policy is "Parental controls", API Keys is "API keys & tokens",
   retention is "Leaving soon rules", Identification is "Optional features", Updates is "Update
-  notifications" and Server Config is "Playback & sign-in". Layout & Navigation has no rail entry
-  of its own; its old route redirects to Optional features. The top of the Console and Manage menus
+  notifications" and Server Config is "Playback". Navigation has its own page and
+  the old Layout address redirects to it (CORE-5036). The top of the Console and Manage menus
   says what each area is for, links to the other, and searches both areas' pages and settings.
 
 ---
@@ -207,7 +233,7 @@ for completeness — their internal IA is owned by those registers, not by this 
 | 0064 | File operations & folder browser | Console + Manage | Library → Libraries (browser); Manage for file ops |
 | 0069 | Scraper credentials & outbound endpoints | Console | Library → Identification |
 | 0070 | Plugin activation/config/lifecycle | Console | Library → Plugins |
-| 0071 | Layout & navigation override editor | Console | Library → Layout & Navigation |
+| 0071 | Layout & navigation override editor | Console | Library → Navigation |
 | 0074 | Live sessions dashboard & controls | Console | Monitor → Live Sessions |
 | 0075 | Hardware transcoding config & probe | Console | Monitor → Operations (advanced: probe) |
 | 0076 | Jobs dashboard & resource governor | Console | Monitor → Operations |
@@ -272,7 +298,7 @@ existing small, orthogonal axes and does not create enterprise RBAC.
 | `/console/access` (`/web/console/access`) | Yes | Yes | Yes | Yes | No | Conditional | Profile CRUD, other Profiles' layouts, Library access policy, device revoke/promote, pairing-code issuance, and access schedules are owner/admin actions. Reveal is required when the action names or changes access to restricted Libraries. |
 | `/console/remote` (`/web/console/remote`) | Yes | Yes | Yes | Yes | No | No | Remote URLs, TLS/direct exposure, overlay/self-hosted access, local credential rotation, and remote-enrollment toggles are server administration. Hosted account/device approval stays outside Core. |
 | `/manage` (`/web/manage/*`) | Yes | Yes | No | No | Yes | Conditional | Browser Manager curation requires adult Profile on a MANAGER browser/device. Owner flag and Admin Session are not required for curation. |
-| `/manage/entities` (`/web/manage/entities`) | Yes | Yes | No | No | Yes | Conditional | Entity and Media curation, relation/order editing, dedupe, fix-match, artwork, field locks, and restore flows follow the Manager gate plus Profile/Reveal filtering. |
+| `/manage/items` (`/web/manage/items`) | Yes | Yes | No | No | Yes | Conditional | Entity and Media curation, relation/order editing, dedupe, fix-match, artwork, field locks, and restore flows follow the Manager gate plus Profile/Reveal filtering. |
 | `/manage/bulk` (`/web/manage/bulk`) | Yes | Yes | No | No | Yes | Conditional | Bulk edit/delete/restore is Manager curation. The UI must preview blast radius and route destructive batches through audited server mutations. |
 | Destructive file operations | Yes | Yes | No | No | Yes | Conditional | File/folder create, rename, move, delete-to-Trash, and managed relocation are destructive/file mutations gated by MANAGER Device Role, not Admin Session. If Trash is disabled, irreversible destruction needs explicit human confirmation under invariant #6. |
 | Trash restore/delete | Yes | Yes | No | No | Yes | Conditional | Restore is an audited MANAGER mutation with path-collision handling. Permanent purge is irreversible, must be labeled as such, must require confirmation, and is audited. Console Trash policy configuration follows the Console administration rows. |

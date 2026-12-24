@@ -44,7 +44,7 @@ export const remoteAccessMappingStrings = {
     remoteAccessLastError: "Last error",
     remoteAccessOff: "Not configured",
     remoteAccessPlainHTTPPublicWarning:
-      "This Console is open over an unencrypted connection from the internet. Before you sign in, connect through Direct HTTPS, the relay, Tailscale or WireGuard, or your home network.",
+      "This page is open over an unencrypted connection from the internet. Before you sign in, connect through Direct HTTPS, the relay, Tailscale or WireGuard, or your home network.",
     remoteAccessUnavailable: "Could not load remote-access status.",
     certPending: "Pending (issued on first connection)",
     certIssued: "Issued",
@@ -99,7 +99,7 @@ export const remoteAccessMappingStrings = {
     remoteAccessLastError: "Dernière erreur",
     remoteAccessOff: "Non configuré",
     remoteAccessPlainHTTPPublicWarning:
-      "Cette console est ouverte sur une connexion non chiffrée depuis Internet. Avant de vous connecter, passez par HTTPS direct, le relais, Tailscale ou WireGuard, ou votre réseau domestique.",
+      "Cette page est ouverte sur une connexion non chiffrée depuis Internet. Avant de vous connecter, passez par HTTPS direct, le relais, Tailscale ou WireGuard, ou votre réseau domestique.",
     remoteAccessUnavailable: "Impossible de charger l'état de l'accès à distance.",
     certPending: "En attente (émis à la première connexion)",
     certIssued: "Émis",
@@ -155,7 +155,7 @@ export const remoteAccessMappingStrings = {
     remoteAccessLastError: "Letzter Fehler",
     remoteAccessOff: "Nicht konfiguriert",
     remoteAccessPlainHTTPPublicWarning:
-      "Diese Konsole ist über eine unverschlüsselte Verbindung aus dem Internet geöffnet. Verbinden Sie sich vor der Anmeldung über direktes HTTPS, das Relais, Tailscale oder WireGuard oder Ihr Heimnetz.",
+      "Diese Seite ist über eine unverschlüsselte Verbindung aus dem Internet geöffnet. Verbinden Sie sich vor der Anmeldung über direktes HTTPS, das Relais, Tailscale oder WireGuard oder Ihr Heimnetz.",
     remoteAccessUnavailable: "Status des Fernzugriffs konnte nicht geladen werden.",
     certPending: "Ausstehend (bei erster Verbindung ausgestellt)",
     certIssued: "Ausgestellt",
@@ -210,7 +210,7 @@ export const remoteAccessMappingStrings = {
     remoteAccessLastError: "Último error",
     remoteAccessOff: "Sin configurar",
     remoteAccessPlainHTTPPublicWarning:
-      "Esta consola está abierta con una conexión sin cifrar desde internet. Antes de iniciar sesión, conéctate mediante HTTPS directo, el relé, Tailscale o WireGuard, o tu red doméstica.",
+      "Esta página está abierta con una conexión sin cifrar desde internet. Antes de iniciar sesión, conéctate mediante HTTPS directo, el relé, Tailscale o WireGuard, o tu red doméstica.",
     remoteAccessUnavailable: "No se pudo cargar el estado del acceso remoto.",
     certPending: "Pendiente (emitido en la primera conexión)",
     certIssued: "Emitido",
@@ -265,7 +265,7 @@ export const remoteAccessMappingStrings = {
     remoteAccessLastError: "Último erro",
     remoteAccessOff: "Não configurado",
     remoteAccessPlainHTTPPublicWarning:
-      "Este Console está aberto por uma conexão sem criptografia vinda da internet. Antes de entrar, conecte-se por HTTPS direto, pelo relay, pelo Tailscale ou WireGuard, ou pela sua rede doméstica.",
+      "Esta página está aberta por uma conexão sem criptografia vinda da internet. Antes de entrar, conecte-se por HTTPS direto, pelo relay, pelo Tailscale ou WireGuard, ou pela sua rede doméstica.",
     remoteAccessUnavailable: "Não foi possível carregar o status do acesso remoto.",
     certPending: "Pendente (emitido na primeira conexão)",
     certIssued: "Emitido",

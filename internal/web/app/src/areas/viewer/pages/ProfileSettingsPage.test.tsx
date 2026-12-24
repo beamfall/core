@@ -9,8 +9,10 @@ import { setAdvancedSettings } from "@/lib/advancedSettings";
 import {
   clearAllMutes,
   fetchClientPrefs,
+  fetchCurrentSession,
   fetchMetadataCredits,
   fetchMutes,
+  fetchProfileEntryPins,
   fetchThemes,
   setClientPref,
 } from "@/lib/graphql";
@@ -38,6 +40,11 @@ vi.mock("@/lib/graphql", () => ({
   fetchMetadataCredits: vi.fn(),
   fetchThemes: vi.fn(async () => []),
   setClientPref: vi.fn(),
+  fetchCurrentSession: vi.fn(),
+  fetchProfileEntryPins: vi.fn(),
+  setProfileEntryPin: vi.fn(),
+  setProfileSubtitleLanguages: vi.fn(),
+  setRevealPin: vi.fn(),
 }));
 
 vi.mock("@/lib/session", () => ({
@@ -58,11 +65,16 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function setProfileKind(kind: "adult" | "managed", profileID = "p1") {
+function setProfileKind(
+  kind: "adult" | "managed",
+  profileID = "p1",
+  more: { isManager?: boolean; revealed?: boolean } = {},
+) {
   vi.mocked(useSession).mockReturnValue({
     session: { deviceRole: "manager", profileID, profile: kind, revealed: false },
     profiles: [{ id: profileID, name: "Robin", kind }],
     refreshProfiles: vi.fn().mockResolvedValue(undefined),
+    ...more,
   } as unknown as ReturnType<typeof useSession>);
 }
 
@@ -659,5 +671,36 @@ describe("ProfileSettingsPage", () => {
     await user.click(toggle);
     expect(setClientPref).toHaveBeenCalledWith("playback.gapless", "");
     expect(toggle).toBeChecked();
+  });
+
+  it("shows Restrictions to an adult on a manager device, without the Library setup link (CORE-5036)", async () => {
+    setProfileKind("adult", "p1", { isManager: true, revealed: true });
+    const { container } = renderPage();
+
+    const card = await screen.findByRole("region", { name: "Restrictions" });
+    expect(within(card).getByRole("button", { name: "Lock" })).toBeVisible();
+    expect(within(card).queryByRole("link")).toBeNull();
+    expect(container.querySelectorAll('[data-setting="settings.restrictions.pin"]')).toHaveLength(
+      1,
+    );
+  });
+
+  it("offers an adult their own PIN and subtitle languages without asking the server first (CORE-5036)", async () => {
+    renderPage();
+
+    const card = await screen.findByRole("region", { name: "Profile PIN and subtitle languages" });
+    expect(within(card).getByRole("button", { name: "Open settings" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Restrictions" })).toBeNull();
+    expect(fetchProfileEntryPins).not.toHaveBeenCalled();
+    expect(fetchCurrentSession).not.toHaveBeenCalled();
+  });
+
+  it("shows a managed Profile neither card (CORE-5036)", async () => {
+    setProfileKind("managed", "p1", { isManager: true });
+    renderPage();
+
+    await waitFor(() => expect(fetchClientPrefs).toHaveBeenCalled());
+    expect(screen.queryByRole("region", { name: "Restrictions" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Profile PIN and subtitle languages" })).toBeNull();
   });
 });
