@@ -375,7 +375,7 @@ func matchCompanionEntry(
 }
 
 // ownedByLongerStem reports whether a sidecar belongs to other media with a
-// more specific name, as Movie.Part.II.srt does beside Movie.mp4.
+// more specific name, as Title.Part.II.srt does beside Title.mp4.
 func ownedByLongerStem(name string, longerMedia []string, rules []companionRule) bool {
 	for _, base := range longerMedia {
 		stem := strings.TrimSuffix(base, filepath.Ext(base))
