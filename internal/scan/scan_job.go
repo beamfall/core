@@ -261,7 +261,7 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 		// A file that moved a summary count is saved at once: after a crash it
 		// replays as unchanged and would never be counted again.
 		counts := checkpoint.counts()
-		if counts != writtenCounts || filesThisRun == 1 || yielding || filesThisRun%checkpointWriteEvery == 0 || now.Sub(lastCheckpointWrite) >= checkpointWriteInterval {
+		if checkpoint.mustSave || counts != writtenCounts || filesThisRun == 1 || yielding || filesThisRun%checkpointWriteEvery == 0 || now.Sub(lastCheckpointWrite) >= checkpointWriteInterval {
 			if err := st.UpdateJobCheckpoint(ctx, job.ID, job.LeaseOwner, data, progress, time.Now().UTC()); err != nil {
 				return err
 			}
