@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,9 +110,17 @@ func TestSharedCompanionStaysWithTheHiddenItem(t *testing.T) {
 			for i := range req.Paths {
 				req.Paths[i] = f.path(req.Paths[i])
 			}
+			if req.DestinationFolder != "" {
+				req.DestinationFolder = f.path(req.DestinationFolder)
+			}
 			plan, err := f.st.FilePlanPreview(context.Background(), req, nil, f.filter)
 			if err != nil {
 				return err
+			}
+			for _, action := range plan.Actions {
+				if slices.Contains(action.Companions, f.path("Both/both.srt")) {
+					return fmt.Errorf("the preview takes %v", action.Companions)
+				}
 			}
 			req.ExpectedPlanHash = plan.PlanHash
 			_, _, err = f.st.FilePlanApply(context.Background(), req, nil, f.filter, time.Now())
@@ -121,8 +131,25 @@ func TestSharedCompanionStaysWithTheHiddenItem(t *testing.T) {
 		"rename plan": run(FilePlanRequest{Kind: FilePlanRename, Renames: []ManagedPathRename{{Path: "Both/both.mp4", Name: "x.mp4"}}}),
 		"trash plan":  run(FilePlanRequest{Kind: FilePlanTrash, Paths: []string{"Both/both.mp4"}}),
 		"organize":    run(organizeRequest("New/{title}.{ext}", OrganizeCollisionFail)),
+		"move plan":   run(FilePlanRequest{Kind: FilePlanMove, Paths: []string{"Both/both.mp4"}, DestinationFolder: "Dest"}),
+		"move": func(f hiddenFixture) error {
+			paths, dest := []string{f.path("Both/both.mp4")}, f.path("Dest")
+			preview, err := f.st.PreviewManagedMediaMove(context.Background(), undoScopeLibrary, paths, "", dest, f.filter)
+			if err == nil && preview.SidecarCount != 0 {
+				return fmt.Errorf("preview = %+v, want no sidecar", preview)
+			}
+			if err != nil {
+				return err
+			}
+			_, err = f.st.ExecuteManagedMediaMove(context.Background(), undoScopeLibrary, paths, "", dest, f.filter, time.Now())
+			return err
+		},
 		"rename": func(f hiddenFixture) error {
 			_, err := f.st.RenameManagedPath(context.Background(), undoScopeLibrary, f.path("Both/both.mp4"), "x.mp4", f.filter)
+			return err
+		},
+		"move path": func(f hiddenFixture) error {
+			_, err := f.st.MoveManagedPath(context.Background(), undoScopeLibrary, f.path("Both/both.mp4"), f.path("Dest"), f.filter)
 			return err
 		},
 		"batch rename": func(f hiddenFixture) error {

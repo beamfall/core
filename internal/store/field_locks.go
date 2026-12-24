@@ -299,6 +299,15 @@ func setMediaFieldLockTx(ctx context.Context, tx *sql.Tx, id MediaID, field stri
 	if err != nil {
 		return err
 	}
+	if locked {
+		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO media_field_provenance(media_id, field, source) VALUES (?, ?, ?)`,
+			id, userLockPrefix+field, MutationSourceScan)
+	} else {
+		_, err = tx.ExecContext(ctx, `DELETE FROM media_field_provenance WHERE media_id = ? AND field = ?`, id, userLockPrefix+field)
+	}
+	if err != nil {
+		return err
+	}
 	if mirror != "" {
 		_, err = tx.ExecContext(ctx, mirror, boolInt(locked), id)
 	}

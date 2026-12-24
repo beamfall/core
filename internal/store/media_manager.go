@@ -1104,7 +1104,7 @@ func (s *Store) PreviewManagedMediaMove(
 	if err := s.guardLocked(); err != nil {
 		return ManagedMovePlan{}, err
 	}
-	plan, _, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, filter, nil)
+	plan, _, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, filter, nil, filter)
 	if err != nil {
 		return ManagedMovePlan{}, err
 	}
@@ -1153,7 +1153,7 @@ func (s *Store) ExecuteManagedMediaMove(
 		}
 	}
 
-	plan, internal, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, live, nil)
+	plan, internal, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, live, nil, writePolicies(filter, live)...)
 	if err != nil {
 		return ManagedMoveResult{}, err
 	}
@@ -1290,6 +1290,7 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 	destinationFolderPath string,
 	filter LibraryFilter,
 	spec *sdk.FileManagementSpec,
+	policies ...LibraryFilter,
 ) (ManagedMovePlan, movePlanInternal, error) {
 	if len(paths) == 0 {
 		return ManagedMovePlan{}, movePlanInternal{}, ValidationError("at least one source path is required")
@@ -1331,6 +1332,11 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 		return ManagedMovePlan{}, movePlanInternal{}, err
 	}
 	folders := s.newUnitFolders(s.catalogR, sourceLibraryID, spec, nil, len(paths) > 1)
+	hidden, err := s.hiddenLibraryMedia(ctx, s.catalogR, places, sourceLibraryID, policies...)
+	if err != nil {
+		return ManagedMovePlan{}, movePlanInternal{}, err
+	}
+	hidden.folders = folders
 
 	plan := ManagedMovePlan{
 		SourceLibraryID:      sourceLibraryID,
@@ -1428,6 +1434,9 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 			return ManagedMovePlan{}, movePlanInternal{}, err
 		}
 		if src.Kind == "file" {
+			if err := hidden.leaveShared(ctx, &unit); err != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, err
+			}
 			for _, sc := range unit.Companions {
 				if err := addPlanned(sc.Path, srcRoot, "sidecar", string(mediaID)); err != nil {
 					return ManagedMovePlan{}, movePlanInternal{}, err
@@ -1445,6 +1454,13 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 					return ManagedMovePlan{}, movePlanInternal{}, scErr
 				}
 				for _, sc := range sidecars {
+					shared, err := hidden.hasCompanion(ctx, realFile(places, sourceLibraryID, sc))
+					if err != nil {
+						return ManagedMovePlan{}, movePlanInternal{}, err
+					}
+					if shared {
+						continue
+					}
 					if err := addPlanned(sc, srcRoot, "sidecar", string(mediaID)); err != nil {
 						return ManagedMovePlan{}, movePlanInternal{}, err
 					}
@@ -1454,6 +1470,26 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 	}
 
 	return plan, internal, nil
+}
+
+// managedMediaIDsTx names the Media with a live file at or under a path, given
+// in each spelling the catalog can have for it.
+func managedMediaIDsTx(ctx context.Context, tx *sql.Tx, spellings []string, kind string, foldCase bool) ([]MediaID, error) {
+	var out []MediaID
+	seen := map[MediaID]bool{}
+	for _, path := range spellings {
+		ids, err := managedMediaIDsAtPathTx(ctx, tx, path, kind, foldCase)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	return out, nil
 }
 
 func managedMediaIDsAtPathTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool) ([]MediaID, error) {

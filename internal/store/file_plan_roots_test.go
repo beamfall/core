@@ -536,3 +536,34 @@ func TestFilePlanStopsWhenAFileChanged(t *testing.T) {
 		})
 	}
 }
+
+// KeepCurrentRoot wins over a target root, given with the request or stored in
+// the policy of the Library.
+func TestOrganizeKeepsTheCurrentRoot(t *testing.T) {
+	st, first := namingLibrary(t)
+	second, err := filepath.EvalSymlinks(t.TempDir())
+	writeScopeOK(t, err)
+	writeScopeOK(t, st.SetLibraryRoots(t.Context(), undoScopeLibrary, []string{first, second}))
+	importFileOnDisk(t, st, undoScopeLibrary, filepath.Join(second, "a.mp4"), "Named", "")
+	for _, keep := range []bool{true, false} {
+		want := map[bool]string{true: second, false: first}[keep]
+		req := organizeRequest("New/{title}.{ext}", OrganizeCollisionFail)
+		req.LibraryID = undoScopeLibrary
+		req.Organize.TargetRoot, req.Organize.KeepCurrentRoot = first, keep
+		_, err := st.SetLibraryFileManagementPolicy(t.Context(), undoScopeLibrary,
+			FileManagementPolicy{CustomTemplate: "New/{title}.{ext}", TargetRoot: first, KeepCurrentRoot: keep}, everyLibrary, time.Now())
+		writeScopeOK(t, err)
+		stored := FilePlanRequest{LibraryID: undoScopeLibrary, Kind: FilePlanOrganize}
+		for name, req := range map[string]FilePlanRequest{"request": req, "policy": stored} {
+			plan := previewPlan(t, st, req, nil)
+			if len(plan.Actions) != 1 || plan.Actions[0].TargetPath != filepath.Join(want, "New", "Named.mp4") {
+				t.Errorf("%s, keep %v: plan = %+v, want the file in %s", name, keep, plan.Actions, want)
+			}
+		}
+	}
+	// A request to keep the root is not overruled by the policy.
+	plan := previewPlan(t, st, FilePlanRequest{LibraryID: undoScopeLibrary, Kind: FilePlanOrganize, Organize: &OrganizeOptions{KeepCurrentRoot: true}}, nil)
+	if len(plan.Actions) != 1 || plan.Actions[0].TargetPath != filepath.Join(second, "New", "Named.mp4") {
+		t.Errorf("plan = %+v, want the file kept in its root", plan.Actions)
+	}
+}

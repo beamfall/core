@@ -902,6 +902,14 @@ func (s *Store) ParseFilenamesApply(
 	if err != nil {
 		return ParseFilenamesApplyResult{}, err
 	}
+	owners, err := fieldMarksTx(ctx, tx, editIDs, editedNames)
+	if err != nil {
+		return ParseFilenamesApplyResult{}, err
+	}
+	left := MutationSourceScan
+	if lockOnApply {
+		left = MutationSourceManual
+	}
 	items := make([]batchItemInsert, len(matchedRows))
 	lockedCount := 0
 	pathSeq := 0
@@ -926,12 +934,14 @@ func (s *Store) ParseFilenamesApply(
 				}
 				coreUpdated = true
 			case "year":
-				if y, pErr := strconv.Atoi(f.Value); pErr == nil {
-					if _, uErr := tx.ExecContext(ctx, `UPDATE media SET year = ? WHERE id = ?`, y, r.MediaID); uErr != nil {
-						return ParseFilenamesApplyResult{}, uErr
-					}
-					coreUpdated = true
+				y, pErr := strconv.Atoi(f.Value)
+				if pErr != nil {
+					continue
 				}
+				if _, uErr := tx.ExecContext(ctx, `UPDATE media SET year = ? WHERE id = ?`, y, r.MediaID); uErr != nil {
+					return ParseFilenamesApplyResult{}, uErr
+				}
+				coreUpdated = true
 			case "summary":
 				if _, uErr := tx.ExecContext(ctx, `UPDATE media SET summary = ? WHERE id = ?`, f.Value, r.MediaID); uErr != nil {
 					return ParseFilenamesApplyResult{}, uErr
@@ -952,6 +962,11 @@ func (s *Store) ParseFilenamesApply(
 				`, r.MediaID, f.Field, MutationSourceManual); lErr != nil {
 					return ParseFilenamesApplyResult{}, lErr
 				}
+				if mirror, _ := lockMirror(f.Field); mirror != "" {
+					if _, lErr := tx.ExecContext(ctx, mirror, boolInt(true), r.MediaID); lErr != nil {
+						return ParseFilenamesApplyResult{}, lErr
+					}
+				}
 				lockedCount++
 			}
 		}
@@ -961,6 +976,8 @@ func (s *Store) ParseFilenamesApply(
 				return ParseFilenamesApplyResult{}, err
 			}
 			core.LibraryID, core.Changed = libraryID, after.changedFrom(core)
+			coreWritten := slices.DeleteFunc(slices.Clone(written), func(name string) bool { return name != "title" && name != "year" && name != "summary" })
+			core.Marks = journalMarks(owners[r.MediaID], coreWritten, left, after.valueMark)
 			corePrior, _ := json.Marshal(core)
 			if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "media-core", string(r.MediaID), "", corePrior); err != nil {
 				return ParseFilenamesApplyResult{}, err
@@ -972,7 +989,9 @@ func (s *Store) ParseFilenamesApply(
 			fieldNames[j] = ff.Name
 		}
 		// Only what this item had written: the others lock different fields.
+		wrote := fieldValueMarks(fields)
 		state, err := json.Marshal(bulkEditItemState{Edited: fieldNames,
+			Marks:  journalMarks(owners[r.MediaID], fieldNames, left, func(name string) string { return wrote[name] }),
 			Fields: slices.DeleteFunc(slices.Clone(prior[r.MediaID]), func(f MediaField) bool { return !slices.Contains(fieldNames, f.Name) })})
 		if err != nil {
 			return ParseFilenamesApplyResult{}, err

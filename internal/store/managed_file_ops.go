@@ -1131,6 +1131,10 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 		moved = append(moved, trashedMove{move: cm.move, from: cm.originalPath, to: cm.trashPath})
 	}
 	foldCase := s.managedPathFoldsCase(source.Path)
+	trashed, err := managedMediaIDsTx(ctx, tx, aliases.spellings(source.Path), source.Kind, foldCase)
+	if err != nil {
+		return ManagedTrash{}, unwind(err)
+	}
 	for _, path := range aliases.spellings(source.Path) {
 		if err := markManagedMediaMissingTx(ctx, tx, path, source.Kind, foldCase, now); err != nil {
 			return ManagedTrash{}, unwind(err)
@@ -1139,6 +1143,7 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return ManagedTrash{}, unwind(err)
 	}
+	s.announceUpdatedLocked(ctx, trashed, now)
 	return ManagedTrash{TrashID: trashID, OriginalPath: source.Path, TrashPath: trashPath, Kind: source.Kind}, nil
 }
 
@@ -1572,9 +1577,14 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 			return ManagedPath{}, rollbackAll(err)
 		}
 	}
+	back, err := managedMediaIDsTx(ctx, tx, aliases.spellings(manifest.OriginalPath), manifest.Kind, foldCase)
+	if err != nil {
+		return ManagedPath{}, rollbackAll(err)
+	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return ManagedPath{}, rollbackAll(err)
 	}
+	s.announceUpdatedLocked(ctx, back, now)
 	// Clean up empty companions subdir if present.
 	if len(manifest.Companions) > 0 {
 		_ = pinned.dir.Remove("companions")
@@ -1813,6 +1823,11 @@ func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live Li
 	}
 	foldCase := s.managedPathFoldsCase(source.Path)
 	oldPaths, newPaths := aliases.spellings(source.Path), aliases.spellings(target)
+	moved, err := managedMediaIDsTx(ctx, tx, oldPaths, source.Kind, foldCase)
+	if err != nil {
+		rollbackRename()
+		return ManagedPath{}, err
+	}
 	for i := range min(len(oldPaths), len(newPaths)) {
 		if err := updateManagedMediaPathsTx(ctx, tx, oldPaths[i], newPaths[i], source.Kind, foldCase); err != nil {
 			rollbackRename()
@@ -1837,6 +1852,7 @@ func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live Li
 		rollbackRename()
 		return ManagedPath{}, err
 	}
+	s.announceUpdatedLocked(ctx, moved, time.Now())
 	return ManagedPath{Path: target, Kind: source.Kind}, nil
 }
 

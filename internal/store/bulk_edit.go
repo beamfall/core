@@ -76,6 +76,8 @@ type UndoProblem struct {
 type bulkEditItemState struct {
 	Edited []string     `json:"edited"`
 	Fields []MediaField `json:"fields"`
+	// Marks is absent in an older journal, which restores values alone.
+	Marks []fieldMark `json:"marks,omitempty"`
 }
 
 const encryptedBulkEditError = "bulk editing is unavailable for encrypted media"
@@ -244,9 +246,15 @@ func (s *Store) bulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
+	owners, err := fieldMarksTx(ctx, tx, editIDs, editedNames)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	wrote := fieldValueMarks(fields)
 	items := make([]batchItemInsert, len(editIDs))
 	for i, id := range editIDs {
-		state, err := json.Marshal(bulkEditItemState{Edited: editedNames, Fields: prior[id]})
+		marks := journalMarks(owners[id], editedNames, MutationSourceManual, func(name string) string { return wrote[name] })
+		state, err := json.Marshal(bulkEditItemState{Edited: editedNames, Fields: prior[id], Marks: marks})
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
@@ -504,7 +512,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 			if err := rejectEncryptedBulkEditLibrary(ctx, tx, libraryID); err != nil {
 				return fail(err)
 			}
-			if err := undoBulkEditItemTx(ctx, tx, item); err != nil {
+			if err := undo.undoBulkEditItemTx(ctx, item); err != nil {
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
@@ -529,7 +537,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
 		case string(FilePlanReadTags):
-			if err := undoBulkEditItemTx(ctx, tx, item); err != nil {
+			if err := undo.undoBulkEditItemTx(ctx, item); err != nil {
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
@@ -577,8 +585,10 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 // undoBulkEditItemTx restores one bulk-edit item's prior field values. Every
 // field the edit touched is cleared first (so a field the edit *created* — in
 // Edited but with no prior value — is removed, not left at the new value), then
-// the prior values are re-inserted (restoring a field the edit *changed*).
-func undoBulkEditItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) error {
+// the prior values are re-inserted (restoring a field the edit *changed*). A
+// field a person locked or changed since stays as it is.
+func (u *batchUndo) undoBulkEditItemTx(ctx context.Context, item opBatchItem) error {
+	tx := u.tx
 	var state bulkEditItemState
 	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
 		return err
@@ -587,8 +597,19 @@ func undoBulkEditItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) error
 	if err != nil {
 		return err
 	}
+	held := fieldValueMarks(current)
+	kept, err := undoFieldMarksTx(ctx, tx, item.MediaID, state.Marks, func(name string) string { return held[name] })
+	if err != nil {
+		return err
+	}
+	if len(kept) > 0 {
+		u.report(string(item.MediaID), undoHeldReason+strings.Join(kept, ", "))
+	}
 	edited := map[string]bool{}
 	for _, name := range state.Edited {
+		if slices.Contains(kept, name) {
+			continue
+		}
 		edited[name] = true
 		for _, table := range mediaFieldTables {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE media_id = ? AND field = ?`, item.MediaID, name); err != nil {
@@ -603,7 +624,8 @@ func undoBulkEditItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) error
 			}
 		}
 	}
-	return insertMediaFields(ctx, tx, item.MediaID, state.Fields)
+	return insertMediaFields(ctx, tx, item.MediaID,
+		slices.DeleteFunc(state.Fields, func(f MediaField) bool { return slices.Contains(kept, f.Name) }))
 }
 
 // ---- shared journal helpers (used by bulk_edit.go and file_operations.go) ----
