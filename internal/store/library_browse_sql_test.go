@@ -37,8 +37,8 @@ func TestLibraryBrowseSQLMatchesGoPath(t *testing.T) {
 		exec(`INSERT INTO entity(id, library_id, kind, title, trashed_at_ms) VALUES (?, ?, 'category', ?, ?)`,
 			fmt.Sprintf("entity-cat-%d", n), library, title, trashed)
 	}
-	titles := []string{"Alpha", "alpha", "2 Fast", "Beta", "~Tilde", "gamma", "Gamma", "delta"}
-	artists := []string{"abba", "Abba", "Zed", "", "Charlie"}
+	titles := []string{"Alpha", "alpha", "2 Fast", "Beta", "~Tilde", "gamma", "Gamma", "delta", "Élan", "élan", "Жизнь", "жизнь"}
+	artists := []string{"abba", "Abba", "Zed", "", "Charlie", "Ólafur", "ólafur"}
 	brands := []string{"SC", "sc", "Chartbuster", ""}
 	discs := []string{"SC8125", "CB5", "ZZ1", ""}
 	for i := range 36 {
@@ -70,7 +70,7 @@ func TestLibraryBrowseSQLMatchesGoPath(t *testing.T) {
 		}
 		if i%5 != 4 {
 			exec(`INSERT INTO media_field_date(media_id, field, field_type, value_ms) VALUES (?, 'release-date', 'date', ?)`,
-				id, int64(i-12)*86_400_000*120)
+				id, int64(i-12)*86_400_000*120) // i == 12 is 1970-01-01, stored as 0
 		}
 		if i%2 == 0 {
 			score := float64((i%9)+1) + 0.25
