@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 )
@@ -250,6 +251,9 @@ func (p OutboundPolicy) AllowsLocal(raw string) bool {
 // and multicast IP addresses even for operator-approved local/LAN origins.
 func IsForbiddenLocalOutboundIP(ip net.IP) bool {
 	if ip == nil {
+		return true
+	}
+	if addr, ok := netip.AddrFromSlice(ip); ok && cloudMetadataIPv6Prefix.Contains(addr.Unmap()) {
 		return true
 	}
 	return ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()

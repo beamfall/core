@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,9 @@ const (
 	// recovery walks on one root, so sustained overflow does not re-walk the
 	// tree back to back.
 	defaultRearmGap = 2 * time.Second
+	// defaultStabilityWindow matches the scan's file-stability quiet period so
+	// the watcher re-arms a delayed scan after a fresh file settles.
+	defaultStabilityWindow = 5 * time.Second
 )
 
 // Status reports the current watcher state for a Library or root.
@@ -72,6 +76,11 @@ type Options struct {
 	AddTimeout time.Duration
 	// Disabled suppresses live watching while leaving scheduled scans untouched.
 	Disabled bool
+	// StabilityWindow overrides defaultStabilityWindow for post-stability
+	// re-scan scheduling (primarily for tests).
+	StabilityWindow time.Duration
+	// DetectRemoteFS overrides the platform remote/FUSE mount check (for tests).
+	DetectRemoteFS func(string) (string, bool)
 }
 
 // Backend is the native watcher seam.
@@ -114,8 +123,10 @@ type Service struct {
 	// syncMu orders SyncRoots calls, so the last one applies the newest saved
 	// folder set. allowed holds the folder set SyncRoots last applied to a
 	// Library; Observe refuses a root outside it (CORE-1280).
-	syncMu  sync.Mutex
-	allowed map[store.LibraryID][]string
+	syncMu          sync.Mutex
+	allowed         map[store.LibraryID][]string
+	stabilityWindow time.Duration
+	detectRemoteFS  func(string) (string, bool)
 }
 
 type rootKey struct {
@@ -123,31 +134,39 @@ type rootKey struct {
 	root      string
 }
 
+type fileSnapshot struct {
+	size    int64
+	modTime time.Time
+}
+
 type rootState struct {
-	key       rootKey
-	backend   Backend
-	debounce  time.Duration
-	enqueue   EnqueueScan
-	logger    *slog.Logger
-	maxWatch  int
-	addWait   time.Duration
-	newWatch  func() (Backend, error)
-	retryBase time.Duration
-	retryMax  time.Duration
+	key             rootKey
+	backend         Backend
+	debounce        time.Duration
+	stabilityWindow time.Duration
+	enqueue         EnqueueScan
+	logger          *slog.Logger
+	maxWatch        int
+	addWait         time.Duration
+	newWatch        func() (Backend, error)
+	retryBase       time.Duration
+	retryMax        time.Duration
 	// stableAfter and warnEvery bound a flapping root: see the defaults.
-	stableAfter time.Duration
-	warnEvery   time.Duration
-	rearmGap    time.Duration
-	ctx         context.Context
-	cancel      context.CancelFunc
-	mu          sync.Mutex
-	timer       *time.Timer
-	active      bool
-	available   bool
-	starting    bool
-	err         string
-	closed      bool
-	timedOut    bool
+	stableAfter    time.Duration
+	warnEvery      time.Duration
+	rearmGap       time.Duration
+	ctx            context.Context
+	cancel         context.CancelFunc
+	mu             sync.Mutex
+	timer          *time.Timer
+	stabilityTimer *time.Timer
+	pendingStable  map[string]fileSnapshot
+	active         bool
+	available      bool
+	starting       bool
+	err            string
+	closed         bool
+	timedOut       bool
 	// watched is the set of directories this root has armed a native watch
 	// for. It dedupes Add calls (handleEvent re-walks subtrees on every Create
 	// event) and enforces maxWatch so a huge tree can't exhaust the kernel
@@ -185,7 +204,11 @@ type rootState struct {
 	// closed under mu before it waits, so once close returns nothing of this
 	// root runs and no scan for it can be enqueued (CORE-0699).
 	work sync.WaitGroup
+	// detectRemoteFS reports a mount where live watching is unreliable.
+	detectRemoteFS func(string) (string, bool)
 }
+
+var errRemoteFS = errors.New("using scheduled scans")
 
 // NewService creates a watcher service. A nil logger defaults to slog.Default().
 func NewService(opts Options) *Service {
@@ -210,23 +233,33 @@ func NewService(opts Options) *Service {
 	if opts.AddTimeout <= 0 {
 		opts.AddTimeout = defaultAddTimeout
 	}
+	stabilityWindow := opts.StabilityWindow
+	if stabilityWindow <= 0 {
+		stabilityWindow = defaultStabilityWindow
+	}
+	detectRemoteFS := opts.DetectRemoteFS
+	if detectRemoteFS == nil {
+		detectRemoteFS = detectRemoteOrFUSE
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
-		roots:       map[rootKey]*rootState{},
-		debounce:    opts.Debounce,
-		newWatch:    opts.NewWatcher,
-		enqueue:     opts.EnqueueScan,
-		logger:      opts.Logger,
-		maxWatch:    opts.MaxWatchedDirs,
-		addWait:     opts.AddTimeout,
-		retryBase:   defaultRetryBase,
-		retryMax:    defaultRetryMax,
-		stableAfter: defaultStableAfter,
-		warnEvery:   defaultWarnInterval,
-		rearmGap:    defaultRearmGap,
-		disabled:    opts.Disabled,
-		ctx:         ctx,
-		cancel:      cancel,
+		roots:           map[rootKey]*rootState{},
+		debounce:        opts.Debounce,
+		stabilityWindow: stabilityWindow,
+		detectRemoteFS:  detectRemoteFS,
+		newWatch:        opts.NewWatcher,
+		enqueue:         opts.EnqueueScan,
+		logger:          opts.Logger,
+		maxWatch:        opts.MaxWatchedDirs,
+		addWait:         opts.AddTimeout,
+		retryBase:       defaultRetryBase,
+		retryMax:        defaultRetryMax,
+		stableAfter:     defaultStableAfter,
+		warnEvery:       defaultWarnInterval,
+		rearmGap:        defaultRearmGap,
+		disabled:        opts.Disabled,
+		ctx:             ctx,
+		cancel:          cancel,
 	}
 }
 
@@ -264,21 +297,24 @@ func (s *Service) Observe(libraryID store.LibraryID, root string) Status {
 		return state.startOrRetry()
 	}
 	state := &rootState{
-		key:         key,
-		debounce:    s.debounce,
-		enqueue:     s.enqueue,
-		logger:      s.logger,
-		maxWatch:    s.maxWatch,
-		addWait:     s.addWait,
-		newWatch:    s.newWatch,
-		retryBase:   s.retryBase,
-		retryMax:    s.retryMax,
-		stableAfter: s.stableAfter,
-		warnEvery:   s.warnEvery,
-		rearmGap:    s.rearmGap,
-		ctx:         s.ctx,
-		watched:     map[string]string{},
-		watchedReal: map[string]struct{}{},
+		key:             key,
+		debounce:        s.debounce,
+		stabilityWindow: s.stabilityWindow,
+		enqueue:         s.enqueue,
+		logger:          s.logger,
+		maxWatch:        s.maxWatch,
+		addWait:         s.addWait,
+		newWatch:        s.newWatch,
+		detectRemoteFS:  s.detectRemoteFS,
+		retryBase:       s.retryBase,
+		retryMax:        s.retryMax,
+		stableAfter:     s.stableAfter,
+		warnEvery:       s.warnEvery,
+		rearmGap:        s.rearmGap,
+		ctx:             s.ctx,
+		watched:         map[string]string{},
+		watchedReal:     map[string]struct{}{},
+		pendingStable:   map[string]fileSnapshot{},
 	}
 	state.ctx, state.cancel = context.WithCancel(s.ctx)
 	s.roots[key] = state
@@ -294,21 +330,29 @@ func (s *Service) Status(libraryID store.LibraryID) Status {
 	if s.disabled {
 		return Status{Error: "live watcher disabled; using scheduled scans"}
 	}
-	var aggregate Status
-	for key, state := range s.roots {
-		if key.libraryID != libraryID {
-			continue
+	var keys []rootKey
+	for key := range s.roots {
+		if key.libraryID == libraryID {
+			keys = append(keys, key)
 		}
-		st := state.status()
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i].root < keys[j].root })
+	var aggregate Status
+	var errs []string
+	for _, key := range keys {
+		st := s.roots[key].status()
 		if st.Active {
-			return st
+			aggregate.Active = true
 		}
 		if st.Available {
 			aggregate.Available = true
 		}
 		if st.Error != "" {
-			aggregate.Error = st.Error
+			errs = append(errs, st.Error)
 		}
+	}
+	if len(errs) > 0 {
+		aggregate.Error = strings.Join(errs, "; ")
 	}
 	return aggregate
 }
@@ -411,7 +455,9 @@ func (s *Service) Close() error {
 func (s *rootState) startOrRetry() Status {
 	if err := s.start(); err != nil {
 		status := s.markUnavailable(err)
-		s.scheduleRestart()
+		if !errors.Is(err, errRemoteFS) {
+			s.scheduleRestart()
+		}
 		return status
 	}
 	return s.status()
@@ -426,6 +472,15 @@ func (s *rootState) start() error {
 	s.starting = true
 	s.mu.Unlock()
 
+	// Checked on every start, so no retry can arm a watch on a remote mount.
+	if s.detectRemoteFS != nil {
+		if fsKind, remote := s.detectRemoteFS(s.key.root); remote {
+			s.mu.Lock()
+			s.starting = false
+			s.mu.Unlock()
+			return fmt.Errorf("live watch on %s mount is unreliable; %w", fsKind, errRemoteFS)
+		}
+	}
 	backend, err := s.newWatch()
 	if err != nil {
 		s.mu.Lock()
@@ -639,20 +694,17 @@ func (s *rootState) handleEvent(event fsnotify.Event) {
 		return
 	}
 	wasDir := false
+	if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename|fsnotify.Chmod) == 0 {
+		return
+	}
+	// Chmod storms on already-watched paths must not trigger full scans unless
+	// permissions just made an unwatched directory readable.
+	if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename) == 0 && event.Op&fsnotify.Chmod != 0 {
+		s.handleChmod(event.Name)
+		return
+	}
 	if event.Op&fsnotify.Create != 0 {
-		if info, statErr := os.Stat(event.Name); statErr == nil && info.IsDir() {
-			wasDir = true
-			path := event.Name
-			if resolved, err := filepath.EvalSymlinks(event.Name); err == nil {
-				path = resolved
-			}
-			// A subtree that vanished or cannot be read must not affect the
-			// root; a timed-out registration closes the backend and run's
-			// restart path takes over.
-			if err := s.addTree(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				s.logger.Debug("watch for new directory failed", "library", string(s.key.libraryID), "root", s.key.root, "path", path, "reason", err)
-			}
-		}
+		wasDir = s.handleCreate(event.Name)
 	}
 	if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
 		wasDir = s.isWatched(event.Name)
@@ -666,12 +718,12 @@ func (s *rootState) handleEvent(event fsnotify.Event) {
 			s.forgetTree(resolved)
 		}
 	}
-	if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename) == 0 {
-		return
-	}
 	// The temp-name filter is for files: a folder named like one holds media.
 	if !wasDir && isIgnoredWatchTempFile(event.Name) {
 		return
+	}
+	if event.Op&(fsnotify.Create|fsnotify.Write) != 0 {
+		s.trackFreshFile(event.Name)
 	}
 	s.trigger()
 }
@@ -693,6 +745,163 @@ func (s *rootState) isWatched(path string) bool {
 	defer s.mu.Unlock()
 	_, ok := s.watched[filepath.Clean(path)]
 	return ok
+}
+
+func pathWithinRoot(root, candidate string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(candidate))
+	if err != nil {
+		return false
+	}
+	return rel == "." || filepath.IsLocal(rel)
+}
+
+// handleCreate arms a new folder, a linked one included, and reports whether
+// name is a folder. The scan follows a linked folder wherever it leads
+// (walkScanTree), so the watcher does too.
+func (s *rootState) handleCreate(name string) bool {
+	info, err := os.Stat(name)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	path := name
+	if resolved, err := filepath.EvalSymlinks(name); err == nil {
+		path = resolved
+	}
+	// A subtree that vanished or cannot be read must not affect the
+	// root; a timed-out registration closes the backend and run's
+	// restart path takes over.
+	if err := s.addTree(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.logger.Debug("watch for new directory failed", "library", string(s.key.libraryID), "root", s.key.root, "path", path, "reason", err)
+	}
+	return true
+}
+
+func (s *rootState) handleChmod(name string) {
+	info, err := os.Stat(name)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	clean := filepath.Clean(name)
+	s.mu.Lock()
+	_, alreadyWatched := s.watched[clean]
+	before := len(s.watched)
+	s.mu.Unlock()
+	if alreadyWatched {
+		return
+	}
+	if err := s.addTree(clean); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.logger.Debug("watch for chmod directory failed", "library", string(s.key.libraryID), "root", s.key.root, "path", clean, "reason", err)
+		return
+	}
+	s.mu.Lock()
+	after := len(s.watched)
+	s.mu.Unlock()
+	if after > before {
+		s.trigger()
+	}
+}
+
+func (s *rootState) trackFreshFile(name string) {
+	info, err := os.Stat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	age := time.Since(info.ModTime())
+	if age < 0 || age >= s.stabilityWindow {
+		return
+	}
+	delay := (s.stabilityWindow - age) + 50*time.Millisecond
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	if s.pendingStable == nil {
+		s.pendingStable = map[string]fileSnapshot{}
+	}
+	s.pendingStable[filepath.Clean(name)] = fileSnapshot{size: info.Size(), modTime: info.ModTime()}
+	if s.stabilityTimer == nil {
+		s.stabilityTimer = time.AfterFunc(delay, s.checkStability)
+		return
+	}
+	s.stabilityTimer.Stop()
+	s.stabilityTimer.Reset(delay)
+}
+
+func (s *rootState) checkStability() {
+	s.mu.Lock()
+	if s.closed || len(s.pendingStable) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	snapshot := make(map[string]fileSnapshot, len(s.pendingStable))
+	for p, snap := range s.pendingStable {
+		snapshot[p] = snap
+	}
+	s.mu.Unlock()
+
+	now := time.Now()
+	settledAny := false
+	var nextDelay time.Duration
+	remaining := map[string]fileSnapshot{}
+	for p, prev := range snapshot {
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if info.Size() != prev.size || !info.ModTime().Equal(prev.modTime) {
+			remaining[p] = fileSnapshot{size: info.Size(), modTime: info.ModTime()}
+			if nextDelay == 0 || s.stabilityWindow < nextDelay {
+				nextDelay = s.stabilityWindow + 50*time.Millisecond
+			}
+			continue
+		}
+		age := now.Sub(info.ModTime())
+		if age >= 0 && age < s.stabilityWindow {
+			remaining[p] = prev
+			rem := (s.stabilityWindow - age) + 50*time.Millisecond
+			if nextDelay == 0 || rem < nextDelay {
+				nextDelay = rem
+			}
+			continue
+		}
+		settledAny = true
+	}
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	for p := range snapshot {
+		// Keep any newer snapshot that arrived while we were statting.
+		if cur, ok := s.pendingStable[p]; ok && cur == snapshot[p] {
+			if next, keep := remaining[p]; keep {
+				s.pendingStable[p] = next
+			} else {
+				delete(s.pendingStable, p)
+			}
+		}
+	}
+	if len(s.pendingStable) > 0 {
+		if nextDelay <= 0 {
+			nextDelay = s.stabilityWindow + 50*time.Millisecond
+		}
+		if s.stabilityTimer == nil {
+			s.stabilityTimer = time.AfterFunc(nextDelay, s.checkStability)
+		} else {
+			s.stabilityTimer.Stop()
+			s.stabilityTimer.Reset(nextDelay)
+		}
+	}
+	s.mu.Unlock()
+
+	if settledAny {
+		s.fire()
+	}
 }
 
 // forgetTree drops path and its descendants from the watched set. The native
@@ -826,6 +1035,11 @@ func (s *rootState) close() error {
 	if s.timer != nil {
 		s.timer.Stop()
 	}
+	if s.stabilityTimer != nil {
+		s.stabilityTimer.Stop()
+		s.stabilityTimer = nil
+	}
+	s.pendingStable = nil
 	if s.retry != nil {
 		s.retry.Stop()
 		s.retry = nil
@@ -864,7 +1078,13 @@ func (s *rootState) addTree(root string) error {
 		s.logger.Debug("skipping unwatchable directory", "library", string(s.key.libraryID), "root", s.key.root, "path", path, "reason", err)
 		return true
 	}
-	ignores := scanignore.New(s.key.root)
+	ignoreRoot := filepath.Clean(s.key.root)
+	if !pathWithinRoot(ignoreRoot, root) {
+		if resolvedRoot, err := filepath.EvalSymlinks(ignoreRoot); err == nil {
+			ignoreRoot = resolvedRoot
+		}
+	}
+	ignores := scanignore.New(ignoreRoot)
 	// WalkDir does not follow symlinked directories, so every directory it
 	// visits sits at realRoot plus its path relative to root.
 	realRoot := root
@@ -896,7 +1116,7 @@ func (s *rootState) addTree(root string) error {
 		// it unscanned (CORE-0364). A folder holding a marker keeps its own
 		// watch so removing the marker arms the subtree again.
 		var descend error
-		if path != root && path != filepath.Clean(s.key.root) {
+		if path != root && path != filepath.Clean(s.key.root) && path != ignoreRoot {
 			if scanignore.HasMarker(path) {
 				descend = fs.SkipDir
 			} else if ignores.Skip(path, true) {

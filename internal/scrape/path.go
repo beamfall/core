@@ -74,6 +74,15 @@ func resolveJSONNode(root any, path string) (any, bool) {
 			return nil, false
 		}
 		if strings.TrimSpace(name) == "$" {
+			// $[flag=true].field guards a scalar path on the root object.
+			// $[?flag=true] remains a terminal array filter.
+			if name == "$" && i == 0 && !filterAll && len(conditions) > 0 && len(segments) > 1 {
+				object, ok := current.(map[string]any)
+				if !ok || !matchesConditions(object, conditions) {
+					return nil, false
+				}
+				continue
+			}
 			if name != "$" || !filterAll || len(segments) != 1 {
 				return nil, false
 			}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -246,6 +247,7 @@ func (s *scanWalkState) noteFile(path string, note func(*fileTally)) {
 // (retryAutoIdentify).
 func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 	checkpoint := s.result.checkpoint("scanning")
+	checkpoint.flushSeen = s.flushTouchMediaFiles
 	checkpoint.SplitVersionDirs = pendingIDs(s.splitVersionDirs)
 	recounted := s.recountedOnResume(checkpoint.LastPath)
 	carry := func(path string) {
@@ -354,6 +356,15 @@ func (s *scanWalkState) recountedOnResume(lastPath string) map[string]bool {
 // resume point, so the next run still counts the files this one already put
 // in the catalog (CORE-2040).
 func (s *scanWalkState) stopped(err error) (Result, error) {
+	// A cancelled or yielded scan resumes past these files, so their last-seen
+	// times are stored first. A failure replaces the yield or cancellation,
+	// which would otherwise keep a checkpoint ahead of them. A scan that lost
+	// its lease writes nothing more.
+	if !errors.Is(err, jobs.ErrLeaseLost) && !errors.Is(context.Cause(s.ctx), jobs.ErrLeaseLost) {
+		if touchErr := s.flushTouchMediaFiles(); touchErr != nil {
+			err = fmt.Errorf("record last-seen files: %w", touchErr)
+		}
+	}
 	err = s.flushDeferredArtworkOnYield(err)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		// The resumed run skips the Media this one finished, so their

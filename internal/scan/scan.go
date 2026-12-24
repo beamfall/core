@@ -348,6 +348,9 @@ type jobPayload struct {
 }
 
 type jobCheckpoint struct {
+	// flushSeen stores the batched last-seen times this checkpoint depends on.
+	// It must succeed before the checkpoint is stored.
+	flushSeen     func() error
 	Version       int    `json:"version"`
 	Stage         string `json:"stage"`
 	LastPath      string `json:"last_path,omitempty"`
@@ -462,4 +465,6 @@ type parsedPartImport struct {
 	// hydrates from its first part's.
 	hydrate bool
 	tags    map[string]string
+	// unchanged is the catalog state of a part an import would not alter.
+	unchanged *store.FastPathSnapshot
 }

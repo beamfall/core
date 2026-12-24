@@ -3,6 +3,7 @@ package genassets
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -172,4 +173,39 @@ func abs(f float64) float64 {
 		return -f
 	}
 	return f
+}
+
+func TestGenerateLoudnessSanitizesNonFiniteMeasurements(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		integrated float64
+		lra        float64
+		peak       float64
+	}{
+		{name: "neg-inf", integrated: math.Inf(-1), lra: math.Inf(-1), peak: math.Inf(-1)},
+		{name: "pos-inf", integrated: math.Inf(1), lra: math.Inf(1), peak: math.Inf(1)},
+		{name: "nan", integrated: math.NaN(), lra: math.NaN(), peak: math.NaN()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gen := &fakeGen{loudnessIntegrated: tc.integrated, loudnessRange: tc.lra, loudnessTruePeak: tc.peak}
+			svc, st, _ := newTestService(t, gen)
+			track := filepath.Join(t.TempDir(), "track.bin")
+			if err := os.WriteFile(track, []byte("silence-"+tc.name), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			media, fp := seedAudioMedia(t, st, track, "Track "+tc.name)
+			if err := svc.GenerateLoudness(context.Background(), media.ID); err != nil {
+				t.Fatalf("GenerateLoudness returned error: %v", err)
+			}
+			a := readLoudness(t, svc, fp)
+			for _, v := range []float64{a.IntegratedLUFS, a.LoudnessRangeLU, a.TruePeakDBTP, a.GainDB} {
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					t.Fatalf("non-finite value in %+v", a)
+				}
+			}
+			if a.GainDB != 0 {
+				t.Fatalf("gainDB = %v, want 0 for non-finite integrated loudness", a.GainDB)
+			}
+		})
+	}
 }

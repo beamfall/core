@@ -578,15 +578,16 @@ func (e *Engine) Lookup(ctx context.Context, spec plugin.ScraperSpec, id string,
 // scraper's own authorization and pacing and returns the body unmapped, for a
 // hook that reads more of the document than the FieldMap declares, such as a
 // series' embedded item list (CORE-0362). Only http-json scrapers qualify.
-func (e *Engine) LookupDocument(ctx context.Context, spec plugin.ScraperSpec, id string) ([]byte, error) {
+func (e *Engine) LookupDocument(ctx context.Context, spec plugin.ScraperSpec, id string, vars ...Variables) ([]byte, error) {
 	if spec.LookupTemplate == "" || spec.Kind != "http-json" {
 		return nil, fmt.Errorf("scrape: scraper %q has no http-json lookup template", spec.ID)
 	}
-	config, err := e.configValues(ctx, Variables{})
+	v := variablesArg(vars)
+	config, err := e.configValues(ctx, v)
 	if err != nil {
 		return nil, err
 	}
-	return e.fetchAuthorized(ctx, spec, http.MethodGet, buildURL(spec.Endpoint, spec.LookupTemplate, "{id}", id, Variables{}, config, 0), nil, "")
+	return e.fetchAuthorized(ctx, spec, http.MethodGet, buildURL(spec.Endpoint, spec.LookupTemplate, "{id}", id, v, config, 0), nil, "")
 }
 
 // ErrLookupParentRequired refuses a lookup whose template names {parent}
@@ -633,22 +634,48 @@ func (e *Engine) LookupByID(ctx context.Context, spec plugin.ScraperSpec, provid
 	if recordIDPath == "" {
 		return e.lookupDocument(ctx, spec, template, id, v, config)
 	}
-	if spec.Kind != "http-json" || spec.LookupTemplate == "" {
-		return Result{}, fmt.Errorf("scrape: scraper %q: an id-lookup record path needs an http-json LookupTemplate", spec.ID)
-	}
-	if err := requireParent(spec, v); err != nil {
-		return Result{}, err
-	}
-	root, err := e.fetchJSONDocument(ctx, spec, template, "{id}", id, v, config, 0)
+	recordID, err := e.resolveRecordID(ctx, spec, template, id, recordIDPath, v, config)
 	if err != nil {
 		return Result{}, err
 	}
-	raw, ok := resolveAlternatives(recordIDPath, func(path string) (any, bool) { return resolveJSONScalar(root, path) })
-	recordID, _ := jsonScalar(raw)
-	if !ok || recordID == "" {
+	if recordID == "" {
 		return Result{}, fmt.Errorf("scrape: scraper %q: %q id %q resolved to no record", spec.ID, provider, id)
 	}
 	return e.lookupDocument(ctx, spec, spec.LookupTemplate, recordID, v, config)
+}
+
+// ResolveRecordID translates a declared external key to the native record
+// used for lookup and subsequent refresh. An empty result means no match.
+func (e *Engine) ResolveRecordID(ctx context.Context, spec plugin.ScraperSpec, provider, id string, v Variables) (string, error) {
+	template := spec.LookupByIDTemplate[provider]
+	path := e.extensions(spec).LookupByIDRecordIDPaths[provider]
+	if template == "" || path == "" {
+		return "", fmt.Errorf("scrape: scraper %q declares no %q record resolver", spec.ID, provider)
+	}
+	config, err := e.configValues(ctx, v)
+	if err != nil {
+		return "", err
+	}
+	return e.resolveRecordID(ctx, spec, template, id, path, v, config)
+}
+
+func (e *Engine) resolveRecordID(ctx context.Context, spec plugin.ScraperSpec, template, id, recordIDPath string, v Variables, config map[string]string) (string, error) {
+	if spec.Kind != "http-json" || spec.LookupTemplate == "" {
+		return "", fmt.Errorf("scrape: scraper %q: an id-lookup record path needs an http-json LookupTemplate", spec.ID)
+	}
+	if err := requireParent(spec, v); err != nil {
+		return "", err
+	}
+	root, err := e.fetchJSONDocument(ctx, spec, template, "{id}", id, v, config, 0)
+	if err != nil {
+		return "", err
+	}
+	raw, ok := resolveAlternatives(recordIDPath, func(path string) (any, bool) { return resolveJSONScalar(root, path) })
+	recordID, _ := jsonScalar(raw)
+	if !ok {
+		return "", nil
+	}
+	return strings.TrimSpace(recordID), nil
 }
 
 // lookupDocument fetches one http-json or http-graphql document from template
@@ -1365,29 +1392,43 @@ func (e *Engine) fetchAuthorizedResponse(ctx context.Context, spec plugin.Scrape
 	return data, err
 }
 
-// waitTurn enforces spec's MinRequestIntervalMS per scraper ID: it blocks
-// until at least that interval has passed since this scraper's previous
-// request, then claims the slot. Specs without an interval pass straight
-// through. Cancelling ctx ends the wait.
+// rateLimitKey keys pacing by endpoint origin (scheme://host) so scrapers
+// sharing an upstream host share its rate limit; falls back to spec.ID when
+// Endpoint has no host.
+func rateLimitKey(spec plugin.ScraperSpec) string {
+	if parsed, err := url.Parse(spec.Endpoint); err == nil && parsed.Host != "" {
+		host := strings.ToLower(parsed.Host)
+		if parsed.Scheme != "" {
+			return strings.ToLower(parsed.Scheme) + "://" + host
+		}
+		return host
+	}
+	return spec.ID
+}
+
+// waitTurn enforces spec's MinRequestIntervalMS per endpoint origin in FIFO
+// order: each waiter reserves the next available slot under the lock before
+// sleeping, avoiding thundering-herd races. Specs without an interval pass
+// straight through. Cancelling ctx ends the wait.
 func (e *Engine) waitTurn(ctx context.Context, spec plugin.ScraperSpec) error {
 	if spec.MinRequestIntervalMS <= 0 {
 		return nil
 	}
 	interval := time.Duration(spec.MinRequestIntervalMS) * time.Millisecond
-	for {
-		e.mu.Lock()
-		now := e.clock.Now()
-		wait := interval - now.Sub(e.lastRequest[spec.ID])
-		if wait <= 0 { // the zero time (no prior request) lands here too
-			e.lastRequest[spec.ID] = now
-			e.mu.Unlock()
-			return nil
-		}
+	key := rateLimitKey(spec)
+	e.mu.Lock()
+	now := e.clock.Now()
+	last := e.lastRequest[key]
+	next := last.Add(interval)
+	if last.IsZero() || !next.After(now) {
+		e.lastRequest[key] = now
 		e.mu.Unlock()
-		if err := e.wait(ctx, wait, fmt.Sprintf("scraper %q rate-limit wait", spec.ID)); err != nil {
-			return err
-		}
+		return nil
 	}
+	e.lastRequest[key] = next
+	wait := next.Sub(now)
+	e.mu.Unlock()
+	return e.wait(ctx, wait, fmt.Sprintf("scraper %q rate-limit wait", spec.ID))
 }
 
 // Credential resolves a secure-store ref to its literal secret through the
@@ -1764,6 +1805,11 @@ func parseRetryAfter(value string, now time.Time) (time.Duration, bool) {
 		return wait, true
 	}
 	return 0, false
+}
+
+// NewStatusError constructs an HTTP status error for tests and adapters.
+func NewStatusError(host string, code int) error {
+	return &statusError{host: host, code: code}
 }
 
 // statusError is a non-2xx response, kept structured so fetchAuthorized can

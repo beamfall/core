@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -465,7 +466,7 @@ func executeHostCall(ctx context.Context, inv *invocationContext, rawReq []byte)
 	case "playback.set_watched":
 		data, err = handleHostPlaybackSetWatched(ctx, inv, req.Payload)
 	case "extension.list":
-		data, err = handleHostExtensionList(ctx, inv)
+		data, err = handleHostExtensionList(ctx, inv, req.Payload)
 	case "extension.invoke":
 		data, err = handleHostExtensionInvoke(ctx, inv, req.Payload)
 	default:
@@ -590,6 +591,48 @@ func isSensitiveLogKey(key string) bool {
 	return false
 }
 
+type httpReqEnvelope struct {
+	Method        string            `json:"method"`
+	URL           string            `json:"url"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	SecretHeaders map[string]string `json:"secretHeaders,omitempty"`
+	SecretQuery   map[string]string `json:"secretQuery,omitempty"`
+	Body          string            `json:"body,omitempty"`
+	BodyBase64    string            `json:"bodyBase64,omitempty"`
+}
+
+type httpRespEnvelope struct {
+	StatusCode int               `json:"statusCode"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	Body       string            `json:"body,omitempty"`
+	BodyBase64 string            `json:"bodyBase64,omitempty"`
+}
+
+type stateGetEnvelope struct {
+	Found bool                      `json:"found"`
+	Entry *pluginsurface.StateEntry `json:"entry,omitempty"`
+}
+
+type extIDLookupReq struct {
+	Queries []pluginsurface.ExternalIDQuery `json:"queries"`
+}
+
+type extIDLookupResp struct {
+	Matches map[string]string `json:"matches"`
+}
+
+type createColEnvelope struct {
+	Collection CatalogCollection `json:"collection"`
+}
+
+type extInvokeReq struct {
+	ExtensionPointID string          `json:"extensionPointID"`
+	ChildPluginID    string          `json:"childPluginID"`
+	Interface        string          `json:"interface,omitempty"`
+	Input            json.RawMessage `json:"input,omitempty"`
+	Payload          json.RawMessage `json:"payload,omitempty"`
+}
+
 func handleHostHTTPRequest(ctx context.Context, inv *invocationContext, payload json.RawMessage) (any, error) {
 	if !inv.caps["outbound"] {
 		return nil, fmt.Errorf("%w: %s requires %q capability for http.request", ErrCapabilityDenied, inv.pluginID, "outbound")
@@ -602,15 +645,7 @@ func handleHostHTTPRequest(ctx context.Context, inv *invocationContext, payload 
 		return nil, errors.New("outbound HTTP proxy is not configured")
 	}
 
-	var in struct {
-		Method        string            `json:"method"`
-		URL           string            `json:"url"`
-		Headers       map[string]string `json:"headers,omitempty"`
-		SecretHeaders map[string]string `json:"secretHeaders,omitempty"`
-		SecretQuery   map[string]string `json:"secretQuery,omitempty"`
-		Body          string            `json:"body,omitempty"`
-		BodyBase64    string            `json:"bodyBase64,omitempty"`
-	}
+	var in httpReqEnvelope
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, errors.New("invalid http.request payload")
 	}
@@ -661,7 +696,16 @@ func handleHostHTTPRequest(ctx context.Context, inv *invocationContext, payload 
 
 	// Verify outbound origin policy BEFORE resolving secrets so credentials are
 	// never resolved or read for an unapproved destination.
-	if checker, ok := inv.host.opts.OutboundHTTP.(WASMOutboundChecker); ok {
+	hasSecrets := len(in.SecretHeaders) > 0 || len(in.SecretQuery) > 0
+	if hasSecrets {
+		checker, ok := inv.host.opts.OutboundHTTP.(WASMOutboundChecker)
+		if !ok {
+			return nil, errors.New("outbound origin checker is required for secret injection")
+		}
+		if err := checker.CheckOutbound(ctx, string(inv.pluginID), parsedURL.String()); err != nil {
+			return nil, err
+		}
+	} else if checker, ok := inv.host.opts.OutboundHTTP.(WASMOutboundChecker); ok {
 		if err := checker.CheckOutbound(ctx, string(inv.pluginID), parsedURL.String()); err != nil {
 			return nil, err
 		}
@@ -741,12 +785,7 @@ func handleHostHTTPRequest(ctx context.Context, inv *invocationContext, payload 
 		}
 		respHeaders[k] = scrubSecretStrings(strings.Join(vals, ", "), injectedSecrets)
 	}
-	out := struct {
-		StatusCode int               `json:"statusCode"`
-		Headers    map[string]string `json:"headers,omitempty"`
-		Body       string            `json:"body,omitempty"`
-		BodyBase64 string            `json:"bodyBase64,omitempty"`
-	}{
+	out := httpRespEnvelope{
 		StatusCode: resp.StatusCode,
 		Headers:    respHeaders,
 	}
@@ -813,10 +852,7 @@ func handleHostStateGet(ctx context.Context, inv *invocationContext, payload jso
 	if err != nil {
 		return nil, err
 	}
-	out := struct {
-		Found bool                      `json:"found"`
-		Entry *pluginsurface.StateEntry `json:"entry,omitempty"`
-	}{Found: found}
+	out := stateGetEnvelope{Found: found}
 	if found {
 		out.Entry = &entry
 	}
@@ -939,9 +975,7 @@ func handleHostCatalogLookupExternalIDs(ctx context.Context, inv *invocationCont
 	if strings.TrimSpace(inv.profileID) == "" {
 		return nil, errors.New("catalog lookup requires profile scope")
 	}
-	var in struct {
-		Queries []pluginsurface.ExternalIDQuery `json:"queries"`
-	}
+	var in extIDLookupReq
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, errors.New("invalid catalog.lookup_external_ids payload")
 	}
@@ -952,9 +986,7 @@ func handleHostCatalogLookupExternalIDs(ctx context.Context, inv *invocationCont
 	if err != nil {
 		return nil, err
 	}
-	return struct {
-		Matches map[string]string `json:"matches"`
-	}{Matches: matches}, nil
+	return extIDLookupResp{Matches: matches}, nil
 }
 
 func checkCatalogAccess(inv *invocationContext, requiredCap, op string) error {
@@ -967,6 +999,9 @@ func checkCatalogAccess(inv *invocationContext, requiredCap, op string) error {
 	inv.host.telemetry.recordCatalogOp(inv.pluginID)
 	if inv.host.opts.Catalog == nil {
 		return fmt.Errorf("catalog bridge is not configured for %s", op)
+	}
+	if strings.TrimSpace(inv.profileID) == "" {
+		return fmt.Errorf("%s requires profile scope", op)
 	}
 	return nil
 }
@@ -1071,7 +1106,20 @@ func handleHostCatalogWriteMetadata(ctx context.Context, inv *invocationContext,
 		}
 		seenFields[name] = struct{}{}
 		switch f.Type {
-		case "text", "url", "number", "flag":
+		case "text", "number", "flag":
+		case "url":
+			rawURL := strings.TrimSpace(f.Text)
+			if rawURL == "" {
+				return nil, fmt.Errorf("catalog.write_metadata url field %q requires non-empty URL", name)
+			}
+			parsed, err := url.Parse(rawURL)
+			if err != nil || parsed.Host == "" {
+				return nil, fmt.Errorf("catalog.write_metadata url field %q must be a valid http/https URL", name)
+			}
+			scheme := strings.ToLower(parsed.Scheme)
+			if scheme != "http" && scheme != "https" {
+				return nil, fmt.Errorf("catalog.write_metadata url field %q has unsupported scheme %q", name, parsed.Scheme)
+			}
 		case "date":
 			if f.Date == nil || f.Date.IsZero() {
 				return nil, fmt.Errorf("catalog.write_metadata date field %q requires date", name)
@@ -1113,9 +1161,7 @@ func handleHostCatalogCreateCollection(ctx context.Context, inv *invocationConte
 	if err != nil {
 		return nil, err
 	}
-	return struct {
-		Collection CatalogCollection `json:"collection"`
-	}{Collection: col}, nil
+	return createColEnvelope{Collection: col}, nil
 }
 
 func handleHostCatalogAddCollectionMedia(ctx context.Context, inv *invocationContext, payload json.RawMessage) (any, error) {
@@ -1153,15 +1199,17 @@ func handleHostCatalogAddCollectionMedia(ctx context.Context, inv *invocationCon
 	}{Collection: col}, nil
 }
 
+type catalogSetArtworkRequest struct {
+	MediaID     string `json:"mediaID"`
+	Slot        string `json:"slot"`
+	ImageBase64 string `json:"imageBase64"`
+}
+
 func handleHostCatalogSetArtwork(ctx context.Context, inv *invocationContext, payload json.RawMessage) (any, error) {
 	if err := checkCatalogAccess(inv, "write-artwork", "catalog.set_artwork"); err != nil {
 		return nil, err
 	}
-	var in struct {
-		MediaID     string `json:"mediaID"`
-		Slot        string `json:"slot"`
-		ImageBase64 string `json:"imageBase64"`
-	}
+	var in catalogSetArtworkRequest
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, errors.New("invalid catalog.set_artwork payload")
 	}
@@ -1170,7 +1218,7 @@ func handleHostCatalogSetArtwork(ctx context.Context, inv *invocationContext, pa
 		return nil, errors.New("catalog.set_artwork requires a valid mediaID")
 	}
 	slot := strings.TrimSpace(in.Slot)
-	if slot == "" || len(slot) > 64 || strings.ContainsAny(slot, "\x00\r\n/\\") {
+	if slot == "" || len(slot) > 64 || strings.Contains(slot, "..") || strings.ContainsAny(slot, "\x00\r\n/\\") || !slices.Contains(sdk.ArtworkSlots(), slot) {
 		return nil, errors.New("catalog.set_artwork requires a valid artwork slot")
 	}
 	if strings.TrimSpace(in.ImageBase64) == "" {
@@ -1276,6 +1324,9 @@ func checkPlaybackAccess(inv *invocationContext, requiredCap, op string) error {
 	if inv.host.opts.Playback == nil {
 		return fmt.Errorf("playback bridge is not configured for %s", op)
 	}
+	if strings.TrimSpace(inv.profileID) == "" {
+		return fmt.Errorf("%s requires profile scope", op)
+	}
 	return nil
 }
 
@@ -1317,7 +1368,15 @@ func handleHostPlaybackSetWatched(ctx context.Context, inv *invocationContext, p
 	return map[string]bool{"ok": true}, nil
 }
 
-func handleHostExtensionList(ctx context.Context, inv *invocationContext) (any, error) {
+type extensionListRequest struct {
+	ExtensionPointID string `json:"extensionPointID,omitempty"`
+}
+
+type extensionListResult struct {
+	Extensions []WASMExtensionBinding `json:"extensions"`
+}
+
+func handleHostExtensionList(ctx context.Context, inv *invocationContext, payload json.RawMessage) (any, error) {
 	if !inv.caps["extension"] {
 		return nil, fmt.Errorf("%w: %s requires %q capability for extensions", ErrCapabilityDenied, inv.pluginID, "extension")
 	}
@@ -1326,6 +1385,10 @@ func handleHostExtensionList(ctx context.Context, inv *invocationContext) (any, 
 	}
 	if err := inv.bumpExtCall(); err != nil {
 		return nil, err
+	}
+	var in extensionListRequest
+	if len(payload) != 0 && json.Unmarshal(payload, &in) != nil {
+		return nil, errors.New("invalid extension.list payload")
 	}
 	var (
 		bindings []WASMExtensionBinding
@@ -1339,9 +1402,16 @@ func handleHostExtensionList(ctx context.Context, inv *invocationContext) (any, 
 	if err != nil {
 		return nil, err
 	}
-	return struct {
-		Extensions []WASMExtensionBinding `json:"extensions"`
-	}{Extensions: bindings}, nil
+	if in.ExtensionPointID != "" {
+		filtered := make([]WASMExtensionBinding, 0, len(bindings))
+		for _, binding := range bindings {
+			if binding.ExtensionPointID == in.ExtensionPointID {
+				filtered = append(filtered, binding)
+			}
+		}
+		bindings = filtered
+	}
+	return extensionListResult{Extensions: bindings}, nil
 }
 
 func handleHostExtensionInvoke(ctx context.Context, inv *invocationContext, payload json.RawMessage) (any, error) {
@@ -1356,13 +1426,7 @@ func handleHostExtensionInvoke(ctx context.Context, inv *invocationContext, payl
 	}
 	inv.host.telemetry.recordExtensionCall(inv.pluginID)
 
-	var in struct {
-		ExtensionPointID string          `json:"extensionPointID"`
-		ChildPluginID    string          `json:"childPluginID"`
-		Interface        string          `json:"interface,omitempty"`
-		Input            json.RawMessage `json:"input,omitempty"`
-		Payload          json.RawMessage `json:"payload,omitempty"`
-	}
+	var in extInvokeReq
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, errors.New("invalid extension.invoke payload")
 	}

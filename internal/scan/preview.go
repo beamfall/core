@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 )
@@ -54,9 +55,8 @@ type Preview struct {
 	// the counts hold more changes than the list.
 	Changes   []PreviewChange `json:"changes"`
 	Truncated bool            `json:"truncated"`
-	// MissingSkipped carries, per root, why the scan's missing-pass guard
-	// would skip that root. Its unseen files are then not counted as missing,
-	// because the scan would not mark them.
+	// MissingSkipped carries, per root or drive folder, why the scan would
+	// keep its unseen files listed. They are then not counted as missing.
 	MissingSkipped []string `json:"missingSkipped"`
 }
 
@@ -76,14 +76,14 @@ func PreviewRoots(ctx context.Context, st *store.Store, libraryID store.LibraryI
 	if limit <= 0 || limit > MaxPreviewChangeLimit {
 		limit = DefaultPreviewChangeLimit
 	}
-	stored := map[string]store.MediaFile{}
-	if err := st.ForEachMediaFileForLibrary(ctx, libraryID, func(file store.MediaFile) error {
-		stored[file.Path] = file
-		return nil
-	}); err != nil {
+	p := previewState{preview: Preview{Changes: []PreviewChange{}, MissingSkipped: []string{}}, limit: limit, stored: map[string]store.MediaFile{}, imageRule: rule}
+	var err error
+	if p.files, err = listCataloged(ctx, st, libraryID, rule, time.Time{}, func(file store.MediaFile) { p.stored[file.Path] = file }); err != nil {
 		return Preview{}, err
 	}
-	p := previewState{preview: Preview{Changes: []PreviewChange{}, MissingSkipped: []string{}}, limit: limit, stored: stored, imageRule: rule}
+	if p.mounts, _, err = recordedMounts(ctx, st, libraryID, p.catalog, roots...); err != nil {
+		return Preview{}, err
+	}
 	var missing []PreviewChange
 	for _, root := range roots {
 		rootMissing, err := p.walkRoot(ctx, root)
@@ -102,8 +102,12 @@ type previewState struct {
 	preview   Preview
 	limit     int
 	stored    map[string]store.MediaFile
+	files     []catalogedFile
 	imageRule ImageRule
+	mounts    map[string]store.ScanMount
 }
+
+func (p *previewState) catalog() ([]catalogedFile, error) { return p.files, nil }
 
 func (p *previewState) record(change PreviewChange) {
 	switch change.Kind {
@@ -130,9 +134,17 @@ func (p *previewState) walkRoot(ctx context.Context, root string) ([]PreviewChan
 	}
 	root = filepath.Clean(root)
 	seen := map[string]bool{}
-	walked, added := 0, 0
+	walked := 0
+	// The scan judges present files after its imports, so the files this walk
+	// would add count as present.
+	var files []catalogedFile
 	ignores := newScanIgnores(root)
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	settled, away, err := settleMounts(root, p.mounts, map[string]bool{}, p.catalog, ignores.matcher.RulesSkip)
+	if err != nil {
+		return nil, err
+	}
+	p.mounts = settled
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -161,7 +173,7 @@ func (p *previewState) walkRoot(ctx context.Context, root string) ([]PreviewChan
 		file, known := p.stored[path]
 		switch {
 		case !known:
-			added++
+			files = append(files, catalogedFile{path: path})
 			p.record(PreviewChange{Kind: PreviewChangeAdd, Path: path})
 		case previewUnchanged(file, info):
 			p.preview.Unchanged++
@@ -173,26 +185,25 @@ func (p *previewState) walkRoot(ctx context.Context, root string) ([]PreviewChan
 	if err != nil {
 		return nil, err
 	}
-	prefix := rootPrefix(root)
-	present := 0
-	var missing []PreviewChange
-	for path := range p.stored {
-		if path != root && !strings.HasPrefix(path, prefix) {
-			continue
-		}
-		if !seen[path] && p.imageRule.skips(path) {
-			continue
-		}
-		present++
-		if !seen[path] {
-			missing = append(missing, PreviewChange{Kind: PreviewChangeMissing, Path: path})
-		}
+	for _, file := range p.files {
+		file.unseen = !seen[file.path]
+		files = append(files, file)
 	}
-	// The scan counts present files after its imports, so the files this walk
-	// would add join the guard's denominator.
-	if reason := missingPassSkipReason(present+added, len(missing), walked); reason != "" {
-		p.preview.MissingSkipped = append(p.preview.MissingSkipped, root+": "+reason)
+	plan := planMissing(root, files, walked, p.mounts, away, ignores.matcher.RulesSkip)
+	folders, others := plan.keptFolders()
+	for _, folder := range folders {
+		p.preview.MissingSkipped = append(p.preview.MissingSkipped, folder.path+": "+folder.reason)
+	}
+	if others > 0 {
+		p.preview.MissingSkipped = append(p.preview.MissingSkipped, fmt.Sprintf("%s: files are kept under %d more folders", root, others))
+	}
+	if plan.skip != "" {
+		p.preview.MissingSkipped = append(p.preview.MissingSkipped, root+": "+plan.skip)
 		return nil, nil
+	}
+	missing := make([]PreviewChange, 0, len(plan.missing))
+	for _, path := range plan.missing {
+		missing = append(missing, PreviewChange{Kind: PreviewChangeMissing, Path: path})
 	}
 	sort.Slice(missing, func(i, j int) bool { return missing[i].Path < missing[j].Path })
 	return missing, nil

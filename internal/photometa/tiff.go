@@ -7,12 +7,32 @@ import (
 )
 
 const (
-	tagOrientation = 0x0112
-	tagXMP         = 0x02BC
-	tagIPTC        = 0x83BB
-	tagGPSIFD      = 0x8825
-	maxIFDEntries  = 4096
-	maxIFDs        = 64
+	tagImageDescription    = 0x010E
+	tagOrientation         = 0x0112
+	tagDateTime            = 0x0132
+	tagArtist              = 0x013B
+	tagHostComputer        = 0x013C
+	tagSubIFDs             = 0x014A
+	tagXMP                 = 0x02BC
+	tagCopyright           = 0x8298
+	tagIPTC                = 0x83BB
+	tagExifIFD             = 0x8769
+	tagGPSIFD              = 0x8825
+	tagDateTimeOriginal    = 0x9003
+	tagDateTimeDigitized   = 0x9004
+	tagOffsetTime          = 0x9010
+	tagOffsetTimeOriginal  = 0x9011
+	tagOffsetTimeDigitized = 0x9012
+	tagMakerNote           = 0x927C
+	tagUserComment         = 0x9286
+	tagInteropIFD          = 0xA005
+	tagCameraOwnerName     = 0xA430
+	tagBodySerialNumber    = 0xA431
+	tagLensSerialNumber    = 0xA435
+	tagCameraSerialNumber  = 0xC62F
+	tagDNGPrivateData      = 0xC634
+	maxIFDEntries          = 4096
+	maxIFDs                = 64
 )
 
 // isTIFF matches classic TIFF and the TIFF-based RAW headers that reuse its
@@ -155,7 +175,43 @@ func orientationTIFF(o int) []byte {
 	}
 }
 
-// stripTIFF empties the GPS IFD and zeroes XMP and IPTC values in place.
+// ifdOffsets returns the non-zero IFD offsets referenced by an IFD pointer tag.
+func (t *tiffFile) ifdOffsets(e tiffEntry) ([]uint32, error) {
+	if e.count == 0 {
+		return nil, nil
+	}
+	if e.typ != 4 && e.typ != 13 {
+		return nil, malformed("ifd pointer type %d", e.typ)
+	}
+	if e.count == 1 {
+		off := t.bo.Uint32(e.value[:])
+		if off == 0 {
+			return nil, nil
+		}
+		return []uint32{off}, nil
+	}
+	if e.count > maxIFDs {
+		return nil, malformed("too many subifds")
+	}
+	r, err := t.valueRange(e)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := readAt(t.src, r[0], 4*int64(e.count), "subifd offsets")
+	if err != nil {
+		return nil, err
+	}
+	offs := make([]uint32, 0, e.count)
+	for i := uint32(0); i < e.count; i++ {
+		if off := t.bo.Uint32(raw[4*i:]); off != 0 {
+			offs = append(offs, off)
+		}
+	}
+	return offs, nil
+}
+
+// stripTIFF empties the GPS IFD and zeroes XMP, IPTC, and sensitive EXIF/TIFF
+// tag values in place across IFD0/IFD1 chains, SubIFDs, ExifIFD, and InteropIFD.
 func stripTIFF(src io.ReaderAt, size int64) (*plan, error) {
 	t, err := openTIFF(src, 0, size)
 	if err != nil {
@@ -163,40 +219,63 @@ func stripTIFF(src io.ReaderAt, size int64) (*plan, error) {
 	}
 	var zero [][2]int64
 	seen := map[uint32]bool{}
-	for off, n := t.ifd0, 0; off != 0; n++ {
-		if n >= maxIFDs || seen[off] {
-			return nil, malformed("ifd chain loops")
-		}
-		seen[off] = true
-		entries, next, _, err := t.ifd(off)
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range entries {
-			switch e.tag {
-			case tagXMP, tagIPTC:
-				r, err := t.valueRange(e)
-				if err != nil {
-					return nil, err
-				}
-				zero = append(zero, r)
-			case tagGPSIFD:
-				gps := t.bo.Uint32(e.value[:])
-				gpsEntries, _, table, err := t.ifd(gps)
-				if err != nil {
-					return nil, err
-				}
-				zero = append(zero, table)
-				for _, g := range gpsEntries {
-					r, err := t.valueRange(g)
+	var walk func(off uint32) error
+	walk = func(off uint32) error {
+		for off != 0 {
+			if len(seen) >= maxIFDs || seen[off] {
+				return malformed("ifd chain loops")
+			}
+			seen[off] = true
+			entries, next, _, err := t.ifd(off)
+			if err != nil {
+				return err
+			}
+			for _, e := range entries {
+				switch e.tag {
+				case tagSubIFDs, tagExifIFD, tagInteropIFD:
+					subs, err := t.ifdOffsets(e)
 					if err != nil {
-						return nil, err
+						return err
+					}
+					for _, sub := range subs {
+						if err := walk(sub); err != nil {
+							return err
+						}
+					}
+				case tagXMP, tagIPTC,
+					tagImageDescription, tagDateTime, tagArtist, tagHostComputer,
+					tagCopyright, tagDateTimeOriginal, tagDateTimeDigitized,
+					tagOffsetTime, tagOffsetTimeOriginal, tagOffsetTimeDigitized,
+					tagMakerNote, tagUserComment,
+					tagCameraOwnerName, tagBodySerialNumber, tagLensSerialNumber,
+					tagCameraSerialNumber, tagDNGPrivateData:
+					r, err := t.valueRange(e)
+					if err != nil {
+						return err
 					}
 					zero = append(zero, r)
+				case tagGPSIFD:
+					gps := t.bo.Uint32(e.value[:])
+					gpsEntries, _, table, err := t.ifd(gps)
+					if err != nil {
+						return err
+					}
+					zero = append(zero, table)
+					for _, g := range gpsEntries {
+						r, err := t.valueRange(g)
+						if err != nil {
+							return err
+						}
+						zero = append(zero, r)
+					}
 				}
 			}
+			off = next
 		}
-		off = next
+		return nil
+	}
+	if err := walk(t.ifd0); err != nil {
+		return nil, err
 	}
 	return zeroRanges(size, zero), nil
 }

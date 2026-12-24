@@ -428,6 +428,9 @@ func (musicHydrationMapper) MapHydration(tags map[string]string, path string) ap
 	if hydration.ReleaseGroupMBID != "" {
 		addMediaField(store.MediaField{Name: "musicbrainz-release-group-id", Type: store.EntityFieldText, Text: hydration.ReleaseGroupMBID})
 	}
+	if hydration.ContentAdvisory != "" {
+		addMediaField(store.MediaField{Name: "content-advisory", Type: store.EntityFieldText, Text: hydration.ContentAdvisory})
+	}
 	if hydration.Composer != "" {
 		addMediaField(store.MediaField{Name: "composer", Type: store.EntityFieldText, Text: hydration.Composer})
 	}

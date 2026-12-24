@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -671,7 +672,9 @@ func Handler(st Store, resolver SourceResolver, opts ...HandlerOption) jobs.Hand
 						continue
 					}
 					if seenMemberIDs[mediaID] {
-						return jobs.Result{}, fmt.Errorf("migrate: smart collection %q: duplicate resolved member %q cannot preserve exact order", item.SmartCollection.Name, mediaID)
+						// An exact-order snapshot cannot hold a member twice.
+						complete = false
+						continue
 					}
 					seenMemberIDs[mediaID] = true
 					memberIDs = append(memberIDs, mediaID)
@@ -697,6 +700,12 @@ func Handler(st Store, resolver SourceResolver, opts ...HandlerOption) jobs.Hand
 				continue
 			}
 			if item.Scrobble.Present {
+				if !categories[CategoryWatchState] {
+					continue
+				}
+				if item.Scrobble.PlayCount < 0 {
+					return jobs.Result{}, errors.New("migrate: negative play count")
+				}
 				mediaID, matched, method, err := matchByScrobble(ctx, st, item, cfg.scrobbleSelectors)
 				if err != nil {
 					return jobs.Result{}, fmt.Errorf("migrate: match scrobble %q/%q: %w", item.Scrobble.Artist, item.Scrobble.Track, err)
@@ -726,14 +735,14 @@ func Handler(st Store, resolver SourceResolver, opts ...HandlerOption) jobs.Hand
 					result.recordDryRunItem(i+1, dryRunSkip, reportMatchDisposition(method), store.UnmatchedReasonLibraryMismatch)
 					continue
 				}
-				plays.add(sourceItem.profileID, mediaID, item.Scrobble.PlayedAt, method)
+				if err := plays.add(sourceItem.profileID, mediaID, item.Scrobble.PlayedAt, method, item.Scrobble.PlayCount); err != nil {
+					return jobs.Result{}, err
+				}
 				result.Matched++
 				result.MatchStrategy[method]++
 				// A scrobble is a play-history record; it lands under watch-state
 				// when the run admits it (the engagement projection it advances).
-				if categories[CategoryWatchState] {
-					result.PerCategory[CategoryWatchState]++
-				}
+				result.PerCategory[CategoryWatchState]++
 				result.recordDryRunItem(i+1, dryRunWouldApply, reportMatchDisposition(method), "")
 				continue
 			}
@@ -1424,13 +1433,19 @@ func newPlayTally() *playTally {
 	return &playTally{count: map[playTallyKey]int{}, lastPlay: map[playTallyKey]time.Time{}, method: map[playTallyKey]string{}}
 }
 
-func (t *playTally) add(profileID store.ProfileID, mediaID store.MediaID, playedAt time.Time, method string) {
+func (t *playTally) add(profileID store.ProfileID, mediaID store.MediaID, playedAt time.Time, method string, count int) error {
 	key := playTallyKey{profileID: profileID, mediaID: mediaID}
+	if count == 0 {
+		count = 1 // Legacy sources emit one row per play.
+	}
+	if count < 0 || count > math.MaxInt-t.count[key] {
+		return errors.New("migrate: invalid or overflowing play count")
+	}
 	if _, seen := t.count[key]; !seen {
 		t.order = append(t.order, key)
 		t.method[key] = method
 	}
-	t.count[key]++
+	t.count[key] += count
 	// The advancing latest play sets the persisted method: a later PlayedAt (or
 	// the first play for a zero-timestamp Media) carries its method forward, so
 	// the aggregated row's method matches the play that set lastPlay.
@@ -1438,6 +1453,7 @@ func (t *playTally) add(profileID store.ProfileID, mediaID store.MediaID, played
 		t.lastPlay[key] = playedAt
 		t.method[key] = method
 	}
+	return nil
 }
 
 // apply writes each tallied Media's running play total + latest play instant to

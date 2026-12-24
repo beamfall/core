@@ -703,8 +703,14 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 		if revErr != nil {
 			// Only a bare 404 with no prior cache is optional. A joined cache
 			// error must block installation even for an implicit endpoint.
+			// Bounded stale grace is permitted ONLY on plain network outages.
 			implicit404 := chosenSrc.RevocationsURL == "" && revErr == errRevocationNotFound
-			if !implicit404 && !revStatus.Stale {
+			staleOutageGrace := revStatus.Stale &&
+				errors.Is(revErr, ErrRevocationUnavailable) &&
+				!errors.Is(revErr, errRevocationNotFound) &&
+				!errors.Is(revErr, ErrRevocationCorrupt) &&
+				!errors.Is(revErr, ErrRevocationRollback)
+			if !implicit404 && !staleOutageGrace {
 				return InventoryEntry{}, fmt.Errorf("check plugin revocations: %w", revErr)
 			}
 		}

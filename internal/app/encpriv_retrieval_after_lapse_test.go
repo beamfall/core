@@ -1,8 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -58,7 +61,11 @@ func TestRetrievalAfterLapseSurvivesNoEntitlementNoAccountNoCloud(t *testing.T) 
 	// TestMigrationWizardNFOImportReachesFilmtvSourceEndToEnd — no ffmpeg/scan
 	// needed for a still image).
 	photoPath := filepath.Join(photoRoot, "photo.jpg")
-	photoBytes := []byte("byte-exact original photo bytes")
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, image.NewGray(image.Rect(0, 0, 8, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	photoBytes := encoded.Bytes()
 	if err := os.WriteFile(photoPath, photoBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}

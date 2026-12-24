@@ -294,4 +294,6 @@ package store
 // entity-query hot path.
 // CORE-5053 adds 0203_offline_pack_lease_meter on download grants only,
 // outside entity queries.
-const schemaFreezeCatalogMigrations = 194
+// CORE-5048 adds 0204_media_fts_update_when, adding WHEN old.title <> new.title
+// to the media_fts_update trigger so unchanged title updates skip FTS5 rewrites.
+const schemaFreezeCatalogMigrations = 195

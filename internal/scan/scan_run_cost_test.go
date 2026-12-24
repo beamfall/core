@@ -208,11 +208,11 @@ func TestRescanLeavesStreamlessPartAlone(t *testing.T) {
 				if _, err := ScanWithWorkerGovernor(t.Context(), st, prober, nil, parsers, nil, nil, nil, nil, fixedGovernor(workers), req); err != nil {
 					t.Fatal(err)
 				}
-				// Importing the group probes each part once more after the first
-				// scan's own probe; an unchanged group keeps only that one.
-				want := len(parts)
+				// The first scan probes each part for the folder and again to import
+				// it; an unchanged group reuses the folder probes of that scan.
+				want := 0
 				if scan == 0 {
-					want *= 2
+					want = 2 * len(parts)
 				}
 				if len(prober.paths) != want {
 					t.Fatalf("scan %d made %d probes, want %d", scan+1, len(prober.paths), want)

@@ -202,9 +202,16 @@ func checkDocumentQueryCredentials(rawQuery string) error {
 
 // FetchDocumentLimited fetches a capped document and returns its final URL.
 // Each request, including allowed redirect hops, needs admission. An upstream
-// 429 returns immediately, leaving retries to the caller's request budget; a
-// 401 or 403 is wrapped in ErrDocumentUnauthorized.
-func (e *Engine) FetchDocumentLimited(ctx context.Context, rawURL string, headers map[string]string, maxBytes int64, admit func() error) ([]byte, *url.URL, error) {
+// DocumentResponse holds an HTTP document response, including non-2xx status
+// codes and headers for callers that honour Cache-Control or Retry-After.
+type DocumentResponse struct {
+	StatusCode int
+	Header     http.Header
+	Body       []byte
+	FinalURL   *url.URL
+}
+
+func (e *Engine) FetchDocumentResponseLimited(ctx context.Context, rawURL string, headers map[string]string, maxBytes int64, admit func() error) (DocumentResponse, error) {
 	client := *e.client
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if err := e.checkRedirect(req, via); err != nil {
@@ -215,7 +222,7 @@ func (e *Engine) FetchDocumentLimited(ctx context.Context, rawURL string, header
 		}
 		return admit()
 	}
-	data, finalURL, err := e.fetchDocument(ctx, rawURL, headers, min(e.maxResponseBytes, maxBytes), func(req *http.Request) (*http.Response, error) {
+	return e.fetchDocumentRaw(ctx, rawURL, headers, min(e.maxResponseBytes, maxBytes), func(req *http.Request) (*http.Response, error) {
 		if err := e.CheckDocumentURL(req.URL); err != nil {
 			return nil, err
 		}
@@ -229,27 +236,64 @@ func (e *Engine) FetchDocumentLimited(ctx context.Context, rawURL string, header
 		req.Header.Set("User-Agent", e.userAgent)
 		return client.Do(req) // #nosec G704 -- URL checked above, redirects pinned, and transport vets the resolved IP.
 	})
-	var status *statusError
-	if errors.As(err, &status) && status.code == http.StatusTooManyRequests {
-		return nil, nil, ErrDocumentThrottled
+}
+
+// FetchDocumentLimited fetches rawURL through the SSRF-vetted client, enforcing
+// maxBytes and admit on the initial request and every redirect.
+// 429 returns immediately, leaving retries to the caller's request budget; a
+// 401 or 403 is wrapped in ErrDocumentUnauthorized.
+func (e *Engine) FetchDocumentLimited(ctx context.Context, rawURL string, headers map[string]string, maxBytes int64, admit func() error) ([]byte, *url.URL, error) {
+	resp, err := e.FetchDocumentResponseLimited(ctx, rawURL, headers, maxBytes, admit)
+	if err != nil {
+		return nil, nil, err
 	}
-	if errors.As(err, &status) && (status.code == http.StatusUnauthorized || status.code == http.StatusForbidden) {
-		return nil, nil, fmt.Errorf("%w: %w", ErrDocumentUnauthorized, err)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		host := ""
+		if resp.FinalURL != nil {
+			host = resp.FinalURL.Hostname()
+		} else if parsed, pErr := url.Parse(rawURL); pErr == nil {
+			host = parsed.Hostname()
+		}
+		statusErr := &statusError{host: host, code: resp.StatusCode}
+		if statusErr.code == http.StatusTooManyRequests {
+			return nil, nil, ErrDocumentThrottled
+		}
+		if statusErr.code == http.StatusUnauthorized || statusErr.code == http.StatusForbidden {
+			return nil, nil, fmt.Errorf("%w: %w", ErrDocumentUnauthorized, statusErr)
+		}
+		return nil, nil, statusErr
 	}
-	return data, finalURL, err
+	return resp.Body, resp.FinalURL, nil
 }
 
 func (e *Engine) fetchDocument(ctx context.Context, rawURL string, headers map[string]string, maxBytes int64, do func(*http.Request) (*http.Response, error)) ([]byte, *url.URL, error) {
+	resp, err := e.fetchDocumentRaw(ctx, rawURL, headers, maxBytes, do)
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		host := ""
+		if resp.FinalURL != nil {
+			host = resp.FinalURL.Hostname()
+		} else if parsed, pErr := url.Parse(rawURL); pErr == nil {
+			host = parsed.Hostname()
+		}
+		return nil, nil, &statusError{host: host, code: resp.StatusCode}
+	}
+	return resp.Body, resp.FinalURL, nil
+}
+
+func (e *Engine) fetchDocumentRaw(ctx context.Context, rawURL string, headers map[string]string, maxBytes int64, do func(*http.Request) (*http.Response, error)) (DocumentResponse, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("scrape: invalid request URL")
+		return DocumentResponse{}, fmt.Errorf("scrape: invalid request URL")
 	}
 	if err := e.vetURL(parsed); err != nil {
-		return nil, nil, err
+		return DocumentResponse{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
-		return nil, nil, safeFetchError("building request", err)
+		return DocumentResponse{}, safeFetchError("building request", err)
 	}
 	req.Header.Set("User-Agent", e.userAgent)
 	for name, value := range headers {
@@ -259,24 +303,26 @@ func (e *Engine) fetchDocument(ctx context.Context, rawURL string, headers map[s
 	}
 	resp, err := do(req)
 	if err != nil {
-		return nil, nil, sanitizedTransportError(parsed, err)
+		return DocumentResponse{}, sanitizedTransportError(parsed, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, nil, &statusError{host: parsed.Hostname(), code: resp.StatusCode}
-	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return nil, nil, safeFetchError("reading response", err)
+		return DocumentResponse{}, safeFetchError("reading response", err)
 	}
 	if int64(len(data)) > maxBytes {
-		return nil, nil, fmt.Errorf("%w: response from %s exceeds the %d-byte cap", ErrResponseTooLarge, parsed.Hostname(), maxBytes)
+		return DocumentResponse{}, fmt.Errorf("%w: response from %s exceeds the %d-byte cap", ErrResponseTooLarge, parsed.Hostname(), maxBytes)
 	}
 	finalURL := parsed
 	if resp.Request != nil {
 		finalURL = resp.Request.URL
 	}
-	return data, finalURL, nil
+	return DocumentResponse{
+		StatusCode: resp.StatusCode,
+		Header:     resp.Header.Clone(),
+		Body:       data,
+		FinalURL:   finalURL,
+	}, nil
 }
 
 // FetchConditional GETs one resource with If-None-Match/If-Modified-Since

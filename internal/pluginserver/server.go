@@ -30,10 +30,11 @@ import (
 )
 
 const (
-	defaultCatalogMaxAge    = 5 * time.Minute
-	defaultRevocationMaxAge = 5 * time.Minute
-	maxMetadataBytes        = 4 << 20   // 4 MiB ceiling for catalog/revocation/signature JSON
-	maxArtifactBytes        = 512 << 20 // 512 MiB ceiling per served plugin artifact
+	defaultCatalogMaxAge     = 5 * time.Minute
+	defaultRevocationMaxAge  = 5 * time.Minute
+	maxMetadataBytes         = 4 << 20   // 4 MiB ceiling for catalog/revocation/signature JSON
+	maxArtifactBytes         = 512 << 20 // 512 MiB ceiling per served plugin artifact
+	maxVerifiedArtifactCache = 256
 )
 
 // ServerConfig configures a self-hosted plugin registry HTTP server.
@@ -99,6 +100,12 @@ type serverSnapshot struct {
 	artifactsByDelivery map[string]artifactEntry
 }
 
+type verifiedArtifactDigest struct {
+	sha256  string
+	size    int64
+	modTime time.Time
+}
+
 // Server serves verified plugin registry documents and artifacts over HTTP.
 // All read paths lock-free snapshot the current verified state while Reload
 // atomically swaps in strictly monotonic updates.
@@ -107,9 +114,11 @@ type Server struct {
 	trustedKeys   map[string]ed25519.PublicKey
 	artifactsRoot *os.Root
 
-	mu       sync.RWMutex
-	current  *serverSnapshot
-	reloadMu sync.Mutex
+	mu            sync.RWMutex
+	current       *serverSnapshot
+	reloadMu      sync.Mutex
+	digestCacheMu sync.RWMutex
+	digestCache   map[string]verifiedArtifactDigest
 }
 
 // NewServer validates cfg, opens any configured ArtifactsDir via os.OpenRoot,
@@ -153,6 +162,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		cfg:           cfg,
 		trustedKeys:   trusted,
 		artifactsRoot: root,
+		digestCache:   make(map[string]verifiedArtifactDigest),
 	}
 	if err := s.Reload(); err != nil {
 		if root != nil {
@@ -409,17 +419,39 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, snap *ser
 		return
 	}
 
-	// Verify exact SHA-256 against the signed catalog before serving any bytes.
-	hasher := sha256.New()
-	n, err := io.Copy(hasher, io.LimitReader(f, maxArtifactBytes+1))
-	if err != nil || n != info.Size() {
-		http.Error(w, "artifact read error", http.StatusInternalServerError)
-		return
+	verified := false
+	s.digestCacheMu.RLock()
+	if cached, ok := s.digestCache[ref]; ok &&
+		cached.size == info.Size() &&
+		cached.modTime.Equal(info.ModTime()) &&
+		subtle.ConstantTimeCompare([]byte(cached.sha256), []byte(entry.artifactSHA256)) == 1 {
+		verified = true
 	}
-	actualHash := hex.EncodeToString(hasher.Sum(nil))
-	if subtle.ConstantTimeCompare([]byte(actualHash), []byte(entry.artifactSHA256)) != 1 {
-		http.Error(w, "artifact integrity failure", http.StatusInternalServerError)
-		return
+	s.digestCacheMu.RUnlock()
+
+	if !verified {
+		// Verify exact SHA-256 against the signed catalog before serving any bytes.
+		hasher := sha256.New()
+		n, err := io.Copy(hasher, io.LimitReader(f, maxArtifactBytes+1))
+		if err != nil || n != info.Size() {
+			http.Error(w, "artifact read error", http.StatusInternalServerError)
+			return
+		}
+		actualHash := hex.EncodeToString(hasher.Sum(nil))
+		if subtle.ConstantTimeCompare([]byte(actualHash), []byte(entry.artifactSHA256)) != 1 {
+			http.Error(w, "artifact integrity failure", http.StatusInternalServerError)
+			return
+		}
+		s.digestCacheMu.Lock()
+		if len(s.digestCache) >= maxVerifiedArtifactCache {
+			s.digestCache = make(map[string]verifiedArtifactDigest)
+		}
+		s.digestCache[ref] = verifiedArtifactDigest{
+			sha256:  actualHash,
+			size:    info.Size(),
+			modTime: info.ModTime(),
+		}
+		s.digestCacheMu.Unlock()
 	}
 
 	etag := `"` + entry.artifactSHA256 + `"`
@@ -444,12 +476,17 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, snap *ser
 type sidecarEnvelope struct {
 	AuthorSigned struct {
 		Manifest struct {
-			PluginID       string `json:"plugin_id"`
-			Version        string `json:"version"`
-			ArtifactSHA256 string `json:"artifact_sha256"`
+			PluginID       string    `json:"plugin_id"`
+			Version        string    `json:"version"`
+			ArtifactSHA256 string    `json:"artifact_sha256"`
+			AuthorKeyID    string    `json:"author_key_id"`
+			IssuedAt       time.Time `json:"issued_at"`
 		} `json:"manifest"`
+		AuthorSignature string `json:"author_signature"`
 	} `json:"author_signed"`
-	RegistryKeyID string `json:"registry_key_id"`
+	ChecksVersion            string `json:"checks_version"`
+	RegistryKeyID            string `json:"registry_key_id"`
+	RegistryCountersignature string `json:"registry_countersignature"`
 }
 
 func (s *Server) serveArtifactSignature(w http.ResponseWriter, r *http.Request, snap *serverSnapshot, ref, sigName string) {
@@ -489,7 +526,37 @@ func (s *Server) serveArtifactSignature(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "signature integrity failure", http.StatusInternalServerError)
 		return
 	}
-	if _, trusted := s.trustedKeys[env.RegistryKeyID]; !trusted {
+	pub, trusted := s.trustedKeys[env.RegistryKeyID]
+	if !trusted || len(pub) != ed25519.PublicKeySize {
+		http.Error(w, "signature integrity failure", http.StatusInternalServerError)
+		return
+	}
+	sigBytes, err := base64.RawURLEncoding.DecodeString(env.RegistryCountersignature)
+	if err != nil || len(sigBytes) != ed25519.SignatureSize {
+		http.Error(w, "signature integrity failure", http.StatusInternalServerError)
+		return
+	}
+	manifestBytes, err := json.Marshal(map[string]any{
+		"artifact_sha256": env.AuthorSigned.Manifest.ArtifactSHA256,
+		"author_key_id":   env.AuthorSigned.Manifest.AuthorKeyID,
+		"issued_at":       env.AuthorSigned.Manifest.IssuedAt,
+		"plugin_id":       env.AuthorSigned.Manifest.PluginID,
+		"version":         env.AuthorSigned.Manifest.Version,
+	})
+	if err != nil {
+		http.Error(w, "signature integrity failure", http.StatusInternalServerError)
+		return
+	}
+	var genericManifest any
+	if err := json.Unmarshal(manifestBytes, &genericManifest); err != nil {
+		http.Error(w, "signature integrity failure", http.StatusInternalServerError)
+		return
+	}
+	payload, err := json.Marshal(map[string]any{
+		"author_signature": env.AuthorSigned.AuthorSignature,
+		"manifest":         genericManifest,
+	})
+	if err != nil || !ed25519.Verify(pub, payload, sigBytes) {
 		http.Error(w, "signature integrity failure", http.StatusInternalServerError)
 		return
 	}

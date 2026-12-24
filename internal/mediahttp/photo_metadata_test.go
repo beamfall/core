@@ -144,3 +144,29 @@ func TestDirectRefusesMalformedPhotoWhileStripping(t *testing.T) {
 		t.Fatalf("status = %d body = %q, want 404 without the file", rec.Code, rec.Body.String())
 	}
 }
+
+func TestDirectRefusesUnstrippablePhotoWhileStripping(t *testing.T) {
+	cr3 := append([]byte{0, 0, 0, 16, 'f', 't', 'y', 'p', 'c', 'r', 'x', ' ', 0, 0, 0, 0}, []byte(photoGPSMarker)...)
+	for name, body := range map[string][]byte{
+		"gif": []byte("GIF89a " + photoGPSMarker),
+		"cr3": cr3,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, st, token := newPhotoHandler(t, body)
+			rec := httptest.NewRecorder()
+			h.Direct(rec, httptest.NewRequest(http.MethodGet, "/api/media/direct/"+token, nil))
+			if rec.Code != http.StatusNotFound || bytes.Contains(rec.Body.Bytes(), []byte(photoGPSMarker)) {
+				t.Fatalf("strip=on: status = %d body = %q, want 404 without GPS", rec.Code, rec.Body.String())
+			}
+
+			if _, err := st.SetConsoleConfig(context.Background(), store.ConsoleConfigPatch{StripPhotoMetadata: new(false)}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			rec = httptest.NewRecorder()
+			h.Direct(rec, httptest.NewRequest(http.MethodGet, "/api/media/direct/"+token, nil))
+			if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), body) {
+				t.Fatalf("strip=off: status = %d body = %x, want 200 %x", rec.Code, rec.Body.Bytes(), body)
+			}
+		})
+	}
+}

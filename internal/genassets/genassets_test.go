@@ -45,6 +45,7 @@ type fakeGen struct {
 
 	waveformCalls   int
 	waveformSamples []float64 // raw per-window amplitudes returned per call
+	waveformErr     error
 
 	silenceCalls int
 	silenceSpans [][2]float64 // [start,end] pairs returned per SilenceSpans call
@@ -87,6 +88,9 @@ func (f *fakeGen) FrameGrab(ctx context.Context, _ string, atSeconds float64, _ 
 
 func (f *fakeGen) WaveformAmplitudes(_ context.Context, _ string) ([]float64, error) {
 	f.waveformCalls++
+	if f.waveformErr != nil {
+		return nil, f.waveformErr
+	}
 	out := make([]float64, len(f.waveformSamples))
 	copy(out, f.waveformSamples)
 	return out, nil

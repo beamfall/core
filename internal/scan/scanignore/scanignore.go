@@ -75,6 +75,22 @@ func (m *Matcher) Skip(entryPath string, isDir bool) bool {
 	return matches(m.rulesFor(filepath.Dir(entryPath)), entryPath, isDir)
 }
 
+// RulesSkip reports whether the .beamfallignore globs leave out entryPath,
+// directly or through a folder above it. Unlike Skip it disregards marker files
+// and needs no folder at entryPath: it asks what the operator's rules say of a
+// path that may be gone.
+func (m *Matcher) RulesSkip(entryPath string, isDir bool) bool {
+	entryPath = filepath.Clean(entryPath)
+	for entryPath != m.root && m.within(entryPath) {
+		dir := filepath.Dir(entryPath)
+		if matches(m.rulesFor(dir), entryPath, isDir) {
+			return true
+		}
+		entryPath, isDir = dir, true
+	}
+	return false
+}
+
 // HasMarker reports whether dir directly holds a .nomedia or .ignore file.
 func HasMarker(dir string) bool {
 	for _, marker := range markerNames {

@@ -1,37 +1,80 @@
 package photometa
 
 import (
-	"bytes"
 	"io"
 )
-
-// xmpUUID is the Adobe XMP extended box type (BE7ACFCB-97A9-42E8-9C71-999491E3AFAC)
-// carried in ISO BMFF/QuickTime top-level uuid boxes.
-var xmpUUID = []byte{
-	0xBE, 0x7A, 0xCF, 0xCB,
-	0x97, 0xA9, 0x42, 0xE8,
-	0x9C, 0x71, 0x99, 0x94,
-	0x91, 0xE3, 0xAF, 0xAC,
-}
 
 var freeBoxType = []byte("free")
 
 // movieFirstBoxes are the box types a QuickTime/MP4 clip can open with: ftyp,
-// or a classic QuickTime top-level atom in a file that predates ftyp.
+// styp (fragmented MP4 segment), or a classic QuickTime top-level atom.
 var movieFirstBoxes = map[string]bool{
-	"ftyp": true, "moov": true, "mdat": true, "wide": true, "free": true, "skip": true, "pnot": true,
+	"ftyp": true, "styp": true, "moov": true, "mdat": true, "wide": true, "free": true, "skip": true, "pnot": true,
+}
+
+const maxMovieDepth = 16
+
+// movieContainers are the boxes searched for nested metadata.
+var movieContainers = map[string]bool{
+	"moov": true, "trak": true, "mdia": true, "minf": true, "stbl": true, "edts": true,
+	"dinf": true, "mvex": true, "moof": true, "traf": true, "mfra": true,
+}
+
+// movieMetadata returns every user-data, metadata and uuid box in the
+// container span [off,end), refusing compressed headers and non-AV tracks.
+func movieMetadata(src io.ReaderAt, off, end int64, parent string, depth int) ([]box, error) {
+	if depth > maxMovieDepth {
+		return nil, malformed("clip boxes nested too deeply")
+	}
+	children, err := boxes(src, off, end)
+	if err != nil {
+		return nil, err
+	}
+	var targets []box
+	for _, b := range children {
+		switch {
+		case b.typ == "uuid":
+			if b.end-b.body < 16 {
+				return nil, malformed("clip uuid box too short")
+			}
+			targets = append(targets, b)
+		case b.typ == "udta" || b.typ == "meta":
+			targets = append(targets, b)
+		case b.typ == "cmov":
+			return nil, malformed("clip compressed moov header")
+		case b.typ == "hdlr" && parent == "mdia":
+			if b.end-b.body < 12 {
+				return nil, malformed("clip hdlr box too short")
+			}
+			handler, err := readAt(src, b.body+8, 4, "clip hdlr")
+			if err != nil {
+				return nil, err
+			}
+			switch string(handler) {
+			case "vide", "soun", "auxv":
+			default:
+				return nil, unstrippable("clip non-AV track %q", string(handler))
+			}
+		case movieContainers[b.typ]:
+			nested, err := movieMetadata(src, b.body, b.end, b.typ, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			targets = append(targets, nested...)
+		}
+	}
+	return targets, nil
 }
 
 // StripMovie inspects the QuickTime/MP4 clip in src (size bytes) and returns
-// a View that neutralises user-data and metadata boxes (moov/udta, moov/meta,
-// trak/udta, trak/meta, top-level udta/meta and the XMP uuid box) by renaming
-// them "free" and zeroing their payload in place (CORE-4303). Sample data
-// (mdat) and every other box are untouched, and no byte offset moves. It
-// returns (nil, nil) when the bytes do not open with an ftyp box or a classic
-// QuickTime top-level atom, so the caller serves them unchanged, and an error
-// wrapping ErrMalformed when a recognised container does not parse or keeps
-// its moov header zlib-compressed (cmov), where its metadata cannot be
-// neutralised in place.
+// a View that neutralises every udta, meta and uuid box, at the top level or
+// nested in the header and fragment containers (CORE-4303, CORE-5045),
+// by renaming them "free" and zeroing their payload in place (CORE-4303).
+// Sample data (mdat) and every other box are untouched, and no byte offset
+// moves. It returns ErrUnstrippable when the bytes do not open with a
+// recognised QuickTime/MP4 box or contain a non-AV timed metadata/telemetry
+// track, and ErrMalformed when a recognised container does not parse or keeps
+// its moov header zlib-compressed (cmov).
 func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 	head := make([]byte, 8)
 	n, err := src.ReadAt(head, 0)
@@ -40,54 +83,12 @@ func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 	}
 	head = head[:n]
 	if len(head) < 8 || !movieFirstBoxes[string(head[4:8])] {
-		return nil, nil
+		return nil, unstrippable("clip: unrecognised container")
 	}
 
-	top, err := boxes(src, 0, size)
+	targets, err := movieMetadata(src, 0, size, "", 0)
 	if err != nil {
 		return nil, err
-	}
-
-	var targets []box
-	for _, b := range top {
-		switch b.typ {
-		case "udta", "meta":
-			targets = append(targets, b)
-		case "uuid":
-			if b.end-b.body < 16 {
-				return nil, malformed("clip uuid box too short")
-			}
-			id, err := readAt(src, b.body, 16, "clip uuid")
-			if err != nil {
-				return nil, err
-			}
-			if bytes.Equal(id, xmpUUID) {
-				targets = append(targets, b)
-			}
-		case "moov":
-			children, err := boxes(src, b.body, b.end)
-			if err != nil {
-				return nil, err
-			}
-			for _, c := range children {
-				switch c.typ {
-				case "udta", "meta":
-					targets = append(targets, c)
-				case "cmov":
-					return nil, malformed("clip compressed moov header")
-				case "trak":
-					trakChildren, err := boxes(src, c.body, c.end)
-					if err != nil {
-						return nil, err
-					}
-					for _, tc := range trakChildren {
-						if tc.typ == "udta" || tc.typ == "meta" {
-							targets = append(targets, tc)
-						}
-					}
-				}
-			}
-		}
 	}
 
 	var p plan

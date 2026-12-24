@@ -38,6 +38,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/scan"
@@ -826,22 +828,28 @@ func sanitizeFilename(title string) string {
 	lastDash := false
 	for _, r := range strings.TrimSpace(title) {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			if b.Len()+utf8.RuneLen(r) > maxLen {
+				return strings.Trim(b.String(), "-. ")
+			}
 			b.WriteRune(r)
 			lastDash = false
 		case r == ' ', r == '-', r == '_', r == '.':
+			if b.Len()+1 > maxLen {
+				return strings.Trim(b.String(), "-. ")
+			}
 			if !lastDash {
 				b.WriteRune(r)
 				lastDash = r != ' '
 			}
 		default:
+			if b.Len()+1 > maxLen {
+				return strings.Trim(b.String(), "-. ")
+			}
 			if !lastDash {
 				b.WriteByte('-')
 				lastDash = true
 			}
-		}
-		if b.Len() >= maxLen {
-			break
 		}
 	}
 	return strings.Trim(b.String(), "-. ")

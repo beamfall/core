@@ -108,42 +108,65 @@ func (s *Service) GenerateLoudness(ctx context.Context, id store.MediaID) error 
 	if err != nil || !ok {
 		return err
 	}
-	dst := s.LoudnessPath(file.ContentFingerprint)
-	if regularFileExists(dst) {
+	return s.flight.Do(ctx, file.ContentFingerprint, LoudnessName, func() error {
+		dst := s.LoudnessPath(file.ContentFingerprint)
+		if regularFileExists(dst) {
+			return nil
+		}
+		src, target, encrypted := s.encryptedPlane(media, file)
+		var integratedLUFS, rangeLU, truePeakDBTP float64
+		var fromTags bool
+		if encrypted {
+			integratedLUFS, rangeLU, truePeakDBTP, err = s.encGen.LoudnessMeasure(ctx, src)
+		} else {
+			integratedLUFS, rangeLU, truePeakDBTP, fromTags, err = s.gen.LoudnessMeasure(ctx, file.Path)
+		}
+		if err != nil {
+			return err
+		}
+		source := LoudnessSourceR128
+		if fromTags {
+			source = LoudnessSourceTags
+		}
+		gainDB := 0.0
+		if !math.IsNaN(integratedLUFS) && !math.IsInf(integratedLUFS, 0) {
+			gainDB = clampGain(loudnessReferenceLUFS - integratedLUFS)
+		}
+		analysis := LoudnessAnalysis{
+			Version:         loudnessVersion,
+			Source:          source,
+			IntegratedLUFS:  sanitizeLoudnessFloat(integratedLUFS),
+			LoudnessRangeLU: sanitizeLoudnessRange(rangeLU),
+			TruePeakDBTP:    sanitizeLoudnessFloat(truePeakDBTP),
+			ReferenceLUFS:   loudnessReferenceLUFS,
+			GainDB:          gainDB,
+		}
+		data, err := json.Marshal(analysis)
+		if err != nil {
+			return err
+		}
+		if err := s.publishData(target, string(id), file.ContentFingerprint, "loudness:v1", LoudnessName, data); err != nil {
+			return fmt.Errorf("publishing loudness for %s: %w", id, err)
+		}
 		return nil
+	})
+}
+
+func sanitizeLoudnessFloat(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 1) {
+		return 0
 	}
-	src, target, encrypted := s.encryptedPlane(media, file)
-	var integratedLUFS, rangeLU, truePeakDBTP float64
-	var fromTags bool
-	if encrypted {
-		integratedLUFS, rangeLU, truePeakDBTP, err = s.encGen.LoudnessMeasure(ctx, src)
-	} else {
-		integratedLUFS, rangeLU, truePeakDBTP, fromTags, err = s.gen.LoudnessMeasure(ctx, file.Path)
+	if math.IsInf(v, -1) {
+		return -70
 	}
-	if err != nil {
-		return err
+	return v
+}
+
+func sanitizeLoudnessRange(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0
 	}
-	source := LoudnessSourceR128
-	if fromTags {
-		source = LoudnessSourceTags
-	}
-	analysis := LoudnessAnalysis{
-		Version:         loudnessVersion,
-		Source:          source,
-		IntegratedLUFS:  integratedLUFS,
-		LoudnessRangeLU: rangeLU,
-		TruePeakDBTP:    truePeakDBTP,
-		ReferenceLUFS:   loudnessReferenceLUFS,
-		GainDB:          clampGain(loudnessReferenceLUFS - integratedLUFS),
-	}
-	data, err := json.Marshal(analysis)
-	if err != nil {
-		return err
-	}
-	if err := s.publishData(target, string(id), file.ContentFingerprint, "loudness:v1", LoudnessName, data); err != nil {
-		return fmt.Errorf("publishing loudness for %s: %w", id, err)
-	}
-	return nil
+	return v
 }
 
 // clampGain bounds a normalization gain to ±loudnessGainClampDB so a mis-tagged

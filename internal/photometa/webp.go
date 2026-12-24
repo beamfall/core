@@ -40,6 +40,9 @@ func stripWebP(src io.ReaderAt, size int64) (*plan, error) {
 		next = min(next, end)
 		switch {
 		case off == 12 && fourcc != "VP8X":
+			if next < end || end != size {
+				return nil, unstrippable("webp non-VP8X with trailing chunks")
+			}
 			p := &plan{}
 			p.copyRange(0, size)
 			return p, nil

@@ -2849,6 +2849,21 @@
       {
         "name": "affected",
         "kind": "scalar"
+      },
+      {
+        "name": "applied",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "queued",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "skipped",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },
@@ -2859,6 +2874,21 @@
       {
         "name": "affected",
         "kind": "scalar"
+      },
+      {
+        "name": "applied",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "queued",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "skipped",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },
@@ -2869,6 +2899,21 @@
       {
         "name": "affected",
         "kind": "scalar"
+      },
+      {
+        "name": "applied",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "queued",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "skipped",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },
@@ -2879,6 +2924,21 @@
       {
         "name": "affected",
         "kind": "scalar"
+      },
+      {
+        "name": "applied",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "queued",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "skipped",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },
@@ -2889,6 +2949,21 @@
       {
         "name": "affected",
         "kind": "scalar"
+      },
+      {
+        "name": "applied",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "queued",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "skipped",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },
@@ -2899,6 +2974,21 @@
       {
         "name": "affected",
         "kind": "scalar"
+      },
+      {
+        "name": "applied",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "queued",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "skipped",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },
@@ -2909,6 +2999,21 @@
       {
         "name": "affected",
         "kind": "scalar"
+      },
+      {
+        "name": "applied",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "queued",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "skipped",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },
@@ -2919,6 +3024,21 @@
       {
         "name": "affected",
         "kind": "scalar"
+      },
+      {
+        "name": "applied",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "queued",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "skipped",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },
@@ -2929,6 +3049,21 @@
       {
         "name": "affected",
         "kind": "scalar"
+      },
+      {
+        "name": "applied",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "queued",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "skipped",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },
@@ -2939,6 +3074,21 @@
       {
         "name": "affected",
         "kind": "scalar"
+      },
+      {
+        "name": "applied",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "queued",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "skipped",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },
@@ -57724,6 +57874,21 @@
       {
         "name": "affected",
         "kind": "scalar"
+      },
+      {
+        "name": "applied",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "queued",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "skipped",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },

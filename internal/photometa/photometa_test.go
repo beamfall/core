@@ -321,11 +321,181 @@ func TestStripTIFF(t *testing.T) {
 	}
 }
 
-func TestStripUnchangedAndMalformed(t *testing.T) {
-	for _, in := range [][]byte{[]byte("GIF89a GPS"), []byte("BM GPS"), nil} {
+func TestStripTIFFDeepAndSensitiveTags(t *testing.T) {
+	le := binary.LittleEndian
+	type tiffTagSpec struct {
+		tag   uint16
+		typ   uint16
+		count uint32
+		data  []byte
+		val   uint32 // used when data == nil
+	}
+	buildTIFF := func() []byte {
+		var buf []byte
+		buf = append(buf, 'I', 'I', 42, 0, 8, 0, 0, 0)
+		writeIFD := func(ifdOff int, specs []tiffTagSpec) int {
+			count := len(specs)
+			if count > 65535 {
+				t.Fatal("too many TIFF tags")
+			}
+			need := ifdOff + 2 + 12*len(specs) + 4
+			for len(buf) < need {
+				buf = append(buf, 0)
+			}
+			le.PutUint16(buf[ifdOff:], uint16(count))
+			dataOff := need
+			for i, s := range specs {
+				ent := ifdOff + 2 + 12*i
+				le.PutUint16(buf[ent:], s.tag)
+				le.PutUint16(buf[ent+2:], s.typ)
+				le.PutUint32(buf[ent+4:], s.count)
+				if s.data != nil {
+					if len(s.data) <= 4 {
+						copy(buf[ent+8:ent+12], s.data)
+					} else {
+						for len(buf) < dataOff+len(s.data) {
+							buf = append(buf, 0)
+						}
+						le.PutUint32(buf[ent+8:], uint32(dataOff)) //nolint:gosec // G115: test buffer is small.
+						copy(buf[dataOff:], s.data)
+						dataOff += len(s.data)
+					}
+				} else {
+					le.PutUint32(buf[ent+8:], s.val)
+				}
+			}
+			return len(buf)
+		}
+
+		// Reserve space for IFD0 (13 entries = 2 + 156 + 4 = 162 bytes) + out-of-line data.
+		// Write leaf IFDs first? Even simpler: compute offsets or place IFD0 at 8 and append sub-IFDs at known offsets.
+		// Let's build IFDs in order with placeholders, then patch pointer values.
+		ifd0Off := 8
+		ifd0Specs := []tiffTagSpec{
+			{0x0100, 4, 1, nil, 1024},                     // ImageWidth (keep)
+			{0x010E, 2, 10, []byte("SENS-DESC\x00"), 0},   // ImageDescription
+			{0x010F, 2, 6, []byte("Canon\x00"), 0},        // Make (keep)
+			{0x0110, 2, 7, []byte("EOS R5\x00"), 0},       // Model (keep)
+			{0x0112, 3, 1, nil, 6},                        // Orientation (keep)
+			{0x0132, 2, 10, []byte("2026:01:01"), 0},      // DateTime
+			{0x013B, 2, 12, []byte("SENS-ARTIST\x00"), 0}, // Artist
+			{0x013C, 2, 10, []byte("SENS-HOST\x00"), 0},   // HostComputer
+			{0x014A, 4, 2, make([]byte, 8), 0},            // SubIFDs (count=2, patched below)
+			{0x02BC, 1, 12, []byte("SENS-XMP-01\x00"), 0}, // XMP
+			{0x8298, 2, 10, []byte("SENS-COPY\x00"), 0},   // Copyright
+			{0x83BB, 1, 12, []byte("SENS-IPTC-1\x00"), 0}, // IPTC
+			{0x8769, 4, 1, nil, 0},                        // ExifIFD (patched below)
+			{0xC62F, 2, 11, []byte("SENS-CAMSN\x00"), 0},  // CameraSerialNumber (DNG)
+			{0xC634, 1, 12, []byte("SENS-DNGPRIV"), 0},    // DNGPrivateData
+		}
+		subIFDPtrPos := ifd0Off + 2 + 12*8 + 8
+		exifPtrPos := ifd0Off + 2 + 12*12 + 8
+
+		exifOff := writeIFD(ifd0Off, ifd0Specs)
+		exifSpecs := []tiffTagSpec{
+			{0x9003, 2, 10, []byte("SENS-DTO-1"), 0},      // DateTimeOriginal
+			{0x9004, 2, 10, []byte("SENS-DTD-1"), 0},      // DateTimeDigitized
+			{0x9010, 2, 6, []byte("+02:00"), 0},           // OffsetTime
+			{0x9011, 2, 6, []byte("+03:00"), 0},           // OffsetTimeOriginal
+			{0x9012, 2, 6, []byte("+04:00"), 0},           // OffsetTimeDigitized
+			{0x927C, 7, 14, []byte("SENS-MAKERNOTE"), 0},  // MakerNote
+			{0x9286, 7, 14, []byte("SENS-USERCOMM!"), 0},  // UserComment
+			{0xA001, 3, 1, nil, 1},                        // ColorSpace (keep)
+			{0xA005, 4, 1, nil, 0},                        // InteropIFD (patched below)
+			{0xA430, 2, 11, []byte("SENS-OWNER\x00"), 0},  // CameraOwnerName
+			{0xA431, 2, 12, []byte("SENS-BODYSN\x00"), 0}, // BodySerialNumber
+			{0xA435, 2, 12, []byte("SENS-LENSSN\x00"), 0}, // LensSerialNumber
+		}
+		interopPtrPos := exifOff + 2 + 12*8 + 8
+
+		interopOff := writeIFD(exifOff, exifSpecs)
+		interopSpecs := []tiffTagSpec{
+			{0x02BC, 1, 14, []byte("SENS-INTEROP-X"), 0},
+		}
+		sub0Off := writeIFD(interopOff, interopSpecs)
+		sub0Specs := []tiffTagSpec{
+			{0x927C, 7, 12, []byte("SENS-SUB0-MN"), 0},
+			{0x8825, 4, 1, nil, 0}, // GPSIFD (patched below)
+		}
+		gpsPtrPos := sub0Off + 2 + 12*1 + 8
+		gpsOff := writeIFD(sub0Off, sub0Specs)
+		sub1Off := writeIFD(gpsOff, []tiffTagSpec{
+			{0x0001, 2, 2, []byte("N\x00"), 0},
+			{0x0002, 5, 3, []byte(gpsMarker), 0},
+		})
+		_ = writeIFD(sub1Off, []tiffTagSpec{
+			{0x013B, 2, 12, []byte("SENS-SUB1-A\x00"), 0},
+		})
+
+		// Patch pointers.
+		subArrOff := le.Uint32(buf[subIFDPtrPos:])
+		le.PutUint32(buf[subArrOff:], uint32(sub0Off))        //nolint:gosec // G115: test offset.
+		le.PutUint32(buf[subArrOff+4:], uint32(sub1Off))      //nolint:gosec // G115: test offset.
+		le.PutUint32(buf[exifPtrPos:], uint32(exifOff))       //nolint:gosec // G115: test offset.
+		le.PutUint32(buf[interopPtrPos:], uint32(interopOff)) //nolint:gosec // G115: test offset.
+		le.PutUint32(buf[gpsPtrPos:], uint32(gpsOff))         //nolint:gosec // G115: test offset.
+		return buf
+	}
+
+	in := buildTIFF()
+	out := strip(t, in)
+	if len(out) != len(in) {
+		t.Fatalf("length changed: %d -> %d", len(in), len(out))
+	}
+	for _, keep := range []string{"Canon\x00", "EOS R5\x00"} {
+		if !bytes.Contains(out, []byte(keep)) {
+			t.Errorf("lost decoder-required tag %q", keep)
+		}
+	}
+	if exifOrientation(out) != 6 {
+		t.Errorf("orientation = %d, want 6", exifOrientation(out))
+	}
+	for _, sensitive := range []string{
+		"SENS-", "2026:01:01", "+02:00", "+03:00", "+04:00", gpsMarker,
+	} {
+		if bytes.Contains(out, []byte(sensitive)) {
+			t.Errorf("output still contains sensitive value %q", sensitive)
+		}
+	}
+
+	t.Run("IFD cycle fails closed as malformed", func(t *testing.T) {
+		// Build a minimal TIFF where ExifIFD points back to IFD0 (offset 8).
+		b := []byte{'I', 'I', 42, 0, 8, 0, 0, 0}
+		b = le.AppendUint16(b, 1)
+		b = le.AppendUint16(b, tagExifIFD)
+		b = le.AppendUint16(b, 4)
+		b = le.AppendUint32(b, 1)
+		b = le.AppendUint32(b, 8)
+		b = le.AppendUint32(b, 0)
+		if _, err := Strip(bytes.NewReader(b), int64(len(b))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("cycle err = %v, want ErrMalformed", err)
+		}
+	})
+}
+
+func TestStripUnstrippableAndMalformed(t *testing.T) {
+	cr3 := []byte{0, 0, 0, 16, 'f', 't', 'y', 'p', 'c', 'r', 'x', ' ', 0, 0, 0, 0}
+	raf := []byte("FUJIFILMCCD-RAW 0201")
+	mkv := []byte{0x1A, 0x45, 0xDF, 0xA3, 0x93, 0x42, 0x82, 0x88}
+	avi := []byte("RIFF\x20\x00\x00\x00AVI LIST")
+	eoiLessJPG := append(append([]byte{0xFF, 0xD8}, jpegSegment(0xDB, "\x00Q")...), jpegSegment(0xDA, "\x01")...)
+	eoiLessJPG = append(eoiLessJPG, 0x11, 0x22, 0x33)
+	trailingWebP := webp(riffChunk("VP8 ", []byte("simple")), riffChunk("EXIF", exifBlob(1)))
+
+	for name, in := range map[string][]byte{
+		"gif":           []byte("GIF89a GPS"),
+		"bmp":           []byte("BM GPS"),
+		"nil":           nil,
+		"cr3":           cr3,
+		"raf":           raf,
+		"mkv":           mkv,
+		"avi":           avi,
+		"eoi-less jpeg": eoiLessJPG,
+		"trailing webp": trailingWebP,
+	} {
 		v, err := Strip(bytes.NewReader(in), int64(len(in)))
-		if v != nil || err != nil {
-			t.Fatalf("%q: got view=%v err=%v, want unchanged", in, v != nil, err)
+		if v != nil || !errors.Is(err, ErrUnstrippable) {
+			t.Errorf("%s: got view=%v err=%v, want ErrUnstrippable", name, v != nil, err)
 		}
 	}
 	jpg := append([]byte{0xFF, 0xD8}, jpegSegment(0xE1, "Exif\x00\x00GPS")[:6]...)

@@ -897,6 +897,10 @@ func TestSanitizeFilename(t *testing.T) {
 		"  trimmed  ":            "trimmed",
 		"":                       "",
 		"dots...and---dashes":    "dots.and-dashes",
+		"Café":                   "Café",
+		"日本語テスト":                 "日本語テスト",
+		"Подкаст №1":             "Подкаст -1",
+		"🎬":                      "",
 		strings.Repeat("x", 200): strings.Repeat("x", 120),
 	}
 	for input, want := range cases {

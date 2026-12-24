@@ -151,6 +151,15 @@ type scanWalkState struct {
 	// keepPresentFailed is set when a path the walk could not judge could
 	// not be kept present either, so the missing pass must not run.
 	keepPresentFailed atomic.Bool
+	// mounts holds the drives the Library's files are on (scan_mounts.go).
+	mounts *scanMounts
+	// ignores is the walk's view of the operator's ignore rules.
+	ignores scanIgnores
+	// pendingTouchPaths batches unchanged fast-path files for a single
+	// TouchMediaFilesLastSeen transaction instead of per-file ImportMediaFile.
+	pendingTouchPaths []string
+	// unparsed lists catalogued files skipped because their parse failed.
+	unparsed []string
 }
 
 func (s *scanWalkState) acquireBudget(ctx context.Context) error {
@@ -214,14 +223,17 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	if err != nil {
 		return nil, err
 	}
+	path = filepath.Clean(path)
 	if entry.IsDir() {
-		if s.checkpoint.LastPath != "" && subtreeBeforeCheckpoint(s.req.Root, filepath.Clean(path), s.checkpoint.LastPath) {
+		if s.checkpoint.LastPath != "" && subtreeBeforeCheckpoint(s.req.Root, path, s.checkpoint.LastPath) {
 			s.prunedBeforeCheckpoint = true
 			return nil, fs.SkipDir
 		}
+		if mount, _ := s.mounts.at(path); mount == path {
+			s.keepAbsentMount(path)
+		}
 		return nil, nil
 	}
-	path = filepath.Clean(path)
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
 	if !entry.Type().IsRegular() || titleFromPath(path) == "" || !mediaExtensions[ext] {
 		return nil, nil
@@ -244,7 +256,24 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	if s.imageRule.skips(path) {
 		return nil, nil
 	}
-	if now().Sub(info.ModTime()) < stabilityWindow {
+	identity := walkedIdentity(path, info)
+	if err := s.noteMount(path, identity.Device); err != nil {
+		return nil, err
+	}
+	s.mounts.noteWalked(path)
+	currentNow := now()
+	if info.ModTime().After(currentNow) {
+		slog.Warn("scan: file has future modification time (clock skew); checking stability",
+			"library", string(s.req.LibraryID), "path", path, "mtime", info.ModTime(), "now", currentNow)
+		// A ctime older than the window means no recent write, so only a
+		// recently changed file pays the wait.
+		ctime := identity.CtimeNS
+		settled := ctime != 0 && currentNow.Sub(time.Unix(0, ctime)) >= stabilityWindow
+		if !settled && !s.stableAcrossWait(path, info, futureMtimeStabilityWait) {
+			s.keepPresent(path)
+			return nil, nil
+		}
+	} else if currentNow.Sub(info.ModTime()) < stabilityWindow {
 		// Still being written: a catalogued file stays present until a
 		// later scan sees it settle.
 		s.keepPresent(path)
@@ -254,9 +283,28 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	mtime := time.UnixMilli(info.ModTime().UnixNano() / int64(time.Millisecond))
 	return &workerTask{
 		path: path,
-		info: fileStat{size: info.Size(), modTime: mtime, identity: fileIdentityOf(info)},
+		info: fileStat{size: info.Size(), modTime: mtime, identity: identity},
 		done: make(chan struct{}),
 	}, nil
+}
+
+var futureMtimeStabilityWait = 100 * time.Millisecond
+
+func (s *scanWalkState) stableAcrossWait(path string, initial fs.FileInfo, wait time.Duration) bool {
+	if wait > 0 {
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-s.ctx.Done():
+			timer.Stop()
+			return false
+		}
+	}
+	second, err := os.Lstat(path)
+	if err != nil || !second.Mode().IsRegular() {
+		return false
+	}
+	return second.Size() == initial.Size() && second.ModTime().Equal(initial.ModTime())
 }
 
 func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
@@ -396,8 +444,11 @@ func (s *scanWalkState) skipOrPropagate(path string, err error) error {
 	slog.Warn("scan: skipping unreadable or invalid file", "path", path, "error", err.Error())
 	// The path (a file, or a directory whose listing failed) is still on
 	// disk but unjudged: keep its catalogued files present rather than let
-	// the missing pass take them. A path that is gone is left to that pass.
-	if !errors.Is(err, fs.ErrNotExist) {
+	// the missing pass take them. A path that is gone is left to that pass,
+	// unless its whole drive went.
+	if errors.Is(err, fs.ErrNotExist) {
+		s.keepAbsentMount(path)
+	} else {
 		s.keepPresent(path)
 	}
 	return nil
@@ -407,14 +458,20 @@ func (s *scanWalkState) skipOrPropagate(path string, err error) error {
 // which this walk could not verify, so the missing pass leaves them alone
 // (CORE-0701). If that write fails the missing pass is skipped instead.
 func (s *scanWalkState) keepPresent(path string) {
-	seenAt := time.Now().UTC()
-	if seenAt.Before(s.scanStarted) {
-		seenAt = s.scanStarted
-	}
-	if err := s.st.KeepMediaFilesPresentUnder(s.ctx, s.req.LibraryID, path, seenAt); err != nil {
+	if err := s.st.KeepMediaFilesPresentUnder(s.ctx, s.req.LibraryID, path, s.seenAt()); err != nil {
 		slog.Warn("scan: could not keep unverified path present", "path", path, "error", err.Error())
 		s.keepPresentFailed.Store(true)
 	}
+}
+
+// seenAt is the last-seen time for files this scan keeps, never before the
+// scan's start.
+func (s *scanWalkState) seenAt() time.Time {
+	seenAt := time.Now().UTC()
+	if seenAt.Before(s.scanStarted) {
+		return s.scanStarted
+	}
+	return seenAt
 }
 
 // compareWalkOrder orders two paths under root the way filepath.WalkDir visits

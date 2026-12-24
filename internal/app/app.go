@@ -4134,6 +4134,36 @@ func (t parserMediaTitles) ParsedMediaHints(ctx context.Context, mediaID store.M
 	return scanpkg.SearchHints(parsed, nil, nil), nil
 }
 
+// ParsedMedia returns the plugin parser's ParsedMedia for the Media item's
+// primary file, so health remediation can re-run AutoIdentify with the
+// plugin-parsed class and hints rather than Core's media.Class.
+func (t parserMediaTitles) ParsedMedia(ctx context.Context, mediaID store.MediaID, pluginID string) (identify.ParsedMedia, bool, error) {
+	parser, ok := t.parsers[pluginID]
+	if !ok || parser == nil {
+		return identify.ParsedMedia{}, false, nil
+	}
+	file, err := t.store.PrimaryMediaFile(ctx, mediaID, metadataLibraryFilter)
+	if err != nil {
+		return identify.ParsedMedia{}, false, err
+	}
+	parsed, ok := parser.Parse(file.Path, scanpkg.ParseProbe{})
+	if !ok {
+		return identify.ParsedMedia{}, false, nil
+	}
+	return identify.ParsedMedia{
+		Title:           parsed.Title,
+		Class:           parsed.Class,
+		Year:            parsed.Year,
+		Sequence:        parsed.Sequence,
+		Index:           parsed.Index,
+		IndexEnd:        parsed.IndexEnd,
+		AbsoluteOrdinal: parsed.AbsoluteOrdinal,
+		ProviderIDs:     parsed.ProviderIDs,
+		HintSource:      parsed.HintSource,
+		Hints:           scanpkg.SearchHints(parsed, nil, nil),
+	}, true, nil
+}
+
 // scanIdentifier adapts identify.Service to scan.Identifier (PIPE-1, ADR-0003
 // §4). It is the composition-root bridge that lets scan trigger auto-identify
 // without importing internal/identify (arch §4 forbids the edge; identify also
