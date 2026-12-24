@@ -2194,6 +2194,22 @@ func (s *Store) RecordAuthAttempt(ctx context.Context, attempt AuthAttempt) erro
 	return s.insertAuthAttempt(ctx, attempt)
 }
 
+// ClearAuthAttempts forgets a lane's attempts after a success. It resets the
+// lane as a recorded success does, without leaving a row behind.
+func (s *Store) ClearAuthAttempts(ctx context.Context, action, key string) error {
+	if action == "" || key == "" {
+		return errors.New("auth attempt scope is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	_, writer := s.authAttemptDBs(action)
+	_, err := writer.ExecContext(ctx, "DELETE FROM auth_attempt WHERE action = ? AND key = ?", action, key)
+	return err
+}
+
 // Close flushes pending source observations and releases the durable store
 // handles. A failed flush keeps the store open for retry; after a successful
 // close every later operation returns ErrClosed.

@@ -2873,3 +2873,53 @@ func TestDeliveredBandwidthFollowsDeliveryNotLastAccess(t *testing.T) {
 		t.Fatalf("deliveredBandwidth = %d (transcoded %v), want the last delivered rung's 2000", got, transcoded)
 	}
 }
+
+// Guests rank below signed-in viewers, so what they hold is spare capacity: a
+// viewer's start and a live tune both get it back.
+func TestGuestsYieldSlotsToViewersAndLiveTV(t *testing.T) {
+	t.Parallel()
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	defer sessions.Close()
+	sessions.SetTranscodeCap(4)
+	guest := func(i int) SessionKey {
+		return SessionKey{SessionID: store.SessionID(fmt.Sprintf("guest-%d", i)), MediaID: "media-alpha"}
+	}
+	for i := range 4 {
+		if _, err := filePath720Priority(sessions, guest(i), PriorityGuest, "720p/seg00000.m4s"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sessions.CanAdmitPriority(guest(9), PriorityGuest) {
+		t.Fatal("a guest can take another guest's slot")
+	}
+	sessions.mu.Lock()
+	need := len(sessions.guestsInTheWayLocked(2))
+	sessions.mu.Unlock()
+	if need != 2 {
+		t.Fatalf("a two-slot start needs %d guests gone, want 2", need)
+	}
+	for i := range 3 {
+		viewer := SessionKey{SessionID: store.SessionID(fmt.Sprintf("viewer-%d", i)), MediaID: "media-alpha"}
+		if !sessions.CanAdmitPriority(viewer, PriorityNormal) {
+			t.Fatalf("viewer %d is refused while guests hold slots", i)
+		}
+		if _, err := filePath720Priority(sessions, viewer, PriorityNormal, "720p/seg00000.m4s"); err != nil {
+			t.Fatalf("viewer %d: %v", i, err)
+		}
+	}
+	if used, _ := sessions.TranscodeLoad(); used != 4 {
+		t.Fatalf("load = %d, want 4", used)
+	}
+	if !sessions.YieldGuestSlot(t.Context()) {
+		t.Fatal("the last guest did not yield")
+	}
+	if used, _ := sessions.TranscodeLoad(); used != 3 {
+		t.Fatalf("load after yielding = %d, want 3", used)
+	}
+	if _, err := filePath720Priority(sessions, guest(5), PriorityGuest, "720p/seg00000.m4s"); err != nil {
+		t.Fatal(err)
+	}
+	if !sessions.YieldGuestSlot(t.Context()) || sessions.YieldGuestSlot(t.Context()) {
+		t.Fatal("yielding must stop once a slot is free")
+	}
+}

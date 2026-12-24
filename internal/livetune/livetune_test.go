@@ -471,3 +471,23 @@ func TestRenditionAudio(t *testing.T) {
 		t.Fatal("unknown rendition accepted")
 	}
 }
+
+func TestTuneAsksForRoomBeforeRefusing(t *testing.T) {
+	h := newHarness(t)
+	used, guests := 2, 1
+	h.m.opts.Capacity = func() (int, int) { return used, 2 }
+	h.m.opts.MakeRoom = func(context.Context) bool {
+		if guests == 0 {
+			return false
+		}
+		guests--
+		used--
+		return true
+	}
+	if _, err := h.m.Tune(t.Context(), Tune{Tuning: tuning("m7", "lib", "tuner/7", 0), Rendition: RenditionRemux, Viewer: "a"}); err != nil {
+		t.Fatalf("tune with a guest in the way: %v", err)
+	}
+	if _, err := h.m.Tune(t.Context(), Tune{Tuning: tuning("m8", "lib", "tuner/8", 0), Rendition: RenditionRemux, Viewer: "b"}); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("tune with no guest left = %v, want ErrCapacity", err)
+	}
+}

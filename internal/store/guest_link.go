@@ -50,6 +50,7 @@ const (
 
 	guestLinkRetention      = 30 * 24 * time.Hour
 	guestLinkMaxSessions    = 50
+	guestSessionMinAge      = 10 * time.Minute
 	guestLinkMaxActiveLinks = 200
 )
 
@@ -455,11 +456,12 @@ func (s *Store) OpenGuestLink(ctx context.Context, tokenHash, password, secretHa
 			VALUES (?, ?, ?, ?, ?)`, id, link.ID, secretHash, generation, nowMS); err != nil {
 			return err
 		}
-		// Drop the longest-idle sessions nobody is watching on.
-		_, err = tx.ExecContext(ctx, `DELETE FROM guest_session WHERE link_id = ? AND watching_until_ms <= ? AND id NOT IN (
+		// Drop the longest-idle sessions nobody is watching on. A new one stays a
+		// while, so quick opens cannot push out a guest who has yet to press play.
+		_, err = tx.ExecContext(ctx, `DELETE FROM guest_session WHERE link_id = ? AND watching_until_ms <= ? AND created_at_ms <= ? AND id NOT IN (
 			SELECT id FROM guest_session WHERE link_id = ?
 			ORDER BY MAX(last_active_ms, created_at_ms) DESC, id = ? DESC LIMIT ?)`,
-			link.ID, nowMS, link.ID, id, guestLinkMaxSessions)
+			link.ID, nowMS, timeToMillis(now.Add(-guestSessionMinAge)), link.ID, id, guestLinkMaxSessions)
 		return err
 	})
 	if err != nil {

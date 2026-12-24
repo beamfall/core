@@ -839,10 +839,12 @@ func TestGuestCannotTakeEveryConversionSlot(t *testing.T) {
 func TestGuestCannotFillTheActivityLog(t *testing.T) {
 	f := newGuestFixture(t)
 	_, address := f.shareWhole()
+	waiting := f.open(address)
 	extra := 20
 	for range guestLogBackoff.FreeAttempts + extra {
 		f.open(address)
 	}
+	f.want(f.guest(http.MethodGet, "/api/guest/view", "", waiting), http.StatusOK, "guest who has yet to press play")
 	token := f.open(address)
 	for i := range guestLogBackoff.FreeAttempts + extra {
 		f.want(f.play(token, []store.MediaID{f.first, f.second}[i%2]), http.StatusOK, "play")

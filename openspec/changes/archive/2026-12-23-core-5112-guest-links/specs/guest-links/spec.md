@@ -120,8 +120,8 @@ route SHALL refuse it, including browsing, search, Profiles, downloads and admin
 
 A guest link SHALL limit how many guests can watch at once: one by default and at most five. A
 guest's browser and the receiver they cast to SHALL count as one viewer. One guest SHALL NOT hold more
-than two conversions, and leaving an item SHALL end its conversions. When the server has no free
-conversion slot, a signed-in viewer SHALL take one a guest holds.
+than two conversions, and leaving an item SHALL end its conversions. When the server has too
+few free conversion slots, a signed-in viewer SHALL take the slots guests hold, for live TV as well.
 
 #### Scenario: Signed-in viewer needs a slot
 - **WHEN** guests hold every conversion slot and a signed-in viewer starts a title that needs converting

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
@@ -111,6 +112,64 @@ func (s *Sessions) admitEncoderLocked(start *encoderStart, now time.Time) (*sess
 		return nil, nil
 	}
 	return nil, ErrTranscodeCapacity
+}
+
+// guestYieldTries bounds how often one start clears guests out of the way; a
+// guest that retries at once can win the freed slot in between.
+const guestYieldTries = 3
+
+// yieldGuestsLocked detaches the guest sessions a signed-in viewer's encode of
+// cost slots needs out of the way, longest-idle first. It returns nil when
+// the encode already fits or would not fit even without the guests.
+func (s *Sessions) yieldGuestsLocked(cost int) []*sessionTeardown {
+	victims := s.guestsInTheWayLocked(cost)
+	teardowns := make([]*sessionTeardown, 0, len(victims))
+	for _, victim := range victims {
+		teardowns = append(teardowns, s.transitionLocked(victim, detachSession{cleanupOnRelease: true}).teardown)
+	}
+	return teardowns
+}
+
+func (s *Sessions) guestsInTheWayLocked(cost int) []*hlsSession {
+	over := s.admittedCount() + cost - s.cap
+	if cost <= 0 || over <= 0 {
+		return nil
+	}
+	var guests []*hlsSession
+	for _, session := range s.sessions {
+		// A pending start may still be stopping the process it replaces.
+		if session.priority == PriorityGuest && session.proc != nil && session.start == nil && s.charges[session] > 0 {
+			guests = append(guests, session)
+		}
+	}
+	slices.SortFunc(guests, func(a, b *hlsSession) int { return a.lastAccess.Compare(b.lastAccess) })
+	for i, guest := range guests {
+		if over -= s.charges[guest]; over <= 0 {
+			return guests[:i+1]
+		}
+	}
+	return nil
+}
+
+// YieldGuestSlot ends guest conversions until an encode outside these sessions
+// has a free slot (ADR-0244 D4), and waits for them to stop. It reports false
+// when guests hold nothing that would help.
+func (s *Sessions) YieldGuestSlot(ctx context.Context) bool {
+	s.mu.Lock()
+	teardowns := s.yieldGuestsLocked(1)
+	s.mu.Unlock()
+	if len(teardowns) == 0 {
+		return false
+	}
+	go s.runTeardowns(teardowns)
+	for _, teardown := range teardowns {
+		select {
+		case <-teardown.run.reaped:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Sessions) permitEncoder(ctx context.Context, start *encoderStart) error {
@@ -330,7 +389,7 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 	var victim *sessionTeardown
 	var err error
 	var now time.Time
-	preempted := false
+	preempted, guestYields := false, 0
 reserve:
 	for {
 		var space scratchSpace
@@ -357,6 +416,19 @@ reserve:
 			if !s.profileAllowsLocked(start) {
 				s.mu.Unlock()
 				return nil, ErrTranscodeCapacity
+			}
+			if h.priority > PriorityGuest && guestYields < guestYieldTries {
+				if guests := s.yieldGuestsLocked(sessionSlotCost(h)); len(guests) > 0 {
+					guestYields++
+					s.mu.Unlock()
+					go s.runTeardowns(guests)
+					for _, guest := range guests {
+						if err := waitEncoderOwner(ctx, h, guest.run.reaped); err != nil {
+							return nil, err
+						}
+					}
+					continue reserve
+				}
 			}
 			reserved, reserveErr := s.reserveScratchLocked(h.scratch, h.rungs, space)
 			if reserveErr != nil {

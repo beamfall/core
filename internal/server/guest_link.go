@@ -117,7 +117,7 @@ type GuestLinkStore interface {
 	TouchStreamTokenActivity(ctx context.Context, sessionID store.SessionID, profileID store.ProfileID, mediaID store.MediaID, now time.Time) error
 	EndPlayback(ctx context.Context, sessionID store.SessionID, mediaID store.MediaID) error
 	ReserveAuthAttempt(ctx context.Context, action string, keys []string, now time.Time, policy store.AuthBackoff) (store.AuthAttemptReservation, time.Time, error)
-	RecordAuthAttempt(ctx context.Context, attempt store.AuthAttempt) error
+	ClearAuthAttempts(ctx context.Context, action, key string) error
 	AppendActivity(ctx context.Context, entry store.ActivityEntry) error
 }
 
@@ -424,7 +424,7 @@ func (s *Server) guestOpen(w http.ResponseWriter, r *http.Request) {
 		writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
 		return
 	}
-	if err := links.RecordAuthAttempt(r.Context(), store.AuthAttempt{OccurredAt: now, Action: guestOpenAttemptAction, Key: key, Success: true}); err != nil {
+	if err := links.ClearAuthAttempts(r.Context(), guestOpenAttemptAction, key); err != nil {
 		logRequestFailure(r.Context(), r, http.StatusOK, "guest link success not recorded", err)
 	}
 	s.logGuestAction(r, store.ActivityGuestLinkOpen, link, "")
