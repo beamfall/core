@@ -878,9 +878,9 @@ type decision struct {
 	// audioConverted marks a copied-video stream whose audio is re-encoded,
 	// which the reason alone does not tell.
 	audioConverted bool
-	streams          []StreamChoice
-	timeline         Timeline
-	assets           *AssetsInfo
+	streams        []StreamChoice
+	timeline       Timeline
+	assets         *AssetsInfo
 	// parts is the chosen Version's ordered Parts. A single-file
 	// Version yields one Part; multi-Part Versions present back-to-back as one
 	// timeline. Empty for unavailable items.

@@ -385,44 +385,45 @@ function LibraryCard({
     await addRootPath(newRoot);
   }
 
+  // Every switch below saves through here, so a failed save is always reported.
+  const [optionError, setOptionError] = useState("");
+  async function saveOption(save: () => Promise<unknown>): Promise<boolean> {
+    setOptionError("");
+    try {
+      await save();
+      return true;
+    } catch {
+      setOptionError(t("libraryRestrictedNotSaved"));
+      return false;
+    }
+  }
+
   async function togglePreview(enabled: boolean) {
-    await setLibraryPreviewClips(library.id, enabled);
-    onChanged();
+    if (await saveOption(() => setLibraryPreviewClips(library.id, enabled))) onChanged();
   }
 
   async function toggleShowOnHome(enabled: boolean) {
-    await setLibraryShowOnHome(library.id, enabled);
-    onChanged();
+    if (await saveOption(() => setLibraryShowOnHome(library.id, enabled))) onChanged();
   }
 
   async function toggleWatchHistory(enabled: boolean) {
-    await setLibraryWatchHistory(library.id, enabled);
-    onChanged();
+    if (await saveOption(() => setLibraryWatchHistory(library.id, enabled))) onChanged();
   }
 
   // Restricting moves the reveal boundary, so the server needs this session
   // revealed; navigation follows the change at once (CORE-2463).
-  const [restrictedError, setRestrictedError] = useState("");
   async function toggleRestricted(restricted: boolean) {
-    setRestrictedError("");
-    try {
-      await setLibraryRestricted(library.id, restricted);
-    } catch {
-      setRestrictedError(t("libraryRestrictedNotSaved"));
-      return;
-    }
+    if (!(await saveOption(() => setLibraryRestricted(library.id, restricted)))) return;
     requestManifestRefresh();
     onChanged();
   }
 
   async function toggleSkipDetection(enabled: boolean) {
-    await setSkipDetectionEnabled(library.id, enabled);
-    onChanged();
+    if (await saveOption(() => setSkipDetectionEnabled(library.id, enabled))) onChanged();
   }
 
   async function toggleSonicAnalysis(enabled: boolean) {
-    await setSonicAnalysisEnabled(library.id, enabled);
-    onChanged();
+    if (await saveOption(() => setSonicAnalysisEnabled(library.id, enabled))) onChanged();
   }
 
   // One folder goes through the same tracker as a full rescan, so the card's
@@ -684,7 +685,7 @@ function LibraryCard({
                   onChange={(c) => void toggleRestricted(c)}
                 />
               </div>
-              <ErrorLine message={restrictedError} />
+              <ErrorLine message={optionError} />
             </section>
           </div>
 

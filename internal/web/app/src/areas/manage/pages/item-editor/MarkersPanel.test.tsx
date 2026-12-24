@@ -97,6 +97,27 @@ describe("MarkersPanel", () => {
     expect(screen.getByText("Sponsor read")).toBeVisible();
   });
 
+  it("drops rows another tab deleted and keeps the other unsaved edits on refresh", async () => {
+    const user = userEvent.setup();
+    const panel = (refresh: number) => (
+      <I18nProvider>
+        <MemoryRouter>
+          <MarkersPanel mediaID="media-7f3a" refresh={refresh} />
+        </MemoryRouter>
+      </I18nProvider>
+    );
+    const { rerender } = render(panel(0));
+    const titleField = await screen.findByDisplayValue("Opening titles");
+    await user.clear(titleField);
+    await user.type(titleField, "Main titles");
+
+    vi.mocked(fetchMarkers).mockResolvedValue([intro]);
+    rerender(panel(1));
+
+    await waitFor(() => expect(screen.queryByDisplayValue("Previously on")).toBeNull());
+    expect(screen.getByDisplayValue("Main titles")).toBeVisible();
+  });
+
   it("saves a marker's edited title through updateMarker", async () => {
     const user = userEvent.setup();
     await openPanel();

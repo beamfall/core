@@ -109,7 +109,7 @@ function formatTimecode(seconds: number): string {
   return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${mins}:${pad(secs)}`;
 }
 
-export function MarkersPanel({ mediaID: itemID, onDirtyChange }: ItemPanelProps) {
+export function MarkersPanel({ mediaID: itemID, onDirtyChange, refresh }: ItemPanelProps) {
   const t = useT();
   // The item whose rows are shown; empty until its load lands, so nothing writes to it before then.
   const [mediaID, setMediaID] = useState("");
@@ -161,7 +161,8 @@ export function MarkersPanel({ mediaID: itemID, onDirtyChange }: ItemPanelProps)
     [t],
   );
 
-  // No item unloads the panel so New cannot target the old one.
+  // No item unloads the panel so New cannot target the old one. A new refresh
+  // reads the same item again; rows that still exist keep their drafts.
   useEffect(() => {
     if (itemID) {
       void load(itemID);
@@ -177,7 +178,7 @@ export function MarkersPanel({ mediaID: itemID, onDirtyChange }: ItemPanelProps)
     return () => {
       loadSeq.current++;
     };
-  }, [itemID, load]);
+  }, [itemID, load, refresh]);
 
   // The rows, and the bulk form, holding edits nobody has saved.
   const dirtyRows = useRef(new Set<string>());

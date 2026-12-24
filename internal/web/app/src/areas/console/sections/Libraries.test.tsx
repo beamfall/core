@@ -720,6 +720,22 @@ describe("Console Libraries scan", () => {
     await waitFor(() => expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThan(loads));
   });
 
+  it("says so when the Keep watch history switch could not be saved (CORE-5034)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLibraryWatchHistory).mockRejectedValue(new Error("offline"));
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = within(card).getByRole("switch", { name: /Keep watch history/ });
+    toggle.focus();
+    await user.keyboard(" ");
+
+    expect(
+      await within(card).findByText("The change was not saved. Try again."),
+    ).toBeInTheDocument();
+    expect(toggle).toBeChecked();
+  });
+
   it("shows a Library that keeps no watch history with its switch off (CORE-5034)", async () => {
     vi.mocked(fetchLibraries).mockResolvedValue([
       {
