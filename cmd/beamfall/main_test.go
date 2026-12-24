@@ -25,6 +25,7 @@ import (
 	"github.com/beamfall/core/internal/capabilities"
 	"github.com/beamfall/core/internal/config"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 func TestDefaultCLIHTTPClientHasTimeout(t *testing.T) {
@@ -273,7 +274,7 @@ func TestRestoreCommandRefusesServerLock(t *testing.T) {
 func TestRestoreCommandVerifiesBeforeSnapshot(t *testing.T) {
 	ctx := context.Background()
 	backupDir := t.TempDir()
-	sourceDir := t.TempDir()
+	sourceDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(ctx, sourceDir, store.Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +310,7 @@ func TestRestoreCommandVerifiesBeforeSnapshot(t *testing.T) {
 func TestRestoreCommandSnapshotsCurrentDataDirThenRestores(t *testing.T) {
 	ctx := context.Background()
 	backupDir := t.TempDir()
-	sourceDir := t.TempDir()
+	sourceDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(ctx, sourceDir, store.Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
 	if err != nil {
 		t.Fatal(err)
@@ -479,7 +480,7 @@ func TestRunScanRequiresTokenWithoutLeakingIt(t *testing.T) {
 // as offline commands that need an existing server require (CORE-1599).
 func existingDataDir(t *testing.T) string {
 	t.Helper()
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(context.Background(), dataDir, store.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -514,7 +515,7 @@ func TestResetAdminPasswordSetsAndVerifies(t *testing.T) {
 }
 
 func TestResetAdminPasswordCanOverwriteExisting(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(context.Background(), dataDir, store.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -551,6 +552,9 @@ func TestResetAdminPasswordDataDirResolution(t *testing.T) {
 	parent := t.TempDir()
 	t.Chdir(parent)
 	for _, dir := range []string{"data-a", ".beamfall"} {
+		if err := os.Rename(storetest.MigratedDataDir(t), filepath.Join(parent, dir)); err != nil {
+			t.Fatal(err)
+		}
 		st, err := store.Open(context.Background(), filepath.Join(parent, dir), store.Options{})
 		if err != nil {
 			t.Fatal(err)

@@ -366,9 +366,9 @@ Path(sys.argv[2]).write_text(
     + text[start:end]
     + r'''
 run_step 'silent fail' false >/dev/null 2>&1 || true
-run_parallel_step 'duplicate fail' bash -c 'echo first >&2; exit 8' >/dev/null 2>&1 &
+run_step 'duplicate fail' bash -c 'echo first >&2; exit 8' >/dev/null 2>&1 &
 p1=$!
-run_parallel_step 'duplicate fail' bash -c 'echo second >&2; exit 9' >/dev/null 2>&1 &
+run_step 'duplicate fail' bash -c 'echo second >&2; exit 9' >/dev/null 2>&1 &
 p2=$!
 wait "$p1" || true
 wait "$p2" || true
@@ -618,10 +618,8 @@ Path(sys.argv[2]).write_text(
     + gate[start:end]
     + r'''
 marker="$1"
-run_parallel_step 'parallel fail' bash -c 'echo bad >&2; exit 9' &
-p1=$!
-run_parallel_step 'parallel marker' bash -c 'sleep 0.1; echo done > "$1"' _ "$marker" &
-p2=$!
+start_parallel_step p1 'parallel fail' bash -c 'echo bad >&2; exit 9'
+start_parallel_step p2 'parallel marker' bash -c 'sleep 0.1; echo done > "$1"' _ "$marker"
 if wait_parallel "$p1" "$p2"; then
   echo "FAIL wait_parallel hid failure" >&2
   exit 1

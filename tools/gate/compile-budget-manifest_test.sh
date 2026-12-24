@@ -369,7 +369,13 @@ active_tagged = [
 expected_tagged = [
     'run_step "go test -tags beamfall_appstore conformance capabilities graph" go test -tags beamfall_appstore -count=1 ./internal/conformance ./internal/capabilities ./internal/graph',
     'run_scoped_step "ADR-0122 cross-repo wire conformance" contract make crossrepo-conformance',
+    # CORE-0980: at most two lanes overlap here, inside the three-job budget.
+    'gate_choose_go_lanes',
+    'if [ "$GATE_GO_LANES" = overlap ]; then',
+    'run_overlapped_go_lanes',
+    'else',
     'run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json',
+    'fi',
 ]
 if active_tagged != expected_tagged:
     raise SystemExit(f"App Store/cache sequencing mismatch: {active_tagged!r}")
