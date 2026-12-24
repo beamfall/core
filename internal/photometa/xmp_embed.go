@@ -16,8 +16,11 @@ const (
 	jpegXMPPrefix = "http://ns.adobe.com/xap/1.0/\x00"
 	pngXMPKeyword = "XML:com.adobe.xmp"
 	maxJPEGXMP    = 65533 - len(jpegXMPPrefix)
-	// maxInflatedXMP bounds a compressed PNG packet.
+	// maxInflatedXMP bounds a packet that a PNG or a WebP holds.
 	maxInflatedXMP = 16 << 20
+	// maxImageParts bounds the segments or chunks of an image. A large PNG has
+	// a chunk for every few KiB.
+	maxImageParts = 1 << 20
 )
 
 // ErrUnsupportedFormat is returned when EmbedXMP or ExtractXMP is called on a
@@ -116,15 +119,22 @@ func ReplaceXMPPart(data, chunk []byte) ([]byte, error) {
 		}
 		binary.LittleEndian.PutUint32(out[4:8], uint32(size)) //nolint:gosec // G115: checked above.
 	}
-	if err := verifyOnlyXMPChanged(others, out, chunk); err != nil {
+	if err := moveJPEGImages(data, out); err != nil {
+		return nil, err
+	}
+	if err := verifyOnlyXMPChanged(data, others, out, chunk); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// verifyOnlyXMPChanged reads a written image again and compares all that is not
-// XMP, so that a mistake is refused instead of losing data.
-func verifyOnlyXMPChanged(others []imagePart, out, chunk []byte) error {
+// verifyOnlyXMPChanged reads a written image again and refuses every difference
+// but the XMP part, the file size in the header, the WebP header chunk that
+// setWebPXMPFlag made for others, and the place of further images in an MPF index.
+func verifyOnlyXMPChanged(data []byte, others []imagePart, out, chunk []byte) error {
+	if err := verifyJPEGImages(data, out); err != nil {
+		return err
+	}
 	parts, err := splitImage(out)
 	if err == nil {
 		var written []byte
@@ -133,7 +143,15 @@ func verifyOnlyXMPChanged(others []imagePart, out, chunk []byte) error {
 		}
 		if bytes.Equal(written, chunk) && slices.EqualFunc(others, slices.DeleteFunc(parts, imagePart.isXMP), func(a, b imagePart) bool {
 			// The header holds the file size.
-			return a.kind == b.kind && (a.kind == partHeader || bytes.Equal(a.raw, b.raw))
+			switch {
+			case a.kind != b.kind || len(a.raw) != len(b.raw):
+				return false
+			case a.kind == partHeader:
+				return !isWebP(out) || bytes.Equal(a.raw[:4], b.raw[:4]) && bytes.Equal(a.raw[8:], b.raw[8:])
+			case a.id == mpfID:
+				return bytes.Equal(withoutMPFPlaces(a.raw), withoutMPFPlaces(b.raw))
+			}
+			return bytes.Equal(a.raw, b.raw)
 		}) {
 			return nil
 		}
@@ -200,6 +218,9 @@ func splitJPEG(data []byte) ([]imagePart, error) {
 		case m == 0xD9 || m == 0xDA: // The image data is not split.
 			return append(parts, imagePart{kind: partRest, raw: data[start:]}), nil
 		case m == 0x01 || (m >= 0xD0 && m <= 0xD7):
+			if len(parts) == maxImageParts {
+				return nil, malformed("jpeg: too many markers")
+			}
 			parts = append(parts, imagePart{kind: partSegment, raw: data[start:off]})
 			continue
 		}
@@ -221,6 +242,11 @@ func splitJPEG(data []byte) ([]imagePart, error) {
 			part.kind = partXMP
 		case m == 0xE1 && bytes.HasPrefix(body, []byte("Exif\x00\x00")):
 			part.id = "Exif"
+		case m == 0xE2 && bytes.HasPrefix(body, []byte(mpfID)):
+			part.id = mpfID
+		}
+		if len(parts) == maxImageParts {
+			return nil, malformed("jpeg: too many segments")
 		}
 		parts = append(parts, part)
 		off += length
@@ -242,6 +268,9 @@ func splitPNG(data []byte) ([]imagePart, error) {
 		part := imagePart{kind: partPNGChunk, id: string(data[off+4 : off+8]), raw: data[off:end]}
 		if part.id == "iTXt" && isPNGXMPChunk(data[off+8:end-4]) {
 			part.kind = partXMP
+		}
+		if len(parts) == maxImageParts {
+			return nil, malformed("png: too many chunks")
 		}
 		parts = append(parts, part)
 		if off = end; part.id == "IEND" {
@@ -268,6 +297,9 @@ func splitWebP(data []byte) ([]imagePart, error) {
 		part := imagePart{kind: partWebPChunk, id: string(data[off : off+4]), raw: data[off:next]}
 		if part.id == "XMP " {
 			part.kind = partXMP
+		}
+		if len(parts) == maxImageParts {
+			return nil, malformed("webp: too many chunks")
 		}
 		parts = append(parts, part)
 		off = next
@@ -471,6 +503,9 @@ func pngXMPPacket(data []byte) ([]byte, error) {
 		return nil, malformed("png XMP chunk header")
 	}
 	text := fields[2]
+	if len(text) > maxInflatedXMP {
+		return nil, ErrXMPTooLarge
+	}
 	if compressed == 0 {
 		return bytes.Clone(text), nil
 	}
@@ -585,6 +620,9 @@ func extractXMPWebP(src io.ReaderAt, size int64) ([]byte, error) {
 		}
 		next = min(next, end)
 		if fourcc == "XMP " {
+			if n > maxInflatedXMP {
+				return nil, ErrXMPTooLarge
+			}
 			return readAt(src, off+8, n, "webp XMP")
 		}
 		off = next

@@ -31,9 +31,13 @@ func ReadFLAC(data []byte) (map[string][]string, *CoverArt, error) {
 	}
 	tags := make(map[string][]string)
 	var cover *CoverArt
+	text := 0
 	for _, b := range blocks {
 		switch b.blockType {
 		case flacBlockVorbisComment:
+			if text += len(b.data); text > maxTagText {
+				return nil, nil, fmt.Errorf("%w: more than %d bytes of Vorbis comments", ErrMutationRefused, maxTagText)
+			}
 			_, comments, err := parseVorbisComment(b.data)
 			if err != nil {
 				return nil, nil, err
@@ -90,10 +94,11 @@ func WriteFLAC(data []byte, updates map[string][]string, cover *CoverArt, opts W
 		normUpdates[strings.ToUpper(strings.TrimSpace(k))] = vals
 	}
 
+	restoredKeys, restoredData := restoredTags(opts.Restore, strings.ToUpper)
 	replaces := func(comment vorbisComment) bool {
 		key := comment.key()
 		_, replaced := normUpdates[key]
-		return key != "" && (replaced || holdsTag(opts.Restore, key))
+		return key != "" && (replaced || restoredKeys[key]) || restoredData[string(comment)] > 0
 	}
 	merged := slices.DeleteFunc(slices.Clone(existing), replaces)
 	sortedKeys := make([]string, 0, len(normUpdates))
@@ -182,7 +187,7 @@ func WriteFLAC(data []byte, updates map[string][]string, cover *CoverArt, opts W
 		out.Write(b.data)
 	}
 	out.Write(data[audioOffset:])
-	if err := verifyFLAC(data, out.Bytes(), replaces, replacesPicture); err != nil {
+	if err := verifyFLAC(data, out.Bytes(), restoredData, replaces, replacesPicture); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
@@ -204,6 +209,9 @@ func parseFLACMetadata(data []byte) ([]flacBlock, int, error) {
 		pos += 4
 		if pos+sz > len(data) {
 			return nil, 0, fmt.Errorf("%w: truncated FLAC metadata block %d", ErrInvalidContainer, blockType)
+		}
+		if len(blocks) == maxTagItems {
+			return nil, 0, fmt.Errorf("%w: more than %d FLAC metadata blocks", ErrMutationRefused, maxTagItems)
 		}
 		blocks = append(blocks, flacBlock{
 			blockType: blockType,
@@ -248,6 +256,9 @@ func parseVorbisComment(data []byte) (string, []vorbisComment, error) {
 	pos += 4
 	if count < 0 || count > (len(data)-pos)/4 {
 		return "", nil, fmt.Errorf("%w: VORBIS_COMMENT count %d exceeds remaining payload", ErrInvalidContainer, count)
+	}
+	if count > maxTagItems {
+		return "", nil, fmt.Errorf("%w: more than %d Vorbis comments", ErrMutationRefused, maxTagItems)
 	}
 	comments := make([]vorbisComment, 0, count)
 	for range count {

@@ -168,6 +168,9 @@ https://example.com/title/1
 			buildMP4Box("ilst", slices.Concat(buildMP4Box("\xa9nam", buildMP4Box("data", []byte("\x00\x00\x00\x01\x00\x00\x00\x00Old"))), buildMP4Box("\xa9ART", buildMP4Box("data", []byte("\x00\x00\x00\x01\x00\x00\x00\x00Ada"))), buildMP4Box("what", []byte("ever")))),
 			buildMP4Box("free", make([]byte, 30))))), fullBox("stco", be32(0))), updates: mp4Title, kept: [][]byte{[]byte("Ada"), []byte("whatever"), []byte("kept")}},
 		{name: "MP4 offsets of items", file: "a.mp4", data: mp4File(nil, fullBox("iloc", make([]byte, 20))), updates: mp4Title, refused: true},
+		{name: "MOV user data with an end mark", file: "a.mov", data: mp4File(buildMP4Box("udta", slices.Concat(buildMP4Box("\xa9swr", []byte("\x00\x04\x00\x00maker")), make([]byte, 4))), fullBox("stco", be32(1), be32(16))), updates: mp4Title, kept: [][]byte{[]byte("maker")}},
+		{name: "MOV tags with an end mark", file: "a.mov", data: mp4File(buildMP4Box("udta", slices.Concat(fullBox("meta", defaultMP4Hdlr(), buildMP4Box("ilst", encodeMP4IlstItem("\u00a9nam", []string{"Old"}))), make([]byte, 4))), fullBox("stco", be32(1), be32(16))), updates: mp4Title},
+		{name: "FLAC seek table", file: "a.flac", data: slices.Concat([]byte("fLaC\x00\x00\x00\x04info\x03\x00\x00\x12seek table 18 byte\x04\x00\x00\x15\x03\x00\x00\x00Ven\x01\x00\x00\x00\x06\x00\x00\x00A=B=C!\x05\x00\x00\x03cue\x81\x00\x00\x02\x00\x00"), []byte("\xff\xf8frames")), updates: map[string][]string{"TITLE": {"New"}}, kept: [][]byte{[]byte("seek table 18 byte"), []byte("\x05\x00\x00\x03cue"), []byte("frames")}},
 		{name: "NFO without XML", file: "a.nfo", data: []byte("https://example.com/title/1\n"), updates: map[string][]string{"title": {"New"}}, refused: true},
 		{name: "NFO", file: "a.nfo", data: []byte(nfo), updates: map[string][]string{"title": {"New"}, "actor/name": {"Bo", "Cy"}}, kept: [][]byte{[]byte("<role>King</role>"), []byte("</movie>\nhttps://example.com/title/1\n"), []byte("Cy")}},
 		{name: "NFO actors with one name", file: "a.nfo", data: []byte(strings.Replace(nfo, "Bo", "Ada", 1)), updates: map[string][]string{"actor/name": {"Ada"}}, refused: true},
@@ -364,20 +367,19 @@ func TestMatroskaIndexCannotMultiplyTags(t *testing.T) {
 		}
 		return ebml(mkvSeekHead, body...)
 	}
-	void := func(n int) []byte { return ebml(0xEC, make([]byte, n)) }
+	const voidHeader = 9
 	build := func(target uint32, count int) []byte {
 		index := len(seek(target, make([]int, count)))
 		start := index + len(ebml(mkvCluster))
 		// Each Tags element holds a Void that covers the later headers, and then
 		// the one shared tag.
-		unit := header + len(void(0))
+		unit := header + voidHeader
 		var body []byte
 		var positions []int
 		for i := range count {
 			after := (count - i - 1) * unit
-			tags := ebml(mkvTags, make([]byte, len(void(after))+len(shared)))[:header]
 			positions = append(positions, start+len(body))
-			body = slices.Concat(body, tags, void(after)[:len(void(0))])
+			body = append(append(body, ebmlHead(mkvTags, voidHeader+after+len(shared))...), ebmlHead(0xEC, after)...)
 		}
 		return slices.Concat(ebml(mkvEBML), binary.BigEndian.AppendUint32(nil, mkvSegment), []byte{0xFF}, seek(target, positions), ebml(mkvCluster), body, shared)
 	}
@@ -413,14 +415,14 @@ func TestVerifiersCatchLoss(t *testing.T) {
 	mp4 := mp4File(nil, fullBox("stco", be32(0)))
 	sound := wav("RIFF", -1, iffChunkBytes("data", le32(4), []byte("data")))
 	id3 := func(data, out []byte, ext string) error {
-		var kept []id3Frame
+		var want id3Tag
 		if ext == ".mp3" {
-			kept = frames
+			want = id3Tag{ver: 4, frames: frames}
 		}
-		return verifyID3(data, out, ext, kept, func(byte, id3Frame) bool { return none() })
+		return verifyID3(data, out, ext, want, want.frames, nil, func(byte, id3Frame) bool { return none() })
 	}
 	flacCheck := func(out []byte) error {
-		return verifyFLAC(flac, out, func(vorbisComment) bool { return none() }, func(flacBlock) bool { return none() })
+		return verifyFLAC(flac, out, nil, func(vorbisComment) bool { return none() }, func(flacBlock) bool { return none() })
 	}
 	nothing := func(mp4Box) bool { return none() }
 	for name, check := range map[string][2]error{
@@ -429,8 +431,8 @@ func TestVerifiersCatchLoss(t *testing.T) {
 		"wav chunk":    {id3(sound, wav("RIFF", -1), ".wav"), id3(sound, sound, ".wav")},
 		"flac comment": {flacCheck(bytes.Replace(flac, []byte("A=B=C!"), []byte("A=B=C?"), 1)), flacCheck(flac)},
 		"flac audio":   {flacCheck(flac[:len(flac)-1]), nil},
-		"mp4 media":    {verifyMP4(mp4, bytes.Replace(mp4, []byte("media"), []byte("mediA"), 1), nothing), verifyMP4(mp4, mp4, nothing)},
-		"mp4 box":      {verifyMP4(mp4, bytes.Replace(mp4, []byte("mvhd\x00"), []byte("mvhd\x01"), 1), nothing), nil},
+		"mp4 media":    {verifyMP4(mp4, bytes.Replace(mp4, []byte("media"), []byte("mediA"), 1), nil, nothing), verifyMP4(mp4, mp4, nil, nothing)},
+		"mp4 box":      {verifyMP4(mp4, bytes.Replace(mp4, []byte("mvhd\x00"), []byte("mvhd\x01"), 1), nil, nothing), nil},
 	} {
 		if !errors.Is(check[0], ErrMutationRefused) || check[1] != nil {
 			t.Errorf("%s: a loss gave %v and no change %v", name, check[0], check[1])

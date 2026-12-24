@@ -68,7 +68,7 @@ func readEmbeddedTags(data []byte, format string) ([]RawTag, error) {
 		if err != nil {
 			return nil, err
 		}
-		items, err := parseMP4Boxes(ilst)
+		items, err := parseMP4Items(ilst)
 		if err != nil {
 			return nil, err
 		}
@@ -122,6 +122,17 @@ func placeRestored[T any](items, restored []T, tags []RawTag) []T {
 		items = append(items, restored[i])
 	}
 	return append(append(items, kept...), last...)
+}
+
+// restoredTags returns the keys in the form of fold, and how often each stored
+// tag occurs.
+func restoredTags(tags []RawTag, fold func(string) string) (keys map[string]bool, data map[string]int) {
+	keys, data = make(map[string]bool, len(tags)), make(map[string]int, len(tags))
+	for _, tag := range tags {
+		keys[fold(tag.Key)] = true
+		data[string(tag.Data)]++
+	}
+	return keys, data
 }
 
 func holdsTag(tags []RawTag, key string) bool {

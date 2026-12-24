@@ -10,6 +10,24 @@ import (
 // ErrMutationRefused is returned when a hard safety guard forbids mutating a file type.
 var ErrMutationRefused = errors.New("tagwrite: mutation refused by safety guard")
 
+// Limits on what one file may hold, so that a small file cannot take much
+// memory. Reading and writing refuse a file past them.
+const (
+	// maxTagItems bounds the frames, comments, items or chunks of a file.
+	maxTagItems = 1 << 16
+	// maxTagText bounds the text of the tags of a file.
+	maxTagText = 16 << 20
+	// maxSidecar bounds a sidecar and an XMP packet, whose parsers take many
+	// times its size.
+	maxSidecar = 4 << 20
+	// maxMP4Boxes bounds the boxes of one level, and maxMP4Depth the levels.
+	maxMP4Boxes = 1 << 19
+	maxMP4Depth = 16
+	// maxMP4Offsets bounds the media offsets of a file. A day of sound with an
+	// offset for every packet has fewer.
+	maxMP4Offsets = 1 << 22
+)
+
 // proprietaryRAWExts lists proprietary camera RAW extensions that must never
 // be mutated in place unless WriteOptions.RAWAllowMutate is explicitly set.
 var proprietaryRAWExts = map[string]struct{}{

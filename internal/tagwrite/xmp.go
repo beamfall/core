@@ -242,6 +242,9 @@ func ParseXMPPacket(data []byte) (map[string][]string, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return tags, nil
 	}
+	if len(data) > maxSidecar {
+		return nil, fmt.Errorf("%w: XMP exceeds %d bytes", ErrMutationRefused, maxSidecar)
+	}
 	packet, err := readXMPPacket(data)
 	if err != nil {
 		return nil, err

@@ -41,6 +41,21 @@ const (
 	mkvChapterAtom   = 0xB6
 	mkvChapterText   = 0x80
 	mkvChapterString = 0x85
+
+	mkvCues            = 0x1C53BB6B
+	mkvAttachments     = 0x1941A469
+	mkvAttachedFile    = 0x61A7
+	mkvSegmentUID      = 0x73A4
+	mkvTimestampScale  = 0x2AD7B1
+	mkvTrackNumber     = 0xD7
+	mkvTrackType       = 0x83
+	mkvCodecID         = 0x86
+	mkvDefaultDuration = 0x23E383
+	mkvColour          = 0x55B0
+	mkvBitDepth        = 0x6264
+	mkvEditionDefault  = 0x45DB
+	mkvChapterEnd      = 0x92
+	mkvChapterLanguage = 0x437C
 )
 
 const (
@@ -82,8 +97,9 @@ func readMKVTags(r io.ReaderAt) (map[string][]string, error) {
 	return tags, nil
 }
 
-// walkMKVMetadata calls fn with the body of every element in wanted. It reads the metadata in front of the first cluster and what the seek index
-// points to, never the streams.
+// walkMKVMetadata calls fn with the body of every element in wanted. It reads the
+// metadata in front of the first cluster and what the seek index points to, never
+// the streams.
 func walkMKVMetadata(r io.ReaderAt, wanted []uint32, fn func(id uint32, body []byte) error) error {
 	id, size, head, err := readMKVHeader(r, 0)
 	if err != nil || id != mkvEBML || size < 0 {
