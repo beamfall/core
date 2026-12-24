@@ -71,9 +71,15 @@ func TestWriteMKVTagsWithRealFFmpeg(t *testing.T) {
 		if err != nil {
 			t.Fatalf("streamhash: %v", err)
 		}
-		// Drop the header: it describes the muxer, not the streams.
-		_, lines, _ := strings.Cut(string(hash), "#stream#, size, hash\n")
-		return got, lines
+		// Each stream line is index, type, hash ("0,v,SHA256=..." or, from newer
+		// FFmpeg, "0, size, ..."); header lines describe the muxer.
+		var lines strings.Builder
+		for line := range strings.Lines(string(hash)) {
+			if !strings.HasPrefix(line, "#") {
+				lines.WriteString(line)
+			}
+		}
+		return got, lines.String()
 	}
 	before, packetsBefore := probe()
 	if len(before.Streams) != 4 || len(before.Chapters) != 1 || strings.Count(packetsBefore, "\n") != 4 {
