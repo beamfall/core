@@ -234,9 +234,6 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	if err != nil {
 		return state.stopped(err)
 	}
-	if err := state.flushTouchMediaFiles(); err != nil {
-		return state.stopped(err)
-	}
 	if err := state.flushPendingParts(); err != nil {
 		return state.stopped(err)
 	}
@@ -244,6 +241,9 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		if err := state.completeFirst(); err != nil {
 			return state.stopped(err)
 		}
+	}
+	if err := state.flushTouchMediaFiles(); err != nil {
+		return state.stopped(err)
 	}
 	// A walk that ended on skipped entries alone has not seen its
 	// cancellation yet; stop here rather than run the end-of-scan passes.

@@ -157,9 +157,27 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 		consume = s.consumeFastTask
 	}
 	if err := consume(task); err != nil {
-		return err
+		var failed *parseError
+		if !errors.As(err, &failed) {
+			return err
+		}
+		return s.skipUnparsed(task, failed)
 	}
 	return s.recordFileIdentity(task)
+}
+
+// skipUnparsed leaves a file whose parse failed as the catalog has it; the
+// next scan tries it again.
+func (s *scanWalkState) skipUnparsed(task *workerTask, failed error) error {
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	slog.Warn("scan: skipping file the library plugin could not parse", "path", task.path, "error", failed.Error())
+	s.keepPresent(task.path)
+	if task.stored.OK || task.relinked {
+		s.unparsed = append(s.unparsed, task.path)
+	}
+	return nil
 }
 
 // relinkMovedFile moves the row a renamed or moved file left at its old path
@@ -333,9 +351,14 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// extractor outcomes (CORE-3029).
 	standalone := s.importsStandalone(imported)
 	if !standalone && s.isParsedPart(parsed, parsedOK) {
+		unchanged, err := s.unchangedSnapshot(task, imported)
+		if err != nil {
+			return err
+		}
 		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, task.probe.succeeded, false); err != nil {
 			return err
 		}
+		s.pendingParts[len(s.pendingParts)-1].unchanged = unchanged
 		return s.ctx.Err()
 	}
 	if err := s.flushPendingPartsUnlessInGroup(path, standalone); err != nil {
@@ -364,29 +387,23 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	}
 	var media store.Media
 	var file store.MediaFile
-	_, isBackfillStale := s.backfillStale[stored.MediaID]
-	canTouchOnly := !task.relinked && !task.probe.succeeded && task.phash == "" && !isBackfillStale
 	touched := false
-	if canTouchOnly {
-		snap, snapErr := s.st.FastPathMediaSnapshot(s.ctx, s.req.LibraryID, stored.MediaID, path, stored.ContentFingerprint, stored.FromCopy)
-		if snapErr == nil && snap.OK && sidecarsEqual(snap.Sidecars, imported.Sidecars) {
-			if stored.FromCopy || ((imported.KeepParsedTitle || snap.TitleIdentified || snap.Media.Title == imported.Title) &&
-				(snap.YearIdentified || imported.Year == 0 || snap.Media.Year == imported.Year) &&
-				(!imported.ExtraFromPath || snap.Extra == imported.Extra) &&
-				(imported.DurationSecondsHint <= 0 || snap.Media.DurationSeconds > 0)) {
-				if err := s.touchMediaFile(path); err != nil {
-					return err
-				}
-				media = snap.Media
-				file = store.MediaFile{
-					MediaID:            snap.Media.ID,
-					Path:               path,
-					ContentFingerprint: stored.ContentFingerprint,
-					VersionLabel:       snap.VersionLabel,
-				}
-				touched = true
-			}
+	snap, err := s.unchangedSnapshot(task, imported)
+	if err != nil {
+		return err
+	}
+	if snap != nil && (stored.FromCopy || mediaRowUnchanged(*snap, imported)) {
+		if err := s.touchMediaFile(path); err != nil {
+			return err
 		}
+		media = snap.Media
+		file = store.MediaFile{
+			MediaID:            snap.Media.ID,
+			Path:               path,
+			ContentFingerprint: stored.ContentFingerprint,
+			VersionLabel:       snap.VersionLabel,
+		}
+		touched = true
 	}
 	if !touched {
 		var err error
@@ -436,6 +453,67 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	return s.ctx.Err()
 }
 
+// unchangedSnapshot returns the catalog state of a fast-path file whose own
+// row an import would leave as it is, or nil when the file must be imported.
+func (s *scanWalkState) unchangedSnapshot(task *workerTask, imported store.ImportMediaFile) (*store.FastPathSnapshot, error) {
+	stored := task.stored
+	_, stale := s.backfillStale[stored.MediaID]
+	if task.relinked || task.probe.succeeded || task.phash != "" || stale {
+		return nil, nil
+	}
+	snap, err := s.st.FastPathMediaSnapshot(s.ctx, s.req.LibraryID, stored.MediaID, task.path, stored.ContentFingerprint, stored.FromCopy)
+	if err != nil {
+		return nil, err
+	}
+	if !snap.OK || !sidecarsEqual(snap.Sidecars, imported.Sidecars) {
+		return nil, nil
+	}
+	return &snap, nil
+}
+
+// mediaRowUnchanged reports whether importing imported would leave its Media
+// row as snap holds it.
+func mediaRowUnchanged(snap store.FastPathSnapshot, imported store.ImportMediaFile) bool {
+	return (imported.KeepParsedTitle || snap.TitleIdentified || snap.Media.Title == imported.Title) &&
+		(snap.YearIdentified || imported.Year == 0 || snap.Media.Year == imported.Year) &&
+		(!imported.ExtraFromPath || snap.Extra == imported.Extra) &&
+		(imported.DurationSecondsHint <= 0 || snap.Media.DurationSeconds > 0)
+}
+
+// unchangedParts returns the catalog state of a group the catalog already
+// holds exactly as parts would import it.
+func unchangedParts(parts []parsedPartImport) (store.Media, []store.MediaFile, bool) {
+	first := parts[0].unchanged
+	if first == nil || !mediaRowUnchanged(*first, parts[0].imported) || first.PartCount != len(parts) {
+		return store.Media{}, nil, false
+	}
+	files := make([]store.MediaFile, len(parts))
+	total, allKnown := 0, true
+	for i, part := range parts {
+		snap := part.unchanged
+		if snap == nil || snap.Media.ID != first.Media.ID || snap.VersionLabel != "" || snap.PartOrdinal != i {
+			return store.Media{}, nil, false
+		}
+		total += part.imported.DurationSecondsHint
+		allKnown = allKnown && part.imported.DurationSecondsHint > 0
+		files[i] = store.MediaFile{
+			MediaID:            first.Media.ID,
+			Path:               part.imported.Path,
+			ContentFingerprint: part.imported.ContentFingerprint,
+			PartOrdinal:        i,
+		}
+	}
+	// An import takes the duration from the stored timeline, else from the
+	// parts' own, so a Media that disagrees still needs it.
+	if millis := first.Media.MultiPartDurationMillis; millis > 0 {
+		total, allKnown = int((millis+500)/1000), true
+	}
+	if allKnown && first.Media.DurationSeconds != total {
+		return store.Media{}, nil, false
+	}
+	return first.Media, files, true
+}
+
 const touchBatchSize = 100
 
 func (s *scanWalkState) touchMediaFile(path string) error {
@@ -454,7 +532,7 @@ func (s *scanWalkState) flushTouchMediaFiles() error {
 	if seenAt.Before(s.scanStarted) {
 		seenAt = s.scanStarted
 	}
-	if err := s.st.TouchMediaFilesLastSeen(s.ctx, s.req.LibraryID, s.pendingTouchPaths, seenAt); err != nil {
+	if err := s.st.TouchMediaFilesLastSeen(context.WithoutCancel(s.ctx), s.req.LibraryID, s.pendingTouchPaths, seenAt); err != nil {
 		return err
 	}
 	s.pendingTouchPaths = s.pendingTouchPaths[:0]

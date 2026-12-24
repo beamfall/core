@@ -1207,6 +1207,8 @@ type CertificationConstraint struct {
 // Store is the single SQL-backed catalog and events state owner.
 type Store struct {
 	mu sync.RWMutex
+	// scanProbes backs ScanProbeCache.
+	scanProbes sync.Map
 	// health latches catalog/events corruption (CORE-0483); see sqliteHealth.
 	health *sqliteHealth
 	// liveIdentityMu serializes first-use key provisioning, lineup identity
@@ -4632,6 +4634,10 @@ type FastPathSnapshot struct {
 	VersionLabel    string
 	Sidecars        []MediaFileSidecarCaption
 	OK              bool
+	// PartOrdinal is the file's place among its Media's Parts, and PartCount
+	// the number of live Parts in the default Version.
+	PartOrdinal int
+	PartCount   int
 }
 
 // FastPathMediaSnapshot reads the current Media, file VersionLabel, and
@@ -4655,14 +4661,14 @@ func (s *Store) FastPathMediaSnapshot(ctx context.Context, libraryID LibraryID, 
 	var year sql.NullInt64
 	var titleID, yearID, extra int
 	err = plane.reader.QueryRowContext(ctx, `
-		SELECT id, library_id, title, summary, year, duration_seconds, container, codec, video_width, video_height, media_class, title_identified, year_identified, extra
+		SELECT id, library_id, title, summary, year, duration_seconds, container, codec, video_width, video_height, media_class, title_identified, year_identified, extra, multipart_duration_ms
 		FROM media
 		WHERE id = ? AND library_id = ? AND trashed_at_ms IS NULL
 	`, mediaID, libraryID).Scan(
 		&snap.Media.ID, &snap.Media.LibraryID, &snap.Media.Title, &summary, &year,
 		&snap.Media.DurationSeconds, &snap.Media.Container, &snap.Media.Codec,
 		&snap.Media.VideoWidth, &snap.Media.VideoHeight, &snap.Media.Class,
-		&titleID, &yearID, &extra,
+		&titleID, &yearID, &extra, &snap.Media.MultiPartDurationMillis,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return FastPathSnapshot{}, nil
@@ -4699,10 +4705,11 @@ func (s *Store) FastPathMediaSnapshot(ctx context.Context, libraryID LibraryID, 
 	}
 
 	err = plane.reader.QueryRowContext(ctx, `
-		SELECT version_label
-		FROM media_file
+		SELECT version_label, part_ordinal,
+		  (SELECT COUNT(*) FROM media_file p WHERE p.media_id = f.media_id AND p.version_label = '' AND p.missing_at_ms IS NULL)
+		FROM media_file f
 		WHERE media_id = ? AND path = ? AND content_fingerprint = ? AND missing_at_ms IS NULL
-	`, mediaID, path, fingerprint).Scan(&snap.VersionLabel)
+	`, mediaID, path, fingerprint).Scan(&snap.VersionLabel, &snap.PartOrdinal, &snap.PartCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return FastPathSnapshot{}, nil
 	}

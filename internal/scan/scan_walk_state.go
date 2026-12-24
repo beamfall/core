@@ -138,6 +138,8 @@ type scanWalkState struct {
 	// pendingTouchPaths batches unchanged fast-path files for a single
 	// TouchMediaFilesLastSeen transaction instead of per-file ImportMediaFile.
 	pendingTouchPaths []string
+	// unparsed lists catalogued files skipped because their parse failed.
+	unparsed []string
 }
 
 func (s *scanWalkState) acquireBudget(ctx context.Context) error {
@@ -236,7 +238,11 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	if info.ModTime().After(currentNow) {
 		slog.Warn("scan: file has future modification time (clock skew); checking stability",
 			"library", string(s.req.LibraryID), "path", path, "mtime", info.ModTime(), "now", currentNow)
-		if !s.stableAcrossWait(path, info, futureMtimeStabilityWait) {
+		// A ctime older than the window means no recent write, so only a
+		// recently changed file pays the wait.
+		ctime := fileIdentityOf(info).CtimeNS
+		settled := ctime != 0 && currentNow.Sub(time.Unix(0, ctime)) >= stabilityWindow
+		if !settled && !s.stableAcrossWait(path, info, futureMtimeStabilityWait) {
 			s.keepPresent(path)
 			return nil, nil
 		}

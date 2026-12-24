@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
@@ -119,7 +118,7 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 			candidates = append(candidates, candidate)
 		}
 	}
-	probes, fromStore := s.probeSiblings(candidates)
+	probes := s.probeSiblings(candidates)
 	// A cancelled scan stops probing and leaves empty probes behind. They
 	// are not evidence: deciding on them would refuse a folder the plugin
 	// accepts once its files are probed.
@@ -128,13 +127,11 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 	}
 	nonImageProbes := make(map[string]ParseProbe, len(candidates))
 	nonImageFirst := ""
-	fromStoreByPath := make(map[string]bool, len(candidates))
 	// Only eligible siblings count towards the folder grammar. Retain all
 	// probe facts so unchanged files can also be excluded on the fast path.
 	eligible := candidates[:0]
 	for i, candidate := range candidates {
 		decision.probes[candidate] = probes[i]
-		fromStoreByPath[candidate] = fromStore[i]
 		if s.excludesStreams(probes[i].HasVideo, probes[i].HasAudio) {
 			continue
 		}
@@ -152,15 +149,6 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 	}
 	if dirParser != nil && len(nonImageProbes) >= 2 && !hasMediaSubdirs {
 		dirParsed, dirReason, handled := dirParser.ParseDirectory(dir, nonImageProbes, hasMediaSubdirs)
-		if handled && dirReason != "" && s.prober != nil {
-			s.reprobeStoredSiblings(candidates, fromStoreByPath, decision.probes)
-			for _, candidate := range candidates {
-				if !imageClassForPath(candidate) {
-					nonImageProbes[candidate] = decision.probes[candidate]
-				}
-			}
-			dirParsed, dirReason, handled = dirParser.ParseDirectory(dir, nonImageProbes, hasMediaSubdirs)
-		}
 		if handled {
 			decision.fromDirectory = true
 			if dirReason != "" {
@@ -199,12 +187,6 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 			parseCtx := s.directoryContext(candidate)
 			legacy, legacyOK := s.parser.Parse(candidate, parseProbe)
 			parsed, accepted := contextual.ParseWithContext(candidate, parseProbe, parseCtx)
-			if !isImage && !accepted && legacyOK && fromStoreByPath[candidate] && s.prober != nil {
-				s.reprobeStoredSiblings(candidates, fromStoreByPath, decision.probes)
-				parseProbe = decision.probes[candidate]
-				legacy, legacyOK = s.parser.Parse(candidate, parseProbe)
-				parsed, accepted = contextual.ParseWithContext(candidate, parseProbe, parseCtx)
-			}
 			decision.parsed[candidate], decision.accepted[candidate] = parsed, accepted
 			if !isImage && s.isParsedPart(parsed, accepted) && parseProbe.HasAudio && !parseProbe.HasVideo {
 				decision.audioParts = true
@@ -243,26 +225,35 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 // probeSiblings probes a folder's media files for the contextual preflight,
 // in parallel within the scan's worker budget: a folder often holds dozens of media
 // files, and probing them one after another stalled the ordered walk for the
-// sum of their probe times on a slow share (CORE-2353). Unchanged fast-path
-// siblings reuse stored stream and duration facts instead of re-running
-// ffprobe. Images are never probed, and a failed probe yields the empty
-// ParseProbe, as before. The result is in candidates' order, so the decision
-// does not depend on timing.
-func (s *scanWalkState) probeSiblings(candidates []string) ([]ParseProbe, []bool) {
+// sum of their probe times on a slow share (CORE-2353). Unchanged siblings
+// reuse the probe an earlier scan in this process took, tags included, instead
+// of re-running ffprobe. Images are never probed, and a failed probe yields
+// the empty ParseProbe, as before. The result is in candidates' order, so the
+// decision does not depend on timing.
+func (s *scanWalkState) probeSiblings(candidates []string) []ParseProbe {
 	probes := make([]ParseProbe, len(candidates))
-	fromStore := make([]bool, len(candidates))
 	if s.prober == nil {
-		return probes, fromStore
+		return probes
 	}
+	// The catalog keeps no embedded tags, so only a real probe can be reused.
+	cache := s.st.ScanProbeCache(s.ctx, s.req.LibraryID)
 	var wg sync.WaitGroup
 	for i, candidate := range candidates {
 		if imageClassForPath(candidate) {
 			continue
 		}
-		if probe, ok := s.storedSiblingParseProbe(candidate); ok {
-			probes[i] = probe
-			fromStore[i] = true
-			continue
+		key := siblingProbeKey{s.req.LibraryID, candidate}
+		info, statErr := os.Lstat(candidate)
+		cacheable := cache != nil && statErr == nil && info.Mode().IsRegular()
+		var stamp siblingProbeStamp
+		if cacheable {
+			stamp = siblingProbeStamp{size: info.Size(), modTime: info.ModTime().UnixNano(), identity: fileIdentityOf(info)}
+			if value, ok := cache.Load(key); ok && !s.probeOwed(candidate) {
+				if cached := value.(siblingProbe); cached.stamp == stamp {
+					probes[i] = cached.probe
+					continue
+				}
+			}
 		}
 		if err := s.acquireBudget(s.ctx); err != nil {
 			break
@@ -275,103 +266,38 @@ func (s *scanWalkState) probeSiblings(candidates []string) ([]ParseProbe, []bool
 			defer cancel()
 			if probe, err := s.prober.Probe(probeCtx, candidate); err == nil {
 				probes[i] = ParseProbe{HasVideo: probe.HasVideo, HasAudio: probe.AudioCodec != "", DurationSeconds: probe.DurationSeconds, Tags: probe.Tags}
+				if cacheable {
+					cache.Store(key, siblingProbe{stamp: stamp, probe: probes[i]})
+				}
 			}
 		}()
 	}
 	wg.Wait()
-	return probes, fromStore
+	return probes
 }
 
-func (s *scanWalkState) reprobeStoredSiblings(candidates []string, fromStoreByPath map[string]bool, dst map[string]ParseProbe) {
-	if s.prober == nil {
-		return
-	}
-	var targets []string
-	for _, candidate := range candidates {
-		if !imageClassForPath(candidate) && fromStoreByPath[candidate] {
-			fromStoreByPath[candidate] = false
-			targets = append(targets, candidate)
-		}
-	}
-	if len(targets) == 0 {
-		return
-	}
-	results := make([]ParseProbe, len(targets))
-	var wg sync.WaitGroup
-	for i, candidate := range targets {
-		if err := s.acquireBudget(s.ctx); err != nil {
-			break
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer s.releaseBudget()
-			probeCtx, cancel := context.WithTimeout(s.ctx, probeTimeout)
-			defer cancel()
-			if probe, err := s.prober.Probe(probeCtx, candidate); err == nil {
-				results[i] = ParseProbe{HasVideo: probe.HasVideo, HasAudio: probe.AudioCodec != "", DurationSeconds: probe.DurationSeconds, Tags: probe.Tags}
-			}
-		}()
-	}
-	wg.Wait()
-	for i, candidate := range targets {
-		dst[candidate] = results[i]
-	}
+type siblingProbeKey struct {
+	library store.LibraryID
+	path    string
 }
 
-func (s *scanWalkState) storedSiblingParseProbe(candidate string) (ParseProbe, bool) {
-	if _, legacy := s.legacyParserPaths[candidate]; legacy {
-		return ParseProbe{}, false
-	}
-	if _, durationless := s.durationlessPaths[candidate]; durationless {
-		return ParseProbe{}, false
-	}
-	if _, localBackfill := s.localBackfillPaths[candidate]; localBackfill {
-		return ParseProbe{}, false
-	}
-	info, err := os.Lstat(candidate)
-	if err != nil || !info.Mode().IsRegular() {
-		return ParseProbe{}, false
-	}
-	stored, err := s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, candidate)
-	if err != nil || !stored.OK || stored.FromCopy {
-		return ParseProbe{}, false
-	}
-	if !storedStatMatches(stored, info.Size(), info.ModTime().Truncate(time.Millisecond)) || !stored.Identity.Unchanged(fileIdentityOf(info)) {
-		return ParseProbe{}, false
-	}
-	if _, stale := s.backfillStale[stored.MediaID]; stale {
-		return ParseProbe{}, false
-	}
-	streams, err := s.st.MediaFileStreams(s.ctx, stored.ContentFingerprint)
-	if err != nil {
-		return ParseProbe{}, false
-	}
-	snap, err := s.st.FastPathMediaSnapshot(s.ctx, s.req.LibraryID, stored.MediaID, candidate, stored.ContentFingerprint, false)
-	if err != nil || !snap.OK {
-		return ParseProbe{}, false
-	}
-	var hasVideo, hasAudio bool
-	if len(streams) > 0 {
-		for _, st := range streams {
-			switch st.Type {
-			case "video":
-				hasVideo = true
-			case "audio":
-				hasAudio = true
-			}
-		}
-	} else if snap.Media.DurationSeconds > 0 {
-		hasVideo = snap.Media.Class == store.MediaClassVideo || snap.Media.VideoWidth > 0
-		hasAudio = snap.Media.Class == store.MediaClassAudio || snap.Media.Codec != ""
-	} else {
-		return ParseProbe{}, false
-	}
-	return ParseProbe{
-		HasVideo:        hasVideo,
-		HasAudio:        hasAudio,
-		DurationSeconds: snap.Media.DurationSeconds,
-	}, true
+type siblingProbeStamp struct {
+	size     int64
+	modTime  int64
+	identity store.FileIdentity
+}
+
+type siblingProbe struct {
+	stamp siblingProbeStamp
+	probe ParseProbe
+}
+
+// probeOwed reports whether this scan probes candidate afresh for a backfill.
+func (s *scanWalkState) probeOwed(candidate string) bool {
+	_, legacy := s.legacyParserPaths[candidate]
+	_, durationless := s.durationlessPaths[candidate]
+	_, local := s.localBackfillPaths[candidate]
+	return legacy || durationless || local
 }
 
 // skipsStillImage reports whether path is a still image the plugin did not
@@ -393,13 +319,16 @@ func (s *scanWalkState) parseImport(path string, probe ParseProbe) (ParsedMedia,
 		pc := s.directoryContext(path)
 		parsed, matched, fields, err := guest.ParseWithFields(s.ctx, path, probe, pc)
 		if err != nil {
-			return ParsedMedia{}, false, false, nil, err
+			return ParsedMedia{}, false, false, nil, &parseError{err}
 		}
 		if matched {
 			parsed.Hints = SearchHints(parsed, probe.Tags, s.tagHints)
 		} else if pc.DirectoryMediaFileCount == DirectoryMediaFileCountMultiple {
 			legacy, accepted, _, err := guest.ParseWithFields(s.ctx, path, probe, ParseContext{})
-			return legacy, false, accepted, nil, err
+			if err != nil {
+				return ParsedMedia{}, false, false, nil, &parseError{err}
+			}
+			return legacy, false, accepted, nil, nil
 		}
 		return parsed, matched, false, mediaFieldsFromParsedTyped(fields), nil
 	}
@@ -408,6 +337,25 @@ func (s *scanWalkState) parseImport(path string, probe ParseProbe) (ParsedMedia,
 		return parsed, matched, true, nil, nil
 	}
 	return parsed, matched, false, parserMediaFields(s.parser, path, probe), nil
+}
+
+// parseError is a library plugin failing on one file, as opposed to a catalog
+// error: the scan skips that file and goes on.
+type parseError struct{ err error }
+
+func (e *parseError) Error() string { return e.err.Error() }
+func (e *parseError) Unwrap() error { return e.err }
+
+// holdsUnparsed reports whether a skipped catalogued file sits beside parts or
+// under their group folder. Importing the rest would regroup without it.
+func (s *scanWalkState) holdsUnparsed(parts []parsedPartImport) bool {
+	group := filepath.Clean(parts[0].parsed.PartGroup)
+	return slices.ContainsFunc(s.unparsed, func(path string) bool {
+		return (filepath.IsAbs(group) && strings.HasPrefix(path, rootPrefix(group))) ||
+			slices.ContainsFunc(parts, func(part parsedPartImport) bool {
+				return filepath.Dir(part.imported.Path) == filepath.Dir(path)
+			})
+	})
 }
 
 // parseFilename parses path with probe and fills the result's named search
@@ -518,10 +466,27 @@ func (s *scanWalkState) flushPendingParts() error {
 	s.pendingParts = nil
 	lastPath := parts[len(parts)-1].imported.Path // Parts arrive in walk order.
 	orderParts(parts)
+	if s.holdsUnparsed(parts) {
+		for _, part := range parts {
+			s.keepPresent(part.imported.Path)
+			s.dropTallies(part.imported.Path)
+		}
+		s.releaseHeld()
+		return s.ctx.Err()
+	}
 	imports := make([]store.ImportMediaFilePart, len(parts))
 	var media store.Media
 	var files []store.MediaFile
-	for len(parts) > 0 {
+	stored, storedFiles, unchanged := unchangedParts(parts)
+	if unchanged {
+		media, files = stored, storedFiles
+		for _, file := range files {
+			if err := s.touchMediaFile(file.Path); err != nil {
+				return err
+			}
+		}
+	}
+	for !unchanged && len(parts) > 0 {
 		for i, part := range parts {
 			imports[i] = store.ImportMediaFilePart{File: part.imported, SourceOrdinal: i + 1}
 		}
