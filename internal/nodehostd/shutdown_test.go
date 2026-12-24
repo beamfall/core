@@ -1,10 +1,17 @@
 package nodehostd
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"testing"
 	"time"
@@ -120,5 +127,173 @@ func assertShutdownTestConnClosed(t *testing.T, conn net.Conn) {
 	buf := make([]byte, 1)
 	if _, err := conn.Read(buf); !errors.Is(err, io.EOF) {
 		t.Fatalf("read after close = %v, want %v", err, io.EOF)
+	}
+}
+
+func TestServeBoundsConcurrentHandshakes(t *testing.T) {
+	server, listener := startShutdownTestServer(t)
+	addr := listener.Addr().String()
+
+	conns := make([]net.Conn, 0, maxConcurrentHandshakes)
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+	for range maxConcurrentHandshakes {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		conns = append(conns, c)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && shutdownTestLiveCount(server) < maxConcurrentHandshakes {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := shutdownTestLiveCount(server); got != maxConcurrentHandshakes {
+		t.Fatalf("live count = %d, want %d", got, maxConcurrentHandshakes)
+	}
+
+	extra, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatalf("dial extra: %v", err)
+	}
+	defer func() { _ = extra.Close() }()
+	assertShutdownTestConnClosed(t, extra)
+}
+
+type allowAllSessionAdmitter struct{}
+
+func (allowAllSessionAdmitter) OpenSession(nodehost.SessionRequest, nodehost.CompatibilityPolicy) (nodehost.Admission, error) {
+	return nodehost.AdmitServing, nil
+}
+
+func makeTestSelfSignedCert(t *testing.T) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("gen key: %v", err)
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		t.Fatalf("serial: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "nodehostd-test"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("create cert: %v", err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse cert: %v", err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}
+}
+
+func TestServeAdmittedSessionsDoNotStarveHandshakes(t *testing.T) {
+	cert := makeTestSelfSignedCert(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	mtls := &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		ClientAuth:   tls.RequireAnyClientCert,
+		MinVersion:   tls.VersionTLS13,
+	}
+	hub := &Hub{
+		Authorize: func(_ *x509.Certificate, build string) (string, error) {
+			return build, nil
+		},
+	}
+	server := NewServer(allowAllSessionAdmitter{}, ProductionPolicy(), mtls, slog.New(slog.DiscardHandler))
+	server.Origins = hub
+	go func() { _ = server.Serve(ln) }()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		server.Shutdown()
+	})
+
+	clientTLS := &tls.Config{
+		Certificates:       []tls.Certificate{cert},
+		InsecureSkipVerify: true, // test-only self-signed loopback cert
+		MinVersion:         tls.VersionTLS13,
+	}
+	addr := ln.Addr().String()
+	enrolled := make([]*tls.Conn, 0, maxConcurrentHandshakes)
+	defer func() {
+		for _, c := range enrolled {
+			_ = c.Close()
+		}
+	}()
+	for i := range maxConcurrentHandshakes {
+		c, err := tls.Dial("tcp", addr, clientTLS)
+		if err != nil {
+			t.Fatalf("dial enroll %d: %v", i, err)
+		}
+		if err := writeFrame(c, openSessionRequest{
+			Type:     "node-enroll",
+			Version:  protoVersion,
+			NodeID:   fmt.Sprintf("node-%d", i),
+			Revision: int(contractRevision),
+		}); err != nil {
+			_ = c.Close()
+			t.Fatalf("write enroll %d: %v", i, err)
+		}
+		var status message
+		if err := readFrame(c, &status); err != nil {
+			_ = c.Close()
+			t.Fatalf("read node-status %d: %v", i, err)
+		}
+		enrolled = append(enrolled, c)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		hub.mu.Lock()
+		n := len(hub.peers)
+		hub.mu.Unlock()
+		if n == maxConcurrentHandshakes {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	hub.mu.Lock()
+	peers := len(hub.peers)
+	hub.mu.Unlock()
+	if peers != maxConcurrentHandshakes {
+		t.Fatalf("admitted peers = %d, want %d", peers, maxConcurrentHandshakes)
+	}
+
+	// A 65th handshake must succeed while all 64 admitted sessions stay open.
+	extra, err := tls.Dial("tcp", addr, clientTLS)
+	if err != nil {
+		t.Fatalf("dial 65th handshake: %v", err)
+	}
+	defer func() { _ = extra.Close() }()
+	_ = extra.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := writeFrame(extra, openSessionRequest{
+		Type:     "open-session",
+		Version:  protoVersion,
+		NodeID:   "node-extra",
+		Revision: int(contractRevision),
+	}); err != nil {
+		t.Fatalf("write 65th open-session: %v", err)
+	}
+	var resp openSessionResponse
+	if err := readFrame(extra, &resp); err != nil {
+		t.Fatalf("read 65th open-session response: %v", err)
+	}
+	if resp.Error != "" || resp.Admission != string(nodehost.AdmitServing) {
+		t.Fatalf("65th open-session resp = %+v, want admission=%q", resp, nodehost.AdmitServing)
 	}
 }

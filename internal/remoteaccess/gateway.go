@@ -68,13 +68,17 @@ func (d *portMapDiscoverer) Discover(ctx context.Context) (Gateway, error) {
 	return nil, ErrNoGateway
 }
 
-func natPMPCandidates() []netip.Addr {
+func defaultGateway() (netip.Addr, bool) {
 	if raw, err := os.ReadFile("/proc/net/route"); err == nil {
 		if gw, ok := parseProcNetRoute(string(raw)); ok {
-			return []netip.Addr{gw}
+			return gw, true
 		}
 	}
-	if gw, ok := platformDefaultGateway(); ok {
+	return platformDefaultGateway()
+}
+
+func natPMPCandidates() []netip.Addr {
+	if gw, ok := defaultGateway(); ok {
 		return []netip.Addr{gw}
 	}
 	ifaces, err := net.Interfaces()

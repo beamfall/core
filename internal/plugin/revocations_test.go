@@ -104,9 +104,11 @@ func TestRevocationConsumerLifecycleAndRollback(t *testing.T) {
 		t.Fatalf("URL() = %q", consumer.URL())
 	}
 
+	allowLocalCtx := withAllowLocalRegistry(context.Background(), true)
+
 	// Fresh fetch caches v2.
 	served = v2
-	got, err := consumer.Check(context.Background())
+	got, err := consumer.Check(allowLocalCtx)
 	if err != nil || got.Stale || got.List.Version != 2 {
 		t.Fatalf("fresh Check = %#v, %v", got, err)
 	}
@@ -117,21 +119,21 @@ func TestRevocationConsumerLifecycleAndRollback(t *testing.T) {
 
 	// Rollback to v1 must return ErrRevocationRollback and keep v2 cached.
 	served = v1
-	got, err = consumer.Check(context.Background())
+	got, err = consumer.Check(allowLocalCtx)
 	if !errors.Is(err, ErrRevocationRollback) || !got.Stale || got.List.Version != 2 {
 		t.Fatalf("rollback Check = %#v, %v", got, err)
 	}
 
 	// Corrupt response keeps v2 cached.
 	served = corrupt
-	got, err = consumer.Check(context.Background())
+	got, err = consumer.Check(allowLocalCtx)
 	if !errors.Is(err, ErrRevocationCorrupt) || !got.Stale || got.List.Version != 2 {
 		t.Fatalf("corrupt Check = %#v, %v", got, err)
 	}
 
 	// Unavailable (503) falls back to stale v2.
 	status = http.StatusServiceUnavailable
-	got, err = consumer.Check(context.Background())
+	got, err = consumer.Check(allowLocalCtx)
 	if !errors.Is(err, ErrRevocationUnavailable) || !got.Stale || got.List.Version != 2 {
 		t.Fatalf("unavailable Check = %#v, %v", got, err)
 	}

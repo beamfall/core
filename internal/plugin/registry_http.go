@@ -11,9 +11,48 @@ import (
 	"time"
 )
 
-var cloudMetadataIPv6Prefix = netip.MustParsePrefix("fd00:ec2::/32")
+var (
+	cloudMetadataIPv6Prefix = netip.MustParsePrefix("fd00:ec2::/32")
+	thisNetworkPrefix       = netip.MustParsePrefix("0.0.0.0/8")
+	sharedPrefix            = netip.MustParsePrefix("100.64.0.0/10")
+	ipv6SiteLocalPrefix     = netip.MustParsePrefix("fec0::/10")
+	ipv4CompatiblePrefix    = netip.MustParsePrefix("::/96")
 
-type registryDialDeadlineKey struct{}
+	registryNeverRoutablePrefixes = func() []netip.Prefix {
+		raw := []string{
+			"192.0.0.0/24", "192.0.2.0/24", "192.31.196.0/24", "192.52.193.0/24",
+			"192.88.99.0/24", "192.175.48.0/24", "198.18.0.0/15", "198.51.100.0/24",
+			"203.0.113.0/24", "240.0.0.0/4",
+			"64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "100:0:0:1::/64", "2001::/23",
+			"2001:db8::/32", "2002::/16", "2620:4f:8000::/48", "3fff::/20", "5f00::/16",
+		}
+		prefixes := make([]netip.Prefix, len(raw))
+		for i, value := range raw {
+			prefixes[i] = netip.MustParsePrefix(value)
+		}
+		return prefixes
+	}()
+)
+
+type (
+	registryDialDeadlineKey struct{}
+	registryAllowLocalKey   struct{}
+)
+
+func withAllowLocalRegistry(ctx context.Context, allow bool) context.Context {
+	if !allow {
+		return ctx
+	}
+	return context.WithValue(ctx, registryAllowLocalKey{}, true)
+}
+
+func registryAllowLocalFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	allow, _ := ctx.Value(registryAllowLocalKey{}).(bool)
+	return allow
+}
 
 type registrySSRFTransport struct {
 	base http.RoundTripper
@@ -77,6 +116,7 @@ func safeRegistryDialContext(dialer *net.Dialer, resolver hostIPResolver) func(c
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		allowLocal := registryAllowLocalFromContext(ctx)
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, fmt.Errorf("invalid plugin registry address %q: %w", addr, err)
@@ -86,7 +126,7 @@ func safeRegistryDialContext(dialer *net.Dialer, resolver hostIPResolver) func(c
 		}
 		if ip, err := netip.ParseAddr(host); err == nil {
 			ip = ip.Unmap()
-			if !isAllowedRegistryIP(ip) {
+			if !isAllowedRegistryIP(ip, allowLocal) {
 				return nil, fmt.Errorf("plugin registry target IP %s is blocked", ip.String())
 			}
 			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
@@ -102,7 +142,7 @@ func safeRegistryDialContext(dialer *net.Dialer, resolver hostIPResolver) func(c
 				continue
 			}
 			ip = ip.Unmap()
-			if !isAllowedRegistryIP(ip) {
+			if !isAllowedRegistryIP(ip, allowLocal) {
 				return nil, fmt.Errorf("plugin registry host %q resolved to blocked IP %s", host, ip.String())
 			}
 			allowed = append(allowed, ip)
@@ -136,14 +176,39 @@ func safeRegistryDialContext(dialer *net.Dialer, resolver hostIPResolver) func(c
 	}
 }
 
-func isAllowedRegistryIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if !ip.IsValid() || ip.IsUnspecified() || ip.IsMulticast() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() {
+func isRefusedRegistryIP(ip netip.Addr) bool {
+	if !ip.IsValid() || ip.IsUnspecified() || thisNetworkPrefix.Contains(ip) ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
+		return true
+	}
+	if cloudMetadataIPv6Prefix.Contains(ip) ||
+		sharedPrefix.Contains(ip) ||
+		ipv6SiteLocalPrefix.Contains(ip) {
+		return true
+	}
+	if ipv4CompatiblePrefix.Contains(ip) && !ip.IsLoopback() {
+		return true
+	}
+	for _, prefix := range registryNeverRoutablePrefixes {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLocalRegistryClass(ip netip.Addr) bool {
+	return ip.IsLoopback() || ip.IsPrivate()
+}
+
+func isAllowedRegistryIP(ip netip.Addr, allowLocal bool) bool {
+	ip = ip.WithZone("").Unmap()
+	if isRefusedRegistryIP(ip) {
 		return false
 	}
-	if cloudMetadataIPv6Prefix.Contains(ip) {
-		return false
+	if isLocalRegistryClass(ip) {
+		return allowLocal
 	}
 	return true
 }

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -58,6 +59,7 @@ type RegistrySource struct {
 	ChecksVersion   string            `json:"checksVersion,omitempty"`
 	AllowThirdParty bool              `json:"allowThirdParty,omitempty"`
 	AllowUnsigned   bool              `json:"allowUnsigned,omitempty"`
+	AllowLocal      bool              `json:"allowLocal,omitempty"`
 	Enabled         bool              `json:"enabled"`
 }
 
@@ -306,7 +308,7 @@ func (src RegistrySource) effectiveRevocationsURL() string {
 // registry endpoint and release-bundled official registry trust roots with
 // third-party/unsigned overrides disabled.
 func (m *AddonManager) IsOfficialRegistry(src RegistrySource) bool {
-	if m == nil || len(m.roots.Registries) == 0 || src.AllowThirdParty || src.AllowUnsigned || len(src.AuthorKeys) > 0 {
+	if m == nil || len(m.roots.Registries) == 0 || src.AllowThirdParty || src.AllowUnsigned || src.AllowLocal || len(src.AuthorKeys) > 0 {
 		return false
 	}
 	if len(src.PublicKeys) == 0 || !matchesOfficialRegistryURLs(src) {
@@ -567,7 +569,7 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 			avail, err = consumer.CachedOnly()
 		} else {
 			// Keep the shared artifact client's longer timeout for downloads.
-			fetchCtx, cancel := context.WithTimeout(ctx, catalogFetchTimeout)
+			fetchCtx, cancel := context.WithTimeout(withAllowLocalRegistry(ctx, src.AllowLocal), catalogFetchTimeout)
 			avail, err = consumer.CheckAll(fetchCtx)
 			cancel()
 		}
@@ -657,7 +659,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 			lastErr = err
 			continue
 		}
-		avail, checkErr := consumer.CheckAll(ctx)
+		avail, checkErr := consumer.CheckAll(withAllowLocalRegistry(ctx, src.AllowLocal))
 		if checkErr != nil && (len(avail.Entries) == 0 || m.IsOfficialRegistry(src)) {
 			lastErr = checkErr
 			continue
@@ -698,8 +700,9 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 	if err != nil {
 		return InventoryEntry{}, err
 	}
+	fetchCtx := withAllowLocalRegistry(ctx, chosenSrc.AllowLocal)
 	if revConsumer != nil {
-		revStatus, revErr := revConsumer.Check(ctx)
+		revStatus, revErr := revConsumer.Check(fetchCtx)
 		if revErr != nil {
 			// Only a bare 404 with no prior cache is optional. A joined cache
 			// error must block installation even for an implicit endpoint.
@@ -715,7 +718,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 	if err != nil {
 		return InventoryEntry{}, err
 	}
-	artifact, statusCode, err := m.downloadBounded(ctx, artifactURL, maxArtifactDownloadBytes)
+	artifact, statusCode, err := m.downloadBounded(fetchCtx, artifactURL, maxArtifactDownloadBytes)
 	if err != nil {
 		return InventoryEntry{}, fmt.Errorf("download plugin artifact: %w", err)
 	}
@@ -726,7 +729,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 	sum := sha256.Sum256(artifact)
 	digestHex := hex.EncodeToString(sum[:])
 	if !strings.EqualFold(digestHex, strings.TrimSpace(chosenEntry.ArtifactSHA256)) {
-		return InventoryEntry{}, fmt.Errorf("%w: artifact digest mismatch (got %s, want %s)", ErrArtifactRejected, digestHex, chosenEntry.ArtifactSHA256)
+		return InventoryEntry{}, fmt.Errorf("%w: artifact digest mismatch (want %s)", ErrArtifactRejected, chosenEntry.ArtifactSHA256)
 	}
 
 	sigURL, err := validateRegistryEndpointURL(artifactURL + ".sig.json")
@@ -734,7 +737,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 		return InventoryEntry{}, err
 	}
 	var envelope []byte
-	sigBytes, sigStatus, sigErr := m.downloadBounded(ctx, sigURL, maxEnvelopeDownloadBytes)
+	sigBytes, sigStatus, sigErr := m.downloadBounded(fetchCtx, sigURL, maxEnvelopeDownloadBytes)
 	if sigErr != nil {
 		return InventoryEntry{}, fmt.Errorf("download plugin signature envelope: %w", sigErr)
 	}
@@ -1031,13 +1034,47 @@ func (m *AddonManager) downloadBounded(ctx context.Context, rawURL string, maxBy
 	return body, resp.StatusCode, nil
 }
 
+func canonicalRegistryOrigin(rawURL string) (scheme, host string, ok bool) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+		return "", "", false
+	}
+	scheme = strings.ToLower(u.Scheme)
+	hostname := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(hostname, port)
+	} else if strings.Contains(hostname, ":") {
+		host = "[" + hostname + "]"
+	} else {
+		host = hostname
+	}
+	return scheme, host, true
+}
+
 func resolveArtifactURL(src RegistrySource, deliveryRef string) (string, error) {
 	ref := strings.TrimSpace(deliveryRef)
 	if ref == "" {
 		return "", errors.New("catalog entry has empty delivery reference")
 	}
 	if strings.HasPrefix(ref, "https://") || strings.HasPrefix(ref, "http://") {
-		return validateRegistryEndpointURL(ref)
+		cleaned, err := validateRegistryEndpointURL(ref)
+		if err != nil {
+			return "", err
+		}
+		originRaw := strings.TrimRight(src.BaseURL, "/")
+		if originRaw == "" {
+			originRaw = src.CatalogURL
+		}
+		wantScheme, wantHost, wantOK := canonicalRegistryOrigin(originRaw)
+		gotScheme, gotHost, gotOK := canonicalRegistryOrigin(cleaned)
+		if !wantOK || !gotOK || gotScheme != wantScheme || gotHost != wantHost {
+			return "", fmt.Errorf("%w: artifact URL %q does not match registry %q origin", ErrInvalidRegistryEndpoint, ref, src.ID)
+		}
+		return cleaned, nil
 	}
 	if strings.Contains(ref, "..") || strings.Contains(ref, "\\") || strings.HasPrefix(ref, "/") {
 		return "", fmt.Errorf("invalid catalog delivery reference %q", deliveryRef)
