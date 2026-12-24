@@ -367,20 +367,19 @@ func TestMatroskaIndexCannotMultiplyTags(t *testing.T) {
 		}
 		return ebml(mkvSeekHead, body...)
 	}
-	void := func(n int) []byte { return ebml(0xEC, make([]byte, n)) }
+	const voidHeader = 9
 	build := func(target uint32, count int) []byte {
 		index := len(seek(target, make([]int, count)))
 		start := index + len(ebml(mkvCluster))
 		// Each Tags element holds a Void that covers the later headers, and then
 		// the one shared tag.
-		unit := header + len(void(0))
+		unit := header + voidHeader
 		var body []byte
 		var positions []int
 		for i := range count {
 			after := (count - i - 1) * unit
-			tags := ebml(mkvTags, make([]byte, len(void(after))+len(shared)))[:header]
 			positions = append(positions, start+len(body))
-			body = slices.Concat(body, tags, void(after)[:len(void(0))])
+			body = append(append(body, ebmlHead(mkvTags, voidHeader+after+len(shared))...), ebmlHead(0xEC, after)...)
 		}
 		return slices.Concat(ebml(mkvEBML), binary.BigEndian.AppendUint32(nil, mkvSegment), []byte{0xFF}, seek(target, positions), ebml(mkvCluster), body, shared)
 	}

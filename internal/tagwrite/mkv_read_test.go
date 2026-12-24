@@ -13,12 +13,15 @@ import (
 // ebml renders one element with an 8-byte size, so offsets are easy to know.
 func ebml(id uint32, body ...[]byte) []byte {
 	payload := slices.Concat(body...)
+	return append(ebmlHead(id, len(payload)), payload...)
+}
+
+func ebmlHead(id uint32, size int) []byte {
 	out := binary.BigEndian.AppendUint32(nil, id)
 	for out[0] == 0 {
 		out = out[1:]
 	}
-	out = binary.BigEndian.AppendUint64(out, 1<<56|uint64(len(payload)))
-	return append(out, payload...)
+	return binary.BigEndian.AppendUint64(out, 1<<56|uint64(size)) //nolint:gosec // G115: a length is not negative.
 }
 
 func ebmlTag(name, value string, more ...[]byte) []byte {
