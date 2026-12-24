@@ -17,6 +17,12 @@ Core SHALL guard against missing mounts per device and batch unchanged file obse
 
 - **WHEN** all previously present files on a distinct nested device go unseen
 - **THEN** the scan skips the missing pass even if most files under the root remain visible
+- **AND** it does so whether the mount folder is empty, gone, a dangling symlink or holds other files
+
+#### Scenario: Files deleted from a mounted device
+
+- **WHEN** the unseen files' device is still mounted with content, or the scan finds its other files on a new device number
+- **THEN** the missing pass runs, subject to the ratio guards
 
 ### Requirement: Automatic identification
 

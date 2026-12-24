@@ -386,6 +386,9 @@ type jobCheckpoint struct {
 	// Unidentified carries the identification outcomes that applied no
 	// match across job yields, so the finished scan reports them once.
 	Unidentified []IdentifyGroup `json:"unidentified,omitempty"`
+	// MovedDevices keeps the walk's evidence that a device was renumbered, by
+	// its old number. A resumed walk skips the files that showed it.
+	MovedDevices map[int64]movedDevice `json:"moved_devices,omitempty"`
 	// rewalked lists the held paths a resume from this checkpoint walks again,
 	// so the job excludes their identification outcomes before saving (CORE-3094).
 	rewalked []string `json:"-"`

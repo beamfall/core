@@ -135,6 +135,9 @@ type scanWalkState struct {
 	// keepPresentFailed is set when a path the walk could not judge could
 	// not be kept present either, so the missing pass must not run.
 	keepPresentFailed atomic.Bool
+	// movedDevices holds, by recorded device number, the unchanged files this
+	// scan found on another number.
+	movedDevices map[int64]movedDevice
 	// pendingTouchPaths batches unchanged fast-path files for a single
 	// TouchMediaFilesLastSeen transaction instead of per-file ImportMediaFile.
 	pendingTouchPaths []string

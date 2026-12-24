@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -234,6 +235,7 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 	checkpoint := s.result.checkpoint("scanning")
 	checkpoint.flushSeen = s.flushTouchMediaFiles
 	checkpoint.SplitVersionDirs = pendingIDs(s.splitVersionDirs)
+	checkpoint.MovedDevices = maps.Clone(s.movedDevices)
 	recounted := s.recountedOnResume(checkpoint.LastPath)
 	carry := func(path string) {
 		if recounted[path] {

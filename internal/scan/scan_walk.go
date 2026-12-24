@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,6 +56,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		imageDeriver:        imageDeriver,
 		req:                 req,
 		checkpoint:          checkpoint,
+		movedDevices:        maps.Clone(checkpoint.MovedDevices),
 		scanStarted:         scanStarted,
 		progress:            progress,
 		workers:             workers,
@@ -363,13 +365,14 @@ func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
 	if err != nil {
 		return err
 	}
+	markDetachedDevices(rootDev, byDevice)
 	walked := s.walkMediaFiles
 	if s.prunedBeforeCheckpoint {
 		walked++
 	}
-	if reason := missingPassSkipReasonWithDevices(present, stale, walked, rootDev, byDevice); reason != "" {
+	if reason := missingPassSkipReasonWithDevices(present, stale, walked, byDevice); reason != "" {
 		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", reason, "present", present, "unseen", stale)
-		return nil
+		return s.restampRenumberedFiles(byDevice)
 	}
 	if err := s.st.MarkMissingMediaFilesNotSeenSince(s.ctx, s.req.LibraryID, s.req.Root, scanStarted); err != nil {
 		return err
@@ -378,34 +381,91 @@ func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
 	return nil
 }
 
+// movedDevice counts the files a scan found at their recorded path, unchanged,
+// on a device number other than the recorded one, and names the new number.
+// Reboots and remounts renumber devices, so the rows left on the old number
+// are files deleted since the last scan, not an unmounted drive.
+type movedDevice struct {
+	Files int   `json:"files"`
+	To    int64 `json:"to"`
+}
+
+// deviceMissingCounts describes the rows recorded with one device number.
 type deviceMissingCounts struct {
 	present int
 	stale   int
-	// detached counts stale rows that look like they sit under an unmounted
-	// mount point; see underEmptyDirectory.
-	detached int
+	moved   movedDevice
+	// stalePaths lists the stale files of a device other than the root's.
+	stalePaths []string
+	// detached is set when the device looks unmounted; see markDetachedDevices.
+	detached bool
 }
 
-// underEmptyDirectory reports whether the nearest existing directory above
-// path, no higher than root, holds nothing but hidden entries or cannot be
-// read. An unmounted sub-mount leaves such a directory behind. A recorded
-// device number alone cannot show this: reboots and remounts renumber devices,
-// which strands the numbers of files deleted since the last scan.
-func underEmptyDirectory(root, path string, cache map[string]bool) bool {
-	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		if empty, ok := cache[dir]; ok {
-			return empty
-		}
-		entries, err := os.ReadDir(dir)
-		if errors.Is(err, fs.ErrNotExist) && dir != root && dir != filepath.Dir(dir) {
+// markDetachedDevices flags each device other than the root's on which this
+// scan saw nothing, unless the drive is still mounted with content. What is
+// left at the mount point does not matter: unmounting can remove the folder,
+// leave a dangling symlink, or uncover files written while the drive was away.
+func markDetachedDevices(rootDev int64, byDevice map[int64]deviceMissingCounts) {
+	for dev, counts := range byDevice {
+		if rootDev == 0 || dev == rootDev || counts.moved.Files > 0 || counts.stale == 0 || counts.stale < counts.present {
 			continue
 		}
-		empty := err != nil || !slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
-			return !strings.HasPrefix(entry.Name(), ".")
-		})
-		cache[dir] = empty
-		return empty
+		counts.detached = !deviceHoldsContent(dev, counts.stalePaths)
+		byDevice[dev] = counts
 	}
+}
+
+// deviceHoldsContent reports whether the nearest existing directory above any
+// of paths is on dev and lists a visible entry. An empty directory proves
+// nothing: a failing network mount can list as empty.
+func deviceHoldsContent(dev int64, paths []string) bool {
+	checked := map[string]bool{}
+	for _, path := range paths {
+		for dir := filepath.Dir(path); !checked[dir]; dir = filepath.Dir(dir) {
+			checked[dir] = true
+			info, err := os.Stat(dir)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil || fileIdentityOf(info).Device != dev {
+				break
+			}
+			entries, err := os.ReadDir(dir)
+			if err == nil && slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+				return !strings.HasPrefix(entry.Name(), ".")
+			}) {
+				return true
+			}
+			break
+		}
+	}
+	return false
+}
+
+// restampRenumberedFiles moves the unseen rows of a renumbered device to its
+// new number when the missing pass is skipped. The walk has already restamped
+// the files it saw, so a later scan could not tell the old number from an
+// unmounted drive and would skip the pass forever.
+func (s *scanWalkState) restampRenumberedFiles(byDevice map[int64]deviceMissingCounts) error {
+	for dev, counts := range byDevice {
+		if counts.moved.Files == 0 || counts.mostlyUnseen() {
+			continue
+		}
+		for _, path := range counts.stalePaths {
+			stored, err := s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, path)
+			if err != nil {
+				return err
+			}
+			if !stored.OK || stored.FromCopy || stored.Identity.Device != dev {
+				continue
+			}
+			stored.Identity.Device = counts.moved.To
+			if err := s.st.RecordMediaFileIdentity(s.ctx, s.req.LibraryID, path, stored.ContentFingerprint, stored.Identity); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func checkScanRootReadable(root string) error {
@@ -434,7 +494,11 @@ func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time, rootDev int
 	prefix := rootPrefix(root)
 	cutoff := scanStarted.UnixMilli()
 	byDevice = map[int64]deviceMissingCounts{}
-	emptyDirs := map[string]bool{}
+	for dev, moved := range s.movedDevices {
+		byDevice[dev] = deviceMissingCounts{moved: moved}
+	}
+	// The store holds a read lock and an open query while it yields, so this
+	// only collects paths; the file system is read afterwards.
 	err = s.st.ForEachMediaFileForLibrary(s.ctx, s.req.LibraryID, func(file store.MediaFile) error {
 		if file.Path != root && !strings.HasPrefix(file.Path, prefix) {
 			return nil
@@ -452,8 +516,8 @@ func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time, rootDev int
 			counts.present++
 			if unseen {
 				counts.stale++
-				if rootDev != 0 && file.Device != rootDev && underEmptyDirectory(root, file.Path, emptyDirs) {
-					counts.detached++
+				if file.Device != rootDev {
+					counts.stalePaths = append(counts.stalePaths, file.Path)
 				}
 			}
 			byDevice[file.Device] = counts
@@ -463,7 +527,7 @@ func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time, rootDev int
 	return present, stale, byDevice, err
 }
 
-func missingPassSkipReasonWithDevices(present, stale, walkedMediaFiles int, rootDev int64, byDevice map[int64]deviceMissingCounts) string {
+func missingPassSkipReasonWithDevices(present, stale, walkedMediaFiles int, byDevice map[int64]deviceMissingCounts) string {
 	if reason := missingPassSkipReason(present, stale, walkedMediaFiles); reason != "" {
 		return reason
 	}
@@ -474,16 +538,24 @@ func missingPassSkipReasonWithDevices(present, stale, walkedMediaFiles int, root
 		if dev == 0 || counts.stale == 0 {
 			continue
 		}
-		if counts.stale == counts.present && counts.detached == counts.stale {
+		if counts.detached {
 			return fmt.Sprintf("per-device guard: all %d present files on device %d would be marked missing", counts.present, dev)
 		}
-		// A device with nothing seen is either detached (above) or a retired
-		// number, so its ratio says nothing about a partial listing.
-		if counts.stale < counts.present && counts.present >= missingRatioGuardMinPresent && float64(counts.stale) > missingRatioGuardThreshold*float64(counts.present) {
-			return fmt.Sprintf("per-device missing-ratio guard: %d of %d present files on device %d would be marked missing (threshold %.0f%%)", counts.stale, counts.present, dev, missingRatioGuardThreshold*100)
+		if counts.mostlyUnseen() {
+			total := counts.present + counts.moved.Files
+			return fmt.Sprintf("per-device missing-ratio guard: %d of %d present files on device %d would be marked missing (threshold %.0f%%)", counts.stale, total, dev, missingRatioGuardThreshold*100)
 		}
 	}
 	return ""
+}
+
+// mostlyUnseen applies the missing-ratio guard to one device, counting files
+// that moved to a new number with the ones still recorded on the old one. A
+// device with nothing seen has either been judged detached or lost its last
+// files, so its ratio says nothing about a partial listing.
+func (c deviceMissingCounts) mostlyUnseen() bool {
+	total := c.present + c.moved.Files
+	return c.stale < total && total >= missingRatioGuardMinPresent && float64(c.stale) > missingRatioGuardThreshold*float64(total)
 }
 
 func missingPassSkipReason(present, stale, walkedMediaFiles int) string {
