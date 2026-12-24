@@ -370,3 +370,42 @@ func TestSmartRulesFoldNonASCIICase(t *testing.T) {
 		})
 	}
 }
+
+// TestSmartRulesNoneOfLastPlayedKeepsUnplayed: "none of" is the complement of
+// "any of", so an item nobody played stays in "none of: played recently".
+func TestSmartRulesNoneOfLastPlayedKeepsUnplayed(t *testing.T) {
+	st, ids := smartFixture(t)
+	ctx := t.Context()
+	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{ProfileID: "profile-default", MediaID: ids["Arrival"], DurationSeconds: 100}, true, ResumePolicy{Class: MediaClassAudio}); err != nil {
+		t.Fatal(err)
+	}
+	evaluate := func(match string, rule SmartRuleNode) []string {
+		t.Helper()
+		group := SmartRuleGroup{Match: "all", Conditions: []SmartRuleNode{
+			{Field: "year", Op: "gt", Value: float64(0)},
+			{Group: &SmartRuleGroup{Match: match, Conditions: []SmartRuleNode{rule}}},
+		}}
+		items, _, err := st.EvaluateSmartRules(ctx, smartLocal, []LibraryID{"library-local"}, "profile-default", group, HomeShelfSort{By: "title"}, "", 50, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		titles := make([]string, len(items))
+		for i, item := range items {
+			titles[i] = item.Title
+		}
+		return titles
+	}
+	unplayed := []string{"Blue Line", "Cold Front", "Dawn Chorus"}
+	for _, rule := range []SmartRuleNode{
+		{Field: "lastPlayed", Op: "inLast", Value: float64(7)},
+		{Field: "lastPlayed", Op: "after", Value: "2020-01-01"},
+		{Field: "lastPlayed", Op: "before", Value: "2100-01-01"},
+	} {
+		if got := evaluate("any", rule); !slices.Equal(got, []string{"Arrival"}) {
+			t.Errorf("any of %s = %v, want Arrival", rule.Op, got)
+		}
+		if got := evaluate("none", rule); !slices.Equal(got, unplayed) {
+			t.Errorf("none of %s = %v, want %v", rule.Op, got, unplayed)
+		}
+	}
+}
