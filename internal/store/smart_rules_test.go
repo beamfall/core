@@ -312,3 +312,31 @@ func TestSmartRulesValidation(t *testing.T) {
 		t.Fatal("the generic decoder must refuse rule sources")
 	}
 }
+
+// Text rules ignore case in every script, not only ASCII.
+func TestSmartRulesFoldNonASCIICase(t *testing.T) {
+	st := openSeeded(t)
+	seedSmartTracks(t, st, []smartTrack{
+		{title: "Étoile Filante", duration: 200, year: 1979, genre: "Électro"},
+		{title: "ÜBER ALLE BERGE", duration: 320, year: 1994, genre: "Jazz"},
+	})
+	for _, tc := range []struct {
+		name  string
+		rules string
+		want  []string
+	}{
+		{"contains", `[{"field":"title","op":"contains","value":"étoile"}]`, []string{"Étoile Filante"}},
+		{"begins", `[{"field":"title","op":"beginsWith","value":"über"}]`, []string{"ÜBER ALLE BERGE"}},
+		{"is", `[{"field":"title","op":"is","value":"über alle berge"}]`, []string{"ÜBER ALLE BERGE"}},
+		{"is not", `[{"field":"title","op":"isNot","value":"ÉTOILE FILANTE"},{"field":"year","op":"gt","value":0}]`, []string{"ÜBER ALLE BERGE"}},
+		{"not contains", `[{"field":"title","op":"notContains","value":"ÉTOILE"},{"field":"year","op":"gt","value":0}]`, []string{"ÜBER ALLE BERGE"}},
+		{"entity is", `[{"field":"entity:genre","op":"is","value":"électro"}]`, []string{"Étoile Filante"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := mustSmartCollection(t, st, "library-local", `{"kind":"rules","rules":`+tc.rules+`}`, "")
+			if got := smartItems(t, st, smartLocal, "profile-default", id, 50, 0); !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

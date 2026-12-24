@@ -562,13 +562,13 @@ func smartTextInSQL(expr string, negate bool, values []string) (string, []any) {
 	args := make([]any, len(values))
 	for i, v := range values {
 		placeholders[i] = "?"
-		args[i] = v
+		args[i] = strings.ToLower(v)
 	}
 	op := " IN "
 	if negate {
 		op = " NOT IN "
 	}
-	return expr + " COLLATE NOCASE" + op + "(" + strings.Join(placeholders, ",") + ")", args
+	return "layout_lower(" + expr + ")" + op + "(" + strings.Join(placeholders, ",") + ")", args
 }
 
 // smartRuleEngagementExtendedJSON loads per-Profile engagement (play count,
