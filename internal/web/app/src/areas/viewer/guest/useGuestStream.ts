@@ -1,7 +1,7 @@
 import Hls from "hls.js";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { probeCapabilityProfile } from "../lib/capabilityProfile";
-import type { PlaybackInfo, PlaybackTrackChoice } from "../lib/playback";
+import { hlsStreamOf, type PlaybackInfo, type PlaybackTrackChoice } from "../lib/playback";
 import { engineFor } from "../player/engine";
 import { hlsConfig } from "../player/hlsConfig";
 import { type PartTimeline, partAt, partTimeline, peerParts } from "../player/partTimeline";
@@ -20,6 +20,8 @@ import { fetchGuestPlaybackInfo, guestErrorKind } from "./guestApi";
 export type GuestStreamProblem = "failed" | "not-available" | "unsupported";
 
 // Renegotiations in a row before the guest is asked to try again.
+// MediaError codes: the file does not decode, or its format is not supported.
+const UNPLAYABLE = new Set([3, 4]);
 const MAX_RETRIES = 3;
 // Playing this long past a renegotiation counts as recovered.
 const RECOVERED_SECONDS = 20;
@@ -78,6 +80,8 @@ export function useGuestStream({
   // undefined until the guest picks: the server's own pick shows until then.
   const captionPick = useRef<string | null | undefined>(undefined);
   const retries = useRef(0);
+  // Set once the browser cannot play this item's own file.
+  const needsHls = useRef(false);
   const position = useRef<() => number>(() => request.at);
   const seekRef = useRef<(seconds: number) => void>(() => {});
   const callbacks = useRef({ checkPlace, onReady, onEnded, onInUse });
@@ -134,7 +138,8 @@ export function useGuestStream({
       setInfo(loaded);
       setCaption(captionPick.current);
 
-      const stream = loaded.streams?.[0];
+      const converted = needsHls.current ? hlsStreamOf(loaded.streams) : undefined;
+      const stream = converted ?? loaded.streams?.[0];
       if (!stream?.url) {
         setProblem("not-available");
         return;
@@ -190,7 +195,16 @@ export function useGuestStream({
       let playing = request.play;
       video.addEventListener("play", () => (playing = true), { signal });
       video.addEventListener("pause", () => !video.error && (playing = false), { signal });
-      video.addEventListener("error", () => void recover(playing), { signal });
+      video.addEventListener(
+        "error",
+        () => {
+          const code = video.error?.code;
+          if (stream.kind !== "hls" && !parts && code !== undefined && UNPLAYABLE.has(code))
+            needsHls.current = true;
+          void recover(playing);
+        },
+        { signal },
+      );
       if (parts) {
         const peer = peerParts(
           video,

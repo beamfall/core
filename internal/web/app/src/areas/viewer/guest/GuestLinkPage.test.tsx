@@ -292,6 +292,25 @@ describe("GuestLinkPage opened", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("This item is not available");
   });
 
+  it("switches to the converted stream when the browser cannot play the file", async () => {
+    sessionStorage.setItem(STORAGE_KEY, CREDENTIAL);
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+    const converted = { kind: "hls", url: "/api/media/hls/signed-hls/master.m3u8" };
+    routes["/api/guest/playback-info"] = () =>
+      reply(200, { ...playbackInfo, streams: [...playbackInfo.streams, converted] });
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Play" }));
+    await waitFor(() => expect(video().src).toContain("signed-grant"));
+    // A network failure keeps the file.
+    Object.defineProperty(video(), "error", { configurable: true, value: { code: 2 } });
+    fireEvent.error(video());
+    await waitFor(() => expect(callsTo("/api/guest/playback-info")).toHaveLength(2));
+    await waitFor(() => expect(video().src).toContain("signed-grant"));
+    Object.defineProperty(video(), "error", { configurable: true, value: { code: 4 } });
+    fireEvent.error(video());
+    await waitFor(() => expect(video().src).toContain("signed-hls"));
+  });
+
   it("tells an ended link from a failed stream", async () => {
     sessionStorage.setItem(STORAGE_KEY, CREDENTIAL);
     renderPage();

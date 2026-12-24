@@ -669,6 +669,30 @@ func TestGuestLinkPathKeepsTheBasePath(t *testing.T) {
 	}
 }
 
+func TestWatchingGuestStaysOnTheLiveDashboard(t *testing.T) {
+	f := newGuestFixture(t)
+	_, address := f.shareWhole()
+	token := f.open(address)
+	f.stream(token, f.first)
+	active := func(want int, when string) {
+		t.Helper()
+		if n, err := f.st.ActiveSessionCount(t.Context(), f.clock()); err != nil || n != want {
+			t.Fatalf("active sessions %s = %d, %v; want %d", when, n, err, want)
+		}
+	}
+	beat := func(watching string) {
+		t.Helper()
+		f.want(f.guest(http.MethodPost, "/api/guest/heartbeat", `{"mediaID":"`+string(f.first)+`","watching":`+watching+`}`, token), http.StatusNoContent, "heartbeat")
+	}
+	for range 4 {
+		f.advance(store.LiveSessionActivityWindow - time.Second)
+		beat("true")
+	}
+	active(1, "while watching")
+	beat("false")
+	active(0, "after closing the player")
+}
+
 func TestTrashingASharedItemEndsItsPlayback(t *testing.T) {
 	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}
 	for name, tc := range map[string]struct {

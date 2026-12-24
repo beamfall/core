@@ -56,6 +56,8 @@ type GuestLinkStore interface {
 	ClaimGuestPlace(ctx context.Context, session store.GuestSession, mediaID store.MediaID, now time.Time) error
 	TouchGuestPlace(ctx context.Context, id store.SessionID, mediaID store.MediaID, now time.Time) (store.GuestSession, error)
 	ReleaseGuestPlace(ctx context.Context, id store.SessionID) error
+	TouchStreamTokenActivity(ctx context.Context, sessionID store.SessionID, profileID store.ProfileID, mediaID store.MediaID, now time.Time) error
+	EndPlayback(ctx context.Context, sessionID store.SessionID, mediaID store.MediaID) error
 	ReserveAuthAttempt(ctx context.Context, action string, keys []string, now time.Time, policy store.AuthBackoff) (store.AuthAttemptReservation, time.Time, error)
 	RecordAuthAttempt(ctx context.Context, attempt store.AuthAttempt) error
 	AppendActivity(ctx context.Context, entry store.ActivityEntry) error
@@ -464,6 +466,9 @@ func (s *Server) guestPlaybackInfo(w http.ResponseWriter, r *http.Request) {
 		writePlaybackError(w, r, "guest playback info unavailable", err)
 		return
 	}
+	if session.CurrentMedia != mediaID && session.CurrentMedia != "" {
+		_ = s.guestLinks.Store.EndPlayback(r.Context(), session.ID, session.CurrentMedia)
+	}
 	if session.CurrentMedia != mediaID || now.Sub(session.LastActive) > guestPlayLogInterval {
 		s.logGuestLink(r, store.ActivityGuestLinkPlay, session.Link, auth.Scope{}, mediaID)
 	}
@@ -498,6 +503,12 @@ func (s *Server) guestHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeGuestError(w, r, err)
 		return
+	}
+	// The live dashboard is best effort, as it is for a signed-in player.
+	if req.Watching {
+		_ = s.guestLinks.Store.TouchStreamTokenActivity(r.Context(), session.ID, auth.GuestScope(session).ProfileID, req.MediaID, s.guestLinks.Now().UTC())
+	} else if req.MediaID == session.CurrentMedia && req.MediaID != "" {
+		_ = s.guestLinks.Store.EndPlayback(r.Context(), session.ID, req.MediaID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
