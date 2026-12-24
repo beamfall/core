@@ -5571,12 +5571,15 @@ const appleAttestAllowedAppIDsEnv = "BEAMFALL_APPLE_APP_ATTEST_APP_IDS"
 // Google's revocation list is fetched on the first verification and held in
 // memory.
 func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifier, logger *slog.Logger, challenges *offlinepack.AttestationChallenges, verifiedKeys *offlinepack.VerifiedDeviceKeyRegistry, cachePath, cacheKeyDir string) (offlinepack.DeviceKeyAttestationVerifier, error) {
-	if hook != nil {
-		return hook, nil
-	}
 	// Never fall back to replayable enrollment IDs in the server verifier.
 	if challenges == nil {
 		challenges = offlinepack.NewAttestationChallenges(nil)
+	}
+	if registering, ok := hook.(offlinepack.RegisteringDeviceKeyVerifier); ok {
+		return offlinepack.NewRegisteringAttestationVerifier(registering, verifiedKeys, challenges), nil
+	}
+	if hook != nil {
+		return hook, nil
 	}
 	var android offlinepack.DeviceKeyAttestationVerifier
 	if apps := androidAllowedApplications(logger); len(apps) != 0 {

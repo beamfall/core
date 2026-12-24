@@ -55,7 +55,8 @@ func attestationStatusCacheKey(dir string, logger *slog.Logger) []byte {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		err = os.WriteFile(path, key, 0o600)
+		// Durable before anything is signed with it.
+		err = offlinepack.WriteFileDurably(path, key)
 		if err == nil {
 			return key
 		}

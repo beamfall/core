@@ -261,7 +261,11 @@ func TestAttestationStatusSourceDiskCacheAcrossRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	online.Store(false)
-	if err := os.Remove(cachePath + ".clock"); err != nil {
+	clocks, err := filepath.Glob(cachePath + ".clock*")
+	if err != nil || len(clocks) != 1 {
+		t.Fatalf("clock records = %v, %v; want one", clocks, err)
+	}
+	if err := os.Remove(clocks[0]); err != nil {
 		t.Fatal(err)
 	}
 	missingClock := &AttestationStatusSource{URL: src2.URL, Client: client, Now: src2.Now, CachePath: cachePath, CacheKey: cacheKey}
@@ -310,5 +314,58 @@ func TestAttestationStatusSourceRejectsHTTPStoHTTPRedirect(t *testing.T) {
 		t.Fatalf("HTTPS->HTTPS redirect failed: %v", err)
 	} else if _, ok := list.status(big.NewInt(1)); !ok {
 		t.Fatal("expected serial 1 from HTTPS->HTTPS redirect")
+	}
+}
+
+// A write cut short at either file leaves the previous list and clock loadable.
+func TestInterruptedStatusCacheWriteKeepsPreviousGeneration(t *testing.T) {
+	for _, cut := range []string{"clock", "list"} {
+		t.Run(cut, func(t *testing.T) {
+			now := time.Now()
+			cachePath := filepath.Join(t.TempDir(), "status.json")
+			source := func() *AttestationStatusSource {
+				return &AttestationStatusSource{
+					Now: func() time.Time { return now }, CachePath: cachePath,
+					CacheKey: []byte("0123456789abcdef"),
+					Client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+						return nil, errors.New("offline")
+					})},
+				}
+			}
+			save := func(s *AttestationStatusSource, serial string) {
+				data := []byte(`{"entries":{"` + serial + `":{"status":"REVOKED"}}}`)
+				list, err := ParseAttestationStatusList(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.list, s.fetchedAt, s.highWater = list, now, now
+				s.saveCache(data)
+			}
+			writer := source()
+			writer.loaded = true
+			save(writer, "1")
+			now = now.Add(time.Hour)
+			writer.writeCache = func(path string, cached attestationStatusCache) error {
+				if (path == cachePath) == (cut == "list") {
+					return errors.New("interrupted")
+				}
+				return writeStatusCache(path, cached)
+			}
+			save(writer, "2")
+			// The running server keeps advancing the clock of what is on disk.
+			writer.writeCache = nil
+			now = now.Add(time.Hour)
+			if _, err := writer.Current(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			restarted := source()
+			list, err := restarted.Current(t.Context())
+			if err != nil {
+				t.Fatalf("restart after an interrupted write: %v", err)
+			}
+			if _, ok := list.entries["1"]; !ok || !restarted.highWater.Equal(time.UnixMilli(now.UnixMilli())) {
+				t.Fatalf("loaded %v at %v, want the first list and the latest clock", list.entries, restarted.highWater)
+			}
+		})
 	}
 }

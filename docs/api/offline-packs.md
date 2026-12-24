@@ -23,6 +23,10 @@ longer create packs.** All steps use the enrolled device's Session.
    literal bytes `BFOP-registered-v1`, encoded like every binary argument as unpadded base64url:
    `QkZPUC1yZWdpc3RlcmVkLXYx`.
 
+A server built with its own `Hooks.OfflinePackAttestationVerifier` serves registration only if
+that verifier also implements `offlinepack.RegisteringDeviceKeyVerifier`: it verifies the
+attestation, spends the challenge, and re-checks the registered key before each build.
+
 Register again (with a new challenge) when the device key changes, or when the server no longer
 accepts the registration. The server keeps registrations in `verified-device-keys.json` in its data
 directory. If that file is corrupt or fails its integrity check at startup, the server renames it to

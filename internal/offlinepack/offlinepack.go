@@ -858,7 +858,12 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		}
 		s.startWrite(reservation, path, packFileSize(source.size))
 		encodeErr := s.encryptItem(file, cek, manifestDigestRaw, uint32(i), source.size, digest, reader)
-		closeFileErr := file.Close()
+		// Durable before the catalog row names it.
+		var syncErr error
+		if encodeErr == nil {
+			syncErr = file.Sync()
+		}
+		closeFileErr := errors.Join(syncErr, file.Close())
 		closeReaderErr := reader.Close()
 		if closeReaderErr != nil {
 			return store.OfflinePack{}, closeReaderErr
@@ -878,6 +883,9 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		// peak disk use is one staged item beyond the sealed ones.
 		releaseTranscode(&sources[i])
 		progress.step()
+	}
+	if err := errors.Join(syncDir(packDir), syncDir(s.packRoot)); err != nil {
+		return store.OfflinePack{}, err
 	}
 	scopeTemplate := GrantClaims{
 		V: 1, Iss: s.authority.Issuer(), Aud: OfflinePackAudience,

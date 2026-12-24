@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -188,6 +189,7 @@ type VerifiedDeviceKey struct {
 	AndroidRoot          []byte    `json:"android_root,omitempty"`
 	Software             bool      `json:"software,omitempty"`
 	AppleIdentity        []byte    `json:"apple_identity,omitempty"`
+	CustomEvidence       []byte    `json:"custom_evidence,omitempty"`
 }
 
 // Only the registration endpoint requests this evidence. It is committed
@@ -200,6 +202,7 @@ func (rec VerifiedDeviceKey) clone() VerifiedDeviceKey {
 	rec.AndroidApplicationID = bytes.Clone(rec.AndroidApplicationID)
 	rec.AndroidRoot = bytes.Clone(rec.AndroidRoot)
 	rec.AppleIdentity = bytes.Clone(rec.AppleIdentity)
+	rec.CustomEvidence = bytes.Clone(rec.CustomEvidence)
 	return rec
 }
 
@@ -313,39 +316,40 @@ func (r *VerifiedDeviceKeyRegistry) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(r.path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(r.path), ".verified-device-keys-*")
+	return WriteFileDurably(r.path, out)
+}
+
+// WriteFileDurably replaces path with an owner-only file holding data: a crash
+// leaves either the old content or all of the new.
+func WriteFileDurably(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+strings.TrimPrefix(filepath.Base(path), ".")+"-*")
 	if err != nil {
 		return err
 	}
 	name := tmp.Name()
-	_, writeErr := tmp.Write(out)
+	defer func() { _ = os.Remove(name) }() // nothing left once renamed
+	_, writeErr := tmp.Write(data)
 	if writeErr == nil {
 		writeErr = tmp.Sync()
 	}
-	if closeErr := tmp.Close(); writeErr != nil || closeErr != nil {
-		_ = os.Remove(name)
-		if writeErr != nil {
-			return writeErr
-		}
-		return closeErr
+	if err := errors.Join(writeErr, tmp.Close()); err != nil {
+		return err
 	}
 	if err := os.Chmod(name, 0o600); err != nil {
-		_ = os.Remove(name)
 		return err
 	}
-	if err := os.Rename(name, r.path); err != nil {
-		_ = os.Remove(name)
+	if err := os.Rename(name, path); err != nil {
 		return err
 	}
-	return syncRegistryDir(filepath.Dir(r.path))
+	return syncDir(filepath.Dir(path))
 }
 
-// syncRegistryDir makes a rename in dir durable.
-func syncRegistryDir(dir string) error {
+// syncDir makes the entries of dir durable.
+func syncDir(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil // a directory handle cannot be flushed
 	}
-	f, err := os.Open(dir) // #nosec G304 -- the registry's own directory
+	f, err := os.Open(dir) // #nosec G304 -- a server-owned directory
 	if err != nil {
 		return err
 	}

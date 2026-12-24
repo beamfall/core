@@ -79,8 +79,9 @@ func (l *AttestationStatusList) status(serial *big.Int) (string, bool) {
 // With CachePath and CacheKey set, each fetched list is also kept on disk, so
 // a LAN or homelab server that restarts during an internet outage keeps
 // verifying until the list is 30 days old rather than failing at once. The
-// file is HMAC-protected and carries the fetch time and a clock high-water
-// mark. A forged or corrupt file, a list older than the maximum age and a
+// file is HMAC-protected and carries the fetch time; a small record beside it,
+// named for that exact list, carries the clock high-water mark. The list's
+// rename commits the pair, so an interrupted write leaves the previous one. A forged or corrupt file, a list older than the maximum age and a
 // file written in the future of the clock (a wall clock stepped back) are all
 // ignored, and the server then fetches again and fails closed while it cannot.
 // A rolled-back genuine file cannot outlive the 30-day limit, but within it
@@ -100,9 +101,14 @@ type AttestationStatusSource struct {
 	list      *AttestationStatusList
 	fetchedAt time.Time
 	highWater time.Time
-	cacheTag  []byte
-	lastTry   time.Time
-	loaded    bool
+	// cacheTag and cacheFetched name the list on disk, which lags list after a
+	// failed write.
+	cacheTag     []byte
+	cacheFetched time.Time
+	// writeCache replaces writeStatusCache in tests.
+	writeCache func(string, attestationStatusCache) error
+	lastTry    time.Time
+	loaded     bool
 }
 
 // Current returns a list no older than the maximum age, fetching a fresh
@@ -245,7 +251,7 @@ func (s *AttestationStatusSource) loadCache() {
 	fetched, highWater := time.UnixMilli(cached.FetchedAt), time.UnixMilli(cached.HighWater)
 	if cached.V == 2 {
 		// The small clock record is mandatory and bound to this exact snapshot.
-		clock, err := os.ReadFile(s.CachePath + ".clock")
+		clock, err := os.ReadFile(s.clockPath(cached.MAC)) // #nosec G304 -- beside the server-owned cache
 		var stamp attestationStatusCache
 		if err != nil || json.Unmarshal(clock, &stamp) != nil || stamp.V != 2 ||
 			stamp.FetchedAt != cached.FetchedAt || !hmac.Equal(stamp.List, cached.MAC) ||
@@ -262,20 +268,24 @@ func (s *AttestationStatusSource) loadCache() {
 		return
 	}
 	s.list, s.fetchedAt = list, fetched
-	s.highWater, s.cacheTag = highWater, cached.MAC
+	s.highWater, s.cacheTag, s.cacheFetched = highWater, cached.MAC, fetched
 	if cached.V == 1 {
 		s.saveCache(cached.List)
 	}
 }
 
-// saveCache writes the fetched list atomically with owner-only permissions.
-// A write failure is not an error: the in-memory list still serves.
+// saveCache writes the fetched list and its clock record as one generation.
+// The clock goes first, under a name no earlier list uses, so renaming the
+// list commits both. A write failure is not an error: the in-memory list still
+// serves, and the previous generation stays loadable.
 func (s *AttestationStatusSource) saveCache(data []byte) {
 	cached := attestationStatusCache{V: 2, FetchedAt: s.fetchedAt.UnixMilli(), HighWater: s.highWater.UnixMilli(), List: data}
 	cached.MAC = s.cacheMAC(cached)
-	s.cacheTag = cached.MAC
-	s.saveHighWater()
-	writeStatusCache(s.CachePath, cached)
+	if s.writeClock(cached.MAC, s.fetchedAt) != nil || s.write(s.CachePath, cached) != nil {
+		return
+	}
+	s.cacheTag, s.cacheFetched = cached.MAC, s.fetchedAt
+	s.removeOtherClocks()
 }
 
 // Advance the authenticated clock without rewriting a potentially 32 MiB
@@ -284,24 +294,44 @@ func (s *AttestationStatusSource) saveHighWater() {
 	if !s.cacheEnabled() || len(s.cacheTag) == 0 {
 		return
 	}
-	stamp := attestationStatusCache{V: 2, FetchedAt: s.fetchedAt.UnixMilli(), HighWater: s.highWater.UnixMilli(), List: s.cacheTag}
-	stamp.MAC = s.cacheMAC(stamp)
-	writeStatusCache(s.CachePath+".clock", stamp)
+	_ = s.writeClock(s.cacheTag, s.cacheFetched)
 }
 
-func writeStatusCache(path string, cached attestationStatusCache) {
+func (s *AttestationStatusSource) clockPath(tag []byte) string {
+	return fmt.Sprintf("%s.clock-%x", s.CachePath, tag[:min(len(tag), 16)])
+}
+
+func (s *AttestationStatusSource) writeClock(tag []byte, fetched time.Time) error {
+	stamp := attestationStatusCache{V: 2, FetchedAt: fetched.UnixMilli(), HighWater: s.highWater.UnixMilli(), List: tag}
+	stamp.MAC = s.cacheMAC(stamp)
+	return s.write(s.clockPath(tag), stamp)
+}
+
+// removeOtherClocks drops the records of replaced or never committed lists.
+func (s *AttestationStatusSource) removeOtherClocks() {
+	entries, err := os.ReadDir(filepath.Dir(s.CachePath))
+	if err != nil {
+		return
+	}
+	prefix, keep := filepath.Base(s.CachePath)+".clock", filepath.Base(s.clockPath(s.cacheTag))
+	for _, entry := range entries {
+		if name := entry.Name(); name != keep && strings.HasPrefix(name, prefix) {
+			_ = os.Remove(filepath.Join(filepath.Dir(s.CachePath), name))
+		}
+	}
+}
+
+func (s *AttestationStatusSource) write(path string, cached attestationStatusCache) error {
+	if s.writeCache != nil {
+		return s.writeCache(path, cached)
+	}
+	return writeStatusCache(path, cached)
+}
+
+func writeStatusCache(path string, cached attestationStatusCache) error {
 	out, err := json.Marshal(cached)
 	if err != nil {
-		return
+		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".attestation-status-*")
-	if err != nil {
-		return
-	}
-	name := tmp.Name()
-	_, writeErr := tmp.Write(out)
-	if closeErr := tmp.Close(); writeErr != nil || closeErr != nil || os.Chmod(name, 0o600) != nil ||
-		os.Rename(name, path) != nil {
-		_ = os.Remove(name)
-	}
+	return WriteFileDurably(path, out)
 }
