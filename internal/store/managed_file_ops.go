@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -792,6 +793,9 @@ func (s *Store) RenameManagedPath(ctx context.Context, libraryID LibraryID, path
 	if source.Path == root {
 		return ManagedPath{}, ValidationError("library root cannot be renamed")
 	}
+	if err := s.refuseHiddenMediaLocked(ctx, tx, libraryID, writePolicies(filter, live), source.Path); err != nil {
+		return ManagedPath{}, err
+	}
 	target := filepath.Join(filepath.Dir(source.Path), name)
 	return s.renameManagedPathLocked(ctx, tx, live, libraryID, source, root, target)
 }
@@ -823,6 +827,10 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
+	hidden, err := hiddenLibraryMedia(ctx, tx, places, libraryID, writePolicies(filter, live)...)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
 	plan := make([]organizeMove, 0, len(renames))
 	for _, rename := range renames {
 		source, root, err := s.managedExistingPathLocked(ctx, libraryID, rename.Path, live)
@@ -834,6 +842,9 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 		}
 		if source.Kind != "file" {
 			return BulkOpBatch{}, ValidationError("batch rename only supports media files")
+		}
+		if err := hidden.refuse(places, libraryID, source.Path); err != nil {
+			return BulkOpBatch{}, err
 		}
 		target := filepath.Join(filepath.Dir(source.Path), rename.Name)
 		if err := validateManagedTarget(root, target); err != nil {
@@ -936,8 +947,31 @@ func (s *Store) MoveManagedPath(ctx context.Context, libraryID LibraryID, path, 
 	if source.Kind == "folder" && pathWithinRoot(source.Path, parent.Path) {
 		return ManagedPath{}, ValidationError("folder cannot be moved into itself")
 	}
+	if err := s.refuseHiddenMediaLocked(ctx, tx, libraryID, writePolicies(filter, live), source.Path); err != nil {
+		return ManagedPath{}, err
+	}
 	target := filepath.Join(parent.Path, filepath.Base(source.Path))
 	return s.renameManagedPathLocked(ctx, tx, live, libraryID, source, root, target)
+}
+
+// trashedMove is one file or folder moved into the trash.
+type trashedMove struct {
+	move     managedMove
+	from, to string
+}
+
+// undoTrashing returns what a failed delete moved into trashDir. The folder and
+// its manifest go only once nothing is left to recover from them.
+func undoTrashing(trashDir string, moved []trashedMove, cause error) error {
+	var left error
+	for _, m := range slices.Backward(moved) {
+		left = errors.Join(left, executeManagedMove(m.move, m.to, m.from))
+	}
+	if left != nil {
+		return errors.Join(cause, fmt.Errorf("some files are still in the trash: %w", left))
+	}
+	_ = os.RemoveAll(trashDir)
+	return cause
 }
 
 // DeleteManagedPath moves one folder/file into the Library-root-local managed
@@ -968,6 +1002,9 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 		return ManagedTrash{}, err
 	} else if !info.Mode().IsRegular() && !info.IsDir() {
 		return ManagedTrash{}, ValidationError("only files and folders can be deleted")
+	}
+	if err := s.refuseHiddenMediaLocked(ctx, tx, libraryID, writePolicies(filter, live), source.Path); err != nil {
+		return ManagedTrash{}, err
 	}
 	if err := s.checkManagedAction(ctx, tx, libraryID, libraryID, FilePlanAction{Op: "trash", SourcePath: source.Path}); err != nil {
 		return ManagedTrash{}, err
@@ -1039,12 +1076,8 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 			return ManagedTrash{}, err
 		}
 	}
-	moved := false
-	defer func() {
-		if !moved {
-			_ = os.RemoveAll(trashDir)
-		}
-	}()
+	var moved []trashedMove
+	unwind := func(cause error) error { return undoTrashing(trashDir, moved, cause) }
 	// Record the manifest BEFORE the rename commits the move (hard invariant 6).
 	// writeManagedTrashManifest fsyncs the manifest and its directory, so the
 	// record is durable before the rename is even issued and a crash can only land
@@ -1070,50 +1103,26 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 		Companions:   manifestCompanions,
 	}
 	if err := writeManagedTrashManifest(trashDir, manifest); err != nil {
-		return ManagedTrash{}, err
+		return ManagedTrash{}, unwind(err)
 	}
 	if err := executeManagedMove(move, source.Path, trashPath); err != nil {
-		return ManagedTrash{}, err
+		return ManagedTrash{}, unwind(err)
 	}
-	moved = true
-	movedCompanions := 0
+	moved = append(moved, trashedMove{move: move, from: source.Path, to: trashPath})
 	for _, cm := range companionMoves {
 		if err := executeManagedMove(cm.move, cm.originalPath, cm.trashPath); err != nil {
-			for j := movedCompanions - 1; j >= 0; j-- {
-				_ = executeManagedMove(companionMoves[j].move, companionMoves[j].trashPath, companionMoves[j].originalPath)
-			}
-			if rbErr := executeManagedMove(move, trashPath, source.Path); rbErr == nil {
-				moved = false
-			}
-			return ManagedTrash{}, err
+			return ManagedTrash{}, unwind(err)
 		}
-		movedCompanions++
-	}
-	// unwind returns the entry to its original path when a later step fails. When
-	// that succeeds the manifest describes an entry that is no longer trashed, so
-	// clearing moved lets the deferred cleanup discard the whole record; when it
-	// fails the entry is still in the trash and the record MUST survive.
-	unwind := func() {
-		allRestored := true
-		for j := movedCompanions - 1; j >= 0; j-- {
-			if err := executeManagedMove(companionMoves[j].move, companionMoves[j].trashPath, companionMoves[j].originalPath); err != nil {
-				allRestored = false
-			}
-		}
-		if err := executeManagedMove(move, trashPath, source.Path); err == nil && allRestored {
-			moved = false
-		}
+		moved = append(moved, trashedMove{move: cm.move, from: cm.originalPath, to: cm.trashPath})
 	}
 	foldCase := s.managedPathFoldsCase(source.Path)
 	for _, path := range aliases.spellings(source.Path) {
 		if err := markManagedMediaMissingTx(ctx, tx, path, source.Kind, foldCase, now); err != nil {
-			unwind()
-			return ManagedTrash{}, err
+			return ManagedTrash{}, unwind(err)
 		}
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
-		unwind()
-		return ManagedTrash{}, err
+		return ManagedTrash{}, unwind(err)
 	}
 	return ManagedTrash{TrashID: trashID, OriginalPath: source.Path, TrashPath: trashPath, Kind: source.Kind}, nil
 }

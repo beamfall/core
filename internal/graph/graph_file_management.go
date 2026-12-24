@@ -463,6 +463,13 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 		MediaIDs:           mediaIDs,
 		Fields:             fields,
 	}
+	if storeKind == store.FilePlanReadTags {
+		types, err := h.batchFieldTypes(ctx, storeReq.LibraryID)
+		if err != nil {
+			return FilePlanPreviewInfo{}, err
+		}
+		storeReq.FieldTypes = types
+	}
 	if storeKind == store.FilePlanOrganize {
 		// Folder layout is independent of consent to remove empty directories.
 		if !hasPruneEmptyDirs {
@@ -874,7 +881,11 @@ func (h *Handler) parseFilenamesApply(ctx context.Context, scope auth.Scope, req
 	for _, id := range mediaIDStrs {
 		mediaIDs = append(mediaIDs, store.MediaID(id))
 	}
-	res, err := h.store.ParseFilenamesApply(ctx, store.LibraryID(libraryID), mediaIDs, mask, lockOnApply, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
+	types, err := h.batchFieldTypes(ctx, store.LibraryID(libraryID))
+	if err != nil {
+		return ParseFilenamesApplyResultInfo{}, err
+	}
+	res, err := h.store.ParseFilenamesApply(ctx, store.LibraryID(libraryID), mediaIDs, mask, lockOnApply, types, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return ParseFilenamesApplyResultInfo{}, err
 	}

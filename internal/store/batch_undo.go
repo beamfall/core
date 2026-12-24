@@ -49,6 +49,8 @@ func keepPurgedMovesTx(ctx context.Context, tx *sql.Tx, selection string, args .
 // movedFileState is what the journal knows of a file or folder it moved. Older
 // batches lack it.
 type movedFileState struct {
+	// Step counts the moves of the batch from 1, across both of its journals.
+	Step int `json:"step,omitempty"`
 	// OldMount and NewMount are the mount points both paths lay on, unless that
 	// is the file system everything else is on.
 	OldMount string `json:"oldMount,omitempty"`
@@ -126,6 +128,8 @@ type batchUndo struct {
 	journal  tagwrite.Journal
 	moves    []pathUndoMove
 	problems []UndoProblem
+	// updated is the Media in the folders put back.
+	updated []MediaID
 	// stays holds the files that could not be put back, by where they really
 	// are: nothing else can be put there.
 	stays map[string]bool
@@ -471,6 +475,11 @@ func (u *batchUndo) undoPathMoveTx(ctx context.Context, item opBatchPathItem) er
 	if err != nil {
 		return err
 	}
+	media, err := mediaAtPathsTx(ctx, u.tx, paths)
+	if err != nil {
+		return err
+	}
+	u.updated = append(u.updated, media...)
 	if state.SourceRoot != "" && state.TargetRoot != "" {
 		if err := u.store.migrateFolderMetadataOnMoveTx(ctx, u.tx, target, state.LibraryID, state.TargetRoot, state.SourceRoot, item.TargetPath, item.SourcePath, u.now); err != nil {
 			return err
@@ -592,6 +601,16 @@ func (u *batchUndo) pathItemLibrary(item opBatchPathItem) (LibraryID, error) {
 		}
 	}
 	return library, nil
+}
+
+// itemStep is the place of a journaled move in its batch, or 0 where the
+// journal does not say.
+func itemStep(priorState string) (int, error) {
+	var state struct {
+		Step int `json:"step"`
+	}
+	err := json.Unmarshal([]byte(priorState), &state)
+	return state.Step, err
 }
 
 // undoPathItemsTx replays the path items of a batch, last first: either the

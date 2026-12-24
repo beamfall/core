@@ -210,6 +210,7 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 				Source:      sdk.SourceSpec{Kind: "all-items"},
 			}},
 		}},
+		MediaFields: []sdk.FieldSpec{{Name: "take", Type: "number", Label: sdk.LocaleString{"en": "Take"}}},
 		FileManagement: &sdk.FileManagementSpec{
 			StorageBacked:  true,
 			FolderUnitMode: "none",
@@ -228,6 +229,7 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 				Formats: []string{"vorbis"},
 				FieldMappings: []sdk.TagFieldMappingSpec{
 					{Source: "title", FormatKeys: map[string]string{"vorbis": "TITLE"}, Writable: true},
+					{Source: "media.take", FormatKeys: map[string]string{"vorbis": "TAKE"}},
 				},
 			},
 			HygieneRules: &sdk.DiskHygieneSpec{
@@ -448,6 +450,29 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 		tags, _, err := tagwrite.ReadTags(files, entry.Name())
 		if err != nil || len(tags["TITLE"]) != 1 || tags["TITLE"][0] != "Edited Title" {
 			t.Fatalf("%s (%s) after on-edit: tags=%v err=%v", entry.Name(), current.ID, tags, err)
+		}
+
+		// 8. A tag read back is stored in the type the plugin declares.
+		if _, err := tagwrite.WriteTags(ctx, tagwrite.TagWriteRequest{
+			Root: files, RelPath: entry.Name(), Tags: map[string][]string{"TAKE": {"4/9"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var plan FilePlanPreviewInfo
+		execGraph(t, handler, authorizeManager,
+			`query($libraryID:String!,$kind:String!){ filePlanPreview(libraryID:$libraryID, kind:$kind){ planHash } }`,
+			map[string]any{"libraryID": "library-local", "kind": "tag-readback"}, "filePlanPreview", &plan)
+		var applied FilePlanApplyResultInfo
+		execGraph(t, handler, authorizeManager,
+			`mutation($libraryID:String!,$planHash:String!){ filePlanApply(libraryID:$libraryID, planHash:$planHash){ batchID appliedCount } }`,
+			map[string]any{"libraryID": "library-local", "planHash": plan.PlanHash}, "filePlanApply", &applied)
+		fields, err := st.MediaFields(ctx, current.ID, store.LibraryFilter{AllLibraries: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := store.MediaField{Name: "take", Type: store.EntityFieldNumber, Number: 4}
+		if !slices.Contains(fields, want) {
+			t.Fatalf("fields after the read-back = %+v, want %+v among them", fields, want)
 		}
 		return
 	}

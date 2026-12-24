@@ -445,6 +445,27 @@ func (s *Store) catalogedAs(ctx context.Context, places *libraryPlaces, own owne
 	return own, "", "", nil
 }
 
+// mediaAtPathsTx names the Media whose files lie at paths, each once.
+func mediaAtPathsTx(ctx context.Context, tx *sql.Tx, paths []string) ([]MediaID, error) {
+	var ids []MediaID
+	seen := map[MediaID]bool{}
+	for _, path := range paths {
+		var id MediaID
+		err := tx.QueryRowContext(ctx, `SELECT media_id FROM media_file WHERE path = ?`, path).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 // repointManagedMedia repoints the catalog rows a move from one path to another
 // relocated, whichever way they spell their root, and returns the new paths.
 func (p *libraryPlaces) repointManagedMedia(ctx context.Context, tx *sql.Tx, from, to ownedPath, kind string, foldCase bool) ([]string, error) {

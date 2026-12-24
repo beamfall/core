@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,8 @@ import (
 // tagDamagedReason starts the message for the tags that a write leaves alone,
 // because the catalog lost some of their characters.
 const tagDamagedReason = "the catalog text is damaged, so the file keeps its own: "
+
+const tagChangedReason = "tag target changed since writeback"
 
 // openTagParent pins the library first, then descends through the descriptor.
 // A catalog path may use the configured spelling or its canonical spelling.
@@ -116,6 +119,41 @@ func rekeyWrittenFile(ctx context.Context, tx *sql.Tx, root *os.Root, name, oldF
 	})
 }
 
+// tagFileHash is the SHA-256 of a whole file, as a sample can miss an edit.
+func tagFileHash(root *os.Root, name string) (string, error) {
+	f, err := openTagFile(root, name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func tagFileSample(ctx context.Context, root *os.Root, name string) (string, error) {
+	f, err := openTagFile(root, name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	return SampleMediaFileContentAt(ctx, f, info.Size())
+}
+
+// openTagFile opens a regular file that no link stands in for.
+func openTagFile(root *os.Root, name string) (*os.File, error) {
+	if _, err := tagwrite.StatIdentity(root, name); err != nil {
+		return nil, err
+	}
+	return root.Open(name)
+}
+
 // undoTagWrite puts the tags of one file back. It returns the fields that keep
 // the written value, because only damaged text is known of the one before.
 func (s *Store) undoTagWrite(ctx context.Context, tx *sql.Tx, item opBatchPathItem, state pathItemWriteTagsState, journal *tagwrite.Journal, now time.Time) (kept []string, err error) {
@@ -144,25 +182,26 @@ func (s *Store) undoTagWrite(ctx context.Context, tx *sql.Tx, item opBatchPathIt
 		return nil, err
 	}
 	if currentFP != state.NewFingerprint {
-		return nil, ValidationError("tag target changed since writeback")
+		return nil, ValidationError(tagChangedReason)
 	}
-	if state.SidecarHash != "" {
-		if _, err := tagwrite.StatIdentity(root, name); err != nil {
-			return nil, err
-		}
-		f, err := root.Open(name)
+	// The catalog learns of an edit from outside at the next scan only.
+	unchanged := true
+	switch {
+	case state.TargetHash != "":
+		hash, err := tagFileHash(root, name)
 		if err != nil {
 			return nil, err
 		}
-		h := sha256.New()
-		_, err = io.Copy(h, f)
-		_ = f.Close()
+		unchanged = hash == state.TargetHash
+	case !redirected && !state.Companion: // journaled before embedded tags had a hash
+		fp, err := tagFileSample(ctx, root, name)
 		if err != nil {
 			return nil, err
 		}
-		if fmt.Sprintf("%x", h.Sum(nil)) != state.SidecarHash {
-			return nil, tagwrite.ErrConcurrentModification
-		}
+		unchanged = fp == state.NewFingerprint
+	}
+	if !unchanged {
+		return nil, ValidationError(tagChangedReason)
 	}
 	if state.SidecarCreated {
 		return nil, journal.Remove(root, name)

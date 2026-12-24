@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -380,6 +381,9 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if err := s.verifyPathItemsScopeTx(ctx, pathItems, filter, live); err != nil {
 		return BulkOpBatch{}, err
 	}
+	if err := s.refuseUndoOfHiddenTx(ctx, tx, pathItems, writePolicies(filter, live)); err != nil {
+		return BulkOpBatch{}, err
+	}
 	// Check every item before replaying any, so a hidden item refuses the
 	// undo before a file move or a resurrection runs.
 	eligible := items[:0]
@@ -446,7 +450,43 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		id   MediaID
 	}
 	var events []mediaEvent
+	var trashDirsToRemove []string
+	// undoPaths replays the path items that came after a step, last first.
+	left := slices.DeleteFunc(slices.Clone(pathItems), func(item opBatchPathItem) bool { return item.Op == "rmdir" })
+	undoPaths := func(after int) error {
+		for len(left) > 0 {
+			last := left[len(left)-1:]
+			step, err := itemStep(last[0].PriorState)
+			if err != nil {
+				return err
+			}
+			if step <= after {
+				return nil
+			}
+			n, dirs, err := undo.undoPathItemsTx(ctx, last, false)
+			if err != nil {
+				return err
+			}
+			reverted += n
+			trashDirsToRemove = append(trashDirsToRemove, dirs...)
+			left = left[:len(left)-1]
+		}
+		return nil
+	}
+	if movesFiles || kind == string(FilePlanReadTags) {
+		// A later item may start from what an earlier one left.
+		slices.Reverse(eligible)
+	}
 	for _, item := range eligible {
+		if movesFiles {
+			step, err := itemStep(item.PriorState)
+			if err == nil {
+				err = undoPaths(max(step, 0))
+			}
+			if err != nil {
+				return fail(err)
+			}
+		}
 		libraryID, err := visibleMediaTx(ctx, tx, item.MediaID, live)
 		if err != nil {
 			return fail(err)
@@ -494,16 +534,10 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		}
 		reverted++
 	}
-	// Replay non-rmdir path items (renames, moves, trashed files) after media
-	// moves have vacated any colliding targets.
-	var trashDirsToRemove []string
-	if len(pathItems) > 0 {
-		n, dirs, err := undo.undoPathItemsTx(ctx, pathItems, false)
-		if err != nil {
-			return fail(err)
-		}
-		reverted += n
-		trashDirsToRemove = dirs
+	// Replay the rest (renames, moves, trashed files) after media moves have
+	// vacated any colliding targets.
+	if err := undoPaths(-1); err != nil {
+		return fail(err)
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return fail(err)
@@ -518,7 +552,15 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	// see appendMediaEventLocked), still holding s.mu and past guardLocked, exactly
 	// like BulkEditApply / MergeApply / RestoreMedia. A failed outbox append must
 	// not fail the undo — the state is already persisted; the next read reconciles.
+	announced := map[mediaEvent]bool{}
+	for _, id := range undo.updated {
+		events = append(events, mediaEvent{MediaEventUpdated, id})
+	}
 	for _, ev := range events {
+		if announced[ev] {
+			continue
+		}
+		announced[ev] = true
 		if eventErr := s.appendMediaEventLocked(ctx, ev.kind, ev.id, nil, now); eventErr != nil {
 			slog.Warn("media outbox event append failed", "kind", ev.kind, "media", ev.id, "error", eventErr)
 		}
