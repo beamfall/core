@@ -1,6 +1,7 @@
 // Inspector comparing catalog metadata with the tags on disk.
 export const fileInspectorStrings = {
   en: {
+    inspectorNotCompared: "Tags not compared yet",
     inspectorDiskHeading: "Catalog vs. Disk",
     inspectorTagDrift: "Tag drift",
     inspectorInSync: "In sync",
@@ -23,6 +24,7 @@ export const fileInspectorStrings = {
     inspectorSidecars: "Companion sidecars",
   },
   fr: {
+    inspectorNotCompared: "Étiquettes pas encore comparées",
     inspectorDiskHeading: "Catalogue et disque",
     inspectorTagDrift: "Étiquettes divergentes",
     inspectorInSync: "Synchronisé",
@@ -46,6 +48,7 @@ export const fileInspectorStrings = {
     inspectorSidecars: "Sidecars associés",
   },
   de: {
+    inspectorNotCompared: "Tags noch nicht verglichen",
     inspectorDiskHeading: "Katalog und Datenträger",
     inspectorTagDrift: "Tags weichen ab",
     inspectorInSync: "Synchron",
@@ -69,6 +72,7 @@ export const fileInspectorStrings = {
     inspectorSidecars: "Begleitdateien",
   },
   es: {
+    inspectorNotCompared: "Etiquetas aún sin comparar",
     inspectorDiskHeading: "Catálogo y disco",
     inspectorTagDrift: "Etiquetas distintas",
     inspectorInSync: "Sincronizado",
@@ -92,6 +96,7 @@ export const fileInspectorStrings = {
     inspectorSidecars: "Sidecars asociados",
   },
   pt: {
+    inspectorNotCompared: "Tags ainda não comparadas",
     inspectorDiskHeading: "Catálogo e disco",
     inspectorTagDrift: "Tags divergentes",
     inspectorInSync: "Sincronizado",

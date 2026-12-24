@@ -1239,6 +1239,82 @@ describe("MediaManagerPage", () => {
     expect(screen.getByLabelText("Find")).toHaveValue("Solaris");
   });
 
+  // Opens an MKV whose tags the list left out, in a library that writes tags on request.
+  async function openTagItem(user: ReturnType<typeof userEvent.setup>) {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-1",
+        title: "Films",
+        roots: [],
+        fileManagementSpec: {
+          ...DISK_SPEC,
+          capabilities: [...DISK_SPEC.capabilities, "manage.files.tags.embedded"],
+          tagWriteback: { supported: true, formats: ["mkv"] },
+        },
+      } as never,
+    ]);
+    vi.mocked(fetchFileManagementPolicy).mockResolvedValue({
+      libraryID: "lib-1",
+      tagWritebackMode: "manual-only",
+      defaultCollisionPolicy: "fail",
+      pruneEmptyDirs: false,
+      coupleSidecars: true,
+    });
+    vi.mocked(fetchMediaManagerItems).mockResolvedValue({ total: 1, items: manyItems(1) });
+    renderPage();
+    await user.click(await screen.findByText("Item 1"));
+  }
+
+  it("says there is nothing to read instead of offering an empty plan", async () => {
+    const user = userEvent.setup();
+    await openTagItem(user);
+    await user.click(await screen.findByRole("button", { name: "Read all" }));
+    expect(await screen.findByText(/^No tags to read/)).toBeInTheDocument();
+    expect(previewFilePlan).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "tag-readback", mediaIDs: ["n-1"] }),
+    );
+    expect(screen.queryByTestId("file-plan-diff-modal")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [0, 1, 1],
+    [1, 2, 1],
+    [1, 1, 0],
+  ])(
+    "reports refused tag writes: %i applied, %i skipped",
+    async (appliedCount, skippedCount, refused) => {
+      const user = userEvent.setup();
+      await openTagItem(user);
+      const plan = await previewFilePlan({ libraryID: "lib-1", kind: "tag-writeback" });
+      // One row was already marked as skipped in the plan, unless nothing was applied.
+      const known = skippedCount - refused;
+      vi.mocked(previewFilePlan).mockResolvedValue({
+        ...plan,
+        actions: [
+          ...plan.actions,
+          ...Array.from({ length: known }, () => ({
+            ...plan.actions[0],
+            id: "act-1",
+            kind: "skip",
+          })),
+        ],
+      });
+      vi.mocked(applyFilePlan).mockResolvedValue({
+        ...applied,
+        kind: "tag-writeback",
+        appliedCount,
+        skippedCount,
+      });
+      await user.click(await screen.findByRole("button", { name: "Write all" }));
+      await confirmPlan();
+      const refusal = `The server refused to write some tags. Files left unchanged: ${refused}.`;
+      if (refused) expect(await screen.findByText(refusal)).toBeInTheDocument();
+      if (appliedCount) expect(await screen.findByText(/^Applied /)).toBeInTheDocument();
+      else expect(screen.queryByText(/^Applied /)).not.toBeInTheDocument();
+      if (!refused) expect(screen.queryByText(/refused/)).not.toBeInTheDocument();
+    },
+  );
+
   it("opens bulk tagging for a tags link", async () => {
     const user = userEvent.setup();
     renderPage("/?tool=tags");

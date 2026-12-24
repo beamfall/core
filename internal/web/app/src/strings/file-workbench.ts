@@ -1,6 +1,9 @@
 // File management controls and notices on the Media Manager page.
 export const fileWorkbenchStrings = {
   en: {
+    fileWorkNothingToRead:
+      "No tags to read: the server found none it can import, or they match the catalog or are locked.",
+    fileWorkTagsRefused: "The server refused to write some tags. Files left unchanged: {count}.",
     fileWorkTagDrift: "Tag Drift",
     fileWorkNonStandard: "Non-Standard Paths",
     fileWorkUndone: "Undid {kind} ({count} affected).",
@@ -36,6 +39,10 @@ export const fileWorkbenchStrings = {
     fileWorkParseFailed: "Could not apply parsed filename tags.",
   },
   fr: {
+    fileWorkNothingToRead:
+      "Aucune étiquette à lire : le serveur n’en a trouvé aucune à importer, ou elles correspondent au catalogue ou sont verrouillées.",
+    fileWorkTagsRefused:
+      "Le serveur a refusé d’écrire certaines étiquettes. Fichiers laissés tels quels : {count}.",
     fileWorkTagDrift: "Étiquettes divergentes",
     fileWorkNonStandard: "Chemins non standards",
     fileWorkUndone: "Lot annulé : {kind} ({count}).",
@@ -73,6 +80,10 @@ export const fileWorkbenchStrings = {
     fileWorkParseFailed: "Impossible d’appliquer les étiquettes tirées des noms.",
   },
   de: {
+    fileWorkNothingToRead:
+      "Keine Tags zu lesen: Der Server hat keine importierbaren gefunden, oder sie stimmen mit dem Katalog überein oder sind gesperrt.",
+    fileWorkTagsRefused:
+      "Der Server hat das Schreiben einiger Tags abgelehnt. Unveränderte Dateien: {count}.",
     fileWorkTagDrift: "Tag-Abweichung",
     fileWorkNonStandard: "Abweichende Pfade",
     fileWorkUndone: "Rückgängig gemacht: {kind} ({count} betroffen).",
@@ -110,6 +121,10 @@ export const fileWorkbenchStrings = {
     fileWorkParseFailed: "Die Tags aus den Dateinamen konnten nicht übernommen werden.",
   },
   es: {
+    fileWorkNothingToRead:
+      "No hay etiquetas que leer: el servidor no encontró ninguna importable, o coinciden con el catálogo o están bloqueadas.",
+    fileWorkTagsRefused:
+      "El servidor rechazó escribir algunas etiquetas. Archivos sin cambios: {count}.",
     fileWorkTagDrift: "Etiquetas distintas",
     fileWorkNonStandard: "Rutas no estándar",
     fileWorkUndone: "Se deshizo: {kind} ({count}).",
@@ -147,6 +162,10 @@ export const fileWorkbenchStrings = {
     fileWorkParseFailed: "No se pudieron aplicar las etiquetas de los nombres.",
   },
   pt: {
+    fileWorkNothingToRead:
+      "Nenhuma tag para ler: o servidor não encontrou nenhuma importável, ou elas coincidem com o catálogo ou estão bloqueadas.",
+    fileWorkTagsRefused:
+      "O servidor recusou gravar algumas tags. Arquivos sem alterações: {count}.",
     fileWorkTagDrift: "Tags divergentes",
     fileWorkNonStandard: "Caminhos fora do padrão",
     fileWorkUndone: "Desfeito: {kind} ({count}).",

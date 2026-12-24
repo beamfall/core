@@ -779,6 +779,11 @@ export function MediaManagerPage() {
             throw new Error();
         }
       }
+      if (req.kind === "tag-readback" && !plan.actions.some((a) => a.tagDiffs?.length)) {
+        setPlanModalOpen(false);
+        setNotice(t("fileWorkNothingToRead"));
+        return;
+      }
       setLastPlanRequest(withPolicy);
       setActivePlan(plan);
       setPlanModalOpen(true);
@@ -829,14 +834,26 @@ export function MediaManagerPage() {
       }
       setDrawerOpen(false);
       setSelectedPaths(new Set());
+      // The result also counts the rows the plan had already marked as skipped.
+      const refused =
+        activePlan.kind === "tag-writeback"
+          ? res.skippedCount -
+            activePlan.actions.filter(
+              (a) => a.kind === "skip" && !opts.excludedActionIDs.includes(a.id),
+            ).length
+          : 0;
       setNotice(
-        t("fileWorkApplied", {
-          kind: fileKindLabel(res.kind, t),
-          count: res.appliedCount,
-          sidecars: res.sidecarCount,
-        }),
+        refused > 0 && res.appliedCount === 0
+          ? ""
+          : t("fileWorkApplied", {
+              kind: fileKindLabel(res.kind, t),
+              count: res.appliedCount,
+              sidecars: res.sidecarCount,
+            }),
       );
       await refreshWorkspace();
+      if (refused > 0 && libraryID === shownLibrary.current)
+        setError(t("fileWorkTagsRefused", { count: refused }));
     } catch {
       if (libraryID === shownLibrary.current) setError(t("fileWorkApplyFailed"));
     } finally {
@@ -2667,6 +2684,7 @@ function MediaItemInspector({
         }}
         isLocked={isLocked}
         onToggleLock={toggleLock}
+        filePath={item?.filePath}
         diskTags={item?.diskTags}
         sidecars={item?.sidecars}
         storageBacked={storageBacked}

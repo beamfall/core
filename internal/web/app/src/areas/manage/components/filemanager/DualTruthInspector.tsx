@@ -12,6 +12,7 @@ import type {
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
+import { hasTagFormat } from "../../lib/tagFormats";
 
 export interface DualTruthFieldValues {
   title: string;
@@ -25,6 +26,8 @@ export interface DualTruthInspectorProps {
   onChange: (field: keyof DualTruthFieldValues, value: string) => void;
   isLocked: (field: string) => boolean;
   onToggleLock: (field: string) => void | Promise<void>;
+  filePath?: string;
+  /** Empty when the server did not compare the file, as it does for large or video files. */
   diskTags?: DiskTagEntryInfo[];
   sidecars?: CompanionSidecarInfo[];
   storageBacked?: boolean;
@@ -57,6 +60,7 @@ export function DualTruthInspector({
   onChange,
   isLocked,
   onToggleLock,
+  filePath = "",
   diskTags = [],
   sidecars = [],
   storageBacked: storageAvailable = false,
@@ -75,6 +79,7 @@ export function DualTruthInspector({
 
   const extraDiskTags = diskTags.filter((entry) => !CORE_FIELDS.some((f) => f.key === entry.field));
 
+  const compared = diskTags.length > 0;
   const hasDrift = diskTags.some((entry) => entry.drifted);
   const storageBacked =
     storageAvailable &&
@@ -99,11 +104,13 @@ export function DualTruthInspector({
 
   return (
     <div className="space-y-3 text-xs" data-testid="dual-truth-inspector">
-      {storageBacked && diskTags.length > 0 && (
+      {storageBacked && (compared || hasTagFormat(fileManagementSpec, filePath)) && (
         <div className="flex flex-wrap items-center justify-between gap-1.5 rounded border bg-muted/30 px-2 py-1.5">
           <div className="flex items-center gap-1.5">
             <span className="font-semibold">{t("inspectorDiskHeading")}</span>
-            {hasDrift ? (
+            {!compared ? (
+              <span className="text-muted-foreground">{t("inspectorNotCompared")}</span>
+            ) : hasDrift ? (
               <StatusBadge state="amber">{t("inspectorTagDrift")}</StatusBadge>
             ) : (
               <StatusBadge state="green">{t("inspectorInSync")}</StatusBadge>

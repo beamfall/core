@@ -133,4 +133,48 @@ describe("DualTruthInspector", () => {
     expect(screen.getByText("Catalogue et disque")).toBeInTheDocument();
     expect(screen.queryByText(/disk|catalog\b|drift/i)).not.toBeInTheDocument();
   });
+
+  const renderUncompared = (filePath: string, formats: string[], locale: Locale = "en") => {
+    const onSyncFromDisk = vi.fn();
+    render(
+      <DualTruthInspector
+        values={{ title: "Solaris", sortTitle: "Solaris", year: "1972", summary: "" }}
+        onChange={vi.fn()}
+        isLocked={() => false}
+        onToggleLock={vi.fn()}
+        filePath={filePath}
+        storageBacked
+        fileManagementSpec={{ ...SPEC, tagWriteback: { supported: true, formats } }}
+        onSave={vi.fn()}
+        onSyncFromDisk={onSyncFromDisk}
+      />,
+      locale,
+    );
+    return onSyncFromDisk;
+  };
+
+  it.each(["/films/Solaris.mkv", "/films/Solaris.WEBM"])(
+    "offers Read all for %s, which the server did not compare",
+    (path) => {
+      const onSyncFromDisk = renderUncompared(path, ["nfo-sidecar", "mp4", "mkv"]);
+      expect(screen.getByText("Tags not compared yet")).toBeInTheDocument();
+      expect(screen.queryByText("In sync")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Read all" }));
+      expect(onSyncFromDisk).toHaveBeenCalledWith();
+    },
+  );
+
+  it("says in French that the tags were not compared", () => {
+    renderUncompared("/films/Solaris.mkv", ["mkv"], "fr");
+    expect(screen.getByText("Étiquettes pas encore comparées")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["/films/Solaris.avi", ["mp4", "mkv"]],
+    ["/films/Solaris.mkv", ["mp4"]],
+    ["/films/mkv", ["mkv"]],
+  ])("hides Read all for %s when the server's formats are %j", (path, formats) => {
+    renderUncompared(path, formats);
+    expect(screen.queryByRole("button", { name: "Read all" })).not.toBeInTheDocument();
+  });
 });
