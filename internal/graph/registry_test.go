@@ -735,7 +735,7 @@ func TestFieldHandlerWireMetadataExceptions(t *testing.T) {
 		"queueclear":           {"queueClear", "queue", fieldMutation, roleSession, fieldDispatchPlan{30}},
 		"queuemove":            {"queueMove", "queue", fieldMutation, roleSession, fieldDispatchPlan{30}},
 		"queueremove":          {"queueRemove", "queue", fieldMutation, roleSession, fieldDispatchPlan{30}},
-		"createmarker":         {"createMarker", "createMarker", fieldMutation, roleSession | roleManager, fieldDispatchPlan{14}},
+		"createmarker":         {"createMarker", "createMarker", fieldMutation, roleSession | roleManager | roleAdultProfile, fieldDispatchPlan{14}},
 		"artworkcandidates":    {"artworkCandidates", "artworkCandidates", fieldRead, roleSession | roleManager, fieldDispatchPlan{16}},
 		"pinartworkcandidate":  {"pinArtworkCandidate", "pinArtworkCandidate", fieldMutation, roleSession | roleManager | roleAdultProfile, fieldDispatchPlan{16}},
 		"notifications":        {"notifications", "notifications", fieldRead, roleSession, fieldDispatchPlan{88}},

@@ -5700,7 +5700,8 @@ func (h *Handler) activityLog(ctx context.Context, scope auth.Scope, req request
 		Limit:  boundedIntVar(req, "limit", 50, 200),
 		Offset: nonNegativeIntVar(req, "offset"),
 	}
-	if scope.DeviceRole != store.DeviceRoleManager {
+	isManager := scope.DeviceRole == store.DeviceRoleManager && scope.Profile != store.ProfileManaged
+	if !isManager {
 		query.ProfileID = scope.ProfileID
 	}
 	entries, err := h.store.ActivityEntries(ctx, query)
@@ -5722,7 +5723,7 @@ func (h *Handler) activityLog(ctx context.Context, scope auth.Scope, req request
 			LibraryID:   string(entry.LibraryID),
 			SystemActor: entry.SystemActor(),
 		}
-		if scope.DeviceRole == store.DeviceRoleManager {
+		if isManager {
 			resp[i].TokenID = entry.TokenID
 			resp[i].APIKeyID = entry.APIKeyID
 		}
@@ -5746,7 +5747,8 @@ func (h *Handler) activityEntry(ctx context.Context, scope auth.Scope, req reque
 	if err != nil {
 		return ActivityEntryInfo{}, err
 	}
-	if scope.DeviceRole != store.DeviceRoleManager && entry.ProfileID != scope.ProfileID {
+	isManager := scope.DeviceRole == store.DeviceRoleManager && scope.Profile != store.ProfileManaged
+	if !isManager && entry.ProfileID != scope.ProfileID {
 		return ActivityEntryInfo{}, clientError("not found")
 	}
 	info := ActivityEntryInfo{
@@ -5762,7 +5764,7 @@ func (h *Handler) activityEntry(ctx context.Context, scope auth.Scope, req reque
 		LibraryID:   string(entry.LibraryID),
 		SystemActor: entry.SystemActor(),
 	}
-	if scope.DeviceRole == store.DeviceRoleManager {
+	if isManager {
 		info.TokenID = entry.TokenID
 		info.APIKeyID = entry.APIKeyID
 		info.MediaRelationChange = entry.MediaRelationChange
