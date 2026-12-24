@@ -102,6 +102,9 @@ func (h *Handler) assignTag(ctx context.Context, scope auth.Scope, req request) 
 	if err := h.logActivity(ctx, scope, store.ActivityTagAssign, string(assignment.TargetKind), assignment.TargetID, assignment.LibraryID); err != nil {
 		return TagAssignmentInfo{}, err
 	}
+	if assignment.TargetKind == store.TagTargetMedia {
+		h.writeTagsOnEdit(ctx, scope, []store.MediaID{store.MediaID(assignment.TargetID)})
+	}
 	return tagAssignmentInfo(assignment), nil
 }
 
@@ -112,6 +115,9 @@ func (h *Handler) unassignTag(ctx context.Context, scope auth.Scope, req request
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityTagAssign, string(assignment.TargetKind), assignment.TargetID, assignment.LibraryID); err != nil {
 		return TagAssignmentInfo{}, err
+	}
+	if assignment.TargetKind == store.TagTargetMedia {
+		h.writeTagsOnEdit(ctx, scope, []store.MediaID{store.MediaID(assignment.TargetID)})
 	}
 	return tagAssignmentInfo(assignment), nil
 }
@@ -128,6 +134,14 @@ func (h *Handler) bulkAssignTags(ctx context.Context, scope auth.Scope, req requ
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityTagBulkAssign, "batch", stringVar(req, "mode"), ""); err != nil {
 		return TagBulkAssignmentInfo{}, err
+	}
+	if tagTargetKind(req) == store.TagTargetMedia {
+		targets := stringSliceVar(req, "targetIDs")
+		ids := make([]store.MediaID, len(targets))
+		for i, id := range targets {
+			ids[i] = store.MediaID(id)
+		}
+		h.writeTagsOnEdit(ctx, scope, ids)
 	}
 	return TagBulkAssignmentInfo{Affected: result.Affected, Tags: tagInfos(result.Tags)}, nil
 }

@@ -49,6 +49,7 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 		MigrationSourceFactories: map[app.MigrationSourceKey]app.MigrationSourceFactory{},
 		LocalExtractors:          map[string][]scanpkg.LocalExtractor{},
 		HydrationMappers:         map[string]app.HydrationMapper{},
+		OwnsFolderFiles:          map[string]func(map[string]string) bool{},
 		EnrichmentProvider: func(enabled bool) app.EnrichmentProvider {
 			return enrichmentProvider{Provider: enrichment.New(enabled)}
 		},
@@ -56,6 +57,7 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 	if active[filmtv.PluginID] {
 		hooks.Parsers[filmtv.PluginID] = filmtv.New()
 		hooks.HydrationMappers[filmtv.PluginID] = newFilmTVHydrationMapper()
+		hooks.OwnsFolderFiles[filmtv.PluginID] = filmtvFolderFileOwner()
 		hooks.IdentifyScorers[filmtv.PluginID] = app.IdentifyScorerHook{
 			Scorer: filmtv.NewScorer(), Threshold: filmtv.AutoApplyThreshold,
 			CandidateScorers: newFilmTVEpisodeOrder(),

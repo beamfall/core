@@ -5,27 +5,32 @@ import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadMediaArtwork } from "@/lib/api";
 import {
+  applyFilePlan,
+  applyParseFilenames,
   assignTag,
+  auditLibraryDiskHygiene,
   createManagedFolder,
   createTag,
-  deleteManagedPath,
   editMediaMetadata,
   fetchArtworkCandidates,
+  fetchFileManagementPolicy,
   fetchFolderMetadata,
   fetchLibraries,
   fetchMediaManagerFolderTree,
   fetchMediaManagerItems,
   fetchMediaMetadata,
+  fetchRecentBatches,
   fetchTagAssignments,
   fetchTags,
-  moveManagedMedia,
   pinArtworkCandidate,
-  previewManagedMediaMove,
-  renameManagedPath,
+  previewFilePlan,
+  previewParseFilenames,
   restoreMedia,
+  setFileManagementPolicy,
   setFolderMetadata,
   setMediaFieldLock,
   trashMedia,
+  undoBatch,
   uploadFolderArtwork,
 } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
@@ -42,13 +47,10 @@ vi.mock("@/lib/graphql", () => ({
   fetchMediaManagerFolderTree: vi.fn(),
   fetchMediaManagerItems: vi.fn(),
   createManagedFolder: vi.fn(),
-  renameManagedPath: vi.fn(),
-  deleteManagedPath: vi.fn(),
   trashMedia: vi.fn(),
   restoreMedia: vi.fn(),
-  previewManagedMediaMove: vi.fn(),
-  moveManagedMedia: vi.fn(),
   fetchFolderMetadata: vi.fn(),
+  setFileManagementPolicy: vi.fn(),
   setFolderMetadata: vi.fn(),
   uploadFolderArtwork: vi.fn(),
   fetchMediaMetadata: vi.fn(),
@@ -61,6 +63,14 @@ vi.mock("@/lib/graphql", () => ({
   unassignTag: vi.fn(),
   fetchArtworkCandidates: vi.fn(),
   pinArtworkCandidate: vi.fn(),
+  fetchRecentBatches: vi.fn(),
+  auditLibraryDiskHygiene: vi.fn(),
+  fetchFileManagementPolicy: vi.fn(),
+  previewFilePlan: vi.fn(),
+  applyFilePlan: vi.fn(),
+  previewParseFilenames: vi.fn(),
+  applyParseFilenames: vi.fn(),
+  undoBatch: vi.fn(),
 }));
 
 vi.mock("../lib/mediaUpload", () => ({
@@ -78,6 +88,18 @@ vi.mock("../lib/smartUploadPlanner", async (importOriginal) => {
     planMediaUploads: vi.fn(),
   };
 });
+
+const DISK_SPEC = {
+  storageBacked: true,
+  capabilities: [
+    "manage.files.browse",
+    "manage.files.rename",
+    "manage.files.move",
+    "manage.files.organize",
+    "manage.files.trash",
+  ],
+  presets: [],
+};
 
 const SAMPLE_TREE = {
   name: "Films",
@@ -148,6 +170,27 @@ const SAMPLE_ITEMS = [
   },
 ];
 
+const applied = {
+  batchID: "b1",
+  planHash: "reviewed",
+  kind: "rename",
+  appliedCount: 1,
+  skippedCount: 0,
+  sidecarCount: 1,
+  reversible: true,
+};
+async function confirmPlan() {
+  const apply = await screen.findByRole("button", { name: "Apply (1)" });
+  expect(applyFilePlan).not.toHaveBeenCalled();
+  fireEvent.click(apply);
+  expect(applyFilePlan).toHaveBeenCalledWith({
+    libraryID: "lib-1",
+    planHash: "reviewed",
+    excludedActionIDs: [],
+    collisionPolicy: "fail",
+  });
+}
+
 function renderPage() {
   return render(
     <I18nProvider>
@@ -161,6 +204,31 @@ function renderPage() {
 describe("MediaManagerPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(previewFilePlan).mockImplementation(async ({ libraryID, kind, renames, paths }) => ({
+      libraryID,
+      kind,
+      planHash: "reviewed",
+      hasConflicts: false,
+      actions: [
+        {
+          id: "act-0",
+          kind,
+          oldPath: renames?.[0].path ?? paths?.[0] ?? "",
+          newPath: "/media/films/Renamed",
+          conflict: false,
+          sidecars: ["/media/films/Solaris.en.srt"],
+        },
+      ],
+      summary: {
+        totalActions: 1,
+        moveCount: 0,
+        renameCount: 0,
+        tagWriteCount: 0,
+        sidecarCount: 1,
+        conflictCount: 0,
+      },
+    }));
+    vi.mocked(applyFilePlan).mockReset().mockResolvedValue(applied);
     vi.mocked(fetchLibraries).mockResolvedValue([
       {
         id: "lib-1",
@@ -171,6 +239,7 @@ describe("MediaManagerPage", () => {
         showOnHome: true,
         previewClips: false,
         roots: ["/media/films"],
+        fileManagementSpec: DISK_SPEC,
       } as never,
     ]);
     vi.mocked(fetchMediaManagerFolderTree).mockResolvedValue(SAMPLE_TREE);
@@ -196,6 +265,23 @@ describe("MediaManagerPage", () => {
     });
     vi.mocked(fetchTags).mockResolvedValue([]);
     vi.mocked(fetchArtworkCandidates).mockResolvedValue([]);
+    vi.mocked(fetchRecentBatches).mockResolvedValue([]);
+    vi.mocked(auditLibraryDiskHygiene).mockResolvedValue({
+      libraryID: "lib-1",
+      auditedAt: "2026-12-23T12:00:00Z",
+      tagDriftCount: 0,
+      nonStandardPathCount: 0,
+      duplicateCount: 0,
+      orphanSidecarCount: 0,
+      findings: [],
+    });
+    vi.mocked(fetchFileManagementPolicy).mockResolvedValue({
+      libraryID: "lib-1",
+      tagWritebackMode: "off",
+      defaultCollisionPolicy: "fail",
+      pruneEmptyDirs: true,
+      coupleSidecars: true,
+    });
     vi.mocked(fetchFolderMetadata).mockResolvedValue({
       libraryID: "lib-1",
       path: "/media/films/Inbox",
@@ -352,6 +438,7 @@ describe("MediaManagerPage", () => {
     expect(screen.queryByText("Could not load more items. Try again.")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    await confirmPlan();
     await waitFor(() =>
       expect(fetchMediaManagerItems).toHaveBeenLastCalledWith(
         expect.objectContaining({ offset: 0, limit: 125 }),
@@ -381,6 +468,7 @@ describe("MediaManagerPage", () => {
     vi.mocked(fetchMediaManagerItems).mockClear();
 
     fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    await confirmPlan();
     await waitFor(() => expect(fetchMediaManagerItems).toHaveBeenCalledTimes(2));
     expect(fetchMediaManagerItems).toHaveBeenNthCalledWith(
       1,
@@ -421,8 +509,8 @@ describe("MediaManagerPage", () => {
 
   it("keeps the folders of the library on screen when an earlier library answers late", async () => {
     vi.mocked(fetchLibraries).mockResolvedValue([
-      { id: "lib-a", title: "Library A", roots: [] } as never,
-      { id: "lib-b", title: "Library B", roots: [] } as never,
+      { id: "lib-a", title: "Library A", roots: [], fileManagementSpec: DISK_SPEC } as never,
+      { id: "lib-b", title: "Library B", roots: [], fileManagementSpec: DISK_SPEC } as never,
     ]);
     const treeOf = (name: string) => ({
       ...SAMPLE_TREE,
@@ -451,10 +539,10 @@ describe("MediaManagerPage", () => {
 
   it("stays in the folder opened while a rename was saving", async () => {
     let finishRename = () => {};
-    vi.mocked(renameManagedPath).mockImplementation(
+    vi.mocked(applyFilePlan).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          finishRename = () => resolve({ path: "/media/films/Renamed" } as never);
+          finishRename = () => resolve(applied);
         }),
     );
     renderPage();
@@ -462,6 +550,13 @@ describe("MediaManagerPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rename folder Inbox" }));
     fireEvent.change(screen.getByDisplayValue("Inbox"), { target: { value: "Renamed" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    expect(previewFilePlan).toHaveBeenCalledWith({
+      libraryID: "lib-1",
+      kind: "rename",
+      renames: [{ path: "/media/films/Inbox", name: "Renamed" }],
+      collisionPolicy: "fail",
+    });
+    await confirmPlan();
     fireEvent.click(screen.getByRole("button", { name: "Archive" }));
     fireEvent.click(screen.getByRole("button", { name: "Rename folder Archive" }));
     vi.mocked(fetchMediaManagerItems).mockClear();
@@ -475,10 +570,10 @@ describe("MediaManagerPage", () => {
 
   it("keeps a rename form opened for another file while the first one saved", async () => {
     let finishRename = () => {};
-    vi.mocked(renameManagedPath).mockImplementation(
+    vi.mocked(applyFilePlan).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          finishRename = () => resolve({ path: "/media/films/A.mkv" } as never);
+          finishRename = () => resolve(applied);
         }),
     );
     const files = ["one", "two"].map((name) => ({
@@ -492,6 +587,7 @@ describe("MediaManagerPage", () => {
     renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Rename" }))[0]);
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    await confirmPlan();
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     fireEvent.change(screen.getByDisplayValue("two.mkv"), { target: { value: "Typed" } });
     await act(async () => finishRename());
@@ -549,15 +645,16 @@ describe("MediaManagerPage", () => {
       total: 1,
     }));
     let finishTrash = () => {};
-    vi.mocked(deleteManagedPath).mockImplementation(
+    vi.mocked(applyFilePlan).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          finishTrash = () => resolve(undefined as never);
+          finishTrash = () => resolve(applied);
         }),
     );
     renderPage();
     expect(await screen.findByText("Solaris")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    await confirmPlan();
     fireEvent.click(screen.getByRole("tab", { name: /Unmatched/ }));
     expect(await screen.findByText("Stalker")).toBeInTheDocument();
     vi.mocked(fetchMediaManagerItems).mockClear();
@@ -596,7 +693,6 @@ describe("MediaManagerPage", () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
         return { items: SAMPLE_ITEMS, total: 1 };
       });
-      vi.mocked(deleteManagedPath).mockResolvedValue(undefined as never);
       const before = await row();
       fireEvent.click(before);
       fireEvent.click(await screen.findByRole("button", { name: "Save" }));
@@ -607,6 +703,7 @@ describe("MediaManagerPage", () => {
 
       vi.mocked(fetchMediaManagerItems).mockResolvedValue({ items: [], total: 0 });
       fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+      await confirmPlan();
       await screen.findByText("No items match this folder and filter.");
       fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
       expect(screen.getByRole("region", { name: "Media Manager" })).toHaveFocus();
@@ -633,49 +730,26 @@ describe("MediaManagerPage", () => {
 
     // Multi-select item and open Move Preview dialog
     await user.click(screen.getByLabelText("Select Solaris"));
-    vi.mocked(previewManagedMediaMove).mockResolvedValue({
-      sourceLibraryID: "lib-1",
+    await user.click(screen.getByRole("button", { name: "Move selected" }));
+    await user.click(await screen.findByRole("button", { name: "Preview move" }));
+    expect(
+      await screen.findByText("/media/films/Solaris.en.srt", { exact: false }),
+    ).toBeInTheDocument();
+    expect(previewFilePlan).toHaveBeenCalledWith({
+      libraryID: "lib-1",
+      kind: "move",
+      paths: [SAMPLE_ITEMS[0].filePath],
       destinationLibraryID: "lib-1",
       destinationFolder: "/media/films",
-      sidecarCount: 2,
-      hasConflicts: false,
-      items: [
-        {
-          sourcePath: "/media/films/Inbox/Solaris (1972).mkv",
-          destinationPath: "/media/films/Solaris (1972).mkv",
-          kind: "file",
-          mediaID: "m-1",
-          conflict: false,
-        },
-        {
-          sourcePath: "/media/films/Inbox/Solaris (1972).en.srt",
-          destinationPath: "/media/films/Solaris (1972).en.srt",
-          kind: "sidecar",
-          mediaID: "m-1",
-          conflict: false,
-        },
-      ],
+      collisionPolicy: "fail",
     });
-    vi.mocked(moveManagedMedia).mockResolvedValue({
-      movedCount: 2,
-      sidecarCount: 1,
-      items: [],
-    });
-
-    await user.click(screen.getByRole("button", { name: "Move selected" }));
-    expect(
-      (await screen.findByText("1 companion sidecars included").catch(() => null)) ??
-        (await screen.findByText("2 companion sidecars included")),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Move files" }));
-    await waitFor(() =>
-      expect(moveManagedMedia).toHaveBeenCalledWith(
-        expect.objectContaining({
-          sourceLibraryID: "lib-1",
-          paths: ["/media/films/Inbox/Solaris (1972).mkv"],
-        }),
-      ),
-    );
+    vi.mocked(fetchRecentBatches).mockResolvedValueOnce([
+      { batchID: "b1", kind: "move", affected: 1, reversible: true, createdAt: "" },
+    ]);
+    vi.mocked(undoBatch).mockResolvedValueOnce({ batchID: "b1", kind: "move", affected: 1 });
+    await confirmPlan();
+    await user.click(await screen.findByRole("button", { name: "Undo move batch b1" }));
+    expect(undoBatch).toHaveBeenCalledWith("b1");
 
     // Open Smart Uploader and drop a movie file
     await user.click(screen.getByRole("button", { name: "Smart upload" }));
@@ -742,7 +816,6 @@ describe("MediaManagerPage", () => {
     expect(uploadFolderArtwork).toBeDefined();
     expect(setMediaFieldLock).toBeDefined();
     expect(pinArtworkCandidate).toBeDefined();
-    expect(deleteManagedPath).toBeDefined();
 
     vi.mocked(createManagedFolder).mockResolvedValue({
       path: "/media/films/NewDir",
@@ -755,21 +828,260 @@ describe("MediaManagerPage", () => {
       expect(createManagedFolder).toHaveBeenCalledWith("lib-1", "/media/films", "NewDir"),
     );
 
-    vi.mocked(renameManagedPath).mockResolvedValue({
-      path: "/media/films/Inbox/Solaris-Remastered.mkv",
-      kind: "file",
-    });
     await user.click(screen.getByRole("button", { name: "Rename" }));
     const renameInputs = screen.getAllByDisplayValue("Solaris (1972).mkv");
     await user.clear(renameInputs[0]);
     await user.type(renameInputs[0], "Solaris-Remastered.mkv");
     await user.click(screen.getByRole("button", { name: "Save name" }));
-    await waitFor(() =>
-      expect(renameManagedPath).toHaveBeenCalledWith(
-        "lib-1",
-        "/media/films/Inbox/Solaris (1972).mkv",
-        "Solaris-Remastered.mkv",
-      ),
+    expect(previewFilePlan).toHaveBeenCalledWith({
+      libraryID: "lib-1",
+      kind: "rename",
+      renames: [{ path: SAMPLE_ITEMS[0].filePath, name: "Solaris-Remastered.mkv" }],
+      collisionPolicy: "fail",
+    });
+    await confirmPlan();
+  });
+
+  it("rechecks template names in the original folder and applies only the in-place hash", async () => {
+    const oldPath = SAMPLE_ITEMS[0].filePath;
+    const plan = {
+      libraryID: "lib-1",
+      kind: "rename",
+      hasConflicts: false,
+      summary: {
+        totalActions: 1,
+        moveCount: 0,
+        renameCount: 1,
+        tagWriteCount: 0,
+        sidecarCount: 0,
+        conflictCount: 0,
+      },
+    };
+    const action = { id: "act-0", kind: "rename", oldPath, conflict: false };
+    vi.mocked(previewFilePlan)
+      .mockResolvedValueOnce({
+        ...plan,
+        planHash: "unsafe-root",
+        actions: [{ ...action, newPath: "/media/films/Solaris.mkv" }],
+      })
+      .mockResolvedValueOnce({
+        ...plan,
+        planHash: "reviewed",
+        actions: [{ ...action, newPath: "/media/films/Inbox/Solaris.mkv" }],
+      });
+    renderPage();
+    await screen.findByText("Solaris");
+    fireEvent.click(screen.getByTestId("open-template-drawer-btn"));
+    fireEvent.change(screen.getByLabelText("Template"), {
+      target: { value: "{media.year}/{media.title}" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview Plan" }));
+    await screen.findByText(/→ \/media\/films\/Inbox\/Solaris\.mkv/);
+    expect(previewFilePlan).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        kind: "rename",
+        template: "{media.title}",
+      }),
     );
+    expect(previewFilePlan).toHaveBeenNthCalledWith(2, {
+      libraryID: "lib-1",
+      kind: "rename",
+      renames: [{ path: oldPath, name: "Solaris.mkv" }],
+      collisionPolicy: "fail",
+    });
+    await confirmPlan();
+  });
+
+  it("previews selected trash as a single batch and leaves cancelled files untouched", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Select Solaris"));
+    fireEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(previewFilePlan).toHaveBeenCalledWith({
+      libraryID: "lib-1",
+      kind: "trash",
+      paths: [SAMPLE_ITEMS[0].filePath],
+      collisionPolicy: "fail",
+    });
+    expect(applyFilePlan).not.toHaveBeenCalled();
+    expect(trashMedia).not.toHaveBeenCalled();
+  });
+
+  it("enables manual and sidecar writeback separately using the library policy", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-1",
+        title: "Films",
+        roots: [],
+        fileManagementSpec: {
+          storageBacked: true,
+          capabilities: [
+            "manage.files.browse",
+            "manage.files.tags.embedded",
+            "manage.files.sidecars",
+          ],
+          tagWriteback: { supported: true },
+        },
+      } as never,
+    ]);
+    const policy = {
+      libraryID: "lib-1",
+      tagWritebackMode: "off" as const,
+      defaultCollisionPolicy: "fail" as const,
+      coupleSidecars: false,
+      pruneEmptyDirs: false,
+    };
+    vi.mocked(fetchFileManagementPolicy).mockResolvedValue(policy);
+    vi.mocked(setFileManagementPolicy)
+      .mockResolvedValueOnce({ ...policy, tagWritebackMode: "manual-only" })
+      .mockResolvedValueOnce({ ...policy, tagWritebackMode: "manual-only", coupleSidecars: true })
+      .mockResolvedValueOnce({ ...policy, tagWritebackMode: "on-edit", coupleSidecars: true });
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Select Solaris"));
+    expect(screen.getByRole("button", { name: "Write tags to disk" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move selected" })).toBeDisabled();
+    fireEvent.click(await screen.findByLabelText("Allow manual tag writeback"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Write tags to disk" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByLabelText("Allow sidecar writeback"));
+    await waitFor(() => expect(screen.getByLabelText("Allow sidecar writeback")).toBeChecked());
+    expect(setFileManagementPolicy).toHaveBeenNthCalledWith(1, {
+      libraryID: "lib-1",
+      tagWritebackMode: "manual-only",
+    });
+    expect(setFileManagementPolicy).toHaveBeenNthCalledWith(2, {
+      libraryID: "lib-1",
+      coupleSidecars: true,
+    });
+    fireEvent.click(screen.getByLabelText("Write tags automatically after edits"));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Write tags automatically after edits")).toBeChecked(),
+    );
+    expect(setFileManagementPolicy).toHaveBeenNthCalledWith(3, {
+      libraryID: "lib-1",
+      tagWritebackMode: "on-edit",
+    });
+    expect(screen.getByRole("button", { name: "Write tags to disk" })).toBeEnabled();
+    expect(applyFilePlan).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    null,
+    undefined,
+    { storageBacked: true },
+    { storageBacked: true, capabilities: ["move", "rename"] },
+    { storageBacked: false, capabilities: [] },
+  ])("hides filesystem chrome without explicit disk support: %j", async (fileManagementSpec) => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-livetv",
+        title: "Live TV",
+        pluginID: "livetv",
+        restricted: false,
+        showOnHome: true,
+        previewClips: false,
+        roots: [],
+        fileManagementSpec,
+      } as never,
+    ]);
+
+    renderPage();
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+
+    // Non-storage banner shown; folder tree, uploader, template drawer, and disk-hygiene tabs hidden.
+    expect(screen.getByTestId("non-storage-library-banner")).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Folders" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("open-template-drawer-btn")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upload files" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Tag Drift/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Non-Standard Paths/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Duplicates/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Trash/i })).not.toBeInTheDocument();
+
+    // Catalog tabs remain visible.
+    expect(screen.getByRole("tab", { name: /All/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Unmatched/i })).toBeInTheDocument();
+    expect(fetchMediaManagerFolderTree).not.toHaveBeenCalled();
+    expect(fetchFileManagementPolicy).not.toHaveBeenCalled();
+    expect(auditLibraryDiskHygiene).not.toHaveBeenCalled();
+    expect(fetchRecentBatches).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move to trash Solaris" })).toBeDisabled();
+  });
+
+  it("keeps disk actions unavailable after library discovery fails", async () => {
+    vi.mocked(fetchLibraries).mockRejectedValueOnce(new Error("offline"));
+    renderPage();
+    await screen.findByRole("alert");
+    expect(screen.queryByTestId("open-template-drawer-btn")).not.toBeInTheDocument();
+    expect(fetchMediaManagerFolderTree).not.toHaveBeenCalled();
+    expect(previewFilePlan).not.toHaveBeenCalled();
+  });
+
+  it("renders UndoHistoryBar, disk-hygiene filter tabs, and supports Keyboard Cull Mode", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchRecentBatches).mockResolvedValue([
+      {
+        batchID: "batch-99",
+        libraryID: "lib-1",
+        kind: "organize",
+        affected: 4,
+        createdAt: "2026-12-23T12:00:00Z",
+        reversible: true,
+      },
+    ]);
+    vi.mocked(auditLibraryDiskHygiene).mockResolvedValue({
+      libraryID: "lib-1",
+      auditedAt: "2026-12-23T12:00:00Z",
+      tagDriftCount: 2,
+      nonStandardPathCount: 3,
+      duplicateCount: 1,
+      orphanSidecarCount: 0,
+      findings: [],
+    });
+    vi.mocked(undoBatch).mockResolvedValue({
+      batchID: "batch-99",
+      kind: "organize",
+      affected: 4,
+      notRestored: [
+        { path: "/media/in/a.mp4", reason: "another file is in its place" },
+        { path: "/media/in/b.srt", reason: "it stays with its file" },
+      ],
+    });
+
+    // Guard unused imported mocks
+    expect(previewFilePlan).toBeDefined();
+    expect(applyFilePlan).toBeDefined();
+    expect(previewParseFilenames).toBeDefined();
+    expect(applyParseFilenames).toBeDefined();
+
+    renderPage();
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+
+    // UndoHistoryBar renders and triggers undoBatch
+    expect(await screen.findByTestId("undo-history-bar")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /undo organize batch batch-99/i }));
+    await waitFor(() => expect(undoBatch).toHaveBeenCalledWith("batch-99"));
+    // Files that could not go back are named, each with its reason.
+    expect(
+      await screen.findByText(
+        "Undone, but these files could not be put back: /media/in/a.mp4 (another file is in its place); /media/in/b.srt (it stays with its file)",
+      ),
+    ).toBeInTheDocument();
+
+    // Disk-hygiene tabs with count badges are present
+    expect(screen.getByRole("tab", { name: /Tag Drift/i })).toHaveTextContent("2");
+    expect(screen.getByRole("tab", { name: /Non-Standard Paths/i })).toHaveTextContent("3");
+    expect(screen.getByRole("tab", { name: /Duplicates/i })).toHaveTextContent("1");
+
+    // Keyboard Cull Mode toggle + shortcuts (5 stars, P pick)
+    await user.click(screen.getByTestId("cull-mode-toggle"));
+    expect(screen.getByTestId("cull-mode-hint")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "5" });
+    fireEvent.keyDown(window, { key: "p" });
+    expect(screen.getByText("★★★★★")).toBeInTheDocument();
+    expect(screen.getByText("Pick")).toBeInTheDocument();
   });
 });

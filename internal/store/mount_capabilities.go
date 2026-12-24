@@ -25,6 +25,7 @@ type MountCapabilities struct {
 	Hardlinks              CapabilityStatus `json:"hardlinks"`
 	AtomicRename           CapabilityStatus `json:"atomicRename"`
 	CaseSensitive          CapabilityStatus `json:"caseSensitive"`
+	UnicodeSensitive       CapabilityStatus `json:"unicodeSensitive"`
 	PermissionPreservation CapabilityStatus `json:"permissionPreservation"`
 	StableFileIdentity     CapabilityStatus `json:"stableFileIdentity"`
 	ProbedAt               time.Time        `json:"probedAt"`
@@ -104,6 +105,17 @@ func (p *mountCapabilityProbe) probe(path string, reprobe bool) (MountCapabiliti
 		return MountCapabilities{}, err
 	}
 	if entry, ok := p.cache.Mounts[key]; ok && !reprobe {
+		// An observation cached before this capability existed lacks it.
+		unobserved := entry.Capabilities.UnicodeSensitive == ""
+		if unobserved {
+			entry.Capabilities.UnicodeSensitive = probeUnicodeSensitivityIn(canonical)
+			p.cache.Mounts[key] = entry
+		}
+		if unobserved && p.seen[key] {
+			if err := p.save(); err != nil {
+				return MountCapabilities{}, err
+			}
+		}
 		if !p.seen[key] {
 			entry.Capabilities.StableFileIdentity = compareCachedFileIdentity(entry)
 			p.cache.Mounts[key] = entry
@@ -118,6 +130,9 @@ func (p *mountCapabilityProbe) probe(path string, reprobe bool) (MountCapabiliti
 	capabilities, err := p.run(canonical)
 	if err != nil {
 		return MountCapabilities{}, err
+	}
+	if capabilities.UnicodeSensitive == "" {
+		capabilities.UnicodeSensitive = CapabilityUnknown
 	}
 	capabilities.Mount = mount
 	capabilities.StableFileIdentity = CapabilityUnknown
@@ -194,6 +209,7 @@ func probeMountCapabilities(path string) (MountCapabilities, error) {
 		Hardlinks:              CapabilityUnknown,
 		AtomicRename:           CapabilityUnknown,
 		CaseSensitive:          CapabilityUnknown,
+		UnicodeSensitive:       CapabilityUnknown,
 		PermissionPreservation: CapabilityUnknown,
 		StableFileIdentity:     CapabilityUnknown,
 	}
@@ -206,6 +222,7 @@ func probeMountCapabilities(path string) (MountCapabilities, error) {
 	result.Hardlinks = probeHardlinks(dir)
 	result.AtomicRename = probeAtomicRename(dir)
 	result.CaseSensitive = probeCaseSensitivity(dir)
+	result.UnicodeSensitive = probeUnicodeSensitivity(dir)
 	result.PermissionPreservation = probePermissionPreservation(dir)
 	return result, nil
 }
@@ -251,8 +268,27 @@ func probeAtomicRename(dir string) CapabilityStatus {
 }
 
 func probeCaseSensitivity(dir string) CapabilityStatus {
-	source := filepath.Join(dir, "case-Probe")
-	alternate := filepath.Join(dir, "CASE-pROBE")
+	return probeNameSensitivity(dir, "case-Probe", "CASE-pROBE")
+}
+
+// probeUnicodeSensitivity reports whether composed and decomposed spellings of
+// one name are two entries.
+func probeUnicodeSensitivity(dir string) CapabilityStatus {
+	return probeNameSensitivity(dir, "unicode-\u00e9", "unicode-e\u0301")
+}
+
+func probeUnicodeSensitivityIn(path string) CapabilityStatus {
+	dir, err := os.MkdirTemp(path, ".beamfall-mount-probe-*")
+	if err != nil {
+		return CapabilityUnknown
+	}
+	defer os.RemoveAll(dir)
+	return probeUnicodeSensitivity(dir)
+}
+
+func probeNameSensitivity(dir, name, otherSpelling string) CapabilityStatus {
+	source := filepath.Join(dir, name)
+	alternate := filepath.Join(dir, otherSpelling)
 	if err := os.WriteFile(source, []byte("beamfall"), 0o600); err != nil {
 		return CapabilityUnknown
 	}

@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -54,6 +56,15 @@ type BulkOpBatch struct {
 	ID       string
 	Kind     string
 	Affected int
+	// NotRestored lists what an undo could not put back. The rest of the batch
+	// is undone.
+	NotRestored []UndoProblem
+}
+
+// UndoProblem names a file an undo could not put back, and why.
+type UndoProblem struct {
+	Path   string
+	Reason string
 }
 
 // bulkEditItemState is the per-item journal snapshot for a bulk edit. Edited
@@ -362,10 +373,27 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
+	pathItems, err := batchPathItemsTx(ctx, tx, batchID)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	if err := s.verifyPathItemsScopeTx(ctx, pathItems, filter, live); err != nil {
+		return BulkOpBatch{}, err
+	}
 	// Check every item before replaying any, so a hidden item refuses the
 	// undo before a file move or a resurrection runs.
 	eligible := items[:0]
+	movesFiles := kind == opKindMove || kind == opKindFileRename || kind == opKindOrganize
 	for _, item := range items {
+		if movesFiles {
+			var state fileMoveItemState
+			if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
+				return BulkOpBatch{}, err
+			}
+			if err := s.verifyMoveScope(ctx, state.SourceLibraryID, state.TargetLibraryID, filter, live); err != nil {
+				return BulkOpBatch{}, err
+			}
+		}
 		ok, err := undoMediaTargetTx(ctx, tx, item.MediaID, filter, live)
 		if err != nil {
 			return BulkOpBatch{}, err
@@ -375,7 +403,39 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		}
 	}
 
+	var createdUndoDirs []string
+	undo, err := s.newBatchUndo(ctx, tx, now)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	fail := func(err error) (BulkOpBatch, error) {
+		err = undo.rollback(err)
+		for i := len(createdUndoDirs) - 1; i >= 0; i-- {
+			if pRoot, oErr := openManagedDir(filepath.Dir(createdUndoDirs[i])); oErr == nil {
+				_ = pRoot.Remove(filepath.Base(createdUndoDirs[i]))
+				_ = pRoot.Close()
+			}
+		}
+		return BulkOpBatch{}, err
+	}
+	var moved []opBatchItem
+	if movesFiles {
+		moved = eligible
+	}
+	if err := undo.checkDrives(moved, pathItems); err != nil {
+		return BulkOpBatch{}, err
+	}
+
 	reverted := 0
+	// Recreate any pruned empty directories before moving files back.
+	if len(pathItems) > 0 {
+		n, dirs, err := undo.undoPathItemsTx(ctx, pathItems, true)
+		createdUndoDirs = dirs
+		if err != nil {
+			return fail(err)
+		}
+		reverted += n
+	}
 	// Realtime events to emit per reverted item, AFTER the catalog tx commits
 	// (see the emit loop below). A field/path-state undo (bulk edit, organize,
 	// move) restores prior values on a still-present Media → media.updated. A
@@ -386,10 +446,6 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		id   MediaID
 	}
 	var events []mediaEvent
-	var diskMoves []organizeMove
-	fail := func(err error) (BulkOpBatch, error) {
-		return BulkOpBatch{}, compensateFileMoves(err, diskMoves)
-	}
 	for _, item := range eligible {
 		libraryID, err := visibleMediaTx(ctx, tx, item.MediaID, live)
 		if err != nil {
@@ -406,12 +462,8 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
-		case opKindOrganize, opKindMove:
-			move, moved, err := s.undoFileMoveItemTx(ctx, tx, item)
-			if moved {
-				diskMoves = append(diskMoves, move)
-			}
-			if err != nil {
+		case opKindOrganize, opKindMove, opKindFileRename:
+			if err := undo.undoFileMoveTx(ctx, item, libraryID); err != nil {
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
@@ -430,13 +482,37 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
+		case string(FilePlanReadTags):
+			if err := undoBulkEditItemTx(ctx, tx, item); err != nil {
+				return fail(err)
+			}
+			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
+		case opKindFileTrash, opKindFileHygiene, opKindFileWriteTags:
+			// Handled via op_batch_path_item below.
 		default:
 			return fail(ValidationError("unknown batch kind"))
 		}
 		reverted++
 	}
+	// Replay non-rmdir path items (renames, moves, trashed files) after media
+	// moves have vacated any colliding targets.
+	var trashDirsToRemove []string
+	if len(pathItems) > 0 {
+		n, dirs, err := undo.undoPathItemsTx(ctx, pathItems, false)
+		if err != nil {
+			return fail(err)
+		}
+		reverted += n
+		trashDirsToRemove = dirs
+	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return fail(err)
+	}
+	if err := undo.journal.Finish(true); err != nil {
+		slog.Error("clean up committed tag undo", "batch", batchID, "error", err)
+	}
+	for _, td := range trashDirsToRemove {
+		_ = os.RemoveAll(td)
 	}
 	// Emit the realtime events AFTER the catalog tx committed (cross-DB ordering:
 	// see appendMediaEventLocked), still holding s.mu and past guardLocked, exactly
@@ -447,7 +523,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 			slog.Warn("media outbox event append failed", "kind", ev.kind, "media", ev.id, "error", eventErr)
 		}
 	}
-	return BulkOpBatch{ID: batchID, Kind: kind, Affected: reverted}, nil
+	return BulkOpBatch{ID: batchID, Kind: kind, Affected: reverted, NotRestored: undo.problems}, nil
 }
 
 // undoBulkEditItemTx restores one bulk-edit item's prior field values. Every
@@ -585,7 +661,7 @@ func visibleMediaTx(ctx context.Context, tx *sql.Tx, id MediaID, filter LibraryF
 // mediaFieldsTx loads a Media's declared field values inside a transaction (the
 // read-side twin of mediaFieldsSQL, used so apply snapshots the values it is
 // about to overwrite within the same transaction).
-func mediaFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID) ([]MediaField, error) {
+func mediaFieldsTx(ctx context.Context, tx rowsQueryer, id MediaID) ([]MediaField, error) {
 	fields := []MediaField{}
 	for _, table := range mediaFieldTables {
 		column := "value"

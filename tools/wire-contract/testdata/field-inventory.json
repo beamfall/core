@@ -396,6 +396,20 @@
       ]
     },
     {
+      "field": "auditlibrarydiskhygiene",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "auditedAt",
+        "duplicateCount",
+        "findings",
+        "libraryID",
+        "nonStandardPathCount",
+        "orphanSidecarCount",
+        "tagDriftCount"
+      ]
+    },
+    {
       "field": "backup",
       "effect": "write",
       "tier": "admin",
@@ -475,7 +489,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -516,7 +531,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -756,7 +772,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -935,6 +952,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "fileManagementSpec",
         "icon",
         "iconChoice",
         "id",
@@ -1549,6 +1567,48 @@
       "children": [
         "kid",
         "publicKey"
+      ]
+    },
+    {
+      "field": "filemanagementpolicy",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "coupleSidecars",
+        "customTemplate",
+        "defaultCollisionPolicy",
+        "defaultPresetID",
+        "libraryID",
+        "pruneEmptyDirs",
+        "tagWritebackMode"
+      ]
+    },
+    {
+      "field": "fileplanapply",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "appliedCount",
+        "batchID",
+        "kind",
+        "planHash",
+        "reversible",
+        "sidecarCount",
+        "skippedCount"
+      ]
+    },
+    {
+      "field": "fileplanpreview",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "actions",
+        "collisionPolicy",
+        "hasConflicts",
+        "kind",
+        "libraryID",
+        "planHash",
+        "summary"
       ]
     },
     {
@@ -2193,6 +2253,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "fileManagementSpec",
         "icon",
         "iconChoice",
         "id",
@@ -2228,6 +2289,20 @@
         "kinds",
         "letters",
         "total"
+      ]
+    },
+    {
+      "field": "libraryfilemanagementpolicy",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "coupleSidecars",
+        "customTemplate",
+        "defaultCollisionPolicy",
+        "defaultPresetID",
+        "libraryID",
+        "pruneEmptyDirs",
+        "tagWritebackMode"
       ]
     },
     {
@@ -2683,7 +2758,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -2693,7 +2769,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -3033,7 +3110,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -3045,6 +3123,29 @@
         "newPath",
         "oldPath",
         "title"
+      ]
+    },
+    {
+      "field": "parsefilenamesapply",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "batchID",
+        "lockedCount",
+        "updatedCount"
+      ]
+    },
+    {
+      "field": "parsefilenamespreview",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "ambiguousCount",
+        "libraryID",
+        "mask",
+        "matchedCount",
+        "rows",
+        "unmatchedCount"
       ]
     },
     {
@@ -4293,6 +4394,21 @@
       ]
     },
     {
+      "field": "recentbatches",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "affected",
+        "batchID",
+        "createdAt",
+        "kind",
+        "libraryID",
+        "reversible",
+        "summary",
+        "undoneAt"
+      ]
+    },
+    {
       "field": "recordengagement",
       "effect": "write",
       "tier": "session",
@@ -4588,7 +4704,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -5759,6 +5876,20 @@
       ]
     },
     {
+      "field": "setfilemanagementpolicy",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "coupleSidecars",
+        "customTemplate",
+        "defaultCollisionPolicy",
+        "defaultPresetID",
+        "libraryID",
+        "pruneEmptyDirs",
+        "tagWritebackMode"
+      ]
+    },
+    {
       "field": "setfoldermetadata",
       "effect": "write",
       "tier": "session",
@@ -5903,6 +6034,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "fileManagementSpec",
         "icon",
         "iconChoice",
         "id",
@@ -5919,6 +6051,20 @@
       ]
     },
     {
+      "field": "setlibraryfilemanagementpolicy",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "coupleSidecars",
+        "customTemplate",
+        "defaultCollisionPolicy",
+        "defaultPresetID",
+        "libraryID",
+        "pruneEmptyDirs",
+        "tagWritebackMode"
+      ]
+    },
+    {
       "field": "setlibrarypreviewclips",
       "effect": "write",
       "tier": "admin",
@@ -5928,6 +6074,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "fileManagementSpec",
         "icon",
         "iconChoice",
         "id",
@@ -5953,6 +6100,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "fileManagementSpec",
         "icon",
         "iconChoice",
         "id",
@@ -5978,6 +6126,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "fileManagementSpec",
         "icon",
         "iconChoice",
         "id",
@@ -6003,6 +6152,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "fileManagementSpec",
         "icon",
         "iconChoice",
         "id",
@@ -6028,6 +6178,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "fileManagementSpec",
         "icon",
         "iconChoice",
         "id",
@@ -6718,7 +6869,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -7165,7 +7317,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {

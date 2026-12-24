@@ -289,4 +289,7 @@ package store
 // key only during compatibility authentication, outside entity queries.
 // CORE-5068 adds 0201_revoke_unattributed_oidc_devices, a one-time data
 // revocation with no schema or query change.
-const schemaFreezeCatalogMigrations = 192
+// ADR-0258 adds 0202_file_management: library_file_policy, op_batch_path_item,
+// and two defaulted tag-writeback tracking columns on media_file, all off the
+// entity-query hot path.
+const schemaFreezeCatalogMigrations = 193

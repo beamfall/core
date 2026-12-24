@@ -553,6 +553,16 @@ var originalScopedFields = []string{
 	"previewmanagedmediamove",
 	"movemanagedmedia",
 	"setfoldermetadata",
+	"fileplanpreview",
+	"fileplanapply",
+	"recentbatches",
+	"parsefilenamespreview",
+	"parsefilenamesapply",
+	"filemanagementpolicy",
+	"libraryfilemanagementpolicy",
+	"setfilemanagementpolicy",
+	"setlibraryfilemanagementpolicy",
+	"auditlibrarydiskhygiene",
 }
 
 // TestActionRegistryMatchesDispatch is the self-check for the registry split:

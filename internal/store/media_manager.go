@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 const (
@@ -461,7 +463,7 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 		filterMode = "all"
 	}
 	switch filterMode {
-	case "all", "unmatched", "missing-artwork", "trash":
+	case "all", "unmatched", "missing-artwork", "tag-drift", "non-standard-paths", "duplicates", "trash":
 	default:
 		return empty, ValidationError("unknown media manager filter")
 	}
@@ -469,6 +471,27 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 	plane, err := s.catalogPlaneForLibraryLocked(ctx, query.LibraryID)
 	if err != nil {
 		return empty, err
+	}
+	var hygieneFilterIDs map[MediaID]bool
+	if !plane.encrypted && (filterMode == "tag-drift" || filterMode == "non-standard-paths" || filterMode == "duplicates") {
+		hygieneFilterIDs = map[MediaID]bool{}
+		report, hErr := s.auditLibraryDiskHygieneLocked(ctx, plane.reader, query.LibraryID, nil, filter)
+		if hErr == nil {
+			var wantCat DiskHygieneCategory
+			switch filterMode {
+			case "tag-drift":
+				wantCat = HygieneTagDrift
+			case "non-standard-paths":
+				wantCat = HygieneNamingDrift
+			case "duplicates":
+				wantCat = HygieneDuplicates
+			}
+			for _, f := range report.Findings {
+				if f.Category == wantCat && f.MediaID != "" {
+					hygieneFilterIDs[f.MediaID] = true
+				}
+			}
+		}
 	}
 	profile := s.healthProfileLocked(library)
 	identifiedSQL, idArgs := identifiedPredicate(profile)
@@ -542,6 +565,10 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 			}
 		case "missing-artwork":
 			if !item.MissingArtwork {
+				continue
+			}
+		case "tag-drift", "non-standard-paths", "duplicates":
+			if !hygieneFilterIDs[item.ID] {
 				continue
 			}
 		}
@@ -1046,7 +1073,7 @@ func (s *Store) PreviewManagedMediaMove(
 	if err := s.guardLocked(); err != nil {
 		return ManagedMovePlan{}, err
 	}
-	plan, _, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, filter)
+	plan, _, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, filter, nil)
 	return plan, err
 }
 
@@ -1085,7 +1112,7 @@ func (s *Store) ExecuteManagedMediaMove(
 		}
 	}
 
-	plan, internal, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, live)
+	plan, internal, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, live, nil)
 	if err != nil {
 		return ManagedMoveResult{}, err
 	}
@@ -1214,6 +1241,7 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 	destinationLibraryID LibraryID,
 	destinationFolderPath string,
 	filter LibraryFilter,
+	spec *sdk.FileManagementSpec,
 ) (ManagedMovePlan, movePlanInternal, error) {
 	if len(paths) == 0 {
 		return ManagedMovePlan{}, movePlanInternal{}, ValidationError("at least one source path is required")
@@ -1250,9 +1278,11 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 	if destFolder.Kind != "folder" {
 		return ManagedMovePlan{}, movePlanInternal{}, ValidationError("destination path is not a folder")
 	}
-	if err := s.rejectNestedLibraryRootLocked(ctx, destinationLibraryID, destRoot, destFolder.Path); err != nil {
+	places, err := s.newLibraryPlaces(ctx, s.catalogR)
+	if err != nil {
 		return ManagedMovePlan{}, movePlanInternal{}, err
 	}
+	folders := s.newUnitFolders(s.catalogR, sourceLibraryID, spec, nil, len(paths) > 1)
 
 	plan := ManagedMovePlan{
 		SourceLibraryID:      sourceLibraryID,
@@ -1273,11 +1303,13 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 		}
 		seenSources[srcPath] = true
 		target := filepath.Join(destFolder.Path, filepath.Base(srcPath))
-		if err := validateManagedTarget(destRoot, target); err != nil {
-			return err
-		}
 		if srcPath == target {
 			return nil
+		}
+		if _, _, err := places.checkAction(sourceLibraryID, destinationLibraryID, FilePlanAction{
+			Op: "move", SourcePath: srcPath, TargetPath: target, destRoot: destRoot,
+		}); err != nil {
+			return err
 		}
 		conflict := false
 		conflictReason := ""
@@ -1321,22 +1353,53 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 			return ManagedMovePlan{}, movePlanInternal{}, ValidationError("folder cannot be moved into itself")
 		}
 		var mediaID MediaID
+		var unit FileUnit
 		if src.Kind == "file" {
-			if id, _, mediaErr := s.mediaForManagedFilePath(ctx, sourceLibraryID, src.Path); mediaErr == nil {
-				mediaID = id
+			own, ownErr := places.owner(sourceLibraryID, src.Path)
+			if ownErr != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, ownErr
+			}
+			if _, mediaID, _, err = s.catalogedAs(ctx, places, own); err != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, err
+			}
+			unit, err = folders.resolve(ctx, src.Path)
+			if err != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, err
+			}
+			if mediaID != "" && unit.movableDirectory(srcRoot) {
+				if pathWithinRoot(unit.FolderUnitDir, destFolder.Path) {
+					return ManagedMovePlan{}, movePlanInternal{}, ValidationError("folder cannot be moved into itself")
+				}
+				if err := addPlanned(unit.FolderUnitDir, srcRoot, "folder", ""); err != nil {
+					return ManagedMovePlan{}, movePlanInternal{}, err
+				}
+				continue
 			}
 		}
 		if err := addPlanned(src.Path, srcRoot, src.Kind, string(mediaID)); err != nil {
 			return ManagedMovePlan{}, movePlanInternal{}, err
 		}
 		if src.Kind == "file" {
-			sidecars, scErr := DiscoverCompanionSidecars(src.Path)
-			if scErr != nil {
-				return ManagedMovePlan{}, movePlanInternal{}, scErr
-			}
-			for _, sc := range sidecars {
-				if err := addPlanned(sc, srcRoot, "sidecar", string(mediaID)); err != nil {
+			for _, sc := range unit.Companions {
+				if err := addPlanned(sc.Path, srcRoot, "sidecar", string(mediaID)); err != nil {
 					return ManagedMovePlan{}, movePlanInternal{}, err
+				}
+			}
+			// Preserve legacy sidecar discovery (.nfo, -poster, -fanart) when no
+			// plugin FileManagementSpec is registered for this Library.
+			resolvedSpec, _, specErr := s.resolveLibraryFileSpecLocked(ctx, s.catalogR, sourceLibraryID, spec, nil)
+			if specErr != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, specErr
+			}
+			if resolvedSpec == nil {
+				sidecars, scErr := DiscoverCompanionSidecars(src.Path)
+				if scErr != nil {
+					return ManagedMovePlan{}, movePlanInternal{}, scErr
+				}
+				for _, sc := range sidecars {
+					if err := addPlanned(sc, srcRoot, "sidecar", string(mediaID)); err != nil {
+						return ManagedMovePlan{}, movePlanInternal{}, err
+					}
 				}
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +15,8 @@ import (
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/store"
 	filmtv "github.com/beamfall/plugin-filmtv"
+	sdk "github.com/beamfall/plugin-sdk"
+	"github.com/beamfall/plugin-sdk/scrobble"
 )
 
 // filmtvHydrationMapper groups a local file into the Film & TV plugin's
@@ -39,6 +42,18 @@ func newFilmTVHydrationMapper() filmtvHydrationMapper {
 		}
 	}
 	return filmtvHydrationMapper{}
+}
+
+// filmtvFolderFileOwner tells which items the fixed names beside them, such as
+// tvshow.nfo and poster.jpg, describe. An item the bundle declares as indexed is
+// one numbered part of a series, and those files describe the series (CORE-5042).
+func filmtvFolderFileOwner() func(fields map[string]string) bool {
+	target := filmtv.Bundle().ScrobbleTarget
+	return func(fields map[string]string) bool {
+		return !slices.ContainsFunc(target.Mappings, func(m sdk.ScrobbleTargetMapping) bool {
+			return m.Hint == scrobble.TargetIndexed && m.Value == fields[target.MediaField]
+		})
+	}
 }
 
 func (filmtvHydrationMapper) MarkerField() string { return filmtv.HydratedField }

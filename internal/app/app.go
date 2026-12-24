@@ -82,6 +82,7 @@ import (
 	"github.com/beamfall/core/internal/watcher"
 	"github.com/beamfall/core/internal/webhook"
 	"github.com/beamfall/core/internal/workflow/convert"
+	sdk "github.com/beamfall/plugin-sdk"
 	scrobble "github.com/beamfall/plugin-sdk/scrobble"
 	"golang.org/x/net/http2"
 )
@@ -1757,6 +1758,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 		return edges
 	})
+	st.SetFileManagementResolver(fileManagementResolver(plugins, parsers, hooks.OwnsFolderFiles))
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
 	graphHandler.SetConfigChangeBus(configBus)
 	if cfg.DataDir != "" {
@@ -3963,6 +3965,32 @@ func activeBundle(registry *plugin.Registry, id string) (plugin.Bundle, bool) {
 		return plugin.Bundle{}, false
 	}
 	return registry.Bundle(plugin.ID(id))
+}
+
+// fileManagementResolver looks up what a plugin contributes to file management.
+// The Store calls it with its lock held, so it has no Store to call. A sandboxed
+// parser is left out for the same reason: its host calls may reach the Store.
+func fileManagementResolver(registry *plugin.Registry, parsers map[string]scanpkg.FilenameParser, ownsFolderFiles map[string]func(map[string]string) bool) store.FileManagementResolver {
+	return func(pluginID string) store.FileManagementPlugin {
+		bundle, ok := activeBundle(registry, pluginID)
+		if !ok {
+			return store.FileManagementPlugin{}
+		}
+		owner := store.FileManagementPlugin{
+			Spec: bundle.FileManagement, InteractiveSidecars: bundle.InteractiveSidecars, OwnsFolderFiles: ownsFolderFiles[pluginID],
+		}
+		parser := parsers[pluginID]
+		if _, sandboxed := parser.(*wasmScanParser); parser == nil || sandboxed {
+			return owner
+		}
+		owner.ParsePath = func(path, familyScope string) (sdk.ParsedMedia, bool) {
+			if contextual, ok := parser.(scanpkg.ContextFilenameParser); ok {
+				return contextual.ParseWithContext(path, scanpkg.ParseProbe{}, scanpkg.ParseContext{FamilyScope: familyScope})
+			}
+			return parser.Parse(path, scanpkg.ParseProbe{})
+		}
+		return owner
+	}
 }
 
 func scanParsers(registry *plugin.Registry, supplied map[string]scanpkg.FilenameParser) map[string]scanpkg.FilenameParser {

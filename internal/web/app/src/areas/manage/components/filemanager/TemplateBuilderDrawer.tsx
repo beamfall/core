@@ -1,0 +1,711 @@
+import { SlidersHorizontal, Sparkles, Wand2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { StatusBadge } from "@/components/beamfall/workbench";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import type {
+  FileManagementSpec,
+  FileManagementTokenInfo,
+  MediaManagerItemInfo,
+  ParsedFilenameRowInfo,
+  ParseFilenamesPreviewInfo,
+} from "@/lib/graphql";
+import {
+  type CaseTransform,
+  DEFAULT_PATTERN,
+  previewRenames,
+  RENAME_PRESETS,
+  type RenamePattern,
+} from "../../lib/renamePattern";
+
+export type TemplateDrawerTab = "tag-to-file" | "file-to-tag" | "find-replace";
+
+export interface TemplateBuilderDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  initialTab?: TemplateDrawerTab;
+  selectedItems: MediaManagerItemInfo[];
+  fileManagementSpec?: FileManagementSpec | null;
+  parsePreview?: ParseFilenamesPreviewInfo | null;
+  busy?: boolean;
+  onPreviewOrganize: (opts: {
+    template: string;
+    organizeSubfolders: boolean;
+  }) => void | Promise<void>;
+  onPreviewParse?: (mask: string) => void | Promise<void>;
+  onApplyParse: (opts: { mask: string; lockOnApply: boolean }) => void | Promise<void>;
+  onPreviewFindReplace: (renames: Array<{ path: string; name: string }>) => void | Promise<void>;
+}
+
+const DEFAULT_TOKENS: FileManagementTokenInfo[] = [
+  { token: "{media.title}", label: "Title" },
+  { token: "{media.year}", label: "Year" },
+  { token: "{media.sortTitle}", label: "Sort Title" },
+  { token: "{rel.parent.title}", label: "Parent" },
+  { token: "|pad:2", label: "Pad 2" },
+  { token: "??", label: "Fallback" },
+];
+
+const FALLBACK_MASK_TOKENS = ["{media.title}", "{media.year}", "{media.sortTitle}", "{ignore}"];
+
+function splitExt(name: string): [string, string] {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return [name, ""];
+  return [name.slice(0, dot), name.slice(dot)];
+}
+
+/** Lightweight client-side preview for the 3-item live sample in Tab 1. */
+function renderSampleTemplate(template: string, item: MediaManagerItemInfo): string {
+  const [, ext] = splitExt(item.fileName || `${item.title}.mkv`);
+  let out = template
+    .replaceAll("{media.title}", item.title || "Untitled")
+    .replaceAll("{title}", item.title || "Untitled")
+    .replaceAll("{media.sortTitle}", item.sortTitle || item.title || "Untitled")
+    .replaceAll("{sortTitle}", item.sortTitle || item.title || "Untitled")
+    .replaceAll("{media.year}", item.year > 0 ? String(item.year) : "")
+    .replaceAll("{year}", item.year > 0 ? String(item.year) : "")
+    .replaceAll("{media.kind}", item.kind || "media")
+    .replaceAll("{kind}", item.kind || "media")
+    .replaceAll("{media.mediaClass}", item.mediaClass || "media")
+    .replaceAll("{mediaClass}", item.mediaClass || "media");
+
+  // Strip optional brackets whose inner value is empty or whitespace.
+  out = out.replace(/\[\s*\(\s*\)\s*\]/g, "").replace(/\[([^\]]*)\]/g, (_, inner: string) => {
+    const trimmed = inner.trim();
+    return trimmed === "()" || trimmed === "-" || trimmed === "" ? "" : inner;
+  });
+
+  out = out.replace(/\s+/g, " ").trim();
+  return `${out || item.title || "file"}${ext}`;
+}
+
+/** Lightweight client-side reverse mask preview when server preview hasn't arrived yet. */
+function computeLocalParsePreview(
+  mask: string,
+  items: MediaManagerItemInfo[],
+): ParsedFilenameRowInfo[] {
+  const tokenNames: string[] = [];
+  const escaped = mask.replace(/[.*+?^${}()|[\]\\]/g, (m) => {
+    if (m === "{" || m === "}") return m;
+    return `\\${m}`;
+  });
+  const patternStr = escaped.replace(/\{([a-zA-Z0-9_.]+)\}/g, (_, name: string) => {
+    tokenNames.push(name);
+    if (name === "year") return "(\\d{4})";
+    if (name === "track" || name === "season" || name === "episode") return "(\\d+)";
+    return "(.+?)";
+  });
+
+  let regex: RegExp | null = null;
+  try {
+    regex = new RegExp(`^${patternStr}$`, "i");
+  } catch {
+    regex = null;
+  }
+
+  return items.slice(0, 5).map((item) => {
+    const [stem] = splitExt(item.fileName || item.title);
+    if (!regex || tokenNames.length === 0) {
+      return {
+        mediaID: item.id,
+        fileName: item.fileName,
+        filePath: item.filePath,
+        matched: false,
+        ambiguous: false,
+        reason: "Add at least one token to the mask",
+        fields: [],
+      };
+    }
+    const match = stem.match(regex);
+    if (!match) {
+      return {
+        mediaID: item.id,
+        fileName: item.fileName,
+        filePath: item.filePath,
+        matched: false,
+        ambiguous: false,
+        reason: "Filename does not match mask",
+        fields: [],
+      };
+    }
+    const fields = tokenNames
+      .map((name, idx) => ({ field: name, value: (match[idx + 1] ?? "").trim() }))
+      .filter((f) => f.field !== "ignore");
+    const ambiguous = fields.some((f) => f.value.includes(" - ") || f.value.length === 0);
+    return {
+      mediaID: item.id,
+      fileName: item.fileName,
+      filePath: item.filePath,
+      matched: true,
+      ambiguous,
+      reason: ambiguous ? "Ambiguous separator inside captured value" : undefined,
+      fields,
+    };
+  });
+}
+
+export function TemplateBuilderDrawer({
+  open,
+  onClose,
+  initialTab = "tag-to-file",
+  selectedItems,
+  fileManagementSpec,
+  parsePreview,
+  busy = false,
+  onPreviewOrganize,
+  onPreviewParse,
+  onApplyParse,
+  onPreviewFindReplace,
+}: TemplateBuilderDrawerProps) {
+  const [tab, setTab] = useState<TemplateDrawerTab>(initialTab);
+
+  // Tab 1: Tag -> Filename / Organize
+  const presets = fileManagementSpec?.presets ?? [];
+  const tokens =
+    fileManagementSpec?.tokens && fileManagementSpec.tokens.length > 0
+      ? fileManagementSpec.tokens
+      : DEFAULT_TOKENS;
+  const [selectedPresetID, setSelectedPresetID] = useState(presets[0]?.id ?? "");
+  const [template, setTemplate] = useState(
+    presets[0]?.template ?? "{media.title} [({media.year})]",
+  );
+  const [organizeSubfolders, setOrganizeSubfolders] = useState(
+    Boolean(presets[0]?.folderUnit ?? false),
+  );
+  const previewTemplate = (
+    organizeSubfolders ? template : template.slice(template.lastIndexOf("/") + 1)
+  ).trim();
+
+  // Tab 2: Filename -> Tag
+  const [mask, setMask] = useState("{title} ({year})");
+  const [lockOnApply, setLockOnApply] = useState(true);
+
+  // Tab 3: Find / Replace & Sequence
+  const [pattern, setPattern] = useState<RenamePattern>(DEFAULT_PATTERN);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  const sampleItems = useMemo(() => selectedItems.slice(0, 3), [selectedItems]);
+
+  const localParseRows = useMemo(() => {
+    if (parsePreview && parsePreview.mask === mask) {
+      const selectedIDs = new Set(selectedItems.map((i) => i.id));
+      if (
+        parsePreview.rows.length === selectedItems.length &&
+        parsePreview.rows.every((r) => selectedIDs.has(r.mediaID))
+      ) {
+        return parsePreview.rows;
+      }
+    }
+    return computeLocalParsePreview(mask, selectedItems);
+  }, [parsePreview, mask, selectedItems]);
+
+  const findReplacePreviews = useMemo(
+    () =>
+      previewRenames(
+        selectedItems.map((it) => ({ path: it.filePath, name: it.fileName })),
+        pattern,
+      ),
+    [selectedItems, pattern],
+  );
+
+  const changedFindReplace = useMemo(
+    () => findReplacePreviews.filter((r) => r.changed),
+    [findReplacePreviews],
+  );
+
+  if (!open) return null;
+
+  const handlePresetChange = (presetID: string) => {
+    setSelectedPresetID(presetID);
+    const found = presets.find((p) => p.id === presetID);
+    if (found) {
+      setTemplate(found.template);
+      if (typeof found.folderUnit === "boolean") {
+        setOrganizeSubfolders(found.folderUnit);
+      }
+    }
+  };
+
+  return (
+    <div
+      data-testid="template-builder-drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Template and batch rename drawer"
+      className="fixed inset-0 z-50 flex justify-end bg-background/60 backdrop-blur-xs"
+    >
+      <div className="flex h-full w-full max-w-xl flex-col border-l bg-background shadow-lg">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b px-4 py-3">
+          <div className="space-y-0.5">
+            <h2 className="text-sm font-semibold">Rename, Organize &amp; Parse</h2>
+            <p className="text-xs text-muted-foreground">
+              {selectedItems.length} {selectedItems.length === 1 ? "item" : "items"} selected
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close drawer"
+            onClick={onClose}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+
+        {/* Tab Bar */}
+        <div className="flex gap-1 border-b px-4 py-2" role="tablist">
+          <Button
+            type="button"
+            role="tab"
+            size="sm"
+            aria-selected={tab === "tag-to-file"}
+            variant={tab === "tag-to-file" ? "default" : "outline"}
+            onClick={() => setTab("tag-to-file")}
+          >
+            <Sparkles className="mr-1 h-3.5 w-3.5" />
+            Tag → Filename / Organize
+          </Button>
+          <Button
+            type="button"
+            role="tab"
+            size="sm"
+            aria-selected={tab === "file-to-tag"}
+            variant={tab === "file-to-tag" ? "default" : "outline"}
+            onClick={() => setTab("file-to-tag")}
+          >
+            <Wand2 className="mr-1 h-3.5 w-3.5" />
+            Filename → Tag
+          </Button>
+          <Button
+            type="button"
+            role="tab"
+            size="sm"
+            aria-selected={tab === "find-replace"}
+            variant={tab === "find-replace" ? "default" : "outline"}
+            onClick={() => setTab("find-replace")}
+          >
+            <SlidersHorizontal className="mr-1 h-3.5 w-3.5" />
+            Find / Replace &amp; Sequence
+          </Button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
+          {tab === "tag-to-file" && (
+            <div className="space-y-4" data-testid="drawer-tab-tag-to-file">
+              {presets.length > 0 && (
+                <div className="space-y-1">
+                  <Label htmlFor="tpl-preset">Plugin preset</Label>
+                  <Select value={selectedPresetID} onValueChange={handlePresetChange}>
+                    <SelectTrigger id="tpl-preset" className="h-8 text-xs">
+                      <SelectValue placeholder="Choose a preset" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {presets.map((preset) => (
+                        <SelectItem key={preset.id} value={preset.id}>
+                          {preset.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <Label htmlFor="tpl-expression">Template</Label>
+                <Input
+                  id="tpl-expression"
+                  value={template}
+                  onChange={(e) => setTemplate(e.target.value)}
+                  className="font-mono text-xs"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="font-semibold text-muted-foreground">Insert token</span>
+                <div className="flex flex-wrap gap-1">
+                  {tokens.map((tok) => (
+                    <Button
+                      key={tok.token}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid={`token-chip-${tok.token}`}
+                      onClick={() => setTemplate((prev) => `${prev}${prev ? " " : ""}${tok.token}`)}
+                      className="h-6 px-2 font-mono text-xs"
+                    >
+                      {tok.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="flex items-center justify-between rounded border px-3 py-2">
+                <span className="font-medium">
+                  {organizeSubfolders ? "Organize into subfolders" : "Rename in place"}
+                </span>
+                <Switch
+                  aria-label="Organize into subfolders"
+                  checked={organizeSubfolders}
+                  onCheckedChange={setOrganizeSubfolders}
+                />
+              </label>
+
+              <div className="space-y-1.5" data-testid="tag-to-file-sample-preview">
+                <span className="font-semibold text-muted-foreground">
+                  Live sample preview ({sampleItems.length} of {selectedItems.length})
+                </span>
+                {sampleItems.length === 0 ? (
+                  <p className="text-muted-foreground">Select items to preview output paths.</p>
+                ) : (
+                  <div className="space-y-1.5 rounded border p-2">
+                    {sampleItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="space-y-0.5 border-b pb-1.5 last:border-b-0 last:pb-0"
+                      >
+                        <div className="break-all font-mono text-muted-foreground">
+                          {item.fileName}
+                        </div>
+                        <div className="break-all font-mono font-medium">
+                          → {previewTemplate && renderSampleTemplate(previewTemplate, item)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={onClose}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || !previewTemplate || selectedItems.length === 0}
+                  onClick={() =>
+                    void onPreviewOrganize({
+                      template: previewTemplate,
+                      organizeSubfolders,
+                    })
+                  }
+                >
+                  Preview Plan
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {tab === "file-to-tag" && (
+            <div className="space-y-4" data-testid="drawer-tab-file-to-tag">
+              <div className="space-y-1">
+                <Label htmlFor="parse-mask-input">Reverse filename mask</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="parse-mask-input"
+                    value={mask}
+                    onChange={(e) => setMask(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                  {onPreviewParse && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy || !mask.trim()}
+                      onClick={() => void onPreviewParse(mask.trim())}
+                    >
+                      Refresh
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                {(fileManagementSpec?.tokens && fileManagementSpec.tokens.length > 0
+                  ? [
+                      ...fileManagementSpec.tokens
+                        .map((t) => t.token)
+                        .filter((t) => t.startsWith("{")),
+                      "{ignore}",
+                    ]
+                  : FALLBACK_MASK_TOKENS
+                ).map((tok) => (
+                  <Button
+                    key={tok}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setMask((prev) => `${prev}${prev ? " " : ""}${tok}`)}
+                    className="h-6 px-2 font-mono text-xs"
+                  >
+                    {tok}
+                  </Button>
+                ))}
+              </div>
+
+              <label className="flex items-center gap-2">
+                <Checkbox
+                  checked={lockOnApply}
+                  onCheckedChange={(v) => setLockOnApply(Boolean(v))}
+                />
+                <span>Lock parsed fields on apply</span>
+              </label>
+
+              <div className="space-y-1.5" data-testid="file-to-tag-preview">
+                <span className="font-semibold text-muted-foreground">Parsed preview</span>
+                {localParseRows.length === 0 ? (
+                  <p className="text-muted-foreground">Select items to preview filename parsing.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {localParseRows.map((row) => (
+                      <div
+                        key={row.mediaID}
+                        data-testid={`parse-row-${row.mediaID}`}
+                        data-status={
+                          !row.matched ? "unmatched" : row.ambiguous ? "ambiguous" : "matched"
+                        }
+                        className={`space-y-1 rounded border p-2 ${
+                          !row.matched
+                            ? "border-[var(--state-danger)] bg-[var(--state-danger)]/10"
+                            : row.ambiguous
+                              ? "border-[var(--state-warn)] bg-[var(--state-warn)]/10"
+                              : ""
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="break-all font-mono">{row.fileName}</span>
+                          {!row.matched ? (
+                            <StatusBadge state="red">Unmatched</StatusBadge>
+                          ) : row.ambiguous ? (
+                            <StatusBadge state="amber">Ambiguous</StatusBadge>
+                          ) : (
+                            <StatusBadge state="green">Matched</StatusBadge>
+                          )}
+                        </div>
+                        {row.reason && (
+                          <p className="text-xs text-muted-foreground">{row.reason}</p>
+                        )}
+                        {row.fields.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {row.fields.map((f) => (
+                              <StatusBadge key={f.field} state="neutral">
+                                {f.field}: {f.value}
+                              </StatusBadge>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={onClose}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || !mask.trim() || selectedItems.length === 0}
+                  onClick={() => void onApplyParse({ mask: mask.trim(), lockOnApply })}
+                >
+                  Apply Parsed Tags
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {tab === "find-replace" && (
+            <div className="space-y-4" data-testid="drawer-tab-find-replace">
+              <div className="flex flex-wrap gap-1">
+                {RENAME_PRESETS.map((preset) => (
+                  <Button
+                    key={preset.id}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setPattern(preset.pattern)}
+                    className="h-6 px-2 text-xs"
+                  >
+                    {preset.id}
+                  </Button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor="fr-find">Find</Label>
+                  <Input
+                    id="fr-find"
+                    value={pattern.find}
+                    onChange={(e) => setPattern((p) => ({ ...p, find: e.target.value }))}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="fr-replace">Replace</Label>
+                  <Input
+                    id="fr-replace"
+                    value={pattern.replace}
+                    onChange={(e) => setPattern((p) => ({ ...p, replace: e.target.value }))}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="fr-prefix">Prefix</Label>
+                  <Input
+                    id="fr-prefix"
+                    value={pattern.prefix}
+                    placeholder="e.g. {n} - "
+                    onChange={(e) => setPattern((p) => ({ ...p, prefix: e.target.value }))}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="fr-suffix">Suffix</Label>
+                  <Input
+                    id="fr-suffix"
+                    value={pattern.suffix ?? ""}
+                    onChange={(e) => setPattern((p) => ({ ...p, suffix: e.target.value }))}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="fr-start">Start at</Label>
+                  <Input
+                    id="fr-start"
+                    type="number"
+                    value={pattern.startAt}
+                    onChange={(e) =>
+                      setPattern((p) => ({ ...p, startAt: Number(e.target.value) || 1 }))
+                    }
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="fr-pad">Zero pad</Label>
+                  <Input
+                    id="fr-pad"
+                    type="number"
+                    value={pattern.pad}
+                    onChange={(e) =>
+                      setPattern((p) => ({ ...p, pad: Math.max(0, Number(e.target.value) || 0) }))
+                    }
+                    className="h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-1.5">
+                  <Checkbox
+                    checked={Boolean(pattern.useRegex)}
+                    onCheckedChange={(v) => setPattern((p) => ({ ...p, useRegex: Boolean(v) }))}
+                  />
+                  <span>Regex</span>
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <Checkbox
+                    checked={Boolean(pattern.dotsToSpaces)}
+                    onCheckedChange={(v) => setPattern((p) => ({ ...p, dotsToSpaces: Boolean(v) }))}
+                  />
+                  <span>Dots → spaces</span>
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <Checkbox
+                    checked={Boolean(pattern.underscoresToSpaces)}
+                    onCheckedChange={(v) =>
+                      setPattern((p) => ({ ...p, underscoresToSpaces: Boolean(v) }))
+                    }
+                  />
+                  <span>Underscores → spaces</span>
+                </label>
+                <Select
+                  value={pattern.caseTransform ?? "keep"}
+                  onValueChange={(v) =>
+                    setPattern((p) => ({ ...p, caseTransform: v as CaseTransform }))
+                  }
+                >
+                  <SelectTrigger className="h-7 w-28 text-xs" aria-label="Case transform">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="keep">Keep case</SelectItem>
+                    <SelectItem value="title">Title Case</SelectItem>
+                    <SelectItem value="lower">lowercase</SelectItem>
+                    <SelectItem value="upper">UPPERCASE</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5" data-testid="find-replace-preview">
+                <span className="font-semibold text-muted-foreground">
+                  Preview ({changedFindReplace.length} changed)
+                </span>
+                <div className="max-h-48 space-y-1 overflow-y-auto rounded border p-2">
+                  {findReplacePreviews.map((row) => (
+                    <div key={row.path} className="border-b pb-1 last:border-b-0 last:pb-0">
+                      <div className="break-all font-mono text-muted-foreground">{row.oldName}</div>
+                      <div
+                        className={`break-all font-mono ${
+                          row.changed ? "font-medium" : "text-muted-foreground"
+                        }`}
+                      >
+                        → {row.newName}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={onClose}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || changedFindReplace.length === 0}
+                  onClick={() =>
+                    void onPreviewFindReplace(
+                      changedFindReplace.map((r) => ({ path: r.path, name: r.newName })),
+                    )
+                  }
+                >
+                  Preview Plan ({changedFindReplace.length})
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

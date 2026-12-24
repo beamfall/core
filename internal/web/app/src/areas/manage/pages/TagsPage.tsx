@@ -47,6 +47,7 @@ import {
 } from "@/lib/graphql";
 import type { TagAssignmentInfo, TagBulkMode, TagInfo, TagTargetType } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import { formatDateTime } from "../lib/schedule";
 
 // Tag manager (WEB-5D / ADR-0061): the manager surface for first-class,
@@ -163,6 +164,7 @@ export function TagsPage() {
 
   return (
     <div className="space-y-4">
+      <LegacyPageWorkbenchBanner featureLabel="Tag Management" query="tool=tags" />
       <ManageSection
         actions={
           <>

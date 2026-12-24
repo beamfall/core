@@ -1,0 +1,182 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/beamfall/core/internal/tagwrite"
+)
+
+// openTagParent pins the library first, then descends through the descriptor.
+// A catalog path may use the configured spelling or its canonical spelling.
+func openTagParent(ctx context.Context, q rowsQueryer, library LibraryID, source string) (*os.Root, error) {
+	roots, err := libraryRootsSQL(ctx, q, library)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(source) || filepath.Clean(source) != source || strings.Contains(filepath.Base(source), `\`) {
+		return nil, errManagedPathIdentity
+	}
+	for _, configured := range roots {
+		canonical, err := canonicalExistingPath(configured)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		base := canonical
+		if pathWithinRoot(configured, source) {
+			base = configured
+		}
+		rel, err := filepath.Rel(base, source)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." {
+			continue
+		}
+		root, err := openManagedDir(canonical)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		if err := managedParentsAreDirectories(root, rel); err != nil {
+			return nil, err
+		}
+		parent, err := root.OpenRoot(filepath.Dir(rel))
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tagwrite.StatIdentity(parent, filepath.Base(rel)); err != nil {
+			_ = parent.Close()
+			return nil, err
+		}
+		return parent, nil
+	}
+	return nil, ValidationError("tag target is outside the library roots")
+}
+
+// Match scan.OSHash without reopening a mutable absolute path. Small files
+// contribute twice, including their final zero-padded little-endian word.
+func tagOSHash(f *os.File, size int64) (string, error) {
+	window := min(size, int64(64<<10))
+	buf := make([]byte, (window+7)&^7)
+	sum := uint64(size) //nolint:gosec // G115: a file size is never negative.
+	for _, offset := range []int64{0, size - window} {
+		if _, err := f.ReadAt(buf[:window], offset); err != nil {
+			return "", err
+		}
+		for i := 0; i < len(buf); i += 8 {
+			sum += binary.LittleEndian.Uint64(buf[i:])
+		}
+	}
+	return fmt.Sprintf("%016x", sum), nil
+}
+
+func rekeyWrittenFile(ctx context.Context, tx *sql.Tx, root *os.Root, name, oldFP string, tags map[string][]string, now time.Time) (string, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	fp, err := SampleMediaFileContentAt(ctx, f, info.Size())
+	if err != nil {
+		return "", err
+	}
+	hash, err := tagOSHash(f, info.Size())
+	if err != nil {
+		return "", err
+	}
+	current, err := root.Lstat(name)
+	if err != nil {
+		return "", err
+	}
+	if !os.SameFile(info, current) || info.Size() != current.Size() || !info.ModTime().Equal(current.ModTime()) {
+		return "", tagwrite.ErrConcurrentModification
+	}
+	return fp, RekeyMediaFileFingerprintTx(ctx, tx, RekeyMediaFileFingerprintParams{
+		OldFingerprint: oldFP, NewFingerprint: fp, OSHash: hash, SizeBytes: info.Size(),
+		LastTagHash: hashCatalogTagMap(tags), LastTagSyncAt: now,
+	})
+}
+
+func (s *Store) undoTagWrite(ctx context.Context, tx *sql.Tx, item opBatchPathItem, state pathItemWriteTagsState, journal *tagwrite.Journal, now time.Time) error {
+	if err := s.rejectEncryptedFileManagementTx(ctx, tx, state.LibraryID); err != nil {
+		return err
+	}
+	name, redirected, err := tagwrite.ResolveWriteTarget(filepath.Base(item.SourcePath), tagwrite.WriteOptions{})
+	if state.Companion {
+		name = item.TargetPath
+		redirected = false
+		if filepath.Base(name) != name || strings.Contains(name, `\`) || !strings.HasSuffix(tagwriteFormatFamily(filepath.Ext(name)), "-sidecar") {
+			return ValidationError("invalid companion undo target")
+		}
+	}
+	if err != nil || name != item.TargetPath || redirected != state.RedirectedToSidecar || state.Prior == nil || (state.SidecarCreated && !redirected) {
+		return ValidationError("invalid tag undo target")
+	}
+	root, err := openTagParent(ctx, tx, state.LibraryID, item.SourcePath)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var currentFP string
+	if err := tx.QueryRowContext(ctx, `SELECT f.content_fingerprint FROM media_file f JOIN media m ON m.id=f.media_id
+		WHERE f.path=? AND f.missing_at_ms IS NULL AND m.library_id=? AND m.trashed_at_ms IS NULL`, item.SourcePath, state.LibraryID).Scan(&currentFP); err != nil {
+		return err
+	}
+	if currentFP != state.NewFingerprint {
+		return ValidationError("tag target changed since writeback")
+	}
+	if state.SidecarHash != "" {
+		if _, err := tagwrite.StatIdentity(root, name); err != nil {
+			return err
+		}
+		f, err := root.Open(name)
+		if err != nil {
+			return err
+		}
+		h := sha256.New()
+		_, err = io.Copy(h, f)
+		_ = f.Close()
+		if err != nil {
+			return err
+		}
+		if fmt.Sprintf("%x", h.Sum(nil)) != state.SidecarHash {
+			return tagwrite.ErrConcurrentModification
+		}
+	}
+	if state.SidecarCreated {
+		return journal.Remove(root, name)
+	}
+	restore := buildTagRestoreMap(state.Prior.Tags, state.WrittenKeys)
+	opts := tagwrite.WriteOptions{Journal: journal, PreserveTimestamps: true, AllowClear: true}
+	if strings.HasSuffix(tagwriteFormatFamily(filepath.Ext(name)), "-sidecar") {
+		id, err := tagwrite.StatIdentity(root, name)
+		if err != nil {
+			return err
+		}
+		if _, err := tagwrite.AtomicWriteFile(root, name, state.Prior.RawSidecar, &id, opts); err != nil {
+			return err
+		}
+	} else if _, err := tagwrite.WriteTags(ctx, tagwrite.TagWriteRequest{
+		Root: root, RelPath: name, Tags: restore, Options: opts,
+	}); err != nil {
+		return err
+	}
+	if !redirected && !state.Companion {
+		_, err = rekeyWrittenFile(ctx, tx, root, name, currentFP, state.Prior.Tags, now)
+	}
+	return err
+}

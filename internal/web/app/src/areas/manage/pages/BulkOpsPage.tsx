@@ -49,6 +49,8 @@ import type {
 } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
+import { undoProblems } from "../lib/undoProblems";
 
 function fieldSummary(fields: MediaFieldInput[]): string {
   return fields.map((f) => `${f.name}=${f.value}`).join(", ");
@@ -78,7 +80,8 @@ export function BulkOpsPage() {
     setError("");
     setUndoing(true);
     try {
-      await undoBatch(batch.batchID);
+      const result = await undoBatch(batch.batchID);
+      setError(undoProblems(result, t));
       setBatch(null);
       setUndone(true);
     } catch {
@@ -90,6 +93,7 @@ export function BulkOpsPage() {
 
   return (
     <div className="space-y-4">
+      <LegacyPageWorkbenchBanner featureLabel="Bulk Operations & Organize" query="tool=organize" />
       {(batch || undone || error) && (
         <ManageSection>
           {batch && (

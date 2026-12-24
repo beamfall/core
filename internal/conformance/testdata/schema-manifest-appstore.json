@@ -105,6 +105,11 @@
     "tier": "session"
   },
   {
+    "field": "auditlibrarydiskhygiene",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "backup",
     "effect": "write",
     "tier": "admin"
@@ -550,6 +555,21 @@
     "tier": "session"
   },
   {
+    "field": "filemanagementpolicy",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "fileplanapply",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "fileplanpreview",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "fixmatch",
     "effect": "write",
     "tier": "session"
@@ -766,6 +786,11 @@
   },
   {
     "field": "libraryentities",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "libraryfilemanagementpolicy",
     "effect": "read",
     "tier": "session"
   },
@@ -1061,6 +1086,16 @@
   },
   {
     "field": "organizepreview",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "parsefilenamesapply",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "parsefilenamespreview",
     "effect": "read",
     "tier": "session"
   },
@@ -1382,6 +1417,11 @@
   {
     "field": "queuesetshuffle",
     "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "recentbatches",
+    "effect": "read",
     "tier": "session"
   },
   {
@@ -1860,6 +1900,11 @@
     "tier": "session"
   },
   {
+    "field": "setfilemanagementpolicy",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setfoldermetadata",
     "effect": "write",
     "tier": "session"
@@ -1908,6 +1953,11 @@
     "field": "setlibrarybacking",
     "effect": "write",
     "tier": "admin"
+  },
+  {
+    "field": "setlibraryfilemanagementpolicy",
+    "effect": "write",
+    "tier": "session"
   },
   {
     "field": "setlibrarypreviewclips",

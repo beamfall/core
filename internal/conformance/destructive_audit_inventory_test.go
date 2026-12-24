@@ -455,4 +455,12 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"MediaNumericFields": {},
 	"ProfilePlayedMedia": {},
 	"StationEngagement":  {},
+	// Unified file management read-only helpers (ADR-0258).
+	"FilePlanPreview":             {},
+	"RecentBatches":               {},
+	"LibraryFileManagementPolicy": {},
+	"AuditLibraryDiskHygiene":     {},
+	"ParseFilenamesPreview":       {},
+	"MediaDiskTags":               {},
+	"ResolveFileUnit":             {},
 }

@@ -541,6 +541,9 @@ func (s *Store) PurgeTrashedMediaBefore(ctx context.Context, cutoff time.Time) (
 	if err := s.fenceMediaPurge(ctx, purged); err != nil {
 		return nil, err
 	}
+	if err := keepPurgedMovesTx(ctx, tx, purgeableTrashedMediaSelect, timeToMillis(cutoff)); err != nil {
+		return nil, err
+	}
 	affected, err := purgeMediaRowsTx(ctx, tx, purgeableTrashedMediaSelect, timeToMillis(cutoff))
 	if err != nil {
 		return nil, err
