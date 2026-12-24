@@ -504,7 +504,7 @@ func (u *batchUndo) undoPathMoveTx(ctx context.Context, item opBatchPathItem) er
 		return nil
 	}
 	for _, path := range paths {
-		if _, err := u.tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file f WHERE f.path = ? AND `+fileRowAtPath+`)`, state.LibraryID, path); err != nil {
+		if _, err := u.tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file WHERE path = ? AND missing_at_ms IS NULL)`, state.LibraryID, path); err != nil {
 			return err
 		}
 	}

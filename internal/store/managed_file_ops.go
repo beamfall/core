@@ -2415,30 +2415,29 @@ func updateManagedMediaPathsTx(ctx context.Context, tx *sql.Tx, oldPath, newPath
 	return nil
 }
 
-// fileRowAtPath is the condition on a media_file f found by its path that picks
-// the row of the file there. A path can also have rows of files that left it, as
-// one in the trash did: the live row counts, or else the one that left last.
-const fileRowAtPath = `f.rowid = (
-	SELECT o.rowid FROM media_file o WHERE o.path = f.path
-	ORDER BY o.missing_at_ms IS NOT NULL, o.missing_at_ms DESC, o.rowid DESC LIMIT 1)`
-
 // repointMediaFileTx records that a file moved, for one Media or, without an
 // ID, for the one its path names. The file counts as seen now: a scan that runs
 // meanwhile can have passed its new folder and would mark it missing. It has no
 // recorded identity until a scan reads it there, because the move can have put
 // it on another drive, and a scan tells by the device number which drive a file
 // left with (CORE-5048).
+//
+// The missing rows of bytes the same Media had at the path go along. A scan
+// tells by them that a file with those bytes is a copy, see
+// fingerprintSupersededInPlaceTx. Those of other Media stay for the trash.
 func repointMediaFileTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, oldPath, newPath string) error {
 	_, err := tx.ExecContext(ctx, `
-		UPDATE media_file AS f
+		UPDATE media_file
 		SET path = ?, mtime_ms = 0, last_seen_at_ms = max(last_seen_at_ms, ?),
 		    stat_device = 0, stat_inode = 0, stat_ctime_ns = 0
-		WHERE f.path = ? AND (? = '' OR f.media_id = ?) AND `+fileRowAtPath, newPath, timeToMillis(time.Now().UTC()), oldPath, mediaID, mediaID)
+		WHERE path = ? AND media_id = COALESCE(NULLIF(?, ''),
+		    (SELECT live.media_id FROM media_file live WHERE live.path = ? AND live.missing_at_ms IS NULL))
+	`, newPath, timeToMillis(time.Now().UTC()), oldPath, mediaID, oldPath)
 	return err
 }
 
 func markManagedMediaMissingTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, now time.Time) error {
-	paths, err := managedMediaPaths(ctx, tx, path, kind, true, foldCase)
+	paths, err := managedMediaPaths(ctx, tx, path, kind, foldCase)
 	if err != nil {
 		return err
 	}
@@ -2457,21 +2456,25 @@ func markManagedMediaMissingTx(ctx context.Context, tx *sql.Tx, path, kind strin
 // path or the slot in the Media since, the row stays as it is. The file must
 // still leave the trash, and the next scan catalogs it.
 func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, trashedAt time.Time) error {
-	paths, err := managedMediaPaths(ctx, tx, path, kind, false, foldCase)
+	rows, err := managedMediaRows(ctx, tx, path, kind, foldCase, `missing_at_ms = ?`, timeToMillis(trashedAt.UTC()))
 	if err != nil {
 		return err
 	}
-	for _, mediaPath := range paths {
+	last := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		last[row.path] = max(last[row.path], row.id)
+	}
+	for _, id := range last {
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE media_file AS f SET missing_at_ms = NULL, last_seen_at_ms = max(last_seen_at_ms, ?1)
-			WHERE f.rowid = (
-			    SELECT o.rowid FROM media_file o WHERE o.path = ?2 AND o.missing_at_ms = ?3
-			    ORDER BY o.rowid DESC LIMIT 1)
+			UPDATE media_file AS f SET missing_at_ms = NULL, last_seen_at_ms = max(last_seen_at_ms, ?)
+			WHERE f.rowid = ?
+			  AND NOT EXISTS (
+			    SELECT 1 FROM media_file live WHERE live.missing_at_ms IS NULL AND live.path = f.path)
 			  AND NOT EXISTS (
 			    SELECT 1 FROM media_file live WHERE live.missing_at_ms IS NULL
-			      AND (live.path = f.path OR live.media_id = f.media_id AND live.version_label = f.version_label
-			        AND (live.part_ordinal = f.part_ordinal OR live.part_role = 'motion' AND f.part_role = 'motion')))
-		`, timeToMillis(time.Now().UTC()), mediaPath, timeToMillis(trashedAt.UTC())); err != nil {
+			      AND live.media_id = f.media_id AND live.version_label = f.version_label
+			      AND (live.part_ordinal = f.part_ordinal OR live.part_role = 'motion' AND f.part_role = 'motion'))
+		`, timeToMillis(time.Now().UTC()), id); err != nil {
 			return err
 		}
 	}
@@ -2479,7 +2482,7 @@ func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, f
 }
 
 func managedMediaPathPairs(ctx context.Context, tx *sql.Tx, oldPath, newPath, kind string, foldCase bool) (map[string]string, error) {
-	paths, err := managedMediaPaths(ctx, tx, oldPath, kind, true, foldCase)
+	paths, err := managedMediaPaths(ctx, tx, oldPath, kind, foldCase)
 	if err != nil {
 		return nil, err
 	}
@@ -2496,11 +2499,30 @@ func managedMediaPathPairs(ctx context.Context, tx *sql.Tx, oldPath, newPath, ki
 	return out, nil
 }
 
-// managedMediaPaths returns the paths of media_file rows that match path exactly
-// (for any kind) or under path as a directory prefix (for kind == "folder").
-// available selects the availability state to match: true queries rows where
-// missing_at_ms IS NULL (letting the media_file_available_path_uq partial index
-// serve the lookup); false queries rows where missing_at_ms IS NOT NULL.
+// managedMediaPaths returns the paths of the available media_file rows at path
+// or, for kind "folder", under it. See managedMediaRows.
+func managedMediaPaths(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool) ([]string, error) {
+	rows, err := managedMediaRows(ctx, tx, path, kind, foldCase, `missing_at_ms IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, row := range rows {
+		paths = append(paths, row.path)
+	}
+	return paths, nil
+}
+
+type managedMediaRow struct {
+	id   int64
+	path string
+}
+
+// managedMediaRows returns the media_file rows that match path exactly (for any
+// kind) or under path as a directory prefix (for kind == "folder"), of those
+// that meet the condition where. "missing_at_ms IS NULL" lets the partial index
+// media_file_available_path_uq serve the lookup. No index serves missing rows,
+// so ask for those of a whole operation at once.
 //
 // SQLite LIKE folds ASCII case, so on a case-sensitive volume the folder
 // pattern also matches a case-distinct sibling (/Photos/ matches /photos/x).
@@ -2509,44 +2531,34 @@ func managedMediaPathPairs(ctx context.Context, tx *sql.Tx, oldPath, newPath, ki
 // it folds case, /Photos and /photos name one folder, so saved paths under
 // either spelling are descendants (an external case-only rename must not strand
 // them); otherwise the comparison is exact and byte-wise.
-func managedMediaPaths(ctx context.Context, tx *sql.Tx, path, kind string, available, foldCase bool) ([]string, error) {
-	missingPredicate := `missing_at_ms IS NOT NULL`
-	if available {
-		missingPredicate = `missing_at_ms IS NULL`
-	}
+func managedMediaRows(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, where string, args ...any) ([]managedMediaRow, error) {
 	prefix := path + string(filepath.Separator)
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if kind == "folder" {
-		rows, err = tx.QueryContext(ctx,
-			`SELECT path FROM media_file WHERE `+missingPredicate+
-				` AND (path = ? OR path LIKE ? ESCAPE '\')`,
-			path, escapeSQLLike(prefix)+"%")
-	} else if foldCase {
-		rows, err = tx.QueryContext(ctx,
-			`SELECT path FROM media_file WHERE `+missingPredicate+` AND path LIKE ? ESCAPE '\'`,
-			escapeSQLLike(path))
-	} else {
-		rows, err = tx.QueryContext(ctx,
-			`SELECT path FROM media_file WHERE `+missingPredicate+` AND path = ?`,
-			path)
+	match := `path = ?`
+	switch {
+	case kind == "folder":
+		match = `(path = ? OR path LIKE ? ESCAPE '\')`
+		args = append(args, path, escapeSQLLike(prefix)+"%")
+	case foldCase:
+		match = `path LIKE ? ESCAPE '\'`
+		args = append(args, escapeSQLLike(path))
+	default:
+		args = append(args, path)
 	}
+	//nolint:gosec // G202: where and match are fixed text; every value is bound as an argument.
+	rows, err := tx.QueryContext(ctx, `SELECT rowid, path FROM media_file WHERE `+where+` AND `+match, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	var out []managedMediaRow
 	for rows.Next() {
-		var mediaPath string
-		if err := rows.Scan(&mediaPath); err != nil {
+		var row managedMediaRow
+		if err := rows.Scan(&row.id, &row.path); err != nil {
 			return nil, err
 		}
-		if !managedPathWithin(mediaPath, path, prefix, foldCase) {
-			continue
+		if managedPathWithin(row.path, path, prefix, foldCase) {
+			out = append(out, row)
 		}
-		out = append(out, mediaPath)
 	}
 	return out, rows.Err()
 }

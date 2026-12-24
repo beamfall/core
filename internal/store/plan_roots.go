@@ -445,13 +445,13 @@ func (s *Store) catalogedAs(ctx context.Context, places *libraryPlaces, own owne
 	return own, "", "", nil
 }
 
-// mediaAtPathsTx names the Media whose files lie at paths, each once.
+// mediaAtPathsTx names the Media whose available files lie at paths, each once.
 func mediaAtPathsTx(ctx context.Context, tx *sql.Tx, paths []string) ([]MediaID, error) {
 	var ids []MediaID
 	seen := map[MediaID]bool{}
 	for _, path := range paths {
 		var id MediaID
-		err := tx.QueryRowContext(ctx, `SELECT media_id FROM media_file f WHERE f.path = ? AND `+fileRowAtPath, path).Scan(&id)
+		err := tx.QueryRowContext(ctx, `SELECT media_id FROM media_file WHERE path = ? AND missing_at_ms IS NULL`, path).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}

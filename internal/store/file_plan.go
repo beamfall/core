@@ -1996,7 +1996,7 @@ func (s *Store) FilePlanApply(
 					}
 					if destLib != req.LibraryID {
 						for _, newP := range movedPaths {
-							if _, uErr := tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file f WHERE f.path = ? AND `+fileRowAtPath+`)`, destLib, newP); uErr != nil {
+							if _, uErr := tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file WHERE path = ? AND missing_at_ms IS NULL)`, destLib, newP); uErr != nil {
 								rollbackAll()
 								return BulkOpBatch{}, nil, uErr
 							}

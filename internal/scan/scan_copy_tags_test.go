@@ -1,8 +1,11 @@
 package scan
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -152,5 +155,165 @@ func TestTaggedFileWithACopyReturnsFromTheTrash(t *testing.T) {
 				t.Error("the copy stands for the tagged file")
 			}
 		})
+	}
+}
+
+// A file whose bytes changed can move before the next scan. A copy of the bytes
+// it had is then still an item of its own, and the file still returns from the
+// trash as the item it was.
+func TestChangedFileMovesApartFromItsCopy(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "store", "testdata", "legacy-tags", "title.m4a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := &sdk.FileManagementSpec{StorageBacked: true, TagWriteback: &sdk.TagWritebackSpec{
+		Formats:       []string{"mp4"},
+		FieldMappings: []sdk.TagFieldMappingSpec{{Source: "title", FormatKeys: map[string]string{"mp4": "\u00a9nam"}, Writable: true}},
+	}}
+	all := store.LibraryFilter{AllLibraries: true}
+	type fixture struct {
+		*driveFixture
+		run func(req store.FilePlanRequest) store.BulkOpBatch
+	}
+	undo := func(f fixture, batch store.BulkOpBatch) {
+		f.t.Helper()
+		if undone, err := f.st.UndoBatch(f.t.Context(), batch.ID, all, time.Now()); err != nil || len(undone.NotRestored) != 0 {
+			f.t.Fatalf("undo = %+v, %v", undone, err)
+		}
+	}
+	rename := func(f fixture) store.BulkOpBatch {
+		return f.run(store.FilePlanRequest{Kind: store.FilePlanRename, Renames: []store.ManagedPathRename{{Path: f.path("Sub/a.mp4"), Name: "c.mp4"}}})
+	}
+	moveFolder := func(f fixture) store.BulkOpBatch {
+		return f.run(store.FilePlanRequest{Kind: store.FilePlanMove, Paths: []string{f.path("Sub")}, DestinationFolder: f.path("Dest")})
+	}
+	// Each names the file as it changes, and then moves it to a new name.
+	for name, moves := range map[string]struct {
+		before func(f fixture) (name string, batch store.BulkOpBatch)
+		move   func(f fixture, batch store.BulkOpBatch) string
+	}{
+		"rename": {move: func(f fixture, _ store.BulkOpBatch) string {
+			if _, err := f.st.RenameManagedPath(f.t.Context(), f.req.LibraryID, f.path("Sub/a.mp4"), "c.mp4", all); err != nil {
+				f.t.Fatal(err)
+			}
+			return "Sub/c.mp4"
+		}},
+		"rename plan": {move: func(f fixture, _ store.BulkOpBatch) string {
+			rename(f)
+			return "Sub/c.mp4"
+		}},
+		"rename and undo": {move: func(f fixture, _ store.BulkOpBatch) string {
+			undo(f, rename(f))
+			return "Sub/a.mp4"
+		}},
+		"undo of a rename": {
+			before: func(f fixture) (string, store.BulkOpBatch) { return "Sub/c.mp4", rename(f) },
+			move: func(f fixture, batch store.BulkOpBatch) string {
+				undo(f, batch)
+				return "Sub/a.mp4"
+			},
+		},
+		"organize": {move: func(f fixture, _ store.BulkOpBatch) string {
+			f.run(store.FilePlanRequest{Kind: store.FilePlanOrganize, Paths: []string{f.path("Sub/a.mp4")},
+				Organize: &store.OrganizeOptions{Template: "New/item.{ext}", CollisionPolicy: store.OrganizeCollisionFail}})
+			return "New/item.mp4"
+		}},
+		"folder move": {move: func(f fixture, _ store.BulkOpBatch) string {
+			if _, err := f.st.MoveManagedPath(f.t.Context(), f.req.LibraryID, f.path("Sub"), f.path("Dest"), all); err != nil {
+				f.t.Fatal(err)
+			}
+			return "Dest/Sub/a.mp4"
+		}},
+		"folder move plan": {move: func(f fixture, _ store.BulkOpBatch) string {
+			moveFolder(f)
+			return "Dest/Sub/a.mp4"
+		}},
+		"undo of a folder move": {
+			before: func(f fixture) (string, store.BulkOpBatch) { return "Dest/Sub/a.mp4", moveFolder(f) },
+			move: func(f fixture, batch store.BulkOpBatch) string {
+				undo(f, batch)
+				return "Sub/a.mp4"
+			},
+		},
+	} {
+		for changed, tagged := range map[string]bool{"tagged": true, "replaced": false} {
+			for when, scanned := range map[string]bool{"trashed after a scan": true, "trashed at once": false} {
+				t.Run(name+"/"+changed+"/"+when, func(t *testing.T) {
+					var logs bytes.Buffer
+					prev := slog.Default()
+					slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+					defer slog.SetDefault(prev)
+					f, ctx := fixture{driveFixture: newManagedFixture(t)}, t.Context()
+					f.run = func(req store.FilePlanRequest) store.BulkOpBatch {
+						t.Helper()
+						req.LibraryID = f.req.LibraryID
+						plan, err := f.st.FilePlanPreview(ctx, req, spec, all)
+						if err != nil {
+							t.Fatal(err)
+						}
+						req.ExpectedPlanHash = plan.PlanHash
+						batch, _, err := f.st.FilePlanApply(ctx, req, spec, all, time.Now())
+						if err != nil || batch.Affected != 1 {
+							t.Fatalf("%s = %+v, %v", req.Kind, batch, err)
+						}
+						return batch
+					}
+					if _, err := f.st.SetLibraryFileManagementPolicy(ctx, f.req.LibraryID, store.FileManagementPolicy{TagWritebackMode: store.TagWritebackManualOnly}, all, time.Now()); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Mkdir(f.path("Dest"), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					f.writeBytes("Sub/a.mp4", string(data))
+					f.scan()
+					id := f.rowOf(f.path("Sub/a.mp4"))
+					file, batch := "Sub/a.mp4", store.BulkOpBatch{}
+					if moves.before != nil {
+						file, batch = moves.before(f)
+					}
+					if tagged {
+						f.writeBytes("b.mp4", string(data))
+						f.scan()
+						f.run(store.FilePlanRequest{Kind: store.FilePlanWriteTags, MediaIDs: []store.MediaID{id}})
+					} else {
+						f.writeBytes(file, string(data)+"more")
+						f.scan()
+					}
+					moved := f.path(moves.move(f, batch))
+					if !tagged {
+						f.writeBytes("b.mp4", string(data))
+					}
+					check := func() {
+						t.Helper()
+						for range 2 {
+							f.scan()
+						}
+						if got := f.rowOf(moved); got != id {
+							t.Errorf("the moved file is %s, want %s", got, id)
+						}
+						if got := f.rowOf(f.path("b.mp4")); got == id {
+							t.Error("the copy stands for the moved file")
+						}
+						if strings.Contains(logs.String(), "constraint") {
+							t.Errorf("a scan failed:\n%s", logs.String())
+						}
+					}
+					if scanned {
+						check()
+					}
+					trash, err := f.st.DeleteManagedPath(ctx, f.req.LibraryID, moved, all, time.Now())
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := f.st.RestoreManagedPath(ctx, f.req.LibraryID, trash.TrashID, all, time.Now()); err != nil {
+						t.Fatal(err)
+					}
+					if got := f.rowOf(moved); got != id {
+						t.Errorf("the file returned as %s, want %s", got, id)
+					}
+					check()
+				})
+			}
+		}
 	}
 }
