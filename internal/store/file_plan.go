@@ -557,7 +557,7 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 					}
 				}
 			}
-			// Show and season files sit above or beside several media.
+			// Folder-level files sit above or beside several media.
 			mediaDirs := map[string]bool{}
 			for path := range catalogedPaths {
 				for dir := filepath.Dir(path); pathWithinRoot(normKey(cleanRoot), dir) && !mediaDirs[dir]; dir = filepath.Dir(dir) {
