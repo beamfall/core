@@ -3415,11 +3415,21 @@ func mediaFileCopyRecordedTx(ctx context.Context, tx *sql.Tx, fingerprint, path 
 	if err != nil || recorded == path {
 		return "", false, err
 	}
-	info, err := os.Stat(recorded)
-	if err != nil || !info.Mode().IsRegular() {
+	if FileGone(recorded) {
 		return "", false, nil
 	}
 	return recorded, true, nil
+}
+
+// FileGone reports whether no file is at path any more. One that cannot be
+// looked at, behind a folder without access or a failing share, is not gone: a
+// copy that took over its row would give its Media another title.
+func FileGone(path string) bool {
+	info, err := os.Stat(path) //nolint:gosec // G703: the recorded path of a cataloged file, only looked at
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return !info.Mode().IsRegular()
 }
 
 // mediaFileCopyTx reports whether path holds a further copy of the bytes of

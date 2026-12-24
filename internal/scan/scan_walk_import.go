@@ -491,12 +491,10 @@ func (s *scanWalkState) unchangedSnapshot(task *workerTask, imported store.Impor
 	if !snap.OK || !sidecarsEqual(snap.Sidecars, imported.Sidecars) {
 		return nil, nil
 	}
-	if stored.FromCopy {
-		// Importing the copy of a file that is gone moves the row to it. The
-		// missing pass does not reach a file outside the scanned folder.
-		if info, err := os.Stat(snap.CopyOf); err != nil || !info.Mode().IsRegular() {
-			return nil, nil
-		}
+	// Importing the copy of a file that is gone moves the row to it. The missing
+	// pass does not reach a file outside the scanned folder.
+	if stored.FromCopy && store.FileGone(snap.CopyOf) {
+		return nil, nil
 	}
 	return &snap, nil
 }
