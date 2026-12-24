@@ -76,7 +76,9 @@ func (s *Store) orderedContainerJoinLocked(alias string) (string, []any) {
 		return " AND 0", nil
 	}
 	placeholders, args := entityKindPlaceholders(kinds)
-	return " AND " + alias + ".from_entity_id IN (SELECT id FROM entity WHERE kind IN (" + placeholders + "))", args
+	// EXISTS probes the one source Entity; an IN would read every Entity first.
+	return " AND EXISTS (SELECT 1 FROM entity container WHERE container.id = " + alias +
+		".from_entity_id AND container.kind IN (" + placeholders + "))", args
 }
 
 // libraryHasOrderedMedia reports whether any Media of the Library sits in an
