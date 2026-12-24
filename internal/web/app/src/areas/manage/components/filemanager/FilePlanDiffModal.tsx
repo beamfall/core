@@ -23,6 +23,7 @@ import type { CollisionPolicy, FilePlanPreviewInfo } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
 import { fileKindLabel } from "../../lib/fileKinds";
+import { unresolvedConflicts } from "../../lib/planConflicts";
 
 export interface FilePlanDiffModalProps {
   open: boolean;
@@ -72,9 +73,9 @@ export function FilePlanDiffModal({
     [changes, excludedIDs],
   );
 
-  const unresolvedConflicts = useMemo(
-    () => includedActions.filter((a) => a.conflict).length,
-    [includedActions],
+  const conflictIDs = useMemo(
+    () => unresolvedConflicts(plan?.actions ?? [], excludedIDs),
+    [plan, excludedIDs],
   );
 
   const totalSidecars = useMemo(
@@ -93,7 +94,7 @@ export function FilePlanDiffModal({
     !unlocatedConflict &&
     !busy &&
     hashMatches &&
-    unresolvedConflicts === 0 &&
+    conflictIDs.size === 0 &&
     includedActions.length > 0;
 
   const toggleRow = (actionID: string, included: boolean) => {
@@ -141,10 +142,10 @@ export function FilePlanDiffModal({
               {unlocatedConflict && (
                 <StatusBadge state="red">{t("filePlanFileConflict")}</StatusBadge>
               )}
-              {unresolvedConflicts > 0 && (
+              {conflictIDs.size > 0 && (
                 <span data-testid="plan-conflict-count">
                   <StatusBadge state="amber">
-                    {t("filePlanConflictCount", { count: unresolvedConflicts })}
+                    {t("filePlanConflictCount", { count: conflictIDs.size })}
                   </StatusBadge>
                 </span>
               )}
@@ -186,6 +187,7 @@ export function FilePlanDiffModal({
                 const included = !skipped && !excludedIDs.has(action.id);
                 const sidecarCount = action.sidecarCount ?? action.sidecars?.length ?? 0;
                 const trashed = action.trashedPaths ?? [];
+                const conflict = included ? conflictIDs.has(action.id) : action.conflict;
                 return (
                   <div
                     key={action.id}
@@ -193,7 +195,7 @@ export function FilePlanDiffModal({
                     className={`space-y-1 rounded border p-2 ${
                       !included && !skipped
                         ? "opacity-50"
-                        : action.conflict
+                        : conflict
                           ? "border-[var(--state-warn)] bg-[var(--state-warn)]/10"
                           : ""
                     }`}
@@ -208,7 +210,7 @@ export function FilePlanDiffModal({
                       )}
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <StatusBadge state={action.conflict ? "amber" : "neutral"}>
+                          <StatusBadge state={conflict ? "amber" : "neutral"}>
                             {fileKindLabel(action.kind, t)}
                           </StatusBadge>
                           {sidecarCount > 0 && (
@@ -219,7 +221,7 @@ export function FilePlanDiffModal({
                           {skipped && action.conflictReason && (
                             <StatusBadge state="amber">{action.conflictReason}</StatusBadge>
                           )}
-                          {action.conflict && (
+                          {conflict && (
                             <StatusBadge state="red">
                               {action.conflictReason || t("filePlanCollision")}
                             </StatusBadge>

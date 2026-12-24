@@ -305,6 +305,15 @@ describe("TemplateBuilderDrawer", () => {
     expect(preview).toBeEnabled();
   });
 
+  it("caps zero padding at four digits", () => {
+    renderReplace();
+    fireEvent.change(screen.getByLabelText("Prefix"), { target: { value: "{n}-" } });
+    const pad = screen.getByLabelText("Zero pad");
+    fireEvent.change(pad, { target: { value: "1000000000" } });
+    expect(pad).toHaveValue(4);
+    expect(screen.getByTestId("find-replace-preview")).toHaveTextContent("→ 0001-Solaris");
+  });
+
   it("numbers from zero, and never from below it", () => {
     renderReplace();
     fireEvent.change(screen.getByLabelText("Prefix"), { target: { value: "{n}-" } });

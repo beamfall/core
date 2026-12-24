@@ -133,6 +133,53 @@ describe("FilePlanDiffModal", () => {
     });
   });
 
+  // Two files that want one name: the server marks the second.
+  const [move] = PLAN_WITH_CONFLICT.actions;
+  const first = { ...move, sidecarCount: 0, newPath: "/media/Same.mkv" };
+  const second = {
+    ...first,
+    id: "act-2",
+    oldPath: "/media/Inbox/Stalker.mkv",
+    conflict: true,
+    conflictReason: "multiple media items target the same path: /media/Same.mkv",
+  };
+  const leaveOutFirst = (actions: FilePlanPreviewInfo["actions"]) => {
+    render(
+      <FilePlanDiffModal
+        open
+        onOpenChange={vi.fn()}
+        plan={{ ...PLAN_WITH_CONFLICT, actions }}
+        collisionPolicy="fail"
+        onApply={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include action act-1" }));
+    return screen.getByRole("button", { name: /^Apply/ });
+  };
+
+  it("clears a conflict when the only other row that wants the name is left out", () => {
+    expect(leaveOutFirst([first, second])).toBeEnabled();
+    expect(screen.queryByTestId("plan-conflict-count")).not.toBeInTheDocument();
+    expect(screen.queryByText(second.conflictReason)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include action act-1" }));
+    expect(screen.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+  });
+
+  const exists = { conflict: true, conflictReason: "organize target already exists: x" };
+  it.each([
+    ["a file has the name on disk", [{ ...first, ...exists }, second]],
+    ["the first row would have trashed that file", [{ ...first, trashedPaths: ["/x"] }, second]],
+    ["the first row only changes the case", [{ ...first, oldPath: "/media/same.mkv" }, second]],
+    ["a third row wants the name", [first, second, { ...second, id: "act-3" }]],
+    ["a skipped file keeps the name", [first, second, { ...first, id: "act-3", kind: "skip" }]],
+    ["its companions may collide too", [first, { ...second, sidecarCount: 1 }]],
+    ["the reason is another one", [first, { ...second, ...exists }]],
+  ])("keeps the conflict when %s", (_, actions) => {
+    expect(leaveOutFirst(actions)).toBeDisabled();
+    expect(screen.getByTestId("plan-conflict-count")).toBeInTheDocument();
+  });
+
   it("disables Apply when planHash does not match expectedPlanHash", () => {
     const cleanPlan: FilePlanPreviewInfo = {
       ...PLAN_WITH_CONFLICT,
