@@ -1346,7 +1346,7 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 }
 
 func managedMediaIDsAtPathTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool) ([]MediaID, error) {
-	paths, err := managedMediaPaths(ctx, tx, path, kind, true, foldCase)
+	paths, err := managedMediaPaths(ctx, tx, path, kind, foldCase)
 	if err != nil {
 		return nil, err
 	}
