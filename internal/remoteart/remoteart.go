@@ -387,12 +387,16 @@ func (p *Proxy) admit(user string) error {
 		if p.userFetches == nil {
 			p.userFetches = map[string][]time.Time{}
 		}
-		uf := pruneTimes(p.userFetches[user], cutoff)
-		if len(uf) == 0 {
-			delete(p.userFetches, user)
-		} else {
-			p.userFetches[user] = uf
+		// Sweep every user, or one who never returns stays forever. The global
+		// budget above bounds the map to fetchesPerMin users.
+		for id, times := range p.userFetches {
+			if kept := pruneTimes(times, cutoff); len(kept) > 0 {
+				p.userFetches[id] = kept
+			} else {
+				delete(p.userFetches, id)
+			}
 		}
+		uf := p.userFetches[user]
 		if len(uf) >= userFetchesPerMin {
 			return errThrottled
 		}

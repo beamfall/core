@@ -266,3 +266,20 @@ func TestFetchBudgetFollowsUserNotRemoteHost(t *testing.T) {
 		t.Fatalf("other user behind the same host: status %d, want 200", code)
 	}
 }
+
+func TestFetchBudgetForgetsIdleUsers(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	p := New(&stubFetcher{body: validPNG}, func() time.Time { return now })
+	for i := range fetchesPerMin {
+		if err := p.admit("visitor-" + strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(time.Minute)
+	if err := p.admit("alice"); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.userFetches) != 1 || len(p.userFetches["alice"]) != 1 {
+		t.Fatalf("stored users = %d, want only alice", len(p.userFetches))
+	}
+}
