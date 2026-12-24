@@ -87,7 +87,7 @@ func (s *Store) FolderTree(ctx context.Context, libraryID LibraryID, root string
 		return FolderEntry{Name: "Library roots", Kind: "folder", Children: children}, nil
 	}
 
-	selected, rootOK, err := containedFolderRoot(root, roots)
+	selected, rootOK, err := hidden.containedVisible(root, roots)
 	if err != nil {
 		return FolderEntry{}, err
 	}
@@ -100,10 +100,10 @@ func (s *Store) FolderTree(ctx context.Context, libraryID LibraryID, root string
 	})
 	if !isRoot {
 		info, err := os.Lstat(selected)
-		if err != nil {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return FolderEntry{}, err
 		}
-		if leaveOut(selected, info.IsDir()) {
+		if err != nil || leaveOut(selected, info.IsDir()) {
 			return FolderEntry{}, os.ErrNotExist
 		}
 	}

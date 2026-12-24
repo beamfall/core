@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -109,6 +110,53 @@ func TestMoveToAnotherLibraryKeepsAnItemWhole(t *testing.T) {
 		writeScopeOK(t, err)
 		f.check(t, f.to, f.movedFirst)
 	})
+	// A scan can leave a missing row behind that spells a file another way.
+	for name, respell := range map[string]func(t *testing.T, f splitFixture) string{
+		"a missing row through a link": func(t *testing.T, f splitFixture) string {
+			link := filepath.Join(t.TempDir(), "link")
+			writeScopeOK(t, os.Symlink(f.source, link))
+			writeScopeOK(t, f.st.SetLibraryRoots(t.Context(), f.from, []string{link}))
+			return filepath.Join(f.source, "Item", "part1.mp4")
+		},
+		"a missing row in another case": func(t *testing.T, f splitFixture) string {
+			needFolding(t, f.source, true, false)
+			return filepath.Join(f.source, "ITEM", "Part1.mp4")
+		},
+	} {
+		for _, folder := range []bool{false, true} {
+			title := name + ", files"
+			if folder {
+				title = name + ", folder"
+			}
+			t.Run(title, func(t *testing.T) {
+				f := newSplitFixture(t)
+				stale := respell(t, f)
+				if roots, err := f.st.LibraryRoots(t.Context(), f.from); err != nil || roots[0] != f.source {
+					writeScopeOK(t, err)
+					f.first, f.second = filepath.Join(roots[0], "Item", "part1.mp4"), filepath.Join(roots[0], "Item", "part2.mp4")
+					execWriteScopeSQL(t, f.st, `UPDATE media_file SET path = replace(path, ?, ?)`, f.source, roots[0])
+				}
+				execWriteScopeSQL(t, f.st, `INSERT INTO media_file(id, media_id, path, version_label, part_ordinal, content_fingerprint, missing_at_ms)
+					VALUES ('stale', ?, ?, 'old', 1, 'stale', 1)`, f.item, stale)
+				req := f.request(f.first, f.second)
+				if folder {
+					req.Paths = []string{filepath.Dir(f.first)}
+				}
+				_, err := f.apply(t, req)
+				writeScopeOK(t, err)
+				f.check(t, f.to)
+				// Another file at such a path still holds the item back.
+				f = newSplitFixture(t)
+				extra := filepath.Join(f.source, "extra.mp4")
+				writeAt(t, extra, "text")
+				execWriteScopeSQL(t, f.st, `INSERT INTO media_file(id, media_id, path, version_label, part_ordinal, content_fingerprint, missing_at_ms)
+					VALUES ('stale', ?, ?, 'old', 1, 'stale', 1)`, f.item, extra)
+				if plan := f.preview(t, f.request(f.first, f.second)); !plan.HasConflicts {
+					t.Error("a file that is no other name of a moved one would be left")
+				}
+			})
+		}
+	}
 	t.Run("within one Library", func(t *testing.T) {
 		f := newSplitFixture(t)
 		req := f.request(f.first)
@@ -123,6 +171,33 @@ func TestMoveToAnotherLibraryKeepsAnItemWhole(t *testing.T) {
 		writeScopeOK(t, err)
 		f.check(t, f.to, f.movedFirst, f.movedTwo)
 	})
+}
+
+// countedQueries counts the queries that a rowQuerier runs.
+type countedQueries struct {
+	rowQuerier
+	n int
+}
+
+func (q *countedQueries) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	q.n++
+	return q.rowQuerier.QueryContext(ctx, query, args...)
+}
+
+// A query per moved file made a large move wait on a scan of the catalog each.
+func TestSplitMoveCheckDoesNotQueryPerFile(t *testing.T) {
+	f := newSplitFixture(t)
+	places, err := f.st.newLibraryPlaces(t.Context(), f.st.catalogR)
+	writeScopeOK(t, err)
+	queries := func(sources ...string) int {
+		q := &countedQueries{rowQuerier: f.st.catalogR}
+		_, err := f.st.splitMediaMoves(t.Context(), q, places, f.from, f.to, sources)
+		writeScopeOK(t, err)
+		return q.n
+	}
+	if one, two := queries(f.first), queries(f.first, f.second); two > one {
+		t.Errorf("%d queries for one file, %d for two", one, two)
+	}
 }
 
 func TestUndoOfAMoveToAnotherLibraryKeepsAnItemWhole(t *testing.T) {

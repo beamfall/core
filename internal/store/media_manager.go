@@ -238,7 +238,7 @@ func (s *Store) MediaManagerFolderTree(ctx context.Context, libraryID LibraryID,
 		}, nil
 	}
 
-	selected, rootOK, err := containedFolderRoot(root, roots)
+	selected, rootOK, err := hidden.containedVisible(root, roots)
 	if err != nil {
 		return ManagedFolderNode{}, err
 	}
@@ -255,8 +255,8 @@ func (s *Store) MediaManagerFolderTree(ctx context.Context, libraryID LibraryID,
 	if matchingRoot == "" {
 		return ManagedFolderNode{}, ValidationError("folder is outside the library roots")
 	}
-	if selected != matchingRoot && hidden.folder(selected) {
-		return ManagedFolderNode{}, os.ErrNotExist
+	if hidden.limited() && !isFolder(selected) {
+		return ManagedFolderNode{}, os.ErrNotExist // It may belong to hidden Media.
 	}
 	return buildManagedFolderNode(selected, matchingRoot, aliasesByRoot[matchingRoot], depth, stats, metaMap, hidden)
 }
@@ -449,7 +449,11 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 		if rootErr != nil {
 			return empty, rootErr
 		}
-		selected, ok, contErr := containedFolderRoot(folderFilter, roots)
+		hidden, hiddenErr := s.hiddenTreeLocked(ctx, library, filter)
+		if hiddenErr != nil {
+			return empty, hiddenErr
+		}
+		selected, ok, contErr := hidden.containedVisible(folderFilter, roots)
 		if contErr != nil {
 			if errors.Is(contErr, os.ErrNotExist) {
 				return empty, ValidationError("folder does not exist")
@@ -459,20 +463,14 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 		if !ok {
 			return empty, ValidationError("folder is outside the library roots")
 		}
+		if hidden.limited() && !isFolder(selected) {
+			return empty, ValidationError("folder does not exist") // It may belong to hidden Media.
+		}
 		for _, cr := range roots {
 			if pathWithinRoot(cr, selected) {
 				aliases, aliasErr := s.managedRootAliasesLocked(ctx, query.LibraryID, cr)
 				if aliasErr != nil {
 					return empty, aliasErr
-				}
-				if selected != cr {
-					hidden, hiddenErr := s.hiddenTreeLocked(ctx, library, filter)
-					if hiddenErr != nil {
-						return empty, hiddenErr
-					}
-					if hidden.folder(selected) {
-						return empty, ValidationError("folder does not exist")
-					}
 				}
 				folderAliases = aliases.spellings(selected)
 				break
@@ -692,23 +690,17 @@ func (s *Store) resolveFolderMetadataKeyLocked(ctx context.Context, libraryID Li
 	if library.Encrypted {
 		return "", "", ValidationError("folder metadata overrides are unavailable for encrypted libraries")
 	}
-	folder, root, err := s.managedExistingPathLocked(ctx, libraryID, folderPath, filter)
-	if err != nil {
-		return "", "", err
-	}
-	if folder.Kind != "folder" {
-		return "", "", ValidationError("path is not a folder")
-	}
-	rel, err := filepath.Rel(root, folder.Path)
-	if err != nil {
-		return "", "", err
-	}
 	hidden, err := s.hiddenTreeLocked(ctx, library, append(policies, filter)...)
 	if err != nil {
 		return "", "", err
 	}
-	if rel != "." && hidden.folder(folder.Path) {
-		return "", "", errPlaneMediaNotFound
+	folder, root, err := s.managedVisibleFolderLocked(ctx, hidden, libraryID, folderPath, filter, "path is not a folder")
+	if err != nil {
+		return "", "", err
+	}
+	rel, err := filepath.Rel(root, folder.Path)
+	if err != nil {
+		return "", "", err
 	}
 	return folder.Path, filepath.ToSlash(rel), nil
 }
@@ -1323,12 +1315,19 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 	if err != nil {
 		return ManagedMovePlan{}, movePlanInternal{}, err
 	}
-	destFolder, destRoot, err := s.managedExistingPathLocked(ctx, destinationLibraryID, destinationFolderPath, filter)
+	sourceTree, err := s.hiddenTreeLocked(ctx, srcLib, policies...)
 	if err != nil {
 		return ManagedMovePlan{}, movePlanInternal{}, err
 	}
-	if destFolder.Kind != "folder" {
-		return ManagedMovePlan{}, movePlanInternal{}, ValidationError("destination path is not a folder")
+	destTree := sourceTree
+	if sourceLibraryID != destinationLibraryID {
+		if destTree, err = s.hiddenTreeLocked(ctx, dstLib, policies...); err != nil {
+			return ManagedMovePlan{}, movePlanInternal{}, err
+		}
+	}
+	destFolder, destRoot, err := s.managedVisibleFolderLocked(ctx, destTree, destinationLibraryID, destinationFolderPath, filter, "destination path is not a folder")
+	if err != nil {
+		return ManagedMovePlan{}, movePlanInternal{}, err
 	}
 	places, err := s.newLibraryPlaces(ctx, s.catalogR)
 	if err != nil {
@@ -1399,12 +1398,15 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 	}
 
 	for _, raw := range paths {
-		src, srcRoot, srcErr := s.managedExistingPathLocked(ctx, sourceLibraryID, raw, filter)
+		src, srcRoot, srcErr := s.managedVisiblePathLocked(ctx, sourceTree, sourceLibraryID, raw, filter)
 		if srcErr != nil {
 			return ManagedMovePlan{}, movePlanInternal{}, srcErr
 		}
 		if src.Path == srcRoot {
 			return ManagedMovePlan{}, movePlanInternal{}, ValidationError("library root cannot be moved")
+		}
+		if err := hidden.refuse(ctx, src.Path); err != nil {
+			return ManagedMovePlan{}, movePlanInternal{}, err
 		}
 		if src.Kind == "folder" && pathWithinRoot(src.Path, destFolder.Path) {
 			return ManagedMovePlan{}, movePlanInternal{}, ValidationError("folder cannot be moved into itself")
