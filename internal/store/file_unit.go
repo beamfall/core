@@ -361,7 +361,7 @@ func matchCompanionEntry(
 			if !allowFolderFixed {
 				continue
 			}
-			if slices.Contains(rule.fixedNames, lowerName) {
+			if matchesFixedName(rule.fixedNames, lowerName) {
 				return FileUnitCompanion{
 					Kind:            rule.kind,
 					MatchMode:       rule.matchMode,
@@ -384,6 +384,18 @@ func ownedByLongerStem(name string, longerMedia []string, rules []companionRule)
 		}
 	}
 	return false
+}
+
+// matchesFixedName accepts an exact name, or a glob such as "*.opf" for files
+// whose names a plugin cannot list.
+func matchesFixedName(fixed []string, lowerName string) bool {
+	return slices.ContainsFunc(fixed, func(pattern string) bool {
+		if pattern == lowerName {
+			return true
+		}
+		ok, err := filepath.Match(pattern, lowerName)
+		return strings.Contains(pattern, "*") && err == nil && ok
+	})
 }
 
 func companionStemSuffix(name string, stemRunes int, renameWithMedia bool) string {

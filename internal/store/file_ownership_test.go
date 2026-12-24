@@ -93,3 +93,12 @@ func TestReverseMapReadsID3v23Date(t *testing.T) {
 		t.Fatalf("date = %v", got["date"])
 	}
 }
+
+func TestFixedNameGlob(t *testing.T) {
+	if !matchesFixedName([]string{"*.opf"}, "dune.opf") || matchesFixedName([]string{"*.opf"}, "dune.pdf") {
+		t.Error("glob did not select by extension")
+	}
+	if !matchesFixedName([]string{"a[1].txt"}, "a[1].txt") || matchesFixedName([]string{"a[1].txt"}, "a1.txt") {
+		t.Error("a name without a star is literal")
+	}
+}

@@ -446,12 +446,10 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 	if err != nil {
 		return DiskHygieneReport{}, err
 	}
-	folderFixed := map[string]bool{}
+	var folderFixed []string
 	for _, rule := range buildMergedCompanionRules(spec, interactive) {
 		if rule.matchMode == "folder-fixed" {
-			for _, name := range rule.fixedNames {
-				folderFixed[name] = true
-			}
+			folderFixed = append(folderFixed, rule.fixedNames...)
 		}
 	}
 
@@ -570,7 +568,7 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 					if _, isMedia := catalogedPaths[k]; isMedia {
 						continue
 					}
-					if claimedCompanions[k] || folderFixed[strings.ToLower(filepath.Base(f))] && mediaDirs[filepath.Dir(k)] {
+					if claimedCompanions[k] || matchesFixedName(folderFixed, strings.ToLower(filepath.Base(f))) && mediaDirs[filepath.Dir(k)] {
 						continue
 					}
 					ext := strings.ToLower(filepath.Ext(f))
