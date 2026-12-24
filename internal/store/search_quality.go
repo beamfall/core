@@ -638,6 +638,10 @@ func boundedEditDistance(a, b string, maxDistance int) int {
 	return row[len(br)]
 }
 
+// entityRelatedMediaSQL lists one Entity's related Media. The partial index on
+// from_entity_id serves it only while the query states to_media_id IS NOT NULL.
+const entityRelatedMediaSQL = `SELECT r.to_media_id FROM entity_relation r WHERE r.from_entity_id = ? AND r.to_media_id IS NOT NULL`
+
 // entityMediaSearchLocked searches within one Entity's related Media (the
 // children of a parent) by title, summary and the
 // plugin-declared searchable Media fields (transcript text among them). It
@@ -652,7 +656,7 @@ func (s *Store) entityMediaSearchLocked(ctx context.Context, filter LibraryFilte
 		return nil, err
 	}
 	scope := archiveSearchScope{
-		fields: ` AND m.id IN (SELECT r.to_media_id FROM entity_relation r WHERE r.from_entity_id = ?)`,
+		fields: ` AND m.id IN (` + entityRelatedMediaSQL + `)`,
 		args:   []any{entityID},
 	}
 	if limit < 0 {
