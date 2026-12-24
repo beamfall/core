@@ -144,6 +144,10 @@ func (j *Job) normalize() error {
 // bytes of transcoder output.
 func StageSize(plaintext uint64) uint64 { return libencrypt.StreamSize(plaintext) }
 
+// StagePlaintext is the transcoder output held by a staging file of stored
+// bytes.
+func StagePlaintext(stored uint64) uint64 { return libencrypt.StreamPlaintextSize(stored) }
+
 // Result is a finished derivative held encrypted under its job's key in a
 // staging file. Close removes the file and zeroes the key.
 type Result struct {

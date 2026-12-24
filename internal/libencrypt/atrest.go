@@ -80,6 +80,15 @@ func StreamSize(plaintext uint64) uint64 {
 	return atRestHeaderLen + plaintext + chunks*(atRestFrameOverhead+gcmTagLen)
 }
 
+// StreamPlaintextSize is the plaintext held by the first stored bytes of an
+// EncryptStream output, which may still be growing: the inverse of StreamSize.
+func StreamPlaintextSize(stored uint64) uint64 {
+	const frame = atRestFrameOverhead + gcmTagLen
+	body := stored - min(stored, atRestHeaderLen)
+	full, rest := body/(atRestChunkSize+frame), body%(atRestChunkSize+frame)
+	return full*atRestChunkSize + rest - min(rest, frame)
+}
+
 // EncryptStream encrypts everything read from src and writes the libencrypt
 // at-rest stream (header + sealed chunks) to dst, using dek (a 32-byte DEK from
 // the Manager). It streams in atRestChunkSize chunks so memory stays bounded for

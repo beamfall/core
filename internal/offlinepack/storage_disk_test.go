@@ -187,3 +187,73 @@ func TestUnestimatedTranscodeNeedsRoomBeforeItStarts(t *testing.T) {
 		t.Fatalf("err = %v, calls %v", err, fake.calls)
 	}
 }
+
+// An encrypted transcode's staging framing is disk, not quota: one that fits
+// the quota in plaintext must not be cancelled.
+func TestEncryptedTranscodeQuotaCountsPlaintext(t *testing.T) {
+	const output = 100 << 10
+	svc, _, _, _ := newFixture(t)
+	if err := os.MkdirAll(svc.packRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetStorageQuota(StorageQuota{Global: output})
+	svc.freeBytes = volume(1 << 20)
+	svc.transcodeHeadroom, svc.transcodePoll = 1, time.Millisecond
+	sources := []packBuildSource{{transcode: true, encrypted: true}}
+	r := &storageReservation{profile: "a", device: "x"}
+	path := filepath.Join(svc.packRoot, "0000.stage")
+	err := svc.transcodeCapped(t.Context(), r, sources, 0, QualityMedium, path, 0, func(ctx context.Context) error {
+		if err := os.WriteFile(path, make([]byte, stagedFileSize(output, true)), 0o600); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-time.After(100 * time.Millisecond):
+			return nil
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.bytes != output {
+		t.Fatalf("quota claim = %d, want %d", r.bytes, output)
+	}
+}
+
+// afterCreate runs a hook once the pack row is committed.
+type afterCreate struct {
+	Store
+	hook func()
+}
+
+func (s afterCreate) CreateOfflinePack(ctx context.Context, pack store.OfflinePack, items []store.OfflinePackItem, now time.Time) (store.OfflinePack, error) {
+	created, err := s.Store.CreateOfflinePack(ctx, pack, items, now)
+	s.hook()
+	return created, err
+}
+
+// A build being published is counted once: as usage or as reserved, not both.
+func TestPublicationIsNotCountedTwice(t *testing.T) {
+	const size = 17 // bytes-media-alpha
+	svc, authService, _, _ := newFixture(t)
+	svc.SetStorageQuota(StorageQuota{Global: 2 * size})
+	other := &storageReservation{profile: "other", device: "other"}
+	result := make(chan error, 1)
+	svc.store = afterCreate{Store: svc.store, hook: func() {
+		go func() { result <- svc.reserveStorage(t.Context(), other, size, size) }()
+		// Time for the reservation to run now, were it not held off.
+		select {
+		case err := <-result:
+			result <- err
+		case <-time.After(200 * time.Millisecond):
+		}
+	}}
+	if _, err := svc.BuildPack(t.Context(), scopeFor(t, authService, "session-default"),
+		BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: "media-alpha"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Fatalf("reservation during publication: %v", err)
+	}
+}

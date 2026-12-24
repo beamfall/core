@@ -14,5 +14,8 @@ func TestStreamSizeMatchesEncryptStream(t *testing.T) {
 		if got := StreamSize(uint64(n)); got != uint64(out.Len()) { //nolint:gosec // non-negative test sizes
 			t.Fatalf("StreamSize(%d) = %d, want %d", n, got, out.Len())
 		}
+		if got := StreamPlaintextSize(uint64(out.Len())); got != uint64(n) { //nolint:gosec // non-negative test sizes
+			t.Fatalf("StreamPlaintextSize(%d) = %d, want %d", out.Len(), got, n)
+		}
 	}
 }

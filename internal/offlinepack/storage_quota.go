@@ -69,6 +69,19 @@ func (s *Service) releaseStorage(r *storageReservation) {
 	delete(s.reservations, r)
 }
 
+// publishStorage commits a build's pack row and drops its reservation as one
+// step, so no reserveWriting counts the pack both as usage and as reserved.
+// A failed commit keeps the reservation until the build's files are removed.
+func (s *Service) publishStorage(r *storageReservation, commit func() error) error {
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	err := commit()
+	if err == nil {
+		delete(s.reservations, r)
+	}
+	return err
+}
+
 // startWrite names the file the build writes next, so the part of it already
 // on disk is not also counted as still to come.
 func (s *Service) startWrite(r *storageReservation, path string, expect uint64) {
@@ -112,9 +125,13 @@ func (s *Service) transcodeCapped(ctx context.Context, r *storageReservation, so
 	encrypted := source.encrypted
 	estimate := s.estimateTranscodeBytes(*source, quality)
 	claim := func() error {
+		// The file holds stored bytes; the claims start from the plaintext.
 		var written uint64
 		if info, err := os.Stat(path); err == nil {
 			written = uint64(max(info.Size(), 0)) //nolint:gosec // clamped non-negative
+		}
+		if encrypted {
+			written = encderiv.StagePlaintext(written)
 		}
 		source.floor = written + headroom
 		_, disk := s.buildDemand(sources, quality)

@@ -937,41 +937,44 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 			encryptedLibraries = append(encryptedLibraries, string(id))
 		}
 	}
-	if len(encryptedLibraries) != 0 {
-		if s.commitUnsealed == nil {
-			return store.OfflinePack{}, encryptedBuildRevoked()
-		}
-		publication := store.OfflinePackPublication{
-			SessionID: scope.SessionID,
-			Now:       s.now,
-			Guard: func(commit func() error) error {
-				return s.commitUnsealed(encryptedLibraries, commit)
-			},
-		}
-		created, err = s.store.CreateAuthorizedOfflinePack(ctx, pack, items, now, publication, func() (string, time.Time, error) {
-			var revealUntil time.Time
-			for _, source := range sources {
-				revealExpiry, err := s.authorizeBuildSource(ctx, scope, source.mediaID, source.libraryID)
-				if err != nil {
-					return "", time.Time{}, fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
-				}
-				if !revealExpiry.IsZero() && (revealUntil.IsZero() || revealExpiry.Before(revealUntil)) {
-					revealUntil = revealExpiry
-				}
+	err = s.publishStorage(reservation, func() (err error) {
+		if len(encryptedLibraries) != 0 {
+			if s.commitUnsealed == nil {
+				return encryptedBuildRevoked()
 			}
-			manifest, err := s.authority.SignManifest(manifestClaims)
-			return manifest, revealUntil, err
-		})
-		if errors.Is(err, store.ErrOfflinePackAuthorizationChanged) {
-			err = fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+			publication := store.OfflinePackPublication{
+				SessionID: scope.SessionID,
+				Now:       s.now,
+				Guard: func(commit func() error) error {
+					return s.commitUnsealed(encryptedLibraries, commit)
+				},
+			}
+			created, err = s.store.CreateAuthorizedOfflinePack(ctx, pack, items, now, publication, func() (string, time.Time, error) {
+				var revealUntil time.Time
+				for _, source := range sources {
+					revealExpiry, err := s.authorizeBuildSource(ctx, scope, source.mediaID, source.libraryID)
+					if err != nil {
+						return "", time.Time{}, fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+					}
+					if !revealExpiry.IsZero() && (revealUntil.IsZero() || revealExpiry.Before(revealUntil)) {
+						revealUntil = revealExpiry
+					}
+				}
+				manifest, err := s.authority.SignManifest(manifestClaims)
+				return manifest, revealUntil, err
+			})
+			if errors.Is(err, store.ErrOfflinePackAuthorizationChanged) {
+				err = fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+			}
+		} else {
+			pack.Manifest, err = s.authority.SignManifest(manifestClaims)
+			if err != nil {
+				return err
+			}
+			created, err = s.store.CreateOfflinePack(ctx, pack, items, now)
 		}
-	} else {
-		pack.Manifest, err = s.authority.SignManifest(manifestClaims)
-		if err != nil {
-			return store.OfflinePack{}, err
-		}
-		created, err = s.store.CreateOfflinePack(ctx, pack, items, now)
-	}
+		return err
+	})
 	if err != nil {
 		return store.OfflinePack{}, err
 	}
