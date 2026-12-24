@@ -13,31 +13,22 @@ import (
 	"strings"
 )
 
-// verifyMKV reports whether dst holds all of src, apart from the file tags in
-// requested. It first puts back what FFmpeg changes without need.
-func verifyMKV(ctx context.Context, src, dst string, requested map[string]string) error {
-	oldFile, err := os.Open(src) // #nosec G304 -- private stage directory
-	if err != nil {
-		return err
-	}
-	defer oldFile.Close()
+// verifyMKV returns the content of dst if it holds all of was, apart from the
+// file tags in requested. It first puts back what FFmpeg changes without need.
+func verifyMKV(ctx context.Context, was *mkvTree, dst string, requested map[string]string) (*mkvTree, error) {
 	newFile, err := os.OpenFile(dst, os.O_RDWR, 0) // #nosec G304 -- private stage directory
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer newFile.Close()
-	was, err := openMKVTree(ctx, oldFile, nil)
-	if err != nil {
-		return err
-	}
 	is, err := openMKVTree(ctx, newFile, was)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := restoreMKVFields(newFile, was, is); err != nil {
-		return err
+		return nil, err
 	}
-	return compareMKV(was, is, requested)
+	return is, compareMKV(was, is, requested)
 }
 
 func openMKVTree(ctx context.Context, f *os.File, was *mkvTree) (*mkvTree, error) {

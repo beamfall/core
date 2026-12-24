@@ -3,13 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/tagwrite"
 )
@@ -381,5 +386,128 @@ func TestOrdinaryMKVFilesTakeTags(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// addMKVTags adds a Tags element in front of the first cluster of a live file,
+// which names no size or place that this would change.
+func addMKVTags(t *testing.T, file []byte, groups ...string) []byte {
+	t.Helper()
+	element := func(id string, body string) string {
+		return id + string(binary.BigEndian.AppendUint32(nil, 0x10000000|uint32(len(body)))) + body //nolint:gosec // G115: small test fixture.
+	}
+	var body strings.Builder
+	for _, group := range groups {
+		var tags strings.Builder
+		for tag := range strings.SplitSeq(group, ";") {
+			name, value, _ := strings.Cut(tag, "=")
+			tags.WriteString(element("\x67\xC8", element("\x45\xA3", name)+element("\x44\x87", value)))
+		}
+		body.WriteString(element("\x73\x73", tags.String()))
+	}
+	head, media, ok := bytes.Cut(file, []byte("\x1F\x43\xB6\x75"))
+	if !ok {
+		t.Fatal("no cluster")
+	}
+	return slices.Concat(head, []byte(element("\x12\x54\xC3\x67", body.String())), []byte("\x1F\x43\xB6\x75"), media)
+}
+
+// TestWriteMKVTagsNeedsAnUndo: FFmpeg reads one of several values, and an undo can
+// put back only that. It also takes minutes for a small file full of tags.
+func TestWriteMKVTagsNeedsAnUndo(t *testing.T) {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	made := filepath.Join(dir, "made.mkv")
+	if out, err := exec.Command(ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "sine=d=0.2", "-c:a", "flac", "-metadata", "title=Old", "-live", "1", made).CombinedOutput(); err != nil { // #nosec G204 -- test fixture
+		t.Fatalf("encode: %v: %s", err, out)
+	}
+	file, err := root.ReadFile("made.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tagwrite.WriteTags(t.Context(), tagwrite.TagWriteRequest{Root: root, RelPath: "made.mkv", Tags: map[string][]string{"performer": {"Bo"}}}); !errors.Is(err, tagwrite.ErrMutationRefused) {
+		t.Errorf("a tag that FFmpeg renames: %v", err)
+	}
+	many := make([]string, 10_000)
+	for i := range many {
+		many[i] = fmt.Sprintf("NAME%d=x", i)
+	}
+	full := make([]string, 200) // near the most that a write accepts
+	for i := range full {
+		full[i] = strings.TrimSuffix(strings.Repeat(fmt.Sprintf("NAME%d-N=x;", i), 20), ";")
+		for n := range 20 {
+			full[i] = strings.Replace(full[i], "-N=", fmt.Sprintf("-%d=", n), 1)
+		}
+	}
+	for name, tc := range map[string]struct {
+		tags    []string
+		refused bool
+		prior   map[string]string
+	}{
+		"one value each": {tags: []string{"GENRE=Drama;PART_NUMBER=3", "SUBJECT=Keep"},
+			prior: map[string]string{"title": "Old", "genre": "Drama", "part_number": "3"}},
+		"no value":       {tags: []string{"SUBJECT=Keep"}, prior: map[string]string{"title": "Old"}},
+		"two genres":     {tags: []string{"GENRE=Drama;GENRE=Crime"}, refused: true},
+		"another title":  {tags: []string{"TITLE=Older"}, refused: true},
+		"the same title": {tags: []string{"TITLE=Old"}, prior: map[string]string{"title": "Old"}},
+		"renamed":        {tags: []string{"TRACK=3"}, refused: true},
+		"many tags":      {tags: many, refused: true},
+		"full":           {tags: full, prior: map[string]string{"title": "Old"}},
+	} {
+		data := addMKVTags(t, file, tc.tags...)
+		if err := root.WriteFile("a.mkv", data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		updates := map[string][]string{"title": {"New"}, "genre": {"Noir"}, "part_number": {"4"}}
+		write := func(tags map[string][]string) (*tagwrite.TagWriteResult, map[string][]string, error) {
+			start := time.Now()
+			res, err := tagwrite.WriteTags(t.Context(), tagwrite.TagWriteRequest{Root: root, RelPath: "a.mkv", Tags: tags, Options: tagwrite.WriteOptions{AllowClear: true}})
+			if took := time.Since(start); took > 20*time.Second {
+				t.Errorf("%s: took %v", name, took)
+			} else {
+				t.Logf("%s: took %v", name, took)
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+			is, _, err := tagwrite.ReadTags(root, "a.mkv")
+			return res, is, err
+		}
+		was, _, err := tagwrite.ReadTags(root, "a.mkv")
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		res, is, err := write(updates)
+		if tc.refused {
+			if got, _ := root.ReadFile("a.mkv"); !errors.Is(err, tagwrite.ErrMutationRefused) || !bytes.Equal(got, data) {
+				t.Errorf("%s: %v, unchanged %t", name, err, bytes.Equal(got, data))
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		restore := map[string][]string{}
+		for key := range updates {
+			restore[key] = res.Prior.Tags[key]
+			if got := strings.Join(restore[key], "|"); got != tc.prior[key] {
+				t.Errorf("%s: %s was %q, want %q", name, key, got, tc.prior[key])
+			}
+		}
+		if reflect.DeepEqual(is, was) {
+			t.Errorf("%s: nothing changed", name)
+		}
+		if _, is, err = write(restore); err != nil || !reflect.DeepEqual(is, was) {
+			t.Errorf("%s: undone to %.300q, want %.300q, %v", name, fmt.Sprint(is), fmt.Sprint(was), err)
+		}
 	}
 }

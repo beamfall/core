@@ -20,8 +20,6 @@ import (
 // MKVAdapter executes sandboxed ffmpeg `-map 0 -c copy -map_metadata 0` remuxing
 // for Matroska (.mkv/.mka/.mks) and WebM (.webm) containers.
 type MKVAdapter struct {
-	// FFmpegRunner is used for probing prior metadata tags (defaults to ffmpeg.New()).
-	FFmpegRunner *ffmpeg.Runner
 	// ExecRemux optionally overrides ffmpeg execution in tests.
 	ExecRemux func(ctx context.Context, srcPath, dstPath string, metadata map[string]string) error
 }
@@ -111,7 +109,7 @@ func ensureNonSymlinkParents(root *os.Root, clean string) error {
 // WriteMKVTags updates container-level metadata tags on an MKV/WebM file inside
 // root using ffmpeg `-map 0 -c copy -map_metadata 0` into a sibling temp file,
 // followed by fsync, TOCTOU check, atomic rename, and syncDir.
-func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates map[string][]string, opts WriteOptions, adapter *MKVAdapter) (*TagWriteResult, error) {
+func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates map[string][]string, opts WriteOptions, adapter *MKVAdapter) (result *TagWriteResult, err error) {
 	if root == nil {
 		return nil, errors.New("tagwrite: nil os.Root")
 	}
@@ -127,6 +125,13 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 	if err != nil {
 		return nil, err
 	}
+	// A remux takes long, so first see whether its result could take the place.
+	if err := checkReplaceable(root, clean, id); err != nil {
+		return nil, err
+	}
+	ctx, cancel := withFileDeadline(ctx, id.Size)
+	defer cancel()
+	defer func() { err = refuseSlow(ctx, err) }()
 	// The external runner reopens paths by name. Never give it a mutable
 	// library path: stage privately and publish through the pinned root.
 	stage, err := os.MkdirTemp("", "beamfall-remux-*")
@@ -137,10 +142,6 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 
 	if adapter == nil {
 		adapter = &MKVAdapter{}
-	}
-	runner := adapter.FFmpegRunner
-	if runner == nil {
-		runner = ffmpeg.New()
 	}
 	remuxFn := adapter.ExecRemux
 	if remuxFn == nil {
@@ -154,32 +155,33 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 		return nil, err
 	}
 	defer src.Close()
-	input, err := os.OpenFile(absSrc, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- private stage directory
+	input, err := os.OpenFile(absSrc, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600) // #nosec G304 -- private stage directory
 	if err != nil {
 		return nil, err
 	}
-	_, copyErr := io.Copy(input, src)
-	if err := errors.Join(copyErr, input.Close()); err != nil {
+	defer input.Close()
+	if _, err := io.Copy(input, contextReader{ctx, src}); err != nil {
 		return nil, err
 	}
 
 	// Flatten requested metadata updates.
 	flat := make(map[string]string, len(updates))
 	requested := make(map[string]string, len(updates))
-	probeKeys := make([]string, 0, len(updates))
 	for k, vals := range updates {
 		lk := strings.ToLower(strings.TrimSpace(k))
 		if lk == "" {
 			continue
 		}
-		// FFmpeg reads and writes this Matroska tag under its generic name;
+		// FFmpeg reads and writes these Matroska tags under its generic names;
 		// setting the Matroska name too would leave both values in the file.
 		name := lk
-		if lk == "part_number" {
+		switch strings.ReplaceAll(lk, " ", "_") {
+		case "part_number":
 			lk = "track"
+		case "lead_performer":
+			return nil, fmt.Errorf("%w: FFmpeg renames the tag %q", ErrMutationRefused, k)
 		}
 		requested[lk] = name
-		probeKeys = append(probeKeys, lk)
 		if len(vals) == 0 {
 			if opts.AllowClear {
 				flat[lk] = ""
@@ -188,19 +190,22 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 		}
 		flat[lk] = strings.Join(vals, "; ")
 	}
-	sort.Strings(probeKeys)
 
+	// An undo looks a value up under the name the caller wrote.
 	priorTags := make(map[string][]string)
-	if len(probeKeys) > 0 && adapter.ExecRemux == nil {
-		probed, pErr := runner.ProbeMetadataTags(ctx, absSrc, probeKeys)
-		if pErr != nil && !errors.Is(pErr, exec.ErrNotFound) {
-			return nil, refuseRemux(ctx, fmt.Errorf("tagwrite: probe mkv metadata: %w", pErr))
-		}
-		for k, v := range probed {
-			// An undo looks the value up under the name the caller wrote.
-			if name := requested[k]; name != "" && v != "" {
-				priorTags[name] = []string{v}
+	var was *mkvTree
+	var held map[string]string
+	if adapter.ExecRemux == nil {
+		if was, err = openMKVTree(ctx, input, nil); err == nil {
+			if err = was.checkTagCount(); err == nil {
+				held, err = was.requestedTags(requested)
 			}
+		}
+		if err != nil {
+			return nil, refuseInvalid(err)
+		}
+		for key, value := range held {
+			priorTags[requested[key]] = []string{value}
 		}
 	}
 
@@ -213,7 +218,11 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 		return nil, refuseRemux(ctx, err)
 	}
 	if adapter.ExecRemux == nil {
-		if err := verifyMKV(ctx, absSrc, absTmp, requested); err != nil {
+		is, err := verifyMKV(ctx, was, absTmp, requested)
+		if err == nil {
+			err = is.checkWritten(requested, held, flat)
+		}
+		if err != nil {
 			return nil, refuseInvalid(err)
 		}
 	}
@@ -224,7 +233,7 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 	}
 	defer tf.Close()
 	finalInfo, err := AtomicWriteFunc(root, clean, &id, opts, func(dst *os.File) error {
-		_, err := io.Copy(dst, tf)
+		_, err := io.Copy(dst, contextReader{ctx, tf})
 		return err
 	})
 	if err != nil {

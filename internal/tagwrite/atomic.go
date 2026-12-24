@@ -21,7 +21,9 @@ type FileIdentity struct {
 	ModTime time.Time
 	Inode   uint64
 	Dev     uint64
-	Mode    fs.FileMode
+	// Links is how many names the file has, 0 where that is not known.
+	Links uint64
+	Mode  fs.FileMode
 }
 
 // StatIdentity reads the current FileIdentity of rel inside root using Lstat
@@ -35,6 +37,15 @@ func StatIdentity(root *os.Root, rel string) (FileIdentity, error) {
 		return FileIdentity{}, fmt.Errorf("%w: target %q is not a regular file", ErrMutationRefused, rel)
 	}
 	return fileIdentityFromInfo(info), nil
+}
+
+// checkLinks refuses a file that has other names. A replacement would leave those
+// with the old content, and the volume with two copies.
+func (id FileIdentity) checkLinks() error {
+	if id.Links > 1 {
+		return fmt.Errorf("%w: the file has %d hard links", ErrMutationRefused, id.Links)
+	}
+	return nil
 }
 
 func fileIdentityMatches(a, b FileIdentity) bool {
@@ -59,7 +70,8 @@ func randomTempName(base string) (string, error) {
 }
 
 // AtomicWriteFile writes data to a sibling temp file inside root (O_CREATE|O_EXCL, 0600),
-// fsyncs it, preserves the original mode (and optionally mtime), verifies expected
+// fsyncs it, preserves the original owner, mode, extended attributes and access rules
+// (and optionally mtime), verifies expected
 // identity (size, mtime, inode) to prevent TOCTOU races, renames into place, and
 // fsyncs the parent directory.
 func AtomicWriteFile(root *os.Root, rel string, data []byte, expected *FileIdentity, opts WriteOptions) (fs.FileInfo, error) {
@@ -75,6 +87,11 @@ func AtomicWriteFunc(root *os.Root, rel string, expected *FileIdentity, opts Wri
 	if root == nil {
 		return nil, errors.New("tagwrite: nil os.Root")
 	}
+	if expected != nil {
+		if err := expected.checkLinks(); err != nil {
+			return nil, err
+		}
+	}
 	clean := path.Clean(rel)
 	dir := path.Dir(clean)
 	base := path.Base(clean)
@@ -88,7 +105,7 @@ func AtomicWriteFunc(root *os.Root, rel string, expected *FileIdentity, opts Wri
 		tmpRel = path.Join(dir, tmpName)
 	}
 
-	f, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("tagwrite: create sibling temp: %w", err)
 	}
@@ -99,9 +116,30 @@ func AtomicWriteFunc(root *os.Root, rel string, expected *FileIdentity, opts Wri
 		}
 	}()
 
+	// The attributes come first, so that a file whose attributes cannot be kept
+	// is refused before the work.
+	var original *os.File
+	var meta fileMeta
+	if expected != nil {
+		original, err = openExpected(root, clean, *expected)
+		if err == nil {
+			defer original.Close()
+			meta, err = copyFileMeta(original, f)
+		}
+		if err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+	}
 	if err := writeFn(f); err != nil {
 		_ = f.Close()
 		return nil, err
+	}
+	if original != nil {
+		if err := checkFileMeta(meta, original, f); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
@@ -111,11 +149,6 @@ func AtomicWriteFunc(root *os.Root, rel string, expected *FileIdentity, opts Wri
 		return nil, fmt.Errorf("tagwrite: close temp: %w", err)
 	}
 
-	if expected != nil && expected.Mode != 0 {
-		if err := root.Chmod(tmpRel, expected.Mode.Perm()); err != nil {
-			return nil, fmt.Errorf("tagwrite: preserve mode: %w", err)
-		}
-	}
 	if opts.PreserveTimestamps && expected != nil && !expected.ModTime.IsZero() {
 		if err := root.Chtimes(tmpRel, expected.ModTime, expected.ModTime); err != nil {
 			return nil, fmt.Errorf("tagwrite: preserve timestamps: %w", err)
@@ -151,6 +184,34 @@ func AtomicWriteFunc(root *os.Root, rel string, expected *FileIdentity, opts Wri
 		return nil, fmt.Errorf("tagwrite: sync parent dir: %w", err)
 	}
 	return root.Stat(clean)
+}
+
+// checkReplaceable refuses a file that AtomicWriteFunc would refuse whatever the
+// new content is.
+func checkReplaceable(root *os.Root, name string, expected FileIdentity) error {
+	errChecked := errors.New("checked")
+	_, err := AtomicWriteFunc(root, name, &expected, WriteOptions{}, func(*os.File) error { return errChecked })
+	if errors.Is(err, errChecked) {
+		return nil
+	}
+	return err
+}
+
+// openExpected opens the file if it is the expected one.
+func openExpected(root *os.Root, name string, expected FileIdentity) (*os.File, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("%w: open: %w", ErrConcurrentModification, err)
+	}
+	info, err := f.Stat()
+	if err == nil && !fileIdentityMatches(expected, fileIdentityFromInfo(info)) {
+		err = ErrConcurrentModification
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // syncDir opens the parent directory inside root and fsyncs it so the rename is durable.

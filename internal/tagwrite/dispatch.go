@@ -64,6 +64,8 @@ func WriteTags(ctx context.Context, req TagWriteRequest) (*TagWriteResult, error
 		return nil, statErr
 	}
 
+	ctx, cancel := withFileDeadline(ctx, id.Size)
+	defer cancel()
 	updatedBytes, prior, newTags, err := updateContent(origBytes, format, targetPath, req)
 	if err != nil {
 		// Nothing is written yet, and the reason is in this file, so other files
@@ -72,6 +74,9 @@ func WriteTags(ctx context.Context, req TagWriteRequest) (*TagWriteResult, error
 			err = fmt.Errorf("%w: %w", ErrMutationRefused, err)
 		}
 		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, refuseSlow(ctx, err)
 	}
 	diffs := computeTagDiffs(prior.Tags, newTags)
 	changed := len(diffs) > 0 || req.CoverArt != nil || !bytes.Equal(origBytes, updatedBytes)
@@ -112,9 +117,24 @@ func updateContent(origBytes []byte, format, targetPath string, req TagWriteRequ
 	if isCreatableSidecarFormat(format) && len(origBytes) > maxSidecar {
 		return nil, nil, nil, fmt.Errorf("%w: sidecar exceeds %d bytes", ErrMutationRefused, maxSidecar)
 	}
+	writes := !onlyUndoes(req.Tags, req.Options)
+	if writes && len(origBytes) > 0 {
+		if err := checkContent(origBytes, format, req.Tags); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	rawBefore, err := readEmbeddedTags(origBytes, format)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if writes && rawBefore != nil {
+		if err := checkValues(embeddedValues(rawBefore, format), normalizeKeys(req.Tags, format)); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	switch format {
 	case "mp3", "wav", "aiff", "aif":
-		oldTags, oldCover, _, err := ReadID3(origBytes, "."+format)
+		oldTags, oldCover, err := readID3Fields(origBytes, "."+format)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -124,7 +144,7 @@ func updateContent(origBytes []byte, format, targetPath string, req TagWriteRequ
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		newTags, _, _, err = ReadID3(updatedBytes, "."+format)
+		newTags, _, err = readID3Fields(updatedBytes, "."+format)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("tagwrite: post-write verify id3: %w", err)
 		}
@@ -277,15 +297,20 @@ func updateContent(origBytes []byte, format, targetPath string, req TagWriteRequ
 	}
 
 	if prior.Raw == nil {
-		rawBefore, err := readEmbeddedTags(origBytes, format)
-		if err != nil {
-			return nil, nil, nil, err
-		}
 		rawAfter, err := readEmbeddedTags(updatedBytes, format)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		prior.Raw = replacedTags(rawBefore, rawAfter)
+	}
+	switch format {
+	case "nfo", "json", "abs-json", "opf":
+		if !writes {
+			break
+		}
+		if err := checkValues(foldedValues(prior.Tags), normalizeKeys(req.Tags, format)); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	prior.Tags = decodeLegacyTags(prior.Tags)
 	return updatedBytes, prior, decodeLegacyTags(newTags), nil

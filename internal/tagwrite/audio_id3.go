@@ -67,7 +67,34 @@ func ReadID3(data []byte, ext string) (map[string][]string, *CoverArt, byte, err
 		return nil, nil, 0, err
 	}
 	tags, cover := decodeID3Frames(ver, frames)
+	// Another language or description counts only where the plain text is absent.
+	for _, id := range []string{"COMM", "USLT"} {
+		if tags[id] != nil {
+			continue
+		}
+		for _, fr := range frames {
+			if fr.id == id && !isITunesComment(ver, fr) {
+				if vals := decodeSingleID3Frame(ver, fr); len(vals) > 0 {
+					tags[id] = vals
+				}
+			}
+		}
+	}
 	return tags, cover, ver, nil
+}
+
+// readID3Fields returns the values that a write of their keys would replace.
+func readID3Fields(data []byte, ext string) (map[string][]string, *CoverArt, error) {
+	tagBytes, err := extractID3TagBytes(data, ext)
+	if err != nil || len(tagBytes) == 0 {
+		return map[string][]string{}, nil, err
+	}
+	ver, frames, err := parseID3Tag(tagBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	tags, cover := decodeID3Frames(ver, frames)
+	return tags, cover, nil
 }
 
 // WriteID3 updates ID3v2 tags in an .mp3, .wav, or .aiff/.aif buffer while preserving
@@ -84,6 +111,9 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 		existing, err = scanID3Tag(existingTag)
 		if err == nil {
 			err = existing.problem
+		}
+		if known := byte(0xE0 | existing.ver<<2&id3Footer); err == nil && existing.flags&^known != 0 {
+			err = fmt.Errorf("%w: the ID3v2 tag has unknown flags", ErrMutationRefused)
 		}
 		if err != nil {
 			return nil, err
@@ -179,6 +209,9 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 			picture, _ := fr.plain(ver)
 			old := decodeAPICFrame(picture.data)
 			return cover != nil && (old == nil || old.PictureType == 3)
+		case "POPM":
+			vals, replaced := normUpdates[key]
+			return replaced && (len(vals) == 0 || strings.EqualFold(id3RatingOwner(vals[0]), popmOwner(ver, fr))) || restoredKeys[key]
 		default:
 			_, replaced := normUpdates[key]
 			return replaced || replacesUserText(normUpdates, key) || restoredKeys[strings.ToUpper(key)]
@@ -187,8 +220,14 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 
 	// Keep untouched frames, re-encoding known text frames if switching versions.
 	var outFrames []id3Frame
+	var counter []byte // how often the track was played, which a rating leaves
 	for _, fr := range existing.frames {
 		if replaces(existingVer, fr) {
+			if plain, _ := fr.plain(existingVer); fr.id == "POPM" {
+				if i := bytes.IndexByte(plain.data, 0); i >= 0 && i+2 < len(plain.data) {
+					counter = plain.data[i+2:]
+				}
+			}
 			continue
 		}
 		if existingVer != targetVer {
@@ -216,6 +255,9 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 			return nil, err
 		}
 		if ok {
+			if fr.id == "POPM" && counter != nil {
+				fr.data = append(fr.data[:len(fr.data)-4], counter...)
+			}
 			outFrames = append(outFrames, fr.stored(tag.flags))
 		}
 	}
@@ -668,6 +710,9 @@ func (fr id3Frame) convert(from, to byte) (id3Frame, error) {
 			}
 		}
 	}
+	if to == 3 && (fr.id == "COMM" || fr.id == "USLT") && len(plain.data) > 0 && plain.data[0] > 1 {
+		return fr, fmt.Errorf("%w: ID3 frame %q cannot be converted", ErrMutationRefused, fr.id)
+	}
 	if to == 3 {
 		plain.flags[0] <<= 1
 	} else {
@@ -768,21 +813,46 @@ func id3FrameKey(ver byte, fr id3Frame) string {
 			return ""
 		}
 		return "UFID:" + legacyText(string(fr.data[:idx]))
-	case "COMM":
-		// iTunes keeps its gapless playback data in comments.
-		if len(fr.data) > 4 {
-			if desc, _ := splitEncodedTwoPart(fr.data[0], fr.data[4:]); strings.HasPrefix(desc, "iTun") {
-				return ""
-			}
+	case "COMM", "USLT":
+		// A tag may have one for each language and description. A write is about
+		// the plain English one, which it creates.
+		if len(fr.data) < 5 {
+			return fr.id
+		}
+		if desc, _ := splitEncodedTwoPart(fr.data[0], fr.data[4:]); desc != "" || !strings.EqualFold(string(fr.data[1:4]), "eng") {
+			return ""
 		}
 		return fr.id
 	case "TIT2", "TIT3", "TALB", "TPE1", "TPE2", "TSOP", "TSOA", "TSO2", "TRCK", "TPOS",
-		"TDRC", "TYER", "TDAT", "TCON", "TCOM", "TCMP", "USLT", "TBPM", "POPM",
+		"TDRC", "TYER", "TDAT", "TCON", "TCOM", "TCMP", "TBPM", "POPM",
 		"TPUB", "TLAN", "PCST", "TDES", "TGID", "WFED", "TDRL", "MVNM", "MVIN", "APIC":
 		return fr.id
 	default:
 		return ""
 	}
+}
+
+// isITunesComment reports whether the frame is a comment in which iTunes keeps
+// its gapless playback data.
+func isITunesComment(ver byte, fr id3Frame) bool {
+	fr, _ = fr.plain(ver)
+	if fr.id != "COMM" || len(fr.data) < 5 {
+		return false
+	}
+	desc, _ := splitEncodedTwoPart(fr.data[0], fr.data[4:])
+	return strings.HasPrefix(desc, "iTun")
+}
+
+// popmOwner returns whose rating the frame holds.
+func popmOwner(ver byte, fr id3Frame) string {
+	fr, _ = fr.plain(ver)
+	owner, _, _ := bytes.Cut(fr.data, []byte{0})
+	return string(owner)
+}
+
+// id3RatingOwner returns whose rating a value of the form "owner:rating" is.
+func id3RatingOwner(val string) string {
+	return val[:max(strings.LastIndex(val, ":"), 0)]
 }
 
 func decodeID3Frames(ver byte, frames []id3Frame) (map[string][]string, *CoverArt) {

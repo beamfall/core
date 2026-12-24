@@ -12,6 +12,8 @@ func fileIdentityFromInfo(info fs.FileInfo) FileIdentity {
 	}
 }
 
+func fileOwner(fs.FileInfo) (uid, gid uint32) { return 0, 0 }
+
 func isBenignDirSyncErr(error) bool {
 	return true
 }

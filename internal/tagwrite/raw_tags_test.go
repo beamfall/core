@@ -62,15 +62,15 @@ func TestUndoPutsID3FramesBack(t *testing.T) {
 	}
 	for _, ver := range []byte{3, 4} {
 		for enc, text := range texts {
-			end, desc := "\x00", "note"
+			end, desc, bom := "\x00", "note", ""
 			switch enc {
 			case 1:
-				end, desc = "\x00\x00", "\xff\xfen\x00o\x00t\x00e\x00"
+				end, desc, bom = "\x00\x00", "\xff\xfen\x00o\x00t\x00e\x00", "\xff\xfe"
 			case 2:
 				end, desc = "\x00\x00", "\x00n\x00o\x00t\x00e"
 			}
 			for key, payload := range map[string]string{
-				"TIT2": text, "TXXX:note": desc + end + text, "COMM": "isl" + desc + end + text, "USLT": "isl" + desc + end + text,
+				"TIT2": text, "TXXX:note": desc + end + text, "COMM": "eng" + bom + end + text, "USLT": "eng" + bom + end + text,
 			} {
 				for _, compat := range []bool{false, true} {
 					t.Run(fmt.Sprintf("v2.%d/encoding %d/%s/compat=%t", ver, enc, key, compat), func(t *testing.T) {

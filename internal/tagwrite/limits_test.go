@@ -62,7 +62,7 @@ func TestLargeTablesAreCheckedFast(t *testing.T) {
 	for _, tc := range []losslessCase{
 		{name: "MP4 offsets", file: "a.mp4", data: mp4, updates: map[string][]string{"\xa9nam": {"New"}}},
 		{name: "MP4 items", file: "a.mp4", data: mp4File(buildMP4Box("udta", fullBox("meta", defaultMP4Hdlr(), buildMP4Box("ilst", items)))), updates: map[string][]string{"----:com.apple.iTunes:mood": {"New"}}},
-		{name: "ID3 frames", file: "a.mp3", data: id3Raw(3, 0, frames), updates: map[string][]string{"TXXX:mood": {"New"}}},
+		{name: "ID3 frames", file: "a.mp3", data: append(id3Raw(3, 0, frames), testMP3()...), updates: map[string][]string{"TXXX:mood": {"New"}}},
 		{name: "FLAC comments", file: "a.flac", data: flac, updates: map[string][]string{"MOOD": {"New"}}},
 	} {
 		start := time.Now()
