@@ -26,6 +26,7 @@ import type { StringKey } from "@/strings";
 import {
   type CaseTransform,
   DEFAULT_PATTERN,
+  MAX_PAD,
   previewRenames,
   RENAME_PRESETS,
   type RenamePattern,
@@ -651,10 +652,13 @@ export function TemplateBuilderDrawer({
                   <Input
                     id="fr-pad"
                     type="number"
+                    min={0}
+                    max={MAX_PAD}
                     value={pattern.pad}
-                    onChange={(e) =>
-                      setPattern((p) => ({ ...p, pad: Math.max(0, Number(e.target.value) || 0) }))
-                    }
+                    onChange={(e) => {
+                      const parsed = Number.parseInt(e.target.value, 10) || 0;
+                      setPattern((p) => ({ ...p, pad: Math.min(MAX_PAD, Math.max(0, parsed)) }));
+                    }}
                     className="h-8 text-xs"
                   />
                 </div>
