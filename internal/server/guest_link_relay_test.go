@@ -38,6 +38,11 @@ func withLinkCookie(address string) func(*http.Request) {
 	}
 }
 
+// withLinkHeader is how the guest page names its link: it sends no cookies.
+func withLinkHeader(address string) func(*http.Request) {
+	return func(r *http.Request) { r.Header.Set("X-Beamfall-Guest-Link", address) }
+}
+
 func TestRelayAdmitsAVerifiedGuestLink(t *testing.T) {
 	f := newGuestFixture(t)
 	_, address := f.shareWhole()
@@ -56,19 +61,26 @@ func TestRelayAdmitsAVerifiedGuestLink(t *testing.T) {
 	}
 
 	browser := withLinkCookie(address)
-	for _, route := range []string{"/web/assets/index-abc.js", "/web/favicon.png", "/api/guest/view"} {
+	for _, route := range []string{"/web/assets/index-abc.js", "/web/favicon.png"} {
 		f.wantAdmitted(true, http.MethodGet, route, browser)
 		f.wantAdmitted(false, http.MethodGet, route, nil)
 		f.wantAdmitted(false, http.MethodGet, route, withLinkCookie("g"+strings.Repeat("0", 64)))
 	}
-	f.wantAdmitted(true, http.MethodPost, "/api/guest/open", browser)
+	call := withLinkHeader(address)
+	f.wantAdmitted(true, http.MethodPost, "/api/guest/open", call)
+	f.wantAdmitted(true, http.MethodGet, "/api/guest/view", call)
 	f.wantAdmitted(false, http.MethodPost, "/api/guest/open", nil)
+	f.wantAdmitted(false, http.MethodPost, "/api/guest/open", browser)
+	f.wantAdmitted(false, http.MethodGet, "/web/assets/index-abc.js", call)
 
 	for _, route := range []string{
 		"/", "/web/", "/web/index.html", "/web/console/guest-links", "/web/assets/../index.html",
 		"/web/other/file.js", "/api/guest-links", "/api/guest/../guest-links", "/graphql", "/health", guestLinkPagePath,
 	} {
 		f.wantAdmitted(false, http.MethodGet, route, browser)
+		if route != guestLinkPagePath {
+			f.wantAdmitted(false, http.MethodGet, route, call)
+		}
 	}
 	f.wantAdmitted(false, http.MethodPost, page, browser)
 	f.wantAdmitted(false, http.MethodPost, "/web/assets/index-abc.js", browser)
@@ -90,7 +102,7 @@ func TestRelayDropsUnverifiedGuestLinks(t *testing.T) {
 			f.t = t
 			f.wantAdmitted(false, http.MethodGet, guestLinkPagePath+address, nil)
 			f.wantAdmitted(false, http.MethodGet, "/web/assets/index-abc.js", withLinkCookie(address))
-			f.wantAdmitted(false, http.MethodPost, "/api/guest/open", withLinkCookie(address))
+			f.wantAdmitted(false, http.MethodPost, "/api/guest/open", withLinkHeader(address))
 		})
 	}
 	f.t = t

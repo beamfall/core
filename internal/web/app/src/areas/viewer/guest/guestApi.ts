@@ -7,6 +7,7 @@ import type { PlaybackInfo, PlaybackTrackChoice } from "../lib/playback";
 // forgets it. It is never logged, put in a URL or given to a Cast receiver.
 
 const GUEST_HEADER = "X-Beamfall-Guest";
+const LINK_HEADER = "X-Beamfall-Guest-Link";
 
 export interface GuestItem {
   mediaID: string;
@@ -55,12 +56,19 @@ const KIND_BY_STATUS: Record<number, GuestErrorKind> = {
 // The wait to show when a 429 names none.
 const DEFAULT_RETRY_SECONDS = 60;
 
+// The link this page was opened with. Every call names it, because the server's
+// relay answers only calls that belong to a link it verified, and these calls
+// send no cookies: an admin's own session must never ride along.
+function pageLink(): string {
+  return /\/guest\/([\w-]+)\/?$/.exec(window.location.pathname)?.[1] ?? "";
+}
+
 async function send(
   path: string,
   token: string | null,
   { body, signal, keepalive }: { body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {},
 ): Promise<Response> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { [LINK_HEADER]: pageLink() };
   if (token) headers[GUEST_HEADER] = token;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let response: Response;

@@ -12,8 +12,9 @@ import (
 
 // guestLinkCookie repeats the address secret of the guest link a browser last
 // opened. Scripts and styles cannot carry a header, so without it the relay
-// could not tell the guest page's own files from a stranger's request. It only
-// admits a request; it never stands in for the password.
+// could not tell the guest page's own files from a stranger's request. It
+// admits nothing else: the page's calls name their link in a header, because
+// they send no cookies and two tabs may hold two links.
 const guestLinkCookie = "beamfall_guest_link"
 
 // AdmitGuestLink reports whether a relayed request belongs to a guest link this
@@ -39,15 +40,13 @@ func (s *Server) AdmitGuestLink(w http.ResponseWriter, r *http.Request, route st
 	case strings.HasPrefix(route, "/api/guest/"):
 		// A stopped link's guest still gets the answer that tells the player to
 		// close; dropped, it would play on through what it has buffered.
-		if s.guestCredentialIssued(r) {
-			return true
-		}
+		return s.guestCredentialIssued(r) || s.guestLinkAdmits(r, r.Header.Get(auth.GuestLinkHeader))
 	case reading && guestPageFile(route):
+		cookie, err := r.Cookie(guestLinkCookie)
+		return err == nil && s.guestLinkAdmits(r, cookie.Value)
 	default:
 		return false
 	}
-	cookie, err := r.Cookie(guestLinkCookie)
-	return err == nil && s.guestLinkAdmits(r, cookie.Value)
 }
 
 // guestPageFile reports whether route is a built file of the web app, never one

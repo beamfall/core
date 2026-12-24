@@ -13,6 +13,11 @@ import (
 // routes read it; no other route accepts the credential in any header.
 const GuestHeader = "X-Beamfall-Guest"
 
+// GuestLinkHeader repeats the address secret of the link a guest page was
+// opened with, so the relay can tell its calls from a stranger's before the
+// password is accepted. It authorizes nothing.
+const GuestLinkHeader = "X-Beamfall-Guest-Link"
+
 var errGuestCredential = errors.New("a guest link credential is only valid on the guest routes")
 
 // isGuestCredential reports whether a presented value is a guest credential or

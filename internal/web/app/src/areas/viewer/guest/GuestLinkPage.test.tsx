@@ -86,6 +86,7 @@ async function enterPassword(password = "abcde-fghjk") {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, "", `/web/guest/${LINK}`);
   calls = [];
   routes = {
     "/api/guest/open": () => reply(200, { token: CREDENTIAL, expiresAt: film.expiresAt }),
@@ -169,7 +170,9 @@ describe("GuestLinkPage opened", () => {
     for (const call of calls) {
       expect(call.path).toMatch(/^\/api\/guest\//);
       expect(call.path).not.toContain(CREDENTIAL);
+      // An admin's own session never rides along; the header is what the relay admits.
       expect(call.init.credentials).toBe("omit");
+      expect(new Headers(call.init.headers).get("X-Beamfall-Guest-Link")).toBe(LINK);
     }
 
     cleanup();

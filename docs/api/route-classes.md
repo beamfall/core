@@ -24,7 +24,8 @@ unclassified — a new route cannot ship without a reviewed classification.
 
 The `/api/guest/` routes are `private-ui` routes for the guest page. They take no Session. A guest
 opens a link with its password and gets a credential that only these routes accept, in the
-`X-Beamfall-Guest` header. Every other route refuses it. The admin routes under `/api/guest-links`
+`X-Beamfall-Guest` header. Every other route refuses it. The page also names its link in
+`X-Beamfall-Guest-Link`, which the relay admission rule reads and which authorizes nothing. The admin routes under `/api/guest-links`
 need a current Admin Session.
 
 ## Privileged route audit

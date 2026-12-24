@@ -68,6 +68,10 @@ password or the authorization of the route itself.
 - **WHEN** a visitor without a verified link requests a file of the web app over the relay
 - **THEN** the connection ends without an HTTP response
 
+#### Scenario: Password over the relay
+- **WHEN** the page of a verified link sends the password over the relay
+- **THEN** the server checks it and answers, whichever other links that browser has opened
+
 #### Scenario: Verified link on another route
 - **WHEN** a browser that holds a verified link requests any page or route outside the guest surface over the relay
 - **THEN** the connection ends without an HTTP response
@@ -121,8 +125,12 @@ SHALL be able to finish that `Media`, for at most 4 hours. The guest page SHALL 
 - **THEN** that `Media` keeps playing for up to 4 hours, and no other `Media` can start
 
 #### Scenario: Not watching at expiry
-- **WHEN** a guest returns after expiry without having been watching
+- **WHEN** a guest returns after expiry without having watched in the 10 minutes before
 - **THEN** the server refuses
+
+#### Scenario: Player closed just before expiry
+- **WHEN** a guest closes or reloads the player and returns within 10 minutes, after the link has expired
+- **THEN** the same `Media` can start again within the 4 hours, and no other `Media` can
 
 ### Requirement: Stop a guest link
 

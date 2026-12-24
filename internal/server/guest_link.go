@@ -302,17 +302,6 @@ func (s *Server) guestOpen(w http.ResponseWriter, r *http.Request) {
 		writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
 		return
 	}
-	if !known {
-		_, floodedUntil, err := links.ReserveAuthAttempt(r.Context(), guestOpenAttemptAction, []string{"guest-link:unknown"}, now, guestUnknownBackoff)
-		if err != nil {
-			writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
-			return
-		}
-		if !floodedUntil.IsZero() {
-			writeError(w, r, http.StatusUnauthorized, store.ErrGuestLinkRefused.Error())
-			return
-		}
-	}
 	// Every address locks alike, so the wait does not tell a live link from an
 	// ended one. The attempt counts before the password is checked, so parallel
 	// guesses cannot outrun the limit.
@@ -325,6 +314,17 @@ func (s *Server) guestOpen(w http.ResponseWriter, r *http.Request) {
 	if !lockedUntil.IsZero() {
 		writePartyRateLimited(w, r, now, lockedUntil)
 		return
+	}
+	if !known {
+		_, floodedUntil, err := links.ReserveAuthAttempt(r.Context(), guestOpenAttemptAction, []string{"guest-link:unknown"}, now, guestUnknownBackoff)
+		if err != nil {
+			writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
+			return
+		}
+		if !floodedUntil.IsZero() {
+			writeError(w, r, http.StatusUnauthorized, store.ErrGuestLinkRefused.Error())
+			return
+		}
 	}
 	secret, secretHash, err := store.NewGuestSecret(store.GuestCredentialPrefix)
 	if err != nil {

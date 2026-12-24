@@ -382,6 +382,10 @@ func TestGuestLinkLocksAlikeWhetherLiveOrNot(t *testing.T) {
 			}
 		}
 	}
+	// However long the guessing goes on, the shared lane never shows through.
+	for range guestUnknownBackoff.FreeAttempts + 5 {
+		f.want(f.tryOpen(stopped, "wrong password"), http.StatusTooManyRequests, "locked stopped link")
+	}
 	// A flood of made-up addresses looks like a wrong password too.
 	for i := range guestUnknownBackoff.FreeAttempts + 5 {
 		f.want(f.tryOpen(fmt.Sprintf("g%064d", i+1), guestTestPassword), http.StatusUnauthorized, "made-up address")
