@@ -24,7 +24,7 @@ import (
 func TestScanMissingPassOnRealMounts(t *testing.T) {
 	const inNamespace = "BEAMFALL_TEST_MOUNT_NAMESPACE"
 	if os.Getenv(inNamespace) == "" {
-		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v") // #nosec G204 -- this test binary.
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v") // #nosec G204 G702 -- this test binary.
 		cmd.Env = append(os.Environ(), inNamespace+"=1")
 		cmd.SysProcAttr = &syscall.SysProcAttr{
 			Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
@@ -216,7 +216,7 @@ func newMountedLibrary(t *testing.T) *mountedLibrary {
 func (l *mountedLibrary) mount(name string) {
 	l.t.Helper()
 	dir := filepath.Join(l.root, name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		l.t.Fatal(err)
 	}
 	if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, ""); err != nil {

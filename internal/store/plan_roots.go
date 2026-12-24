@@ -109,7 +109,7 @@ func (p *libraryPlaces) refresh() {
 // returns the rest of dir below it.
 func resolveFolder(dir string) (existing, rest string, err error) {
 	for at := filepath.Clean(dir); ; {
-		_, err := os.Lstat(at)
+		_, err := os.Lstat(at) //nolint:gosec // G703: a folder of a configured Library, only looked at
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			if at == filepath.Dir(at) {
 				return "", "", err
@@ -125,7 +125,7 @@ func resolveFolder(dir string) (existing, rest string, err error) {
 		if existing, err = filepath.EvalSymlinks(at); err != nil {
 			return "", "", err
 		}
-		if info, err := os.Stat(existing); err != nil {
+		if info, err := os.Stat(existing); err != nil { //nolint:gosec // G703: a folder of a configured Library, only looked at
 			return "", "", err
 		} else if !info.IsDir() {
 			return "", "", fmt.Errorf("%s is not a folder", at)
@@ -175,7 +175,7 @@ func (p *libraryPlaces) rootsAbove(dir string) rootsAbove {
 		return known
 	}
 	var out rootsAbove
-	if info, err := os.Stat(dir); err == nil {
+	if info, err := os.Stat(dir); err == nil { //nolint:gosec // G703: a folder of a configured Library, only looked at
 		out = rootsAbove{path: dir, roots: p.rootsAt(info)}
 	}
 	if len(out.roots) == 0 && dir != filepath.Dir(dir) {
@@ -204,7 +204,7 @@ func (p *libraryPlaces) locate(dir string) folderPlace {
 	if above := p.rootsAbove(existing); len(above.roots) > 0 {
 		place.roots, depth = above.roots, pathDepth(above.path)
 		for at := dir; ; at = filepath.Dir(at) {
-			if info, err := os.Stat(at); err == nil && os.SameFile(info, p.roots[place.roots[0]].info) {
+			if info, err := os.Stat(at); err == nil && os.SameFile(info, p.roots[place.roots[0]].info) { //nolint:gosec // G703: a folder of a configured Library, only looked at
 				place.spelled = at
 				break
 			}
@@ -243,8 +243,8 @@ func (p *libraryPlaces) locate(dir string) folderPlace {
 // reached through a link that leads elsewhere has none.
 func (p *libraryPlaces) owner(library LibraryID, path string) (ownedPath, error) {
 	path = filepath.Clean(path)
-	dir := path // a folder may itself be a root
-	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+	dir := path                                                   // a folder may itself be a root
+	if info, err := os.Lstat(path); err != nil || !info.IsDir() { //nolint:gosec // G703: a folder of a configured Library, only looked at
 		dir = filepath.Dir(path)
 	}
 	place := p.folder(dir)

@@ -107,7 +107,7 @@ func (f *driveFixture) path(name string) string {
 
 func (f *driveFixture) mount(name string, d fakeDrive) {
 	f.t.Helper()
-	if err := os.MkdirAll(f.path(name), 0o755); err != nil {
+	if err := os.MkdirAll(f.path(name), 0o750); err != nil {
 		f.t.Fatal(err)
 	}
 	f.drives[f.path(name)] = d
@@ -116,14 +116,14 @@ func (f *driveFixture) mount(name string, d fakeDrive) {
 // unmount takes the drive's content away and leaves its empty mount folder.
 func (f *driveFixture) unmount(name string) {
 	f.t.Helper()
-	if err := os.MkdirAll(filepath.Dir(filepath.Join(f.away, name)), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(f.away, name)), 0o750); err != nil {
 		f.t.Fatal(err)
 	}
 	if err := os.Rename(f.path(name), filepath.Join(f.away, name)); err != nil {
 		f.t.Fatal(err)
 	}
 	delete(f.drives, f.path(name))
-	if err := os.Mkdir(f.path(name), 0o755); err != nil {
+	if err := os.Mkdir(f.path(name), 0o750); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -132,7 +132,7 @@ func (f *driveFixture) unmount(name string) {
 func (f *driveFixture) remount(name string, d fakeDrive) {
 	f.t.Helper()
 	f.remove(name)
-	if err := os.MkdirAll(filepath.Dir(f.path(name)), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(f.path(name)), 0o750); err != nil {
 		f.t.Fatal(err)
 	}
 	if err := os.Rename(filepath.Join(f.away, name), f.path(name)); err != nil {
@@ -148,7 +148,7 @@ func (f *driveFixture) changeDrive(name, out, in string, d *fakeDrive) {
 	if err := os.Rename(f.path(name), filepath.Join(f.away, out)); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(f.away, in), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(f.away, in), 0o750); err != nil {
 		f.t.Fatal(err)
 	}
 	if err := os.Rename(filepath.Join(f.away, in), f.path(name)); err != nil {
@@ -535,7 +535,7 @@ func TestScanMarksDeletionsOnMountedDrive(t *testing.T) {
 			f.mount("nas", fakeDrive{901, tc.filesystem})
 			f.write("nas/only.mp4", "local/a.mp4", "local/b.mp4", "local/c.mp4")
 			if tc.left != "" {
-				if err := os.MkdirAll(f.path(strings.TrimSuffix(tc.left, "/")), 0o755); err != nil {
+				if err := os.MkdirAll(f.path(strings.TrimSuffix(tc.left, "/")), 0o750); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -617,7 +617,7 @@ func TestScanGivesUpRemovedDrive(t *testing.T) {
 	})
 	t.Run("by ignoring some of its files", func(t *testing.T) {
 		f, nas := setup(t)
-		if err := os.Mkdir(f.path("nas"), 0o755); err != nil { // the walk finds the empty folder
+		if err := os.Mkdir(f.path("nas"), 0o750); err != nil { // the walk finds the empty folder
 			t.Fatal(err)
 		}
 		f.writeText(".beamfallignore", "/nas/0*\n")

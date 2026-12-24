@@ -109,7 +109,7 @@ func (m *driveModel) miss() {
 				if m.unplaced[name] || m.bare[name] {
 					delete(files, name)
 				}
-			case !m.missed[place] && !known[name] && !(m.bare[name] && m.finished[place]):
+			case !m.missed[place] && !known[name] && (!m.bare[name] || !m.finished[place]):
 				files[name] = true
 			}
 		}
@@ -507,7 +507,7 @@ func TestScanFollowsDriveModel(t *testing.T) {
 				h.req.Root = h.path(h.folder)
 			}
 			for _, dir := range []string{h.path("nas"), filepath.Join(h.away, "a"), filepath.Join(h.away, "b")} {
-				if err := os.MkdirAll(filepath.Join(dir, strings.TrimPrefix(h.folder, "nas"), "old"), 0o755); err != nil {
+				if err := os.MkdirAll(filepath.Join(dir, strings.TrimPrefix(h.folder, "nas"), "old"), 0o750); err != nil {
 					t.Fatal(err)
 				}
 			}

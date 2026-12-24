@@ -342,7 +342,7 @@ func TestStripTIFFDeepAndSensitiveTags(t *testing.T) {
 			for len(buf) < need {
 				buf = append(buf, 0)
 			}
-			le.PutUint16(buf[ifdOff:], uint16(count))
+			le.PutUint16(buf[ifdOff:], uint16(count)) //nolint:gosec // G115: a test directory holds a few entries
 			dataOff := need
 			for i, s := range specs {
 				ent := ifdOff + 2 + 12*i

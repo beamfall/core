@@ -98,7 +98,7 @@ func TestMatcherRulesSkip(t *testing.T) {
 		t.Fatal(err)
 	}
 	marked := filepath.Join(root, "marked")
-	if err := os.Mkdir(marked, 0o755); err != nil {
+	if err := os.Mkdir(marked, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(marked, ".nomedia"), nil, 0o600); err != nil {

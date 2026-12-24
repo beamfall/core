@@ -359,10 +359,10 @@ func TestUndoRestoresWhatIsLeft(t *testing.T) {
 		left   []string
 	}{
 		{"nothing missing", func(string) error { return nil }, whole, nil},
-		{"file missing", func(root string) error { return os.Remove(filepath.Join(root, "New a.mp4")) }, without("in/a.mp4"), []string{"a.mp4"}},
-		{"companion missing", func(root string) error { return os.Remove(filepath.Join(root, "New a.srt")) }, without("in/a.srt"), []string{"a.srt"}},
+		{"file missing", func(root string) error { return os.Remove(filepath.Join(root, "New a.mp4")) }, without("in/a.mp4"), []string{"a.mp4"}},      //nolint:gosec // G703: a path under the test's own TempDir
+		{"companion missing", func(root string) error { return os.Remove(filepath.Join(root, "New a.srt")) }, without("in/a.srt"), []string{"a.srt"}}, //nolint:gosec // G703: a path under the test's own TempDir
 		{"old name taken", func(root string) error {
-			return os.WriteFile(filepath.Join(root, "in", "a.srt"), []byte("other"), 0o600)
+			return os.WriteFile(filepath.Join(root, "in", "a.srt"), []byte("other"), 0o600) //nolint:gosec // G703: a path under the test's own TempDir
 		}, map[string]string{"in/a.mp4": "New a bytes", "New a.srt": "a words", "in/a.srt": "other", "in/b.mp4": "New b bytes", "in/b.srt": "b words", "New b.mp4": "replaced"}, []string{"a.srt"}},
 		{"replaced file missing", func(root string) error {
 			entries, err := filepath.Glob(filepath.Join(managedTrashRoot(root), "*", managedTrashEntryName))

@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"testing"
 	"time"
@@ -19,8 +20,19 @@ func newManagedFixture(t *testing.T) *driveFixture {
 	return f
 }
 
+// move moves a file as an operator does. Moves refuse a recorded drive that is
+// not mounted, and the fixture's drives never are, so it hides their records.
 func (f *driveFixture) move(name, folder string) {
 	f.t.Helper()
+	var recorded map[string]store.ScanMount
+	update := func(change func(mounts map[string]store.ScanMount)) {
+		f.t.Helper()
+		if _, err := f.st.UpdateLibraryScanMounts(f.t.Context(), f.req.LibraryID, change); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	update(func(mounts map[string]store.ScanMount) { recorded = maps.Clone(mounts); clear(mounts) })
+	defer update(func(mounts map[string]store.ScanMount) { maps.Copy(mounts, recorded) })
 	if _, err := f.st.MoveManagedPath(f.t.Context(), f.req.LibraryID, f.path(name), f.path(folder), store.LibraryFilter{AllLibraries: true}); err != nil {
 		f.t.Fatalf("move %s to %s: %v", name, folder, err)
 	}

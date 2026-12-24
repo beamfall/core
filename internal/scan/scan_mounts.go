@@ -658,7 +658,7 @@ func mountPresent(mount, filesystem string) bool {
 	// Listing the folder first makes an automounter mount it. A folder that may
 	// be entered but not listed (mode 0711) still leads to its files.
 	entries, err := os.ReadDir(mount)
-	if err != nil && !(identified(filesystem) && errors.Is(err, fs.ErrPermission)) {
+	if err != nil && (!identified(filesystem) || !errors.Is(err, fs.ErrPermission)) {
 		return false
 	}
 	if current, err := mountedFilesystem(mount); err != nil || current != filesystem {

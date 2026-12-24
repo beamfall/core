@@ -62,7 +62,7 @@ func TestProbeReadsLegacyTags(t *testing.T) {
 		"-map_metadata", "-1", "-id3v2_version", "0", bare).CombinedOutput(); err != nil {
 		t.Fatalf("encode: %v: %s", err, out)
 	}
-	audio, err := os.ReadFile(bare)
+	audio, err := os.ReadFile(bare) //nolint:gosec // G304: a path under the test's own TempDir
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestProbeReadsLegacyTags(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "tagged.mp3")
-			if err := os.WriteFile(path, append(bytes.Clone(audio), id3v1(tc.title, tc.artist)...), 0o600); err != nil {
+			if err := os.WriteFile(path, append(bytes.Clone(audio), id3v1(tc.title, tc.artist)...), 0o600); err != nil { //nolint:gosec // G703: a path under the test's own TempDir
 				t.Fatal(err)
 			}
 			check := func(reader string, tags map[string]string, err error) {
