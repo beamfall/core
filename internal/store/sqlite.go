@@ -3486,6 +3486,9 @@ func upsertMediaFileTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time
 		ON CONFLICT(content_fingerprint) DO UPDATE SET
 		  media_id = excluded.media_id,
 		  path = excluded.path,
+		  stat_device = CASE WHEN media_file.path = excluded.path THEN media_file.stat_device ELSE 0 END,
+		  stat_inode = CASE WHEN media_file.path = excluded.path THEN media_file.stat_inode ELSE 0 END,
+		  stat_ctime_ns = CASE WHEN media_file.path = excluded.path THEN media_file.stat_ctime_ns ELSE 0 END,
 		  -- Empty hashes never clobber stored ones: a re-scan without
 		  -- FFmpeg (no phash) must not erase an earlier computation.
 		  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,
@@ -3885,6 +3888,14 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 		}
 		boundEntry = mediaID != ""
 	}
+	// Files that traded names displace each other's rows one at a time. The one
+	// whose row went missing first takes it back at its new path.
+	if mediaID == "" && !plane.encrypted && !imported.managedAdmission {
+		mediaID, versionLabel, partOrdinal, err = displacedFileMediaTx(ctx, tx, imported)
+		if err != nil {
+			return Media{}, MediaFile{}, false, nil, err
+		}
+	}
 	// New bytes at a path whose live file they replace (a re-tag, remux or
 	// subtitle mux) keep that file's Media and Version/Part slot, so watch
 	// state, field locks, artwork and playlist membership stay (CORE-0369).
@@ -4139,6 +4150,38 @@ func rebindDuplicateEntryDownloadsTx(ctx context.Context, tx *sql.Tx, libraryID 
 		}
 	}
 	return trashed, nil
+}
+
+// displacedFileMediaTx returns the Media and slot of the missing row recorded for
+// the very file now at the imported path: same bytes, size, mtime and, when both
+// are known, inode. It returns "" when the slot holds another live file.
+func displacedFileMediaTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (MediaID, string, int, error) {
+	var (
+		mediaID MediaID
+		label   string
+		ordinal int
+		row     recordedFileStat
+	)
+	err := tx.QueryRowContext(ctx, `
+		SELECT f.media_id, f.version_label, f.part_ordinal, f.size_bytes, f.mtime_ms, f.stat_inode
+		FROM media_file f JOIN media m ON m.id = f.media_id
+		WHERE f.content_fingerprint = ? AND f.missing_at_ms IS NOT NULL AND f.mtime_ms <> 0
+		  AND f.provisional = 0 AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM media_file live
+		    WHERE live.media_id = f.media_id AND live.version_label = f.version_label
+		      AND live.part_ordinal = f.part_ordinal AND live.missing_at_ms IS NULL)
+	`, imported.ContentFingerprint, imported.LibraryID).Scan(&mediaID, &label, &ordinal, &row.size, &row.mtime, &row.inode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", 0, nil
+	}
+	if err != nil {
+		return "", "", 0, err
+	}
+	info, err := os.Stat(imported.Path)
+	if err != nil || !row.matches(info) {
+		return "", "", 0, nil
+	}
+	return mediaID, label, ordinal, nil
 }
 
 // modifiedInPlaceMediaTx returns the Media, Version/Part slot and fingerprint
@@ -4796,6 +4839,9 @@ func upsertMediaFilePartTx(ctx context.Context, tx *sql.Tx, file MediaFile, now 
 		ON CONFLICT(content_fingerprint) DO UPDATE SET
 		  media_id = excluded.media_id,
 		  path = excluded.path,
+		  stat_device = CASE WHEN media_file.path = excluded.path THEN media_file.stat_device ELSE 0 END,
+		  stat_inode = CASE WHEN media_file.path = excluded.path THEN media_file.stat_inode ELSE 0 END,
+		  stat_ctime_ns = CASE WHEN media_file.path = excluded.path THEN media_file.stat_ctime_ns ELSE 0 END,
 		  version_label = excluded.version_label,
 		  part_ordinal = excluded.part_ordinal,
 		  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,
@@ -4856,6 +4902,9 @@ func (s *Store) addMediaFileVersionSQL(ctx context.Context, file MediaFile, stre
 			ON CONFLICT(content_fingerprint) DO UPDATE SET
 			  media_id = excluded.media_id,
 			  path = excluded.path,
+		  stat_device = CASE WHEN media_file.path = excluded.path THEN media_file.stat_device ELSE 0 END,
+		  stat_inode = CASE WHEN media_file.path = excluded.path THEN media_file.stat_inode ELSE 0 END,
+		  stat_ctime_ns = CASE WHEN media_file.path = excluded.path THEN media_file.stat_ctime_ns ELSE 0 END,
 			  version_label = excluded.version_label,
 			  part_ordinal = excluded.part_ordinal,
 			  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,
