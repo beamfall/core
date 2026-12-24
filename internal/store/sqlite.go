@@ -4056,16 +4056,7 @@ func rebindDuplicateEntryDownloadsTx(ctx context.Context, tx *sql.Tx, libraryID 
 		guid         string
 		media        MediaID
 	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT se.subscription_id, se.guid, se.media_id
-		FROM subscription_entry se
-		JOIN subscription s ON s.id = se.subscription_id
-		JOIN media m ON m.id = se.media_id
-		WHERE se.download_path = ? AND s.library_id = ? AND m.library_id = ? AND se.media_id <> ?
-		  AND NOT EXISTS (SELECT 1 FROM media_file f
-		    WHERE f.media_id = se.media_id AND f.missing_at_ms IS NULL AND f.provisional = 0)
-		ORDER BY se.subscription_id, se.guid
-	`, path, libraryID, libraryID, mediaID)
+	rows, err := tx.QueryContext(ctx, duplicateEntryDownloadsSQL, path, libraryID, libraryID, mediaID)
 	if err != nil {
 		return nil, err
 	}
@@ -4175,23 +4166,41 @@ func fingerprintSupersededInPlaceTx(ctx context.Context, tx *sql.Tx, fingerprint
 	return superseded, err
 }
 
+// The two lookups by recorded download path run for each imported file. The
+// path index covers only non-empty paths, and SQLite uses such an index only when
+// the query states that condition too. Without it, it can read every Media of
+// the Library instead.
+const (
+	subscriptionEntryMediaForPathSQL = `
+		SELECT se.media_id
+		FROM subscription_entry se
+		JOIN subscription s ON s.id = se.subscription_id
+		JOIN media m ON m.id = se.media_id
+		WHERE se.download_path = ? AND se.download_path <> '' AND s.library_id = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM media_file mf
+		    WHERE mf.media_id = se.media_id AND mf.missing_at_ms IS NULL AND mf.provisional = 0)
+		ORDER BY se.first_seen_at_ms, se.subscription_id, se.guid
+		LIMIT 1
+	`
+	duplicateEntryDownloadsSQL = `
+		SELECT se.subscription_id, se.guid, se.media_id
+		FROM subscription_entry se
+		JOIN subscription s ON s.id = se.subscription_id
+		JOIN media m ON m.id = se.media_id
+		WHERE se.download_path = ? AND se.download_path <> '' AND s.library_id = ? AND m.library_id = ? AND se.media_id <> ?
+		  AND NOT EXISTS (SELECT 1 FROM media_file f
+		    WHERE f.media_id = se.media_id AND f.missing_at_ms IS NULL AND f.provisional = 0)
+		ORDER BY se.subscription_id, se.guid
+	`
+)
+
 // subscriptionEntryMediaForPathTx returns the untrashed, still file-less
 // Media of the Library's feed entry whose recorded download path is path, or
 // "" when none is. A provisional range-cache row from streaming the entry
 // does not count as a file (CORE-3039).
 func subscriptionEntryMediaForPathTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID, path string) (MediaID, error) {
 	var mediaID MediaID
-	err := tx.QueryRowContext(ctx, `
-		SELECT se.media_id
-		FROM subscription_entry se
-		JOIN subscription s ON s.id = se.subscription_id
-		JOIN media m ON m.id = se.media_id
-		WHERE se.download_path = ? AND s.library_id = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
-		  AND NOT EXISTS (SELECT 1 FROM media_file mf
-		    WHERE mf.media_id = se.media_id AND mf.missing_at_ms IS NULL AND mf.provisional = 0)
-		ORDER BY se.first_seen_at_ms, se.subscription_id, se.guid
-		LIMIT 1
-	`, path, libraryID, libraryID).Scan(&mediaID)
+	err := tx.QueryRowContext(ctx, subscriptionEntryMediaForPathSQL, path, libraryID, libraryID).Scan(&mediaID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
