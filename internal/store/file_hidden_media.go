@@ -17,7 +17,7 @@ type hiddenMedia struct {
 	gone map[string]bool
 }
 
-// hiddenLibraryMedia reads what policies hide in a Library they show. A grant in
+// hiddenLibraryMedia reads what policies hide in a Library they allow. A grant in
 // one policy does not lift the ceiling of another.
 func hiddenLibraryMedia(ctx context.Context, q rowsQueryer, places *libraryPlaces, library LibraryID, policies ...LibraryFilter) (hiddenMedia, error) {
 	hidden := hiddenMedia{ids: map[MediaID]bool{}, files: map[string]bool{}, gone: map[string]bool{}}
