@@ -272,10 +272,11 @@ func (s *Service) DetectForMedia(ctx context.Context, id store.MediaID) error {
 	}
 
 	var errs []error
-	if err := s.importChapters(ctx, id, file.Path); err != nil {
+	chapterKinds, err := s.importChapters(ctx, id, file.Path)
+	if err != nil {
 		errs = append(errs, fmt.Errorf("chapter import: %w", err))
 	}
-	if err := s.fingerprintSiblings(ctx, media, file.Path); err != nil {
+	if err := s.fingerprintSiblings(ctx, media, file.Path, chapterKinds); err != nil {
 		errs = append(errs, fmt.Errorf("fingerprint: %w", err))
 	}
 	if err := s.runExtraDetectors(ctx, media, file.Path); err != nil {
@@ -332,11 +333,12 @@ func (s *Service) runExtraDetectors(ctx context.Context, media store.Media, path
 // becomes a high-confidence `detected` segment of that kind; the first chapter
 // matching each kind wins (a file rarely has two intros). Untitled or
 // unrecognised chapters are ignored. Deterministic and cheap — the only method
-// that helps standalone films.
-func (s *Service) importChapters(ctx context.Context, id store.MediaID, path string) error {
+// that helps standalone films. It returns the kinds the chapters name, which the
+// fingerprint search then leaves alone.
+func (s *Service) importChapters(ctx context.Context, id store.MediaID, path string) (map[string]bool, error) {
 	chapters, err := s.detector.Chapters(ctx, path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	written := map[string]bool{}
 	var errs []error
@@ -355,7 +357,7 @@ func (s *Service) importChapters(ctx context.Context, id store.MediaID, path str
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	return written, errors.Join(errs...)
 }
 
 // fingerprintSiblings compares this Media's candidate intro/credits regions to
@@ -368,12 +370,16 @@ func (s *Service) importChapters(ctx context.Context, id store.MediaID, path str
 // Analysis is staged before any write: a detector error, store read error or
 // context cancellation returns with the prior detector-owned markers intact.
 // Only a completed analysis reconciles, replacing both fingerprint methods'
-// rows with the new (possibly empty) result.
-func (s *Service) fingerprintSiblings(ctx context.Context, media store.Media, path string) error {
+// rows with the new (possibly empty) result. A kind the file's own titled
+// chapters name (chapterKinds) keeps the chapter's segment: the container states
+// it, while a fingerprint is a guess, and each kind holds one detected row.
+func (s *Service) fingerprintSiblings(ctx context.Context, media store.Media, path string, chapterKinds map[string]bool) error {
 	result, err := s.analyzeFingerprints(ctx, media, path)
 	if err != nil {
 		return err
 	}
+	result.hasIntro = result.hasIntro && !chapterKinds["intro"]
+	result.hasCredits = result.hasCredits && !chapterKinds["credits"]
 	return s.reconcileFingerprints(ctx, media.ID, result)
 }
 

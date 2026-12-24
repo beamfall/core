@@ -523,6 +523,41 @@ func TestFingerprintSharedCreditsUsesTailAndInvalidatesOldHeadResult(t *testing.
 	}
 }
 
+// A titled chapter states the segment; a shared-audio guess for the same kind
+// must not replace it, while a kind the chapters do not name is still detected.
+func TestFingerprintDoesNotReplaceChapterSegments(t *testing.T) {
+	st := storetest.Open(t)
+	a, pathA := seedVideo(t, st, "library-local", "both-a", 1800)
+	b, pathB := seedVideo(t, st, "library-local", "both-b", 1800)
+	enable(t, st, "library-local")
+	linkOrderedContainer(t, st, "library-local", "container-both", a.ID, b.ID)
+	det := &fakeDetector{
+		chaptersByPath: map[string][]ffmpeg.Chapter{pathA: {{StartSeconds: 5, EndSeconds: 65, Title: "Intro"}}},
+		fingerprintByPath: map[string][]float64{
+			pathA: append(repeat(0.5, 40), repeat(0.1, 140)...),
+			pathB: append(repeat(0.5, 40), repeat(0.9, 140)...),
+		},
+		tailByPath: map[string][]float64{
+			pathA: append(repeat(0.1, fingerprintTailWindows-45), repeat(0.7, 45)...),
+			pathB: append(repeat(0.9, fingerprintTailWindows-45), repeat(0.7, 45)...),
+		},
+	}
+	svc := &Service{store: st, detector: det, now: fixedClock()}
+	for range 2 {
+		if err := svc.DetectForMedia(context.Background(), a.ID); err != nil {
+			t.Fatalf("DetectForMedia: %v", err)
+		}
+		markers := markersOf(t, st, a.ID)
+		intro, ok := segmentOfKind(markers, "intro")
+		if !ok || intro.Method != MethodChapterImport || intro.StartSeconds != 5 || intro.EndSeconds == nil || *intro.EndSeconds != 65 {
+			t.Fatalf("intro = %+v, want the chapter's [5,65]", intro)
+		}
+		if credits, ok := segmentOfKind(markers, "credits"); !ok || credits.Method != MethodFingerprint {
+			t.Fatalf("credits = %+v, want the fingerprint match", credits)
+		}
+	}
+}
+
 func TestFingerprintSweepInvalidatesLegacyCreditsWithoutSiblings(t *testing.T) {
 	st := storetest.Open(t)
 	media, path := seedVideo(t, st, "library-local", "legacy-credits", 1800)
