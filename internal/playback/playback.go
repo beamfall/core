@@ -2024,8 +2024,12 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		if err != nil {
 			return decision{}, err
 		}
+		// Audio the client can play stays a remux even when HLS packaging
+		// re-encodes it (openspec playback-decision); a picked track is
+		// named by what is delivered.
 		reason := "container-remux"
-		if encodeAudio {
+		audioPlayable := audioDirectPlayable(chosenStreams, profile) && !ov.vetoesAudioPassthrough(chosenStreams)
+		if encodeAudio && (trackOverride || !audioPlayable) {
 			reason = "audio-transcode-only"
 		}
 		return decision{
