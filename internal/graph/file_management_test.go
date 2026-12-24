@@ -33,12 +33,16 @@ func TestFileManagementCapabilities(t *testing.T) {
 			if tc.formats != nil {
 				spec.TagWriteback = &sdk.TagWritebackSpec{Formats: tc.formats}
 			}
-			caps := fileManagementCapabilities(spec, true)
+			caps := fileManagementCapabilities(spec, true, true)
 			if slices.Contains(caps, "manage.files.tags.embedded") != tc.embedded ||
 				slices.Contains(caps, "manage.files.sidecars") != tc.sidecars {
 				t.Fatalf("capabilities = %v", caps)
 			}
-			if got := fileManagementCapabilities(spec, false); got == nil || len(got) != 0 {
+			caps = fileManagementCapabilities(spec, true, false)
+			if slices.Contains(caps, "manage.files.tags.embedded") || slices.Contains(caps, "manage.files.sidecars") != tc.sidecars {
+				t.Fatalf("capabilities with embedded writes off = %v", caps)
+			}
+			if got := fileManagementCapabilities(spec, false, true); got == nil || len(got) != 0 {
 				t.Fatalf("disabled capabilities = %#v, want []", got)
 			}
 		})
@@ -201,6 +205,7 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 	ctx := context.Background()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
+	st.AllowEmbeddedTagWritesForTest()
 	storetest.SetLibraryPlugin(t, dataDir, "library-local", "fixture-music")
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

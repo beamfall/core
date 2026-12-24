@@ -54,6 +54,7 @@ func TestFilePlansLeaveOutHiddenMedia(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHiddenFixture(t, ".mp3", func(path string) { writeID3File(t, path, "Disk "+filepath.Base(path)) })
+			f.st.AllowEmbeddedTagWritesForTest()
 			_, err := f.st.SetLibraryFileManagementPolicy(t.Context(), undoScopeLibrary,
 				FileManagementPolicy{TagWritebackMode: TagWritebackManualOnly}, LibraryFilter{AllLibraries: true}, time.Now())
 			writeScopeOK(t, err)
@@ -161,6 +162,7 @@ func TestUndoRefusesHiddenPaths(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHiddenFixture(t, ".mp3", func(path string) { writeID3File(t, path, "Disk "+filepath.Base(path)) })
+			f.st.AllowEmbeddedTagWritesForTest()
 			_, err := f.st.SetLibraryFileManagementPolicy(t.Context(), undoScopeLibrary,
 				FileManagementPolicy{TagWritebackMode: TagWritebackManualOnly}, everyLibrary, time.Now())
 			writeScopeOK(t, err)

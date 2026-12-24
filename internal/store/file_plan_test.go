@@ -275,6 +275,7 @@ func TestFilePlanPolicyCRUDAndEncryptedRefusal(t *testing.T) {
 
 func TestFilePlanAuditDiskHygieneAllCategories(t *testing.T) {
 	st := openSeeded(t)
+	st.AllowEmbeddedTagWritesForTest()
 	ctx := context.Background()
 	now := time.Unix(1700230000, 0).UTC()
 	filter := LibraryFilter{AllLibraries: true}
@@ -509,6 +510,7 @@ func TestFilePlanRekeyMediaFileFingerprintTx(t *testing.T) {
 
 func TestFilePlanWriteTagsUndoExcludedAndRecentBatchesScope(t *testing.T) {
 	st := openSeeded(t)
+	st.AllowEmbeddedTagWritesForTest()
 	ctx := context.Background()
 	now := time.Unix(1700260000, 0).UTC()
 	filter := LibraryFilter{AllLibraries: true}

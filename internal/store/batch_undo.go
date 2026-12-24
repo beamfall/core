@@ -137,6 +137,8 @@ type batchUndo struct {
 	// stays holds the files that could not be put back, by where they really
 	// are: nothing else can be put there.
 	stays map[string]bool
+	// embeddedKept is set when tags inside a media file stay as written.
+	embeddedKept bool
 }
 
 type putBackResult int
@@ -766,7 +768,13 @@ func (u *batchUndo) undoPathItemsTx(ctx context.Context, items []opBatchPathItem
 				dirs = append(dirs, emptied)
 			}
 		case "write-tags":
-			if err := u.undoWriteTags(ctx, item); err != nil {
+			err := u.undoWriteTags(ctx, item)
+			if errors.Is(err, errEmbeddedTagUndoOff) {
+				u.report(item.SourcePath, errEmbeddedTagUndoOff.Error())
+				u.embeddedKept = true
+				continue
+			}
+			if err != nil {
 				return reverted, dirs, err
 			}
 			if u.kind == opKindBulkEdit {

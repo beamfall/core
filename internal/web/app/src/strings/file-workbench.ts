@@ -16,6 +16,8 @@ export const fileWorkbenchStrings = {
     fileWorkRenameOrganize: "Rename / Organize",
     fileWorkAllowManual: "Allow manual tag writeback",
     fileWorkOnEdit: "Write tags automatically after edits",
+    fileWorkAllowManualSeparate: "Allow writing tags to separate files",
+    fileWorkOnEditSeparate: "Update tags in separate files automatically after edits",
     fileWorkAllowSidecars: "Allow sidecar writeback",
     fileWorkUnavailable:
       "File management is unavailable for this library. Folder browsing, uploads, moves, renames, and on-disk hygiene tools are hidden.",
@@ -31,6 +33,7 @@ export const fileWorkbenchStrings = {
     fileWorkRejected: "Reject",
     fileWorkEditLocks: "Edit Metadata & Locks",
     fileWorkWriteTags: "Write tags to disk",
+    fileWorkWriteTagsSeparate: "Write tags to separate files",
     fileWorkBulkTagPlaceholder: "Add tag to selected items…",
     fileWorkBulkTagApply: "Apply Tag",
     fileWorkPreviewMove: "Preview move",
@@ -56,6 +59,9 @@ export const fileWorkbenchStrings = {
     fileWorkRenameOrganize: "Renommer / organiser",
     fileWorkAllowManual: "Autoriser l’écriture manuelle des étiquettes",
     fileWorkOnEdit: "Écrire les étiquettes automatiquement après les modifications",
+    fileWorkAllowManualSeparate: "Autoriser l’écriture des étiquettes dans des fichiers séparés",
+    fileWorkOnEditSeparate:
+      "Mettre à jour automatiquement les étiquettes des fichiers séparés après les modifications",
     fileWorkAllowSidecars: "Autoriser l’écriture des sidecars",
     fileWorkUnavailable:
       "La gestion des fichiers n’est pas offerte pour cette bibliothèque. La navigation dans les dossiers, les téléversements, les déplacements, les renommages et les outils de nettoyage sont masqués.",
@@ -72,6 +78,7 @@ export const fileWorkbenchStrings = {
     fileWorkRejected: "Rejeté",
     fileWorkEditLocks: "Modifier les métadonnées et les verrous",
     fileWorkWriteTags: "Écrire les étiquettes sur le disque",
+    fileWorkWriteTagsSeparate: "Écrire les étiquettes dans des fichiers séparés",
     fileWorkBulkTagPlaceholder: "Ajouter une étiquette à la sélection…",
     fileWorkBulkTagApply: "Appliquer l’étiquette",
     fileWorkPreviewMove: "Voir le déplacement",
@@ -97,6 +104,8 @@ export const fileWorkbenchStrings = {
     fileWorkRenameOrganize: "Umbenennen / Organisieren",
     fileWorkAllowManual: "Manuelles Schreiben von Tags erlauben",
     fileWorkOnEdit: "Tags nach Änderungen automatisch schreiben",
+    fileWorkAllowManualSeparate: "Schreiben von Tags in separate Dateien erlauben",
+    fileWorkOnEditSeparate: "Tags in separaten Dateien nach Änderungen automatisch aktualisieren",
     fileWorkAllowSidecars: "Schreiben von Begleitdateien erlauben",
     fileWorkUnavailable:
       "Die Dateiverwaltung ist für diese Bibliothek nicht verfügbar. Ordneransicht, Uploads, Verschieben, Umbenennen und Bereinigung sind ausgeblendet.",
@@ -113,6 +122,7 @@ export const fileWorkbenchStrings = {
     fileWorkRejected: "Abgelehnt",
     fileWorkEditLocks: "Metadaten und Sperren bearbeiten",
     fileWorkWriteTags: "Tags auf den Datenträger schreiben",
+    fileWorkWriteTagsSeparate: "Tags in separate Dateien schreiben",
     fileWorkBulkTagPlaceholder: "Tag zur Auswahl hinzufügen…",
     fileWorkBulkTagApply: "Tag anwenden",
     fileWorkPreviewMove: "Verschieben prüfen",
@@ -138,6 +148,9 @@ export const fileWorkbenchStrings = {
     fileWorkRenameOrganize: "Renombrar / Organizar",
     fileWorkAllowManual: "Permitir la escritura manual de etiquetas",
     fileWorkOnEdit: "Escribir las etiquetas automáticamente tras los cambios",
+    fileWorkAllowManualSeparate: "Permitir la escritura de etiquetas en archivos separados",
+    fileWorkOnEditSeparate:
+      "Actualizar automáticamente las etiquetas de los archivos separados tras los cambios",
     fileWorkAllowSidecars: "Permitir la escritura de sidecars",
     fileWorkUnavailable:
       "La gestión de archivos no está disponible para esta biblioteca. La exploración de carpetas, las subidas, los traslados, los cambios de nombre y la limpieza están ocultos.",
@@ -154,6 +167,7 @@ export const fileWorkbenchStrings = {
     fileWorkRejected: "Rechazado",
     fileWorkEditLocks: "Editar metadatos y bloqueos",
     fileWorkWriteTags: "Escribir las etiquetas en el disco",
+    fileWorkWriteTagsSeparate: "Escribir las etiquetas en archivos separados",
     fileWorkBulkTagPlaceholder: "Añadir etiqueta a la selección…",
     fileWorkBulkTagApply: "Aplicar la etiqueta",
     fileWorkPreviewMove: "Ver el traslado",
@@ -179,6 +193,9 @@ export const fileWorkbenchStrings = {
     fileWorkRenameOrganize: "Renomear / Organizar",
     fileWorkAllowManual: "Permitir a gravação manual de tags",
     fileWorkOnEdit: "Gravar tags automaticamente após as edições",
+    fileWorkAllowManualSeparate: "Permitir a gravação de tags em arquivos separados",
+    fileWorkOnEditSeparate:
+      "Atualizar automaticamente as tags dos arquivos separados após as edições",
     fileWorkAllowSidecars: "Permitir a gravação de sidecars",
     fileWorkUnavailable:
       "O gerenciamento de arquivos não está disponível para esta biblioteca. A navegação por pastas, os envios, as movimentações, as renomeações e a limpeza estão ocultos.",
@@ -195,6 +212,7 @@ export const fileWorkbenchStrings = {
     fileWorkRejected: "Rejeitado",
     fileWorkEditLocks: "Editar metadados e bloqueios",
     fileWorkWriteTags: "Gravar tags no disco",
+    fileWorkWriteTagsSeparate: "Gravar tags em arquivos separados",
     fileWorkBulkTagPlaceholder: "Adicionar tag à seleção…",
     fileWorkBulkTagApply: "Aplicar a tag",
     fileWorkPreviewMove: "Ver a movimentação",

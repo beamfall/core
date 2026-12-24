@@ -461,6 +461,9 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 		t.Fatalf("New returned error: %v", err)
 	}
 	defer beamfall.Close()
+	if beamfall.store.EmbeddedTagWrites() {
+		t.Error("the server writes tags into media files, want that off in this release")
+	}
 
 	// 120 = 53 plus the web session renewal, admin sign-in and sign-in security
 	// routes (CORE-1106, CORE-1110), the /v1 playback-info and progress

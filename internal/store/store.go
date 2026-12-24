@@ -1269,6 +1269,11 @@ type Store struct {
 	partySubtitler atomic.Pointer[PartySubtitler]
 	// fileMgmtResolver looks up what a plugin contributes to file management; see SetFileManagementResolver.
 	fileMgmtResolver atomic.Pointer[FileManagementResolver]
+	// embeddedTagWrites lets a tag write change a media file itself. It is off:
+	// reviews keep finding ways a write can damage one, and a damaged file is
+	// lost for good. Tags still go to separate files beside the media. Only a
+	// test can turn it on, see AllowEmbeddedTagWritesForTest.
+	embeddedTagWrites atomic.Bool
 	// sessionBindMu holds Profile rebinds of every session (write lock) off
 	// while a write bound to a session's Profile checks the binding and
 	// commits (read lock); see RunWhileSessionBound. Take it before mu.

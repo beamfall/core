@@ -149,6 +149,7 @@ func TestFilePlanDeclaredCompanionMetadata(t *testing.T) {
 
 func TestFilePlanEmbeddedIdentityRollbackAndSymlinks(t *testing.T) {
 	st := openSeeded(t)
+	st.AllowEmbeddedTagWritesForTest()
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
 	now := time.Unix(1700260000, 0)

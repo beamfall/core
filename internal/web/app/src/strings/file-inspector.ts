@@ -10,6 +10,9 @@ export const fileInspectorStrings = {
     inspectorReadAll: "Read all",
     inspectorWriteAllHint: "Write catalog tags to disk",
     inspectorWriteUnavailable: "On-disk tag writeback is disabled or unsupported for this library",
+    inspectorWriteAllSeparateHint: "Write catalog tags to separate files beside the media",
+    inspectorWriteNoSeparate:
+      "Tags are written only to separate files beside the media, and this item has none",
     inspectorWriteAll: "Write all",
     inspectorLockField: "Lock {field}",
     inspectorUnlockField: "Unlock {field}",
@@ -18,6 +21,7 @@ export const fileInspectorStrings = {
     inspectorCatalog: "Catalog:",
     inspectorReadField: "Read {field} from disk",
     inspectorWriteField: "Write {field} to disk",
+    inspectorWriteFieldSeparate: "Write {field} to a separate file",
     inspectorRead: "← Read",
     inspectorWrite: "→ Write",
     inspectorExtraTags: "Additional on-disk tags",
@@ -34,6 +38,10 @@ export const fileInspectorStrings = {
     inspectorWriteAllHint: "Écrire les étiquettes du catalogue sur le disque",
     inspectorWriteUnavailable:
       "L’écriture des étiquettes sur le disque est désactivée ou non prise en charge pour cette bibliothèque",
+    inspectorWriteAllSeparateHint:
+      "Écrire les étiquettes du catalogue dans des fichiers séparés, à côté du média",
+    inspectorWriteNoSeparate:
+      "Les étiquettes s’écrivent seulement dans des fichiers séparés, à côté du média, et cet élément n’en a pas",
     inspectorWriteAll: "Tout écrire",
     inspectorLockField: "Verrouiller {field}",
     inspectorUnlockField: "Déverrouiller {field}",
@@ -42,6 +50,7 @@ export const fileInspectorStrings = {
     inspectorCatalog: "Catalogue :",
     inspectorReadField: "Lire {field} depuis le disque",
     inspectorWriteField: "Écrire {field} sur le disque",
+    inspectorWriteFieldSeparate: "Écrire {field} dans un fichier séparé",
     inspectorRead: "← Lire",
     inspectorWrite: "→ Écrire",
     inspectorExtraTags: "Autres étiquettes sur le disque",
@@ -58,6 +67,9 @@ export const fileInspectorStrings = {
     inspectorWriteAllHint: "Katalog-Tags auf den Datenträger schreiben",
     inspectorWriteUnavailable:
       "Das Schreiben von Tags auf den Datenträger ist für diese Bibliothek deaktiviert oder wird nicht unterstützt",
+    inspectorWriteAllSeparateHint: "Katalog-Tags in separate Dateien neben dem Medium schreiben",
+    inspectorWriteNoSeparate:
+      "Tags werden nur in separate Dateien neben dem Medium geschrieben, und dieses Element hat keine",
     inspectorWriteAll: "Alle schreiben",
     inspectorLockField: "{field} sperren",
     inspectorUnlockField: "{field} entsperren",
@@ -66,6 +78,7 @@ export const fileInspectorStrings = {
     inspectorCatalog: "Katalog:",
     inspectorReadField: "{field} vom Datenträger lesen",
     inspectorWriteField: "{field} auf den Datenträger schreiben",
+    inspectorWriteFieldSeparate: "{field} in eine separate Datei schreiben",
     inspectorRead: "← Lesen",
     inspectorWrite: "→ Schreiben",
     inspectorExtraTags: "Weitere Tags auf dem Datenträger",
@@ -82,6 +95,10 @@ export const fileInspectorStrings = {
     inspectorWriteAllHint: "Escribir las etiquetas del catálogo en el disco",
     inspectorWriteUnavailable:
       "La escritura de etiquetas en el disco está desactivada o no es compatible con esta biblioteca",
+    inspectorWriteAllSeparateHint:
+      "Escribir las etiquetas del catálogo en archivos separados, junto al medio",
+    inspectorWriteNoSeparate:
+      "Las etiquetas se escriben solo en archivos separados, junto al medio, y este elemento no tiene ninguno",
     inspectorWriteAll: "Escribir todo",
     inspectorLockField: "Bloquear {field}",
     inspectorUnlockField: "Desbloquear {field}",
@@ -90,6 +107,7 @@ export const fileInspectorStrings = {
     inspectorCatalog: "Catálogo:",
     inspectorReadField: "Leer {field} del disco",
     inspectorWriteField: "Escribir {field} en el disco",
+    inspectorWriteFieldSeparate: "Escribir {field} en un archivo separado",
     inspectorRead: "← Leer",
     inspectorWrite: "→ Escribir",
     inspectorExtraTags: "Otras etiquetas en el disco",
@@ -106,6 +124,10 @@ export const fileInspectorStrings = {
     inspectorWriteAllHint: "Gravar as tags do catálogo no disco",
     inspectorWriteUnavailable:
       "A gravação de tags no disco está desativada ou não é compatível com esta biblioteca",
+    inspectorWriteAllSeparateHint:
+      "Gravar as tags do catálogo em arquivos separados, ao lado da mídia",
+    inspectorWriteNoSeparate:
+      "As tags são gravadas somente em arquivos separados, ao lado da mídia, e este item não tem nenhum",
     inspectorWriteAll: "Gravar tudo",
     inspectorLockField: "Bloquear {field}",
     inspectorUnlockField: "Desbloquear {field}",
@@ -114,6 +136,7 @@ export const fileInspectorStrings = {
     inspectorCatalog: "Catálogo:",
     inspectorReadField: "Ler {field} do disco",
     inspectorWriteField: "Gravar {field} no disco",
+    inspectorWriteFieldSeparate: "Gravar {field} em um arquivo separado",
     inspectorRead: "← Ler",
     inspectorWrite: "→ Gravar",
     inspectorExtraTags: "Outras tags no disco",

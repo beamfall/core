@@ -995,6 +995,49 @@ describe("MediaManagerPage", () => {
   });
 
   it.each([
+    [["mkv", "nfo-sidecar"], true],
+    [["mkv"], false],
+  ])(
+    "promises no write into media files without that capability: %j",
+    async (formats, separate) => {
+      vi.mocked(fetchLibraries).mockResolvedValue([
+        {
+          id: "lib-1",
+          title: "Films",
+          roots: [],
+          fileManagementSpec: {
+            storageBacked: true,
+            capabilities: ["manage.files.browse", "manage.files.sidecars"],
+            tagWriteback: { supported: true, formats },
+          },
+        } as never,
+      ]);
+      vi.mocked(fetchFileManagementPolicy).mockResolvedValue({
+        libraryID: "lib-1",
+        tagWritebackMode: "manual-only",
+        defaultCollisionPolicy: "fail",
+        coupleSidecars: true,
+        pruneEmptyDirs: false,
+      });
+      renderPage();
+      fireEvent.click(await screen.findByLabelText("Select Solaris"));
+      const write = screen.getByRole("button", { name: "Write tags to separate files" });
+      if (separate) {
+        expect(await screen.findByLabelText("Allow writing tags to separate files")).toBeChecked();
+        expect(
+          screen.getByLabelText("Update tags in separate files automatically after edits"),
+        ).toBeEnabled();
+        await waitFor(() => expect(write).toBeEnabled());
+      } else {
+        expect(write).toBeDisabled();
+        expect(screen.queryByLabelText(/separate files|sidecar/)).not.toBeInTheDocument();
+      }
+      expect(screen.queryByText("Write tags to disk")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Allow manual tag writeback")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
     null,
     undefined,
     { storageBacked: true },
