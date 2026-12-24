@@ -12,6 +12,8 @@ name an episode as a film or double its season and episode codes.
 - A preset's name that a scan would read as a different item is skipped too.
 - The parts of a version are numbered from 1, so a rename and a rescan agree.
 - A file that keeps its path is never a target, whatever the collision policy.
+- Tags are written only to separate files beside the media. Writes into media
+  files stay in the code and its tests, and are off in this release.
 - The plan preview and the rename use one plan, including a rename in place.
 
 ## Impact

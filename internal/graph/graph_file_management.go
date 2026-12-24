@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -208,7 +209,7 @@ type ParseFilenamesApplyResultInfo struct {
 	LockedCount  int    `json:"lockedCount"`
 }
 
-func fileManagementCapabilities(spec *sdk.FileManagementSpec, storageBacked bool) []string {
+func fileManagementCapabilities(spec *sdk.FileManagementSpec, storageBacked, embeddedWrites bool) []string {
 	if !storageBacked {
 		return []string{}
 	}
@@ -224,7 +225,7 @@ func fileManagementCapabilities(spec *sdk.FileManagementSpec, storageBacked bool
 				embedded = true
 			}
 		}
-		if embedded {
+		if embedded && embeddedWrites {
 			caps = append(caps, "manage.files.tags.embedded")
 		}
 	}
@@ -332,7 +333,7 @@ func (h *Handler) libraryFileManagementSpec(library store.Library) *FileManageme
 
 	return &FileManagementSpecInfo{
 		StorageBacked:     storageBacked,
-		Capabilities:      fileManagementCapabilities(spec, storageBacked),
+		Capabilities:      fileManagementCapabilities(spec, storageBacked, h.store != nil && h.store.EmbeddedTagWrites()),
 		Presets:           presets,
 		Tokens:            tokens,
 		FolderUnitMode:    folderUnitMode,
@@ -671,6 +672,9 @@ func (h *Handler) writeLibraryTagsOnEdit(ctx context.Context, libraryID store.Li
 	}
 	planReq := store.FilePlanRequest{LibraryID: libraryID, Kind: store.FilePlanWriteTags, MediaIDs: mediaIDs}
 	plan, err := h.store.FilePlanPreview(ctx, planReq, spec, filter)
+	if errors.Is(err, store.ErrEmbeddedTagWritesOff) {
+		return nil // This release leaves media files alone, so nothing failed.
+	}
 	if err != nil || len(plan.Actions) == 0 {
 		return err
 	}

@@ -375,6 +375,7 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 			}{mediaID: mediaID, path: p, size: sizeBytes})
 		}
 		if spec != nil && spec.TagWriteback != nil && policy.TagWritebackMode != TagWritebackOff &&
+			s.refuseEmbeddedTagWrite(p, p) == nil && // Nobody could fix that drift.
 			(policy.SidecarWritebackEnabled || !strings.HasSuffix(tagwriteFormatFamily(filepath.Ext(p)), "-sidecar")) {
 			catalogTags, cErr := mediaCatalogTagMapSQL(ctx, q, mediaID)
 			if cErr == nil && len(catalogTags) > 0 {
@@ -1169,6 +1170,7 @@ func (s *Store) buildFilePlanLocked(
 			return FilePlan{}, ValidationError("tag writeback is disabled for this library")
 		}
 		seenTargets := map[string]MediaID{}
+		var embedded, separate bool
 		rows, qErr := q.QueryContext(ctx, `
 			SELECT m.id, f.path
 			FROM media m
@@ -1217,6 +1219,11 @@ func (s *Store) buildFilePlanLocked(
 				if !pol.SidecarWritebackEnabled && strings.HasSuffix(tagwriteFormatFamily(filepath.Ext(target)), "-sidecar") {
 					continue
 				}
+				if s.refuseEmbeddedTagWrite(p, target) != nil {
+					embedded = true
+					continue
+				}
+				separate = true
 				physical := target
 				if tagwrite.IsProprietaryRAW(target) {
 					physical = tagwrite.XMPSidecarPath(target, "")
@@ -1262,6 +1269,9 @@ func (s *Store) buildFilePlanLocked(
 		_ = rows.Close()
 		if err := rows.Err(); err != nil {
 			return FilePlan{}, err
+		}
+		if embedded && !separate {
+			return FilePlan{}, ErrEmbeddedTagWritesOff
 		}
 
 	case FilePlanReadTags:
@@ -2103,7 +2113,7 @@ func (s *Store) FilePlanApply(
 			var manifestComps []managedTrashCompanion
 			for i, cp := range act.Companions {
 				tName := fmt.Sprintf("%03d-%s", i, filepath.Base(cp))
-				cTrash := filepath.Join(trDir, "companions", tName)
+				cTrash := filepath.Join(trDir, managedTrashCompanionsName, tName)
 				cmv, cpErr := s.prepareManagedMove(cp, cTrash)
 				if cpErr != nil {
 					rollbackAll()
@@ -2123,7 +2133,7 @@ func (s *Store) FilePlanApply(
 				return BulkOpBatch{}, nil, err
 			}
 			if len(ta.companions) > 0 {
-				if err := os.MkdirAll(filepath.Join(trDir, "companions"), 0o700); err != nil {
+				if err := os.MkdirAll(filepath.Join(trDir, managedTrashCompanionsName), 0o700); err != nil {
 					_ = os.RemoveAll(trDir)
 					rollbackAll()
 					return BulkOpBatch{}, nil, err
@@ -2280,7 +2290,7 @@ func (s *Store) FilePlanApply(
 				return BulkOpBatch{}, nil, rErr
 			}
 			baseName := filepath.Base(target)
-			writeRes, wErr := tagwrite.WriteTags(ctx, tagwrite.TagWriteRequest{
+			writeRes, wErr := s.writeFileTags(ctx, act.SourcePath, target, tagwrite.TagWriteRequest{
 				RequireExisting: act.TargetPath != "",
 				Root:            dirRoot,
 				RelPath:         baseName,
@@ -2482,7 +2492,7 @@ func (s *Store) FilePlanApply(
 		pruned := pruneEmptyDirsAfterMoves(executedMoves)
 		removedDirs = append(removedDirs, pruned...)
 		for _, dir := range pruned {
-			prior, _ := json.Marshal(pathItemMoveState{LibraryID: req.LibraryID})
+			prior, _ := json.Marshal(pathItemMoveState{movedFileState: movedState(places.rootByName(dir), dir, ""), LibraryID: req.LibraryID})
 			if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "rmdir", dir, "", prior); err != nil {
 				rollbackAll()
 				return BulkOpBatch{}, nil, err

@@ -42,6 +42,7 @@ func (f listsFixture) leaks(text string) bool {
 
 func TestHygieneAuditLeavesOutHiddenMedia(t *testing.T) {
 	f := newListsFixture(t)
+	f.st.AllowEmbeddedTagWritesForTest()
 	spec := tagWriteSpec("mp4", "©nam")
 	spec.HygieneRules = &sdk.DiskHygieneSpec{JunkGlobs: []string{"*.tmp"}, FlagUnmatchedSidecars: true}
 	_, err := f.st.SetLibraryFileManagementPolicy(t.Context(), undoScopeLibrary, FileManagementPolicy{

@@ -214,6 +214,20 @@ stays.
 - **WHEN** a moved file was deleted and an unrelated file has its old name
 - **THEN** the undo names it, and its catalog entry does not point at that file
 
+### Requirement: A trash record moves nothing from elsewhere
+
+The record of a trashed file lies in the Library, where others can edit it. An
+undo or restore SHALL refuse a record that names a file outside its own trash
+folder, reaches one through a link, or sends a companion to another folder than
+the file it came with. An undo SHALL also refuse a record that names another
+path than its journal.
+
+#### Scenario: A companion name leads out of the trash
+
+- **WHEN** a trash record names a companion `../../../notes.txt` and the trash is
+  undone
+- **THEN** the undo is refused and no file moves
+
 ### Requirement: Undo waits for a missing drive
 
 An undo SHALL fail, change nothing and stay available while a mount the batch
@@ -250,6 +264,43 @@ such text.
 - **WHEN** a tag write is planned for a Media whose title holds U+FFFD
 - **THEN** the preview says that the file keeps its title, and the apply writes
   only the other fields
+
+### Requirement: Tag writes leave media files alone in this release
+
+Writing tags into media files is off in this release, with no setting to turn it
+on. No plan, edit, tag assignment or undo SHALL write tags into a media file.
+Core SHALL still write them to separate files beside the media: a sidecar such
+as an `.nfo`, and the `.xmp` file of a RAW photo. The two requirements below on
+embedded tags hold for when these writes are on.
+
+#### Scenario: A film with an .nfo is edited
+
+- **WHEN** a library writes tags after edits and the title of a film with an
+  `.nfo` beside it changes
+- **THEN** the `.nfo` gets the title and the film keeps its bytes
+
+#### Scenario: A film has no separate file
+
+- **WHEN** a tag write is planned for a film with no sidecar
+- **THEN** the plan is refused and the film keeps its bytes
+
+#### Scenario: An edit has nothing to write to
+
+- **WHEN** a library writes tags after edits and the title of a film with no
+  sidecar changes
+- **THEN** the edit succeeds without a warning and the film keeps its bytes
+
+#### Scenario: An earlier build wrote into the file
+
+- **WHEN** a bulk edit whose tags an earlier build wrote into a film is undone
+- **THEN** the catalog goes back, and the undo reports that the film keeps the
+  tags it has
+
+#### Scenario: A client asks what the server can write
+
+- **WHEN** a client reads the capabilities of a library or audits its files
+- **THEN** embedded tag writes are not offered, and no media file is reported as
+  drifted
 
 ### Requirement: Undo restores embedded tag text
 

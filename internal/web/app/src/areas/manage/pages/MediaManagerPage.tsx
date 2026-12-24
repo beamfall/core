@@ -145,6 +145,7 @@ import {
   type UploadPlacementKind,
   type UploadPlacementMode,
 } from "../lib/smartUploadPlanner";
+import { separateTagFormats } from "../lib/tagFormats";
 import { undoProblems } from "../lib/undoProblems";
 
 type InspectorTarget =
@@ -392,7 +393,9 @@ export function MediaManagerPage() {
   const canTrash = supports("manage.files.trash");
   const embeddedTags = supports("manage.files.tags.embedded");
   const canWriteSidecars =
-    supports("manage.files.sidecars") && !!fileManagementSpec?.tagWriteback?.supported;
+    supports("manage.files.sidecars") &&
+    !!fileManagementSpec?.tagWriteback?.supported &&
+    (embeddedTags || separateTagFormats(fileManagementSpec).length > 0);
   const canWriteTags =
     (embeddedTags || canWriteSidecars) && !!fileManagementSpec?.tagWriteback?.supported;
   const currentPolicy = filePolicy?.libraryID === libraryID ? filePolicy : null;
@@ -1420,7 +1423,7 @@ export function MediaManagerPage() {
                     void savePolicy({ tagWritebackMode: checked ? "manual-only" : "off" })
                   }
                 />
-                {t("fileWorkAllowManual")}
+                {t(embeddedTags ? "fileWorkAllowManual" : "fileWorkAllowManualSeparate")}
               </Label>
             )}
             {canWriteTags && manualWriteback && (
@@ -1432,7 +1435,7 @@ export function MediaManagerPage() {
                     void savePolicy({ tagWritebackMode: checked ? "on-edit" : "manual-only" })
                   }
                 />
-                {t("fileWorkOnEdit")}
+                {t(embeddedTags ? "fileWorkOnEdit" : "fileWorkOnEditSeparate")}
               </Label>
             )}
             {canWriteSidecars && (
@@ -1954,7 +1957,7 @@ export function MediaManagerPage() {
                         }
                       >
                         <ArrowLeftRight className="mr-1 h-3.5 w-3.5" />
-                        {t("fileWorkWriteTags")}
+                        {t(embeddedTags ? "fileWorkWriteTags" : "fileWorkWriteTagsSeparate")}
                       </Button>
                     </>
                   )}

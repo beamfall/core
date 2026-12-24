@@ -107,7 +107,7 @@ describe("DualTruthInspector", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Write Display title to disk" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Write Display title/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Write all" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Read Display title from disk" })).toBeEnabled();
   });
@@ -161,6 +161,49 @@ describe("DualTruthInspector", () => {
       expect(screen.queryByText("In sync")).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Read all" }));
       expect(onSyncFromDisk).toHaveBeenCalledWith();
+    },
+  );
+
+  it.each([
+    ["/films/Solaris.mkv", SIDECARS, true],
+    ["/films/Solaris.mkv", SIDECARS.slice(1), false],
+    ["/films/Solaris.mkv", [{ ...SIDECARS[0], kind: "caption" }], false],
+    ["/photos/one.CR3", [], true],
+    ["/photos/one.jpg", [], false],
+  ])(
+    "without embedded writes, offers %s a write only to a separate file",
+    (path, sidecars, writes) => {
+      render(
+        <DualTruthInspector
+          values={{ title: "Solaris", sortTitle: "Solaris", year: "1972", summary: "" }}
+          onChange={vi.fn()}
+          isLocked={() => false}
+          onToggleLock={vi.fn()}
+          filePath={path}
+          diskTags={DISK_TAGS}
+          sidecars={sidecars}
+          storageBacked
+          fileManagementSpec={{
+            ...SPEC,
+            capabilities: ["manage.files.browse", "manage.files.sidecars"],
+            tagWriteback: {
+              supported: true,
+              formats: ["mkv", "xmp-embedded", "nfo-sidecar", "xmp-sidecar"],
+            },
+          }}
+          writebackMode="manual-only"
+          onSave={vi.fn()}
+          onSyncFromDisk={vi.fn()}
+          onSyncToDisk={vi.fn()}
+        />,
+      );
+      const all = screen.getByRole("button", { name: "Write all" });
+      const field = screen.getByRole("button", { name: "Write Display title to a separate file" });
+      expect(all.hasAttribute("disabled")).toBe(!writes);
+      expect(field.hasAttribute("disabled")).toBe(!writes);
+      expect(all.title).toMatch(writes ? /separate files beside/ : /this item has none/);
+      expect(screen.queryByRole("button", { name: /to disk$/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Read all" })).toBeEnabled();
     },
   );
 

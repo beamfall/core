@@ -553,6 +553,9 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if err := undoPaths(-1); err != nil {
 		return fail(err)
 	}
+	if undo.embeddedKept && reverted == 0 && kind == opKindFileWriteTags {
+		return fail(errEmbeddedTagUndoOff) // The batch stays available.
+	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return fail(err)
 	}

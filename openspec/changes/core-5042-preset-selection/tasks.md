@@ -19,9 +19,11 @@
 - [x] 1.17 Wait only while a place looks away, and refuse only the unreadable row
 - [x] 1.18 Keep legacy tag text through tag plans and undo, and refuse the mount point of an absent drive
 - [x] 1.19 Undo a bulk edit and its written tags as one batch
-- [ ] 1.20 Refuse a tag write that would change anything else in a file
+- [x] 1.20 Refuse a tag write that would change anything else in a file
+- [x] 1.21 Keep tag writes out of media files in this release
+- [x] 1.22 Undo and restore only what the trash record can rightly name
 
 ## 2. Releases
 
 - [x] 2.1 Pin plugin SDK v0.7.15
-- [ ] 2.2 Pin the matching Film & TV release
+- [x] 2.2 Pin the matching Film & TV release

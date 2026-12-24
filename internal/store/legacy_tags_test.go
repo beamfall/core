@@ -46,6 +46,7 @@ type legacyTagsFixture struct {
 func newLegacyTags(t *testing.T, file legacyTagFile, title, diskTitle string) legacyTagsFixture {
 	t.Helper()
 	f := legacyTagsFixture{st: openSeeded(t), now: time.Unix(1700260000, 0)}
+	f.st.AllowEmbeddedTagWritesForTest()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

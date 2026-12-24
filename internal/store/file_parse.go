@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
@@ -683,14 +684,20 @@ func (s *Store) ParseFilenamesPreview(
 	if libraryID == "" {
 		return ParseFilenamesPreviewResult{}, ValidationError("library id is required")
 	}
-	compiled, err := compileFilenameMask(mask)
-	if err != nil {
-		return ParseFilenamesPreviewResult{}, err
-	}
-
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
+		return ParseFilenamesPreviewResult{}, err
+	}
+	return s.parseFilenamesLocked(ctx, libraryID, mediaIDs, mask, filter)
+}
+
+// parseFilenamesLocked parses the names the catalog holds as last committed. A
+// caller that holds the catalog writer gets rows nobody can change before it
+// commits.
+func (s *Store) parseFilenamesLocked(ctx context.Context, libraryID LibraryID, mediaIDs []MediaID, mask string, filter LibraryFilter) (ParseFilenamesPreviewResult, error) {
+	compiled, err := compileFilenameMask(mask)
+	if err != nil {
 		return ParseFilenamesPreviewResult{}, err
 	}
 	visible, err := s.libraryVisibleLocked(ctx, libraryID, filter)
@@ -770,18 +777,14 @@ func (s *Store) ParseFilenamesPreview(
 		}
 		existingTags, _ := mediaCatalogTagMapSQL(ctx, s.catalogR, id)
 		lockedSet := map[string]bool{}
-		lRows, lErr := s.catalogR.QueryContext(ctx,
-			`SELECT field FROM media_field_provenance WHERE media_id = ? AND source IN (?, ?, ?)`,
-			id, MutationSourceManual, MutationSourceLocal, MutationSourceOperator,
-		)
-		if lErr == nil {
-			for lRows.Next() {
-				var lf string
-				if lRows.Scan(&lf) == nil {
-					lockedSet[lf] = true
-				}
-			}
-			_ = lRows.Close()
+		if err := eachRow(ctx, s.catalogR, func(rows *sql.Rows) error {
+			var field string
+			err := rows.Scan(&field)
+			lockedSet[field] = true
+			return err
+		}, `SELECT field FROM media_field_provenance WHERE media_id = ? AND source IN (?, ?, ?)`,
+			id, MutationSourceManual, MutationSourceLocal, MutationSourceOperator); err != nil {
+			return ParseFilenamesPreviewResult{}, err
 		}
 
 		for _, tok := range compiled.tokens {
@@ -837,11 +840,9 @@ func (s *Store) ParseFilenamesApply(
 	filter LibraryFilter,
 	now time.Time,
 ) (ParseFilenamesApplyResult, error) {
-	preview, err := s.ParseFilenamesPreview(ctx, libraryID, mediaIDs, mask, filter)
-	if err != nil {
-		return ParseFilenamesApplyResult{}, err
+	if libraryID == "" {
+		return ParseFilenamesApplyResult{}, ValidationError("library id is required")
 	}
-
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -857,6 +858,11 @@ func (s *Store) ParseFilenamesApply(
 		return ParseFilenamesApplyResult{}, err
 	}
 
+	// Read under the writer, so a lock, an edit or a rename that came first counts.
+	preview, err := s.parseFilenamesLocked(ctx, libraryID, mediaIDs, mask, filter)
+	if err != nil {
+		return ParseFilenamesApplyResult{}, err
+	}
 	var matchedRows []ParsedFilenameRow
 	fieldNamesSet := map[string]struct{}{}
 	editIDs := make([]MediaID, 0, len(preview.Rows))
@@ -873,7 +879,7 @@ func (s *Store) ParseFilenamesApply(
 	if len(matchedRows) == 0 {
 		return ParseFilenamesApplyResult{}, nil
 	}
-	// The preview read under the request alone, before the writer was reserved.
+	// The rows were read under the request alone, not under the live policy.
 	visible, err := visibleLibraryWriteMedia(ctx, mediaReaders{catalog: tx}, editIDs, filter, live)
 	if err != nil {
 		return ParseFilenamesApplyResult{}, err

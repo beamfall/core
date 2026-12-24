@@ -12,7 +12,7 @@ import type {
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
-import { hasTagFormat } from "../../lib/tagFormats";
+import { hasSeparateTagFile, hasTagFormat } from "../../lib/tagFormats";
 
 export interface DualTruthFieldValues {
   title: string;
@@ -86,12 +86,25 @@ export function DualTruthInspector({
     fileManagementSpec?.storageBacked === true &&
     Array.isArray(fileManagementSpec.capabilities) &&
     fileManagementSpec.capabilities.includes("manage.files.browse");
-  const writebackSupported =
+  const embeddedTags =
+    storageBacked && fileManagementSpec.capabilities.includes("manage.files.tags.embedded");
+  const writebackAllowed =
     storageBacked &&
     fileManagementSpec.tagWriteback?.supported === true &&
-    (fileManagementSpec.capabilities.includes("manage.files.tags.embedded") ||
-      fileManagementSpec.capabilities.includes("manage.files.sidecars")) &&
+    (embeddedTags || fileManagementSpec.capabilities.includes("manage.files.sidecars")) &&
     writebackMode === "manual-only";
+  // Without the embedded capability the server never writes into the media file.
+  const writebackSupported =
+    writebackAllowed &&
+    (embeddedTags || hasSeparateTagFile(fileManagementSpec, filePath, sidecars));
+  const writeHint = writebackSupported
+    ? embeddedTags
+      ? "inspectorWriteAllHint"
+      : "inspectorWriteAllSeparateHint"
+    : writebackAllowed
+      ? "inspectorWriteNoSeparate"
+      : "inspectorWriteUnavailable";
+  const writeFieldLabel = embeddedTags ? "inspectorWriteField" : "inspectorWriteFieldSeparate";
 
   // Group companion sidecars by normalized extension (e.g. CDG, LRC, NFO, SRT, XMP, FUNSCRIPT).
   const sidecarGroups = new Map<string, CompanionSidecarInfo[]>();
@@ -139,9 +152,7 @@ export function DualTruthInspector({
                 disabled={busy || !writebackSupported}
                 onClick={() => void onSyncToDisk()}
                 className="h-6 px-2 text-xs"
-                title={
-                  writebackSupported ? t("inspectorWriteAllHint") : t("inspectorWriteUnavailable")
-                }
+                title={t(writeHint)}
               >
                 {t("inspectorWriteAll")}
                 <ArrowRight className="ml-1 h-3 w-3" />
@@ -231,7 +242,7 @@ export function DualTruthInspector({
                         size="sm"
                         variant="ghost"
                         disabled={busy || !canWriteField}
-                        aria-label={t("inspectorWriteField", { field: label })}
+                        aria-label={t(writeFieldLabel, { field: label })}
                         onClick={() => void onSyncToDisk(field.key)}
                         className="h-6 px-1.5 text-xs"
                       >
@@ -291,7 +302,7 @@ export function DualTruthInspector({
                       size="sm"
                       variant="ghost"
                       disabled={busy || !writebackSupported || entry.writable === false}
-                      aria-label={t("inspectorWriteField", { field: entry.field })}
+                      aria-label={t(writeFieldLabel, { field: entry.field })}
                       onClick={() => void onSyncToDisk(entry.field)}
                       className="h-6 px-1.5 text-xs"
                     >

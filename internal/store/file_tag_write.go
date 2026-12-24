@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -26,6 +27,47 @@ const errTagTargetChanged = ValidationError("tag target changed since writeback"
 
 // errSameContents refuses a file that would become equal to another item's.
 const errSameContents = ValidationError("another cataloged file already has the same contents")
+
+// ErrEmbeddedTagWritesOff refuses a tag write that would change a media file.
+const ErrEmbeddedTagWritesOff = ValidationError("this release does not write tags into media files, only into separate files beside them, and there is none to write here")
+
+// errEmbeddedTagUndoOff refuses the undo of a write that an earlier build made
+// to a media file. That undo writes to the file too, and rebuilds a Matroska.
+const errEmbeddedTagUndoOff = ValidationError("this release does not write into media files, so the tags in this file stay as written")
+
+// EmbeddedTagWrites reports whether a tag write may change a media file itself.
+func (s *Store) EmbeddedTagWrites() bool { return s.embeddedTagWrites.Load() }
+
+// AllowEmbeddedTagWritesForTest turns on writes that no release makes yet, so
+// their tests keep running. It panics outside a test binary.
+func (s *Store) AllowEmbeddedTagWritesForTest() {
+	if flag.Lookup("test.v") == nil {
+		panic("store: embedded tag writes are for tests only")
+	}
+	s.embeddedTagWrites.Store(true)
+}
+
+// refuseEmbeddedTagWrite refuses target when a write to it would change the
+// media file at mediaPath, or any file that is not a known kind of sidecar.
+func (s *Store) refuseEmbeddedTagWrite(mediaPath, target string) error {
+	if s.embeddedTagWrites.Load() {
+		return nil
+	}
+	_, redirected, err := tagwrite.ResolveWriteTarget(filepath.Base(target), tagwrite.WriteOptions{})
+	if err == nil && (redirected || target != mediaPath && strings.HasSuffix(tagwriteFormatFamily(filepath.Ext(target)), "-sidecar")) {
+		return nil
+	}
+	return ErrEmbeddedTagWritesOff
+}
+
+// writeFileTags is the only way to tagwrite.WriteTags, so nothing passes the
+// check above.
+func (s *Store) writeFileTags(ctx context.Context, mediaPath, target string, req tagwrite.TagWriteRequest) (*tagwrite.TagWriteResult, error) {
+	if err := s.refuseEmbeddedTagWrite(mediaPath, target); err != nil {
+		return nil, err
+	}
+	return tagwrite.WriteTags(ctx, req)
+}
 
 // openTagParent pins the library first, then descends through the descriptor.
 // A catalog path may use the configured spelling or its canonical spelling.
@@ -174,6 +216,10 @@ func (s *Store) undoTagWrite(ctx context.Context, tx *sql.Tx, item opBatchPathIt
 	if err != nil || name != item.TargetPath || redirected != state.RedirectedToSidecar || state.Prior == nil || (state.SidecarCreated && !redirected) {
 		return nil, ValidationError("invalid tag undo target")
 	}
+	target := filepath.Join(filepath.Dir(item.SourcePath), name)
+	if !redirected && s.refuseEmbeddedTagWrite(item.SourcePath, target) != nil {
+		return nil, errEmbeddedTagUndoOff
+	}
 	root, err := openTagParent(ctx, tx, state.LibraryID, item.SourcePath)
 	if err != nil {
 		return nil, err
@@ -229,7 +275,7 @@ func (s *Store) undoTagWrite(ctx context.Context, tx *sql.Tx, item opBatchPathIt
 			}
 		}
 		slices.Sort(kept)
-		if _, err := tagwrite.WriteTags(ctx, tagwrite.TagWriteRequest{
+		if _, err := s.writeFileTags(ctx, item.SourcePath, target, tagwrite.TagWriteRequest{
 			Root: root, RelPath: name, Tags: restore, Options: opts,
 		}); err != nil {
 			return nil, err

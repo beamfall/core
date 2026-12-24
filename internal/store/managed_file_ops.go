@@ -1061,7 +1061,7 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 				continue // Another file still uses it.
 			}
 			trashName := fmt.Sprintf("%03d-%s", i, filepath.Base(c.Path))
-			cTrashPath := filepath.Join(trashDir, "companions", trashName)
+			cTrashPath := filepath.Join(trashDir, managedTrashCompanionsName, trashName)
 			cMove, prepErr := s.prepareManagedMove(c.Path, cTrashPath)
 			if prepErr != nil {
 				return ManagedTrash{}, prepErr
@@ -1086,7 +1086,7 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 		return ManagedTrash{}, err
 	}
 	if len(companionMoves) > 0 {
-		if err := os.MkdirAll(filepath.Join(trashDir, "companions"), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Join(trashDir, managedTrashCompanionsName), 0o700); err != nil {
 			_ = os.RemoveAll(trashDir)
 			return ManagedTrash{}, err
 		}
@@ -1539,9 +1539,6 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 		return rollback(cause)
 	}
 	for _, c := range manifest.Companions {
-		if c.OriginalPath == "" || c.TrashName == "" {
-			continue
-		}
 		if !pathWithinRoot(root, c.OriginalPath) || isManagedTrashInternal(root, c.OriginalPath) {
 			return ManagedPath{}, rollbackAll(ValidationError("companion restore target escapes the library root"))
 		}
@@ -1549,7 +1546,7 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 		if relErr != nil {
 			return ManagedPath{}, rollbackAll(relErr)
 		}
-		cTrashRel := filepath.Join(trashDirRel, "companions", c.TrashName)
+		cTrashRel := filepath.Join(trashDirRel, managedTrashCompanionsName, c.TrashName)
 		if _, statErr := libraryRoot.Lstat(cTrashRel); errors.Is(statErr, os.ErrNotExist) {
 			continue
 		} else if statErr != nil {
@@ -1558,11 +1555,11 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 		if err := libraryRoot.MkdirAll(filepath.Dir(cOrigRel), 0o755); err != nil {
 			return ManagedPath{}, rollbackAll(err)
 		}
-		cMove, prepErr := s.prepareManagedMove(filepath.Join(trashDir, "companions", c.TrashName), c.OriginalPath)
+		cMove, prepErr := s.prepareManagedMove(filepath.Join(trashDir, managedTrashCompanionsName, c.TrashName), c.OriginalPath)
 		if prepErr != nil {
 			return ManagedPath{}, rollbackAll(prepErr)
 		}
-		if err := executeManagedMoveInRoot(cMove, libraryRoot, cTrashRel, cOrigRel); err != nil {
+		if err := pinned.moveCompanionOut(cMove, libraryRoot, trashDirRel, c.TrashName, cOrigRel); err != nil {
 			return ManagedPath{}, rollbackAll(err)
 		}
 		restoredCompanions = append(restoredCompanions, restoredCompanion{
@@ -1587,7 +1584,7 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	s.announceUpdatedLocked(ctx, back, now)
 	// Clean up empty companions subdir if present.
 	if len(manifest.Companions) > 0 {
-		_ = pinned.dir.Remove("companions")
+		_ = pinned.dir.Remove(managedTrashCompanionsName)
 	}
 	// The manifest and the metadata a share client left beside it (.DS_Store,
 	// Thumbs.db) are removed through the validated directory's own handle, so
@@ -2061,6 +2058,9 @@ func isManagedTrashInternal(root, path string) bool {
 // its entry directory, beside manifest.json.
 const managedTrashEntryName = "entry"
 
+// managedTrashCompanionsName is the folder beside it with the files that came along.
+const managedTrashCompanionsName = "companions"
+
 func managedTrashRoot(root string) string {
 	return filepath.Join(root, managedFileTrashDir, "managed-fileops")
 }
@@ -2070,7 +2070,7 @@ func managedTrashRoot(root string) string {
 // renamed over manifest.json, and the directory fsynced so the name is durable
 // too. A crash therefore never exposes a truncated manifest — manifest.json is
 // either absent or complete. A plain os.WriteFile could leave malformed JSON that
-// readManagedTrashManifest rejects, which SweepManagedFileTrash then refuses to
+// openManagedTrashEntry rejects, which SweepManagedFileTrash then refuses to
 // purge and RestoreManagedPath cannot read: neither restorable nor purgeable.
 //
 // The temp write, the rename, and the cleanup all run through one descriptor on
@@ -2126,20 +2126,6 @@ func writeRootFileSync0600(root *os.Root, name string, data []byte) error {
 	return file.Close()
 }
 
-// readManagedTrashManifest reads one entry's manifest through a descriptor on
-// its directory. A manifest whose name is a symlink is refused rather than
-// followed: the restore path acts on the OriginalPath it finds there, so a
-// substituted manifest would redirect a restore to a name the delete never
-// recorded.
-func readManagedTrashManifest(dir string) (managedTrashManifest, error) {
-	pinned, err := openManagedTrashEntry(dir)
-	if err != nil {
-		return managedTrashManifest{}, err
-	}
-	pinned.close()
-	return pinned.manifest, nil
-}
-
 // pinnedManagedTrashEntry is a validated trash entry: its manifest, an open
 // handle on its entry directory, that directory's identity and the identity of
 // its entry (nil when the entry is missing). Restore keeps it so the file it
@@ -2177,8 +2163,11 @@ func (pinned *pinnedManagedTrashEntry) close() {
 	}
 }
 
-// openManagedTrashEntry validates one trash entry as readManagedTrashManifest
-// describes and returns it pinned. The caller closes the returned dir handle.
+// openManagedTrashEntry validates one trash entry and returns it pinned. The
+// caller closes it. A manifest whose name is a symlink is refused rather than
+// followed: the restore path acts on the OriginalPath it finds there, so a
+// substituted manifest would redirect a restore to a name the delete never
+// recorded.
 func openManagedTrashEntry(dir string) (pinnedManagedTrashEntry, error) {
 	pinned, err := readPinnedManagedTrashEntry(dir)
 	if err != nil {
@@ -2237,6 +2226,9 @@ func readPinnedManagedTrashEntry(dir string) (pinnedManagedTrashEntry, error) {
 	if manifest.ID != filepath.Base(dir) || manifest.TrashPath != filepath.Join(dir, managedTrashEntryName) {
 		return pinned, ValidationError("managed trash manifest does not match its entry")
 	}
+	if !manifest.namesFilesOfOneFolder() {
+		return pinned, ValidationError("managed trash manifest does not match its entry")
+	}
 	// A missing entry is the recoverable dangling-record state the sweep must
 	// still reclaim; restore then fails on the absent source. A symlinked entry
 	// would let a restore pull its target into the Library.
@@ -2272,6 +2264,73 @@ func readPinnedManagedTrashEntry(dir string) (pinnedManagedTrashEntry, error) {
 	}
 	pinned.manifest = manifest
 	return pinned, nil
+}
+
+// namesFilesOfOneFolder reports whether a manifest names its files as Core does:
+// by clean absolute paths, with the companions in the folder of the file they
+// came with, each under a plain name in the trash.
+func (m managedTrashManifest) namesFilesOfOneFolder() bool {
+	clean := func(path string) bool { return filepath.IsAbs(path) && filepath.Clean(path) == path }
+	return clean(m.OriginalPath) && !slices.ContainsFunc(m.Companions, func(c managedTrashCompanion) bool {
+		return !clean(c.OriginalPath) || filepath.Dir(c.OriginalPath) != filepath.Dir(m.OriginalPath) ||
+			!filepath.IsLocal(c.TrashName) || c.TrashName == "." || filepath.Base(c.TrashName) != c.TrashName
+	})
+}
+
+// moveEntryOut moves the validated entry to targetRel. root is the Library root
+// whose trash holds it in the folder trashDirRel, and all names are resolved in
+// it. A name that no longer reaches what was validated is refused.
+func (pinned *pinnedManagedTrashEntry) moveEntryOut(move managedMove, root *os.Root, trashDirRel, targetRel string) error {
+	if pinned.entry == nil {
+		return &fs.PathError{Op: "restore", Path: pinned.manifest.TrashPath, Err: fs.ErrNotExist}
+	}
+	rel := filepath.Join(trashDirRel, managedTrashEntryName)
+	if err := pinnedTrashEntryUnchanged(root, trashDirRel, rel, *pinned); err != nil {
+		return err
+	}
+	move.source, move.sourceDir, move.sourceName = pinned.entry, pinned.dir, managedTrashEntryName
+	return executeManagedMoveInRoot(move, root, rel, targetRel)
+}
+
+// moveCompanionOut is moveEntryOut for the companion called name. Neither it
+// nor the folder of companions may be a link: either could lead to a file that
+// was never trashed.
+func (pinned *pinnedManagedTrashEntry) moveCompanionOut(move managedMove, root *os.Root, trashDirRel, name, targetRel string) error {
+	folder, err := pinned.dir.Lstat(managedTrashCompanionsName)
+	if err != nil {
+		return err
+	}
+	if !folder.IsDir() {
+		return errManagedPathIdentity
+	}
+	dir, err := pinned.dir.OpenRoot(managedTrashCompanionsName)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if opened, err := dir.Stat("."); err != nil {
+		return err
+	} else if !os.SameFile(opened, folder) {
+		return errManagedPathIdentity
+	}
+	companion, err := dir.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !companion.Mode().IsRegular() {
+		return errManagedPathIdentity
+	}
+	rel := filepath.Join(trashDirRel, managedTrashCompanionsName, name)
+	if err := managedParentsAreDirectories(root, rel); err != nil {
+		return err
+	}
+	if current, err := root.Lstat(rel); err != nil {
+		return err
+	} else if !os.SameFile(current, companion) {
+		return errManagedPathIdentity
+	}
+	move.source, move.sourceDir, move.sourceName = companion, dir, name
+	return executeManagedMoveInRoot(move, root, rel, targetRel)
 }
 
 // openManagedManifestFile reads manifest.json from root only while it is still
