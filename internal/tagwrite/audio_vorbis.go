@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -228,10 +229,11 @@ func parseVorbisComment(data []byte) (string, []vorbisKV, error) {
 		entry := string(data[pos : pos+clen])
 		pos += clen
 		if eq := strings.IndexByte(entry, '='); eq > 0 {
-			comments = append(comments, vorbisKV{
-				key: strings.ToUpper(entry[:eq]),
-				val: entry[eq+1:],
-			})
+			key := entry[:eq]
+			if utf8.ValidString(key) { // ToUpper replaces other bytes
+				key = strings.ToUpper(key)
+			}
+			comments = append(comments, vorbisKV{key: key, val: entry[eq+1:]})
 		}
 	}
 	return vendor, comments, nil

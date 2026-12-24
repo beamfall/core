@@ -228,7 +228,10 @@ func tagwriteFormatFamily(ext string) string {
 	}
 }
 
-func mapCatalogTagsForWriteback(catalogTags map[string][]string, filePath string, spec *sdk.FileManagementSpec, onlyFields []string) map[string][]string {
+// mapCatalogTagsForWriteback returns the tags to write to filePath by their key
+// there. Fields whose catalog text is damaged are never written, so the file
+// keeps what it has. They are returned apart.
+func mapCatalogTagsForWriteback(catalogTags map[string][]string, filePath string, spec *sdk.FileManagementSpec, onlyFields []string) (writable, damaged map[string][]string) {
 	filtered := catalogTags
 	if len(onlyFields) > 0 {
 		allow := make(map[string]bool, len(onlyFields))
@@ -249,9 +252,9 @@ func mapCatalogTagsForWriteback(catalogTags map[string][]string, filePath string
 	family := tagwriteFormatFamily(filepath.Ext(filePath))
 	if spec == nil || !spec.StorageBacked || spec.TagWriteback == nil ||
 		!slices.Contains(spec.TagWriteback.Formats, family) {
-		return nil
+		return nil, nil
 	}
-	mapped := make(map[string][]string, len(filtered))
+	writable, damaged = make(map[string][]string, len(filtered)), map[string][]string{}
 	for _, fm := range spec.TagWriteback.FieldMappings {
 		if !fm.Writable {
 			continue
@@ -276,10 +279,17 @@ func mapCatalogTagsForWriteback(catalogTags map[string][]string, filePath string
 					vals = []string{strings.Join(vals, "; ")}
 				}
 			}
-			mapped[targetKey] = append([]string(nil), vals...)
+			// The last mapping of a key counts, damaged or not.
+			delete(writable, targetKey)
+			delete(damaged, targetKey)
+			into := writable
+			if tagwrite.DamagedText(vals) {
+				into = damaged
+			}
+			into[targetKey] = append([]string(nil), vals...)
 		}
 	}
-	return mapped
+	return writable, damaged
 }
 
 // withID3v23Date adds the TDRC date that ID3v2.3 holds as a year and a DDMM
@@ -330,7 +340,7 @@ func reverseMapDiskTags(diskTags map[string][]string, filePath string, spec *sdk
 
 // importableDiskTags keeps the disk values a tag readback may store: the core
 // fields and the media fields the plugin maps. Relations, tags and unmapped
-// keys are never turned into media fields.
+// keys are never turned into media fields, and damaged text is not imported.
 func importableDiskTags(diskTags map[string][]string, filePath string, spec *sdk.FileManagementSpec) map[string][]string {
 	mapped := reverseMapDiskTags(diskTags, filePath, spec)
 	names := []string{"title", "year", "summary"}
@@ -343,48 +353,51 @@ func importableDiskTags(diskTags map[string][]string, filePath string, spec *sdk
 	}
 	out := make(map[string][]string, len(names))
 	for _, name := range names {
-		if vals := mapped[name]; len(vals) > 0 {
+		if vals := mapped[name]; len(vals) > 0 && !tagwrite.DamagedText(vals) {
 			out[name] = vals
 		}
 	}
 	return out
 }
 
-func (s *Store) previewWriteTagDiffsSQL(ctx context.Context, q rowsQueryer, library LibraryID, mediaID MediaID, filePath string, spec *sdk.FileManagementSpec, onlyFields []string) ([]FilePlanTagDiff, error) {
+// previewWriteTagDiffsSQL returns what a tag write would change in filePath,
+// and the fields it would change if their catalog text were not damaged.
+func (s *Store) previewWriteTagDiffsSQL(ctx context.Context, q rowsQueryer, library LibraryID, mediaID MediaID, filePath string, spec *sdk.FileManagementSpec, onlyFields []string) (diffs []FilePlanTagDiff, damaged []string, err error) {
 	catalogTags, err := mediaCatalogTagMapSQL(ctx, q, mediaID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	writeTags := mapCatalogTagsForWriteback(catalogTags, filePath, spec, onlyFields)
-	if len(writeTags) == 0 {
-		return nil, nil
+	writeTags, damagedTags := mapCatalogTagsForWriteback(catalogTags, filePath, spec, onlyFields)
+	if len(writeTags) == 0 && len(damagedTags) == 0 {
+		return nil, nil, nil
 	}
 	root, err := openTagParent(ctx, q, library, filePath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer root.Close()
 	raw, _, err := tagwrite.ReadTags(root, filepath.Base(filePath))
 	// Matroska metadata is probed by the external remux adapter at write time.
 	if err != nil && tagwriteFormatFamily(filepath.Ext(filePath)) != "mkv" {
-		return nil, err
+		return nil, nil, err
 	}
 	diskTags := reverseMapDiskTags(raw, filePath, spec)
 	if diskTags == nil {
 		diskTags = map[string][]string{}
 	}
-	keys := make([]string, 0, len(writeTags))
-	for k := range writeTags {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var diffs []FilePlanTagDiff
-	for _, k := range keys {
-		newVal := strings.Join(writeTags[k], "; ")
-		oldVal := strings.Join(diskTags[k], "; ")
-		if oldVal == "" {
-			oldVal = strings.Join(diskTags[strings.ToLower(k)], "; ")
+	onDisk := func(k string) string {
+		if val := strings.Join(diskTags[k], "; "); val != "" {
+			return val
 		}
+		return strings.Join(diskTags[strings.ToLower(k)], "; ")
+	}
+	for _, k := range slices.Sorted(maps.Keys(damagedTags)) {
+		if strings.Join(damagedTags[k], "; ") != onDisk(k) {
+			damaged = append(damaged, k)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(writeTags)) {
+		newVal, oldVal := strings.Join(writeTags[k], "; "), onDisk(k)
 		if newVal != oldVal {
 			diffs = append(diffs, FilePlanTagDiff{
 				Field:    k,
@@ -394,7 +407,7 @@ func (s *Store) previewWriteTagDiffsSQL(ctx context.Context, q rowsQueryer, libr
 			})
 		}
 	}
-	return diffs, nil
+	return diffs, damaged, nil
 }
 
 // folderSidecarBelongsTo reports whether a companion may take one item's tags.

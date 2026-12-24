@@ -21,6 +21,7 @@ const (
 	undoUnknownReason  = "it is gone, and the file in its place is not known to be the same one"
 	undoFollowsReason  = "it stays with its file, which could not go back"
 	undoNoMediaReason  = "its item is no longer in the Library"
+	undoTagsReason     = "the earlier text of these tags is damaged, so they stay as written: "
 )
 
 // opNoMedia is the path item that stands in for the journal row of a moved file
@@ -561,7 +562,11 @@ func (u *batchUndo) undoWriteTags(ctx context.Context, item opBatchPathItem) err
 			return nil
 		}
 	}
-	return u.store.undoTagWrite(ctx, u.tx, item, state, &u.journal, u.now)
+	kept, err := u.store.undoTagWrite(ctx, u.tx, item, state, &u.journal, u.now)
+	if len(kept) > 0 {
+		u.report(item.SourcePath, undoTagsReason+strings.Join(kept, ", "))
+	}
+	return err
 }
 
 // pathItemLibrary names the Library of a journaled path. Older organizer

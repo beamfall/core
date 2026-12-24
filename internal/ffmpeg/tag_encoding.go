@@ -16,13 +16,13 @@ const probeJSONFormat = "json=string_validation=ignore"
 // unmarshalProbe decodes ffprobe JSON written with probeJSONFormat, reading
 // each string that is not valid UTF-8 as Windows-1252.
 func unmarshalProbe(data []byte, v any) error {
-	return json.Unmarshal(decodeLegacyStrings(data), v)
+	return json.Unmarshal(DecodeLegacyJSON(data), v)
 }
 
-// decodeLegacyStrings rewrites the JSON strings in data that are not valid
+// DecodeLegacyJSON rewrites the JSON strings in data that are not valid
 // UTF-8. Each string is judged on its own, because one file can mix encodings
 // between its tags.
-func decodeLegacyStrings(data []byte) []byte {
+func DecodeLegacyJSON(data []byte) []byte {
 	if utf8.Valid(data) {
 		return data
 	}
@@ -42,7 +42,7 @@ func decodeLegacyStrings(data []byte) []byte {
 		}
 		end = min(end, len(data))
 		out = append(out, '"')
-		out = append(out, decodeLegacyText(data[i+1:end])...)
+		out = append(out, DecodeLegacyText(data[i+1:end])...)
 		if end < len(data) {
 			out = append(out, '"')
 		}
@@ -51,10 +51,10 @@ func decodeLegacyStrings(data []byte) []byte {
 	return out
 }
 
-// decodeLegacyText returns text as UTF-8. Valid UTF-8 is unchanged. UTF-8 cut
+// DecodeLegacyText returns text as UTF-8. Valid UTF-8 is unchanged. UTF-8 cut
 // inside its last character, as a fixed-width ID3v1 field cuts it, loses only
 // that partial character. Anything else is read as Windows-1252.
-func decodeLegacyText(text []byte) []byte {
+func DecodeLegacyText(text []byte) []byte {
 	if utf8.Valid(text) {
 		return text
 	}

@@ -9,6 +9,9 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/beamfall/core/internal/ffmpeg"
 )
 
 // --- NFO (Kodi/Jellyfin/Stash XML, including multi-block NFO files) ---
@@ -457,7 +460,7 @@ func ReadJSONSidecar(data []byte) (map[string][]string, error) {
 		return map[string][]string{}, nil
 	}
 	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := json.Unmarshal(ffmpeg.DecodeLegacyJSON(data), &doc); err != nil {
 		return nil, fmt.Errorf("tagwrite: parse json sidecar: %w", err)
 	}
 	tags := make(map[string][]string)
@@ -493,6 +496,12 @@ func ReadJSONSidecar(data []byte) (map[string][]string, error) {
 func WriteJSONSidecar(existing []byte, updates map[string][]string, isABS bool, opts WriteOptions) ([]byte, error) {
 	doc := make(map[string]any)
 	if len(bytes.TrimSpace(existing)) > 0 {
+		if !utf8.Valid(existing) {
+			// The whole document is encoded again, so every string must survive it.
+			if existing = ffmpeg.DecodeLegacyJSON(existing); bytes.ContainsRune(existing, utf8.RuneError) {
+				return nil, fmt.Errorf("%w: the json sidecar holds text in an unknown encoding", ErrMutationRefused)
+			}
+		}
 		dec := json.NewDecoder(bytes.NewReader(existing))
 		dec.UseNumber()
 		if err := dec.Decode(&doc); err != nil {

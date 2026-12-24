@@ -357,7 +357,7 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 			(policy.SidecarWritebackEnabled || !strings.HasSuffix(tagwriteFormatFamily(filepath.Ext(p)), "-sidecar")) {
 			catalogTags, cErr := mediaCatalogTagMapSQL(ctx, q, mediaID)
 			if cErr == nil && len(catalogTags) > 0 {
-				writeTags := mapCatalogTagsForWriteback(catalogTags, p, spec, nil)
+				writeTags, _ := mapCatalogTagsForWriteback(catalogTags, p, spec, nil)
 				if len(writeTags) == 0 {
 					continue
 				}
@@ -1184,15 +1184,24 @@ func (s *Store) buildFilePlanLocked(
 					}
 					continue
 				}
-				diffs, err := s.previewWriteTagDiffsSQL(ctx, q, req.LibraryID, id, target, spec, req.Fields)
+				diffs, damaged, err := s.previewWriteTagDiffsSQL(ctx, q, req.LibraryID, id, target, spec, req.Fields)
 				if err != nil {
 					_ = rows.Close()
 					return FilePlan{}, err
 				}
-				if len(diffs) == 0 {
+				if len(diffs) == 0 && len(damaged) == 0 {
 					continue
 				}
 				seenTargets[physical] = id
+				if len(damaged) > 0 {
+					plan.Actions = append(plan.Actions, FilePlanAction{
+						Op: fileOpSkip, MediaID: id, SourcePath: target, TargetPath: target,
+						ConflictMsg: tagDamagedReason + strings.Join(damaged, ", "),
+					})
+				}
+				if len(diffs) == 0 {
+					continue
+				}
 				act := FilePlanAction{Op: "write-tags", MediaID: id, SourcePath: p, TagDiffs: diffs}
 				if target != p {
 					act.TargetPath = target
@@ -2165,7 +2174,7 @@ func (s *Store) FilePlanApply(
 			if act.TargetPath != "" {
 				target = act.TargetPath
 			}
-			writeTags := mapCatalogTagsForWriteback(catalogTags, target, spec, req.Fields)
+			writeTags, _ := mapCatalogTagsForWriteback(catalogTags, target, spec, req.Fields)
 			if len(writeTags) == 0 {
 				rollbackAll()
 				return BulkOpBatch{}, nil, ValidationError("no writable tag mappings")

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -29,8 +30,9 @@ type libraryPlaces struct {
 type libraryRoot struct {
 	library LibraryID
 	saved   string
-	real    string      // saved with symlinks resolved as far as it exists
-	info    os.FileInfo // nil while the root is not there
+	real    string              // saved with symlinks resolved as far as it exists
+	info    os.FileInfo         // nil while the root is not there
+	mounts  map[string]struct{} // the mount points its scans found files on (CORE-5048)
 }
 
 // folderPlace is where a folder that may not exist yet lies.
@@ -56,7 +58,8 @@ type ownedPath struct {
 }
 
 func (s *Store) newLibraryPlaces(ctx context.Context, q rowsQueryer) (*libraryPlaces, error) {
-	rows, err := q.QueryContext(ctx, `SELECT library_id, root FROM library_roots ORDER BY library_id, root`)
+	rows, err := q.QueryContext(ctx, `SELECT r.library_id, r.root, COALESCE(c.value, '{}') FROM library_roots r
+		LEFT JOIN server_config c ON c.key = ? || r.library_id ORDER BY r.library_id, r.root`, libraryScanMountsConfigPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -64,9 +67,17 @@ func (s *Store) newLibraryPlaces(ctx context.Context, q rowsQueryer) (*libraryPl
 	p := &libraryPlaces{}
 	for rows.Next() {
 		var root libraryRoot
-		if err := rows.Scan(&root.library, &root.saved); err != nil {
+		var scanned string
+		if err := rows.Scan(&root.library, &root.saved, &scanned); err != nil {
 			return nil, err
 		}
+		var record struct {
+			Mounts map[string]struct{} `json:"mounts"`
+		}
+		if err := json.Unmarshal([]byte(scanned), &record); err != nil {
+			return nil, err
+		}
+		root.mounts = record.Mounts
 		if root.saved, err = filepath.Abs(root.saved); err != nil {
 			return nil, err
 		}
@@ -281,13 +292,40 @@ func (p *libraryPlaces) inRoot(library LibraryID, root, path string) (ownedPath,
 	return own, nil
 }
 
-// available refuses a write below a root that is not there: creating
-// its folders would fill the empty mount point instead.
+// available refuses a write below a root that is not there, or on a drive below
+// it that scans know and that is not mounted: creating folders there would fill
+// the empty mount point instead.
 func (p *libraryPlaces) available(own ownedPath) error {
-	if p.roots[own.root].info == nil {
-		return ValidationError("the library root is not available: " + p.roots[own.root].saved)
+	root := p.roots[own.root]
+	if root.info == nil {
+		return ValidationError("the library root is not available: " + root.saved)
+	}
+	for _, path := range p.spellings(own) {
+		if point := nearestScanMount(root.mounts, path); point != "" && !mountedAt(point) {
+			return ValidationError("the drive is not available: " + point)
+		}
 	}
 	return nil
+}
+
+// nearestScanMount returns the closest of mounts above path, "" for none.
+func nearestScanMount(mounts map[string]struct{}, path string) string {
+	for dir := filepath.Dir(path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if _, ok := mounts[dir]; ok {
+			return dir
+		}
+	}
+	return ""
+}
+
+// mountedAt reports whether a file system starts at point now.
+func mountedAt(point string) bool {
+	info, err := os.Stat(point) //nolint:gosec // recorded by a scan of the Library.
+	if err != nil {
+		return false
+	}
+	_, mount, err := mountProbeLocation(point, info)
+	return err != nil || mount == point
 }
 
 // checkFolder refuses a folder that has a Library root below it. Moving it

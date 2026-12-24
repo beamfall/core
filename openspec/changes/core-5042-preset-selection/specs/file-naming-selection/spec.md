@@ -237,3 +237,32 @@ Otherwise the undo SHALL restore what it can and name each missing file.
 - **WHEN** a batch changed one file in each of two roots, one of the files was
   deleted since, and its root holds other files
 - **THEN** the undo restores the other file and names the deleted one
+
+### Requirement: Tag plans keep the characters of a file
+
+Tag plans SHALL read tag text that is not UTF-8 as a scan reads it. A write
+SHALL leave a field as it is in the file when its catalog text holds a character
+that was lost, and the preview SHALL name the field. A tag read SHALL NOT import
+such text. An undo SHALL restore the original bytes of embedded tags, and SHALL
+report a field whose earlier text it does not know instead of writing damage.
+
+#### Scenario: A title in Windows-1252 is written over and restored
+
+- **WHEN** a tag write replaces a title stored as Windows-1252 and is undone
+- **THEN** the file holds the bytes of the old title again
+
+#### Scenario: The catalog title is damaged
+
+- **WHEN** a tag write is planned for a Media whose title holds U+FFFD
+- **THEN** the preview says that the file keeps its title, and the apply writes
+  only the other fields
+
+### Requirement: A plan waits for a missing drive
+
+A plan SHALL refuse a file or destination on a mount point that a scan of the
+Library recorded and where nothing is mounted now.
+
+#### Scenario: The destination is an empty mount point
+
+- **WHEN** files are moved into the folder of a drive that is not mounted
+- **THEN** the plan is refused and names the mount point

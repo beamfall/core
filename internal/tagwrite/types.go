@@ -68,9 +68,11 @@ type TagDiff struct {
 // PriorTagSnapshot captures the pre-write tag state so callers can journal
 // or restore metadata cleanly.
 type PriorTagSnapshot struct {
-	Format      string
-	Path        string
-	Tags        map[string][]string
+	Format string
+	Path   string
+	Tags   map[string][]string
+	// Original holds the bytes of the embedded values that were not UTF-8.
+	Original    map[string][][]byte `json:",omitempty"`
 	HasCoverArt bool
 	RawSidecar  []byte
 	CapturedAt  time.Time
