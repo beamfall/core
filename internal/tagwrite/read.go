@@ -18,8 +18,7 @@ import (
 // Text that is not UTF-8 is read as a scan reads it.
 func ReadTags(root *os.Root, relPath string) (map[string][]string, string, error) {
 	raw, format, err := readRawTags(root, relPath)
-	tags, _ := decodeLegacyTags(raw)
-	return tags, format, err
+	return decodeLegacyTags(raw), format, err
 }
 
 func readRawTags(root *os.Root, relPath string) (map[string][]string, string, error) {

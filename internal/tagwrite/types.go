@@ -20,6 +20,9 @@ type WriteOptions struct {
 	// AllowClear permits an explicit empty slice in Tags[key] to delete/clear that tag.
 	// When false, empty slices are ignored rather than deleting existing metadata.
 	AllowClear bool
+	// Restore holds embedded tags to put back as they were, in place of what the
+	// file and Tags hold for their keys.
+	Restore []RawTag
 	// RAWAllowMutate defaults to false. When false, proprietary RAW camera files
 	// are never mutated in place and are routed to an .xmp sidecar instead.
 	RAWAllowMutate bool
@@ -71,8 +74,8 @@ type PriorTagSnapshot struct {
 	Format string
 	Path   string
 	Tags   map[string][]string
-	// Original holds the bytes of the embedded values that were not UTF-8.
-	Original    map[string][][]byte `json:",omitempty"`
+	// Raw holds the embedded tags that the write replaced, as they were.
+	Raw         []RawTag `json:",omitempty"`
 	HasCoverArt bool
 	RawSidecar  []byte
 	CapturedAt  time.Time

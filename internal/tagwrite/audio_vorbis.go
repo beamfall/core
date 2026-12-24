@@ -38,7 +38,7 @@ func ReadFLAC(data []byte) (map[string][]string, *CoverArt, error) {
 				return nil, nil, err
 			}
 			for _, kv := range comments {
-				tags[kv.key] = append(tags[kv.key], kv.val)
+				tags[kv.textKey()] = append(tags[kv.textKey()], kv.val)
 			}
 		case flacBlockPicture:
 			pic, err := parseFLACPicture(b.data)
@@ -87,7 +87,7 @@ func WriteFLAC(data []byte, updates map[string][]string, cover *CoverArt, opts W
 
 	var merged []vorbisKV
 	for _, kv := range existingComments {
-		if _, replaced := normUpdates[kv.key]; replaced {
+		if _, replaced := normUpdates[kv.textKey()]; replaced || holdsTag(opts.Restore, kv.textKey()) {
 			continue
 		}
 		merged = append(merged, kv)
@@ -98,9 +98,19 @@ func WriteFLAC(data []byte, updates map[string][]string, cover *CoverArt, opts W
 	}
 	sort.Strings(sortedKeys)
 	for _, k := range sortedKeys {
+		if holdsTag(opts.Restore, k) {
+			continue
+		}
+		if err := checkText(k, normUpdates[k]); err != nil {
+			return nil, err
+		}
 		for _, v := range normUpdates[k] {
 			merged = append(merged, vorbisKV{key: k, val: v})
 		}
+	}
+	for _, tag := range opts.Restore {
+		key, val, _ := strings.Cut(string(tag.Data), "=")
+		merged = append(merged, vorbisKV{key: key, val: val})
 	}
 
 	vcBytes, err := serializeVorbisComment(vendor, merged)
@@ -200,6 +210,9 @@ type vorbisKV struct {
 	key string
 	val string
 }
+
+// textKey is the key as readers know it.
+func (kv vorbisKV) textKey() string { return strings.ToUpper(legacyText(kv.key)) }
 
 func parseVorbisComment(data []byte) (string, []vorbisKV, error) {
 	if len(data) < 8 {

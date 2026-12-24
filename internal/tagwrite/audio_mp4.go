@@ -78,9 +78,18 @@ func buildMP4Box(typ string, payload []byte) []byte {
 
 // ReadMP4 reads moov/udta/meta/ilst tags and cover art from an MP4/M4A/M4B buffer.
 func ReadMP4(data []byte) (map[string][]string, *CoverArt, error) {
-	top, err := parseMP4Boxes(data)
+	ilst, err := findMP4Ilst(data)
 	if err != nil {
 		return nil, nil, err
+	}
+	return parseMP4Ilst(ilst)
+}
+
+// findMP4Ilst returns the payload of the first moov/udta/meta/ilst, nil for none.
+func findMP4Ilst(data []byte) ([]byte, error) {
+	top, err := parseMP4Boxes(data)
+	if err != nil {
+		return nil, err
 	}
 	for _, b := range top {
 		if b.typ != "moov" {
@@ -88,7 +97,7 @@ func ReadMP4(data []byte) (map[string][]string, *CoverArt, error) {
 		}
 		moovChildren, err := parseMP4Boxes(b.payload)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		for _, mc := range moovChildren {
 			if mc.typ != "udta" {
@@ -96,7 +105,7 @@ func ReadMP4(data []byte) (map[string][]string, *CoverArt, error) {
 			}
 			udtaChildren, err := parseMP4Boxes(mc.payload)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			for _, uc := range udtaChildren {
 				if uc.typ != "meta" || len(uc.payload) < 4 {
@@ -104,17 +113,17 @@ func ReadMP4(data []byte) (map[string][]string, *CoverArt, error) {
 				}
 				metaChildren, err := parseMP4Boxes(uc.payload[4:])
 				if err != nil {
-					return nil, nil, err
+					return nil, err
 				}
 				for _, it := range metaChildren {
 					if it.typ == "ilst" {
-						return parseMP4Ilst(it.payload)
+						return it.payload, nil
 					}
 				}
 			}
 		}
 	}
-	return map[string][]string{}, nil, nil
+	return nil, nil
 }
 
 // WriteMP4 updates moov/udta/meta/ilst in an MP4/M4A/M4B buffer, preserving
@@ -329,11 +338,11 @@ func decodeMP4IlstItem(it mp4Box) (string, []string) {
 			switch s.typ {
 			case "mean":
 				if len(s.payload) > 4 {
-					mean = string(s.payload[4:])
+					mean = legacyText(string(s.payload[4:]))
 				}
 			case "name":
 				if len(s.payload) > 4 {
-					name = string(s.payload[4:])
+					name = legacyText(string(s.payload[4:]))
 				}
 			case "data":
 				if len(s.payload) >= 8 {
@@ -411,7 +420,7 @@ func updateMP4Ilst(existing []byte, updates map[string][]string, cover *CoverArt
 		}
 		key, _ := decodeMP4IlstItem(it)
 		if key != "" {
-			if _, replaced := normUpdates[key]; replaced || replacesFreeform(normUpdates, key) {
+			if _, replaced := normUpdates[key]; replaced || replacesFreeform(normUpdates, key) || holdsTag(opts.Restore, key) {
 				continue
 			}
 		}
@@ -425,8 +434,11 @@ func updateMP4Ilst(existing []byte, updates map[string][]string, cover *CoverArt
 	sort.Strings(sortedKeys)
 	for _, k := range sortedKeys {
 		vals := normUpdates[k]
-		if len(vals) == 0 {
+		if len(vals) == 0 || holdsTag(opts.Restore, k) {
 			continue
+		}
+		if err := checkText(k, vals); err != nil {
+			return nil, err
 		}
 		// The replaced item is already gone, so skipping one here would lose it.
 		itemBytes := encodeMP4IlstItem(k, vals)
@@ -434,6 +446,9 @@ func updateMP4Ilst(existing []byte, updates map[string][]string, cover *CoverArt
 			return nil, fmt.Errorf("%w: cannot encode MP4 tag %q", ErrMutationRefused, k)
 		}
 		out.Write(itemBytes)
+	}
+	for _, tag := range opts.Restore {
+		out.Write(tag.Data)
 	}
 
 	if cover != nil && len(cover.Data) > 0 {

@@ -3,23 +3,30 @@ package store
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
 // The files in testdata/legacy-tags were made with ffmpeg. Their title and
-// artist claim to be UTF-8 and hold Windows-1252.
-var legacyTagFiles = []struct{ ext, family, title, artist string }{
-	{"flac", "vorbis", "TITLE", "ARTIST"},
-	{"mp3", "id3v2", "TIT2", "TPE1"},
-	{"m4a", "mp4", "©nam", "©ART"},
+// artist claim to be UTF-8 and hold Windows-1252. The v2.3 one differs from
+// title.mp3 in its version byte only.
+var legacyTagFiles = []legacyTagFile{
+	{"title.flac", "vorbis", "TITLE", "ARTIST"},
+	{"title.mp3", "id3v2", "TIT2", "TPE1"},
+	{"title-v23.mp3", "id3v2", "TIT2", "TPE1"},
+	{"title.m4a", "mp4", "©nam", "©ART"},
 }
+
+type legacyTagFile struct{ name, family, title, artist string }
 
 const (
 	legacyTitle  = "Bj\xf6rk"
@@ -36,7 +43,7 @@ type legacyTagsFixture struct {
 
 // newLegacyTags catalogs a real file under title. diskTitle, of the length of
 // legacyTitle, replaces the one in the file.
-func newLegacyTags(t *testing.T, file struct{ ext, family, title, artist string }, title, diskTitle string) legacyTagsFixture {
+func newLegacyTags(t *testing.T, file legacyTagFile, title, diskTitle string) legacyTagsFixture {
 	t.Helper()
 	f := legacyTagsFixture{st: openSeeded(t), now: time.Unix(1700260000, 0)}
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -51,9 +58,9 @@ func newLegacyTags(t *testing.T, file struct{ ext, family, title, artist string 
 	}, LibraryFilter{AllLibraries: true}, f.now); err != nil {
 		t.Fatal(err)
 	}
-	f.path = filepath.Join(root, "track."+file.ext)
+	f.path = filepath.Join(root, "track"+filepath.Ext(file.name))
 	f.id = importFileOnDisk(t, f.st, "library-local", f.path, title, "legacy")
-	data, err := os.ReadFile(filepath.Join("testdata", "legacy-tags", "title."+file.ext))
+	data, err := os.ReadFile(filepath.Join("testdata", "legacy-tags", file.name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,12 +109,19 @@ func (f *legacyTagsFixture) wantInFile(t *testing.T, want ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// ID3v2.3 frames are written as UTF-16.
+	utf16LE := func(text string) (out []byte) {
+		for _, u := range utf16.Encode([]rune(text)) {
+			out = binary.LittleEndian.AppendUint16(out, u)
+		}
+		return out
+	}
 	for _, text := range want {
-		if !bytes.Contains(data, []byte(text)) {
+		if !bytes.Contains(data, []byte(text)) && (!utf8.ValidString(text) || !bytes.Contains(data, utf16LE(text))) {
 			t.Errorf("%s lacks %q", filepath.Base(f.path), text)
 		}
 	}
-	if bytes.Contains(data, []byte("\uFFFD")) {
+	if bytes.Contains(data, []byte("\uFFFD")) || bytes.Contains(data, utf16LE("\uFFFD")) {
 		t.Errorf("%s holds U+FFFD", filepath.Base(f.path))
 	}
 }
@@ -124,7 +138,7 @@ func TestLegacyTagsSurviveWriteAndUndo(t *testing.T) {
 	for _, file := range legacyTagFiles {
 		// Windows-1252 leaves 0x81 undefined, so that title has no text to restore.
 		for name, title := range map[string]string{"accent": legacyTitle, "undefined": "Bj\x81rk"} {
-			t.Run(file.ext+"/"+name, func(t *testing.T) {
+			t.Run(file.name+"/"+name, func(t *testing.T) {
 				f := newLegacyTags(t, file, "Homogenic", title)
 				req, _ := f.preview(t, FilePlanWriteTags)
 				batch := f.apply(t, req)
@@ -141,12 +155,12 @@ func TestLegacyTagsSurviveWriteAndUndo(t *testing.T) {
 // Undo journals written before CORE-5044 reached the tag readers hold U+FFFD.
 func TestUndoNeverWritesDamagedTags(t *testing.T) {
 	for _, file := range legacyTagFiles {
-		t.Run(file.ext, func(t *testing.T) {
+		t.Run(file.name, func(t *testing.T) {
 			f := newLegacyTags(t, file, "Homogenic", legacyTitle)
 			req, _ := f.preview(t, FilePlanWriteTags)
 			batch := f.apply(t, req)
 			res, err := f.st.catalogW.Exec(`UPDATE op_batch_path_item SET prior_state =
-				json_set(json_remove(prior_state, '$.prior.Original'), '$.prior.Tags.' || json_quote(?), json_array(?)) WHERE batch_id = ?`,
+				json_set(json_remove(prior_state, '$.prior.Raw'), '$.prior.Tags.' || json_quote(?), json_array(?)) WHERE batch_id = ?`,
 				file.title, "Bj\uFFFDrk", batch.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -170,7 +184,7 @@ func TestReadTagsReadsLegacyText(t *testing.T) {
 			"before the repair": {"Bj\uFFFDrk", legacyTitle, "Björk"},
 			"undefined byte":    {"Björk", "Bj\x81rk", "Björk"},
 		} {
-			t.Run(file.ext+"/"+name, func(t *testing.T) {
+			t.Run(file.name+"/"+name, func(t *testing.T) {
 				f := newLegacyTags(t, file, tc.catalog, tc.disk)
 				req, plan := f.preview(t, FilePlanReadTags)
 				var diffs []FilePlanTagDiff
@@ -191,7 +205,7 @@ func TestReadTagsReadsLegacyText(t *testing.T) {
 
 func TestWriteTagsKeepsFieldsDamagedInTheCatalog(t *testing.T) {
 	for _, file := range legacyTagFiles {
-		t.Run(file.ext, func(t *testing.T) {
+		t.Run(file.name, func(t *testing.T) {
 			f := newLegacyTags(t, file, "Bj\uFFFDrk", legacyTitle)
 			left := func(act FilePlanAction) bool {
 				return act.Op == fileOpSkip && act.SourcePath == f.path && act.ConflictMsg == tagDamagedReason+file.title

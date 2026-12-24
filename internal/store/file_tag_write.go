@@ -167,8 +167,8 @@ func (s *Store) undoTagWrite(ctx context.Context, tx *sql.Tx, item opBatchPathIt
 	if state.SidecarCreated {
 		return nil, journal.Remove(root, name)
 	}
-	restore := buildTagRestoreMap(state.Prior.RestoreTags(), state.WrittenKeys)
-	opts := tagwrite.WriteOptions{Journal: journal, PreserveTimestamps: true, AllowClear: true}
+	restore := buildTagRestoreMap(state.Prior.Tags, state.WrittenKeys)
+	opts := tagwrite.WriteOptions{Journal: journal, PreserveTimestamps: true, AllowClear: true, Restore: state.Prior.Raw}
 	if strings.HasSuffix(tagwriteFormatFamily(filepath.Ext(name)), "-sidecar") {
 		id, err := tagwrite.StatIdentity(root, name)
 		if err != nil {
@@ -179,7 +179,7 @@ func (s *Store) undoTagWrite(ctx context.Context, tx *sql.Tx, item opBatchPathIt
 		}
 	} else {
 		for key, vals := range restore {
-			if _, exact := state.Prior.Original[key]; !exact && tagwrite.DamagedText(vals) {
+			if !state.Prior.HoldsRaw(key) && tagwrite.DamagedText(vals) {
 				kept = append(kept, key)
 				delete(restore, key)
 			}

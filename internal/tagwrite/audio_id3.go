@@ -79,6 +79,9 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 	if opts.ID3v23Compat || existingVer == 3 {
 		targetVer = 3
 	}
+	if len(opts.Restore) > 0 {
+		targetVer = opts.Restore[0].Version
+	}
 
 	// Normalize update keys and filter empty slices unless AllowClear.
 	normUpdates := make(map[string][]string, len(updates))
@@ -87,6 +90,9 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 			continue
 		}
 		nk := normalizeID3Key(k)
+		if holdsTag(opts.Restore, nk) {
+			vals = nil
+		}
 		// In ID3v2.3 compat mode, TDRC splits into TYER (+ optional TDAT).
 		if targetVer == 3 && nk == "TDRC" {
 			if len(vals) == 0 {
@@ -139,13 +145,14 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 		if key == "APIC" && cover != nil {
 			continue
 		}
-		if _, replaced := normUpdates[key]; replaced || replacesUserText(normUpdates, key) {
+		if _, replaced := normUpdates[key]; replaced || replacesUserText(normUpdates, key) || holdsTag(opts.Restore, key) {
 			continue
 		}
 		// Re-encode text/known frames if converting between v2.3 and v2.4.
 		if existingVer != targetVer {
 			if decoded := decodeSingleID3Frame(existingVer, fr); decoded != nil {
-				if reencoded, ok := encodeID3Frame(targetVer, key, decoded); ok {
+				// A frame whose text cannot be converted stays as it is.
+				if reencoded, ok, err := encodeID3Frame(targetVer, key, legacyTexts(decoded)); err == nil && ok {
 					outFrames = append(outFrames, reencoded)
 					continue
 				}
@@ -162,12 +169,23 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 	sort.Strings(sortedKeys)
 	for _, k := range sortedKeys {
 		vals := normUpdates[k]
-		if len(vals) == 0 {
+		if len(vals) == 0 || holdsTag(opts.Restore, k) {
 			continue
 		}
-		if fr, ok := encodeID3Frame(targetVer, k, vals); ok {
+		fr, ok, err := encodeID3Frame(targetVer, k, vals)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			outFrames = append(outFrames, fr)
 		}
+	}
+	for _, tag := range opts.Restore {
+		fr, err := tag.id3Frame()
+		if err != nil {
+			return nil, err
+		}
+		outFrames = append(outFrames, fr)
 	}
 
 	if cover != nil && len(cover.Data) > 0 {
@@ -522,13 +540,13 @@ func id3FrameKey(ver byte, fr id3Frame) string {
 			return ""
 		}
 		desc, _ := splitEncodedTwoPart(fr.data[0], fr.data[1:])
-		return "TXXX:" + desc
+		return "TXXX:" + legacyText(desc)
 	case "UFID":
 		idx := bytes.IndexByte(fr.data, 0)
 		if idx < 0 {
 			return ""
 		}
-		return "UFID:" + string(fr.data[:idx])
+		return "UFID:" + legacyText(string(fr.data[:idx]))
 	case "TIT2", "TIT3", "TALB", "TPE1", "TPE2", "TSOP", "TSOA", "TSO2", "TRCK", "TPOS",
 		"TDRC", "TYER", "TDAT", "TCON", "TCOM", "TCMP", "USLT", "TBPM", "POPM",
 		"COMM", "TPUB", "TLAN", "PCST", "TDES", "TGID", "WFED", "TDRL", "MVNM", "MVIN", "APIC":
@@ -729,9 +747,13 @@ func splitEncodedTwoPart(enc byte, raw []byte) (string, string) {
 	return strings.TrimRight(decodeID3String(enc, p1), "\x00"), strings.TrimRight(decodeID3String(enc, p2), "\x00")
 }
 
-func encodeID3Frame(ver byte, key string, vals []string) (id3Frame, bool) {
+// encodeID3Frame encodes text for key, and reports whether it knows the frame.
+func encodeID3Frame(ver byte, key string, vals []string) (id3Frame, bool, error) {
 	if len(vals) == 0 {
-		return id3Frame{}, false
+		return id3Frame{}, false, nil
+	}
+	if err := checkText(key, vals); err != nil {
+		return id3Frame{}, false, err
 	}
 	if strings.HasPrefix(key, "TXXX:") {
 		desc := key[5:]
@@ -747,7 +769,7 @@ func encodeID3Frame(ver byte, key string, vals []string) (id3Frame, bool) {
 			payload = append(payload, 0x00, 0x00)
 			payload = append(payload, encodeUTF16LEWithBOM(strings.Join(vals, "; "))...)
 		}
-		return id3Frame{id: "TXXX", data: payload}, true
+		return id3Frame{id: "TXXX", data: payload}, true, nil
 	}
 	if strings.HasPrefix(key, "UFID:") {
 		owner := key[5:]
@@ -755,18 +777,18 @@ func encodeID3Frame(ver byte, key string, vals []string) (id3Frame, bool) {
 		payload = append(payload, owner...)
 		payload = append(payload, 0x00)
 		payload = append(payload, vals[0]...)
-		return id3Frame{id: "UFID", data: payload}, true
+		return id3Frame{id: "UFID", data: payload}, true, nil
 	}
 
 	switch key {
 	case "WFED":
-		return id3Frame{id: "WFED", data: []byte(vals[0])}, true
+		return id3Frame{id: "WFED", data: []byte(vals[0])}, true, nil
 	case "PCST":
 		v := strings.ToLower(strings.TrimSpace(vals[0]))
 		if v == "1" || v == "true" {
-			return id3Frame{id: "PCST", data: []byte{0, 0, 0, 0}}, true
+			return id3Frame{id: "PCST", data: []byte{0, 0, 0, 0}}, true, nil
 		}
-		return id3Frame{}, false
+		return id3Frame{}, false, nil
 	case "POPM":
 		email := ""
 		ratingStr := vals[0]
@@ -784,7 +806,7 @@ func encodeID3Frame(ver byte, key string, vals []string) (id3Frame, bool) {
 		payload := make([]byte, 0, len(email)+6)
 		payload = append(payload, email...)
 		payload = append(payload, 0x00, byte(r), 0, 0, 0, 0)
-		return id3Frame{id: "POPM", data: payload}, true
+		return id3Frame{id: "POPM", data: payload}, true, nil
 	case "USLT", "COMM":
 		var payload []byte
 		if ver == 4 {
@@ -794,7 +816,7 @@ func encodeID3Frame(ver byte, key string, vals []string) (id3Frame, bool) {
 			payload = append(payload, 0x01, 'e', 'n', 'g', 0xFF, 0xFE, 0x00, 0x00)
 			payload = append(payload, encodeUTF16LEWithBOM(vals[0])...)
 		}
-		return id3Frame{id: key, data: payload}, true
+		return id3Frame{id: key, data: payload}, true, nil
 	case "TIT2", "TIT3", "TALB", "TPE1", "TPE2", "TSOP", "TSOA", "TSO2", "TRCK", "TPOS",
 		"TDRC", "TYER", "TDAT", "TCON", "TCOM", "TCMP", "TBPM", "TPUB", "TLAN",
 		"TDES", "TGID", "TDRL", "MVNM", "MVIN":
@@ -806,9 +828,9 @@ func encodeID3Frame(ver byte, key string, vals []string) (id3Frame, bool) {
 			payload = append(payload, 0x01)
 			payload = append(payload, encodeUTF16LEWithBOM(strings.Join(vals, "; "))...)
 		}
-		return id3Frame{id: key, data: payload}, true
+		return id3Frame{id: key, data: payload}, true, nil
 	default:
-		return id3Frame{}, false
+		return id3Frame{}, false, nil
 	}
 }
 
