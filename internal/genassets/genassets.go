@@ -868,9 +868,11 @@ func (s *Service) GenerateMarkerThumbs(ctx context.Context, id store.MediaID) er
 				errs = append(errs, fmt.Errorf("marker %s: %w", marker.ID, err))
 			}
 		}
-		if ctx.Err() != nil {
-			// Incomplete pass: skip orphan cleanup and leave it to a full one.
-			return errors.Join(errs...)
+		if err := ctx.Err(); err != nil {
+			// Incomplete pass: skip orphan cleanup and leave it to a full one,
+			// and report it even when no grab failed so that callers waiting on
+			// this flight do not take it as done.
+			return errors.Join(append(errs, err)...)
 		}
 		if err := s.removeOrphanMarkerThumbs(file.ContentFingerprint, expected); err != nil {
 			errs = append(errs, err)

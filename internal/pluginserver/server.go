@@ -35,6 +35,10 @@ const (
 	maxMetadataBytes         = 4 << 20   // 4 MiB ceiling for catalog/revocation/signature JSON
 	maxArtifactBytes         = 512 << 20 // 512 MiB ceiling per served plugin artifact
 	maxVerifiedArtifactCache = 256
+	// changeTimeSettle is how old a file's change time must be before its cached
+	// digest is trusted: a write within one timestamp tick of the check would
+	// otherwise leave the change time as it was.
+	changeTimeSettle = 2 * time.Second
 )
 
 // ServerConfig configures a self-hosted plugin registry HTTP server.
@@ -100,10 +104,25 @@ type serverSnapshot struct {
 	artifactsByDelivery map[string]artifactEntry
 }
 
+// verifiedArtifactDigest records the digest of one exact file: info is its
+// state just before the bytes were hashed at checkedAt.
 type verifiedArtifactDigest struct {
-	sha256  string
-	size    int64
-	modTime time.Time
+	sha256    string
+	info      os.FileInfo
+	checkedAt time.Time
+}
+
+// covers reports whether info is still the file that was hashed. Size and
+// modification time are not enough, since a replacement can keep both; without
+// a change time the answer is always no.
+func (d verifiedArtifactDigest) covers(info os.FileInfo) bool {
+	was, ok := fileChangeTime(d.info)
+	now, nowOK := fileChangeTime(info)
+	return ok && nowOK && now.Equal(was) &&
+		was.Before(d.checkedAt.Add(-changeTimeSettle)) &&
+		os.SameFile(d.info, info) &&
+		d.info.Size() == info.Size() &&
+		d.info.ModTime().Equal(info.ModTime())
 }
 
 // Server serves verified plugin registry documents and artifacts over HTTP.
@@ -409,6 +428,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, snap *ser
 	}
 	defer func() { _ = f.Close() }()
 
+	checkedAt := time.Now()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		http.Error(w, "artifact unavailable", http.StatusNotFound)
@@ -419,15 +439,11 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, snap *ser
 		return
 	}
 
-	verified := false
 	s.digestCacheMu.RLock()
-	if cached, ok := s.digestCache[ref]; ok &&
-		cached.size == info.Size() &&
-		cached.modTime.Equal(info.ModTime()) &&
-		subtle.ConstantTimeCompare([]byte(cached.sha256), []byte(entry.artifactSHA256)) == 1 {
-		verified = true
-	}
+	cached, ok := s.digestCache[ref]
 	s.digestCacheMu.RUnlock()
+	verified := ok && cached.covers(info) &&
+		subtle.ConstantTimeCompare([]byte(cached.sha256), []byte(entry.artifactSHA256)) == 1
 
 	if !verified {
 		// Verify exact SHA-256 against the signed catalog before serving any bytes.
@@ -447,9 +463,9 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, snap *ser
 			s.digestCache = make(map[string]verifiedArtifactDigest)
 		}
 		s.digestCache[ref] = verifiedArtifactDigest{
-			sha256:  actualHash,
-			size:    info.Size(),
-			modTime: info.ModTime(),
+			sha256:    actualHash,
+			info:      info,
+			checkedAt: checkedAt,
 		}
 		s.digestCacheMu.Unlock()
 	}
