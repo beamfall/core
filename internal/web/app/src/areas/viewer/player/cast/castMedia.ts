@@ -155,15 +155,25 @@ export type CastPlaybackInfo = Omit<PlaybackInfo, "selectedSubtitleTrack"> & {
   selectedSubtitleTrack?: CastSelectedSubtitle | null;
 };
 
-/** Ask the server for the receiver's route. A new playback session, separate from the local one. */
+/** Negotiates the receiver's route for one Media with the receiver's capability profile. */
+export type CastInfoFetcher = (request: {
+  mediaID: string;
+  capabilityProfile: ReturnType<typeof castProfileForModel>;
+}) => Promise<CastPlaybackInfo>;
+
+const fetchWithSession: CastInfoFetcher = (request) =>
+  postJSON<CastPlaybackInfo>("/api/playback-info", request);
+
+/**
+ * Ask the server for the receiver's route. A new playback session, separate from the local one.
+ * A guest link (CORE-5112) passes its own `fetchInfo`, as it has no device session.
+ */
 export function fetchCastPlaybackInfo(
   mediaID: string,
   modelName?: string,
+  fetchInfo: CastInfoFetcher = fetchWithSession,
 ): Promise<CastPlaybackInfo> {
-  return postJSON<CastPlaybackInfo>("/api/playback-info", {
-    mediaID,
-    capabilityProfile: castProfileForModel(modelName),
-  });
+  return fetchInfo({ mediaID, capabilityProfile: castProfileForModel(modelName) });
 }
 
 /** A text track the receiver side-loads. Ids are 1-based, as the Cast SDK expects. */

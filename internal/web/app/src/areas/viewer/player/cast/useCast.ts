@@ -1,5 +1,10 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
-import { buildCastLoad, fetchCastPlaybackInfo, toLoadRequest } from "./castMedia";
+import {
+  buildCastLoad,
+  type CastInfoFetcher,
+  fetchCastPlaybackInfo,
+  toLoadRequest,
+} from "./castMedia";
 import {
   type CastContextLike,
   type CastSdk,
@@ -75,10 +80,13 @@ export function useCast({
   videoRef,
   mediaID,
   title,
+  fetchInfo,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   mediaID: string;
   title: string;
+  /** How the receiver's route is negotiated; the device session's request by default. */
+  fetchInfo?: CastInfoFetcher;
 }): CastController {
   const [sdk, setSdk] = useState<CastSdk | null>(null);
   const [castState, setCastState] = useState("");
@@ -162,7 +170,11 @@ export function useCast({
         const video = videoRef.current;
         const localSeconds = video?.currentTime ?? 0;
         video?.pause();
-        const info = await fetchCastPlaybackInfo(mediaID, live.getCastDevice()?.modelName);
+        const info = await fetchCastPlaybackInfo(
+          mediaID,
+          live.getCastDevice()?.modelName,
+          fetchInfo,
+        );
         const load = buildCastLoad(info, { origin: window.location.origin, title, localSeconds });
         if (load === "no-route") {
           setStatus("no-route");
@@ -175,7 +187,7 @@ export function useCast({
         // Closing the receiver picker rejects with "cancel"; that is not a failure.
         setStatus(error === "cancel" ? "idle" : "failed");
       });
-  }, [sdk, mediaID, title, videoRef]);
+  }, [sdk, mediaID, title, videoRef, fetchInfo]);
 
   const playOrPause = useCallback(() => playerRef.current?.controller.playOrPause(), []);
 

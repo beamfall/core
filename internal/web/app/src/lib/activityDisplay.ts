@@ -64,6 +64,13 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
   "mutation.attempt": label("system", "activityEventMutationAttempt"),
   "mutation.finished": label("system", "activityEventMutationFinished"),
 
+  // Guest links (CORE-5112). A guest has no Profile or device to name.
+  "guest_link.create": label("access", "activityEventGuestLinkCreate", "activityNounItem"),
+  "guest_link.open": label("access", "activityEventGuestLinkOpen", "activityNounItem"),
+  "guest_link.refuse": label("security", "activityEventGuestLinkRefuse", "activityNounItem"),
+  "guest_link.play": label("access", "activityEventGuestLinkPlay", "activityNounItem"),
+  "guest_link.stop": label("access", "activityEventGuestLinkStop", "activityNounItem"),
+
   // Security: unlocks, sign-in, credentials, devices.
   "crypto.lifecycle.prepared": label("security", "activityEventCryptoLifecyclePrepared"),
   reveal: label("security", "activityEventReveal"),

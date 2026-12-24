@@ -220,3 +220,24 @@ describe("activity times", () => {
     expect(parseActivityTime("not a time")).toBeNull();
   });
 });
+
+describe("guest link entries (CORE-5112)", () => {
+  // A guest's entries carry no Profile, device or session.
+  const sentence = (action: string, extra = {}) =>
+    describeActivity(
+      { ...base, action, targetType: "media", targetID: "m-film", ...extra } as never,
+      t,
+      names,
+    ).sentence;
+
+  it("reads well with no actor, and names the item", () => {
+    expect(sentence("guest_link.open")).toBe("A guest opened a link to Night Train");
+    expect(sentence("guest_link.play")).toBe("A guest played Night Train");
+    expect(sentence("guest_link.refuse")).toBe(
+      "A wrong password was tried on a guest link to Night Train",
+    );
+    expect(sentence("guest_link.create", { profileID: "p-alex" })).toBe(
+      "Alex made a guest link for Night Train",
+    );
+  });
+});

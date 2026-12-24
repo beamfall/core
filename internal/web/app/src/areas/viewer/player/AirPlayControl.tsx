@@ -27,7 +27,7 @@ function airPlaySupported(): boolean {
  * unless `window.WebKitPlaybackTargetAvailabilityEvent` is present and the
  * `<video>` element has reported an available playback target.
  *
- * Safari already uses native HLS (`engineFor` in `usePlayer.ts` returns
+ * Safari already uses native HLS (`engineFor` in `engine.ts` returns
  * `"native"` when `navigator.vendor` is `"Apple Computer, Inc."`), so AirPlay
  * works directly on the video element without changes to `usePlayer`.
  */

@@ -105,6 +105,7 @@ development` server `e2e/global-setup.ts` boots, signed in as the console (owner
 | Onboarding | `/enroll` | unenrolled view of the enroll page (console storage state; page renders regardless) |
 | Onboarding | `/promote` | console storage state |
 | Onboarding | `/join/:code` | literal `:code` (unknown-code error state) |
+| Onboarding | `/guest/:link` | literal `:link` (password form) |
 | Viewer | `/` | development seed |
 | Viewer | `/n/:nodeId` | first seeded library node from the home sidebar |
 | Viewer | `/n/:nodeId/all` | seeded library node |
@@ -170,6 +171,7 @@ development` server `e2e/global-setup.ts` boots, signed in as the console (owner
 | Console | `/console/access` | development seed |
 | Console | `/console/schedules` | development seed |
 | Console | `/console/remote` | development seed |
+| Console | `/console/guest-links` | development seed |
 | Console | `/console/api` | development seed |
 | Console | `/console/webhooks` | development seed |
 | Console | `/console/jellyfin-compat` | development seed |

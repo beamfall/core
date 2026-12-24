@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   identity: null as string | null,
   layouts: [] as Layout[],
   revealed: false,
+  isManager: false,
 }));
 
 vi.mock("@/lib/graphql", () => ({
@@ -56,7 +57,12 @@ vi.mock("@/lib/graphql/browse", () => ({
   fetchMediaRows: vi.fn(),
 }));
 vi.mock("@/lib/session", () => ({
-  useSession: () => ({ manifest: { layouts: mocks.layouts }, revealed: mocks.revealed }),
+  useSession: () => ({
+    manifest: { layouts: mocks.layouts },
+    revealed: mocks.revealed,
+    isManager: mocks.isManager,
+    session: { profile: "adult" },
+  }),
   useViewerIdentity: () => mocks.identity,
 }));
 vi.mock("../player/PlayerHost", () => ({ usePlayerHost: vi.fn(() => null) }));
@@ -1928,6 +1934,23 @@ describe("EntityPage rolled-up Media (CORE-3058)", () => {
     await act(async () => {});
 
     expect(screen.getByTestId("item-actions")).toHaveAttribute("data-watch-actions", offered);
+  });
+
+  it.each([
+    ["container", true, true],
+    ["container", false, false],
+    ["person", true, false],
+  ])("Share with a guest on a %s page, manager %s: %s", async (archetype, manager, offered) => {
+    mocks.isManager = manager;
+    vi.mocked(fetchEntity).mockResolvedValue({ ...person, archetype });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([]);
+    renderEntity();
+    await act(async () => {});
+    mocks.isManager = false;
+
+    expect(screen.queryAllByRole("button", { name: "Share with a guest" })).toHaveLength(
+      offered ? 1 : 0,
+    );
   });
 
   it("lists a container card, counts its children left and plays on through it", async () => {

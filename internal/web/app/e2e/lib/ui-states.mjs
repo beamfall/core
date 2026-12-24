@@ -25,7 +25,13 @@
 // The annotation type coverUiStates() writes and the coverage reporter reads.
 export const UI_STATE_ANNOTATION = "ui-state";
 
-export const TOP_LEVEL_ROUTES = Object.freeze(["/setup", "/enroll", "/promote", "/join/:code"]);
+export const TOP_LEVEL_ROUTES = Object.freeze([
+  "/guest/:link",
+  "/setup",
+  "/enroll",
+  "/promote",
+  "/join/:code",
+]);
 
 // areas/viewer/index.tsx, under /*.
 export const VIEWER_ROUTES = Object.freeze([
@@ -119,6 +125,7 @@ export const CONSOLE_ROUTES = Object.freeze([
   "access",
   "schedules",
   "remote",
+  "guest-links",
   "api",
   "webhooks",
   "jellyfin-compat",
@@ -154,6 +161,7 @@ export const AREA_ROLES = Object.freeze({
   enroll: ["unenrolled"],
   promote: ["owner"],
   join: ["unenrolled"],
+  guest: ["unenrolled"],
 });
 
 export const AREA_LOCALES = Object.freeze({
@@ -163,6 +171,7 @@ export const AREA_LOCALES = Object.freeze({
   setup: ["fr-FR"],
   enroll: ["fr-FR"],
   join: ["fr-FR"],
+  guest: ["fr-FR"],
 });
 
 // In-page states, keyed by screen: the dialogs, menus, tabs and Selects each screen opens, and the
@@ -201,6 +210,13 @@ export const IN_PAGE_STATES = Object.freeze({
     { kind: "error", name: "session-ended" },
     { kind: "empty", name: "search" },
     { kind: "error", name: "at-limit" },
+  ],
+  "/guest/:link": [
+    { kind: "error", name: "refused" },
+    { kind: "error", name: "throttled" },
+    { kind: "loading", name: "view" },
+    { kind: "error", name: "in-use" },
+    { kind: "error", name: "ended" },
   ],
   "/": [
     { kind: "loading", name: "manifest" },
@@ -586,6 +602,12 @@ export const IN_PAGE_STATES = Object.freeze({
     { kind: "dialog", name: "confirm-drill-bulk" },
     { kind: "dialog", name: "confirm-row-bulk" },
   ],
+  "/console/guest-links": [
+    { kind: "loading", name: "page" },
+    { kind: "error", name: "page" },
+    { kind: "empty", name: "page" },
+    { kind: "dialog", name: "confirm-stop" },
+  ],
   "/console/activity": [
     { kind: "loading", name: "page" },
     { kind: "error", name: "page" },
@@ -751,6 +773,8 @@ const NO_ERROR_FIXTURE = "no test routes a failure for this state yet (CORE-1311
 const NO_LOADING_FIXTURE = "no test holds a response open to show this state yet (CORE-1311)";
 const NO_PARTY_GUEST_SMOKE =
   "no Playwright smoke drives the party guest page yet; Vitest covers it (CORE-2948)";
+const NO_GUEST_LINK_SMOKE =
+  "no Playwright smoke drives the guest link page yet; Vitest covers it (CORE-5112)";
 const SHELL_NARROW_OVERFLOW =
   "overflows horizontally at phone width: Manage and Console navigation and tables do not fit (CORE-0058)";
 const VIEWER_HEADER_OVERFLOW =
@@ -778,6 +802,14 @@ export const UI_STATE_GAPS = Object.freeze({
   "/join/:code@mobile": NO_PARTY_GUEST_SMOKE,
   "area:join@role:unenrolled": NO_PARTY_GUEST_SMOKE,
   "area:join@locale:fr-FR": NO_PARTY_GUEST_SMOKE,
+  "/guest/:link#error:refused": NO_GUEST_LINK_SMOKE,
+  "/guest/:link#error:throttled": NO_GUEST_LINK_SMOKE,
+  "/guest/:link#loading:view": NO_GUEST_LINK_SMOKE,
+  "/guest/:link#error:in-use": NO_GUEST_LINK_SMOKE,
+  "/guest/:link#error:ended": NO_GUEST_LINK_SMOKE,
+  "/guest/:link@mobile": NO_GUEST_LINK_SMOKE,
+  "area:guest@role:unenrolled": NO_GUEST_LINK_SMOKE,
+  "area:guest@locale:fr-FR": NO_GUEST_LINK_SMOKE,
   "/#loading:manifest": NO_LOADING_FIXTURE,
   "/@mobile": VIEWER_HEADER_OVERFLOW,
   "/n/:nodeId#empty:node": NO_EMPTY_FIXTURE,
@@ -970,6 +1002,10 @@ export const UI_STATE_GAPS = Object.freeze({
   "/console/health#empty:drill": NO_EMPTY_FIXTURE,
   "/console/health#dialog:confirm-drill-bulk": NO_CONTROL_DRIVEN,
   "/console/health#dialog:confirm-row-bulk": NO_CONTROL_DRIVEN,
+  "/console/guest-links#loading:page": NO_LOADING_FIXTURE,
+  "/console/guest-links#error:page": NO_ERROR_FIXTURE,
+  "/console/guest-links#empty:page": NO_EMPTY_FIXTURE,
+  "/console/guest-links#dialog:confirm-stop": NO_CONTROL_DRIVEN,
   "/console/activity#loading:page": NO_LOADING_FIXTURE,
   "/console/activity#error:page": NO_ERROR_FIXTURE,
   "/console/activity#empty:page": NO_EMPTY_FIXTURE,

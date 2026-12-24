@@ -340,6 +340,14 @@
       "availability": "shipped"
     },
     {
+      "id": "console.guest-links",
+      "surface": "core-web",
+      "category": "network-remote-access",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
       "id": "console.api",
       "surface": "core-web",
       "category": "security",

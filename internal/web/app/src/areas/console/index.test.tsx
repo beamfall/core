@@ -96,6 +96,7 @@ vi.mock("./sections/PlaybackStalls", () => ({
 }));
 vi.mock("./sections/ServerLogs", () => ({ ServerLogs: () => <div>server-logs-panel</div> }));
 vi.mock("./sections/PluginStore", () => ({ PluginStore: () => <div>plugin-store-panel</div> }));
+vi.mock("./sections/GuestLinks", () => ({ GuestLinks: () => <div>guest-links-panel</div> }));
 vi.mock("./sections/Webhooks", () => ({ Webhooks: () => <div>webhooks-panel</div> }));
 vi.mock("./sections/RemoteAccess", () => ({
   RemoteAccess: ({ suppressDispatchSurfaces = false }: { suppressDispatchSurfaces?: boolean }) => (
