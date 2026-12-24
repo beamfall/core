@@ -151,6 +151,36 @@ func TestResolvePinnedMatchesAcrossKindChange(t *testing.T) {
 	}
 }
 
+// When the next item carries the pinned language in another kind, a forced track
+// listed first must not stand in for the pinned full track, nor may a track of
+// another region stand in for the pinned one.
+func TestResolvePinnedFallbackPrefersTheFullTrackAndTheExactRegion(t *testing.T) {
+	pin := func(lang string, forced bool) *store.SubtitleChoiceRecord {
+		return &store.SubtitleChoiceRecord{
+			GroupKey: "entity:series-1", Selected: true,
+			SubLanguage: lang, SubKind: SubtitleTrackKindMuxed, SubForced: forced,
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		tracks []CaptionTrack
+		pinned *store.SubtitleChoiceRecord
+		want   CaptionTrack
+	}{
+		{"full before forced", []CaptionTrack{sidecar("en", true, false), sidecar("en", false, false)}, pin("en", false), sidecar("en", false, false)},
+		{"full SDH before forced", []CaptionTrack{sidecar("en", true, false), sidecar("en", false, true)}, pin("en", false), sidecar("en", false, true)},
+		{"pinned forced stays forced", []CaptionTrack{sidecar("en", false, false), sidecar("en", true, false)}, pin("en", true), sidecar("en", true, false)},
+		{"forced when nothing else exists", []CaptionTrack{sidecar("en", true, false)}, pin("en", false), sidecar("en", true, false)},
+		{"pinned region before its base language", []CaptionTrack{muxed(2, "es", false, false), muxed(3, "es-419", false, false)}, pin("es-419", false), muxed(3, "es-419", false, false)},
+		{"base language when the region is absent", []CaptionTrack{muxed(2, "es", false, false)}, pin("es-419", false), muxed(2, "es", false, false)},
+	} {
+		got := resolveSubtitleTrack(tc.tracks, prefsFor(store.SubtitleModeOff, nil, false), "ja", tc.pinned)
+		if got.selection == nil || got.selection.Track != trackRefOf(tc.want) {
+			t.Errorf("%s: selection = %+v, want %+v", tc.name, got.selection, trackRefOf(tc.want))
+		}
+	}
+}
+
 // A pin cannot conjure a track the episode does not carry.
 func TestResolvePinnedAbsentTrackSelectsNothing(t *testing.T) {
 	tracks := []CaptionTrack{muxed(2, "en", false, false)}
