@@ -7,6 +7,9 @@
 - [x] 1.5 Measure an overlapped run on the Linux gate host before landing
 - [x] 1.6 Give parallel steps the serial launch, verdict and abort handling, and one output writer
 
+CORE-0980 stays open after this lands: its acceptance criteria (two layouts compared, five consecutive
+runs, causes of the slow secret-scan and support script steps) are not met here. See the proposal.
+
 ## Measured
 
 32-CPU Linux host at 4d3784e77, nothing reused:

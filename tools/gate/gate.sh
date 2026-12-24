@@ -675,7 +675,7 @@ gate_step_is_infrastructure_abort() {  # gate_step_is_infrastructure_abort <stat
 gate_record_infrastructure_abort() {  # gate_record_infrastructure_abort <step> <status>
   local step="$1" status="$2" receipt="${GATE_INFRASTRUCTURE_ABORT_FILE:-}"
   [ -n "$receipt" ] || return 0
-  printf 'gate infrastructure aborted\nstep=%s\nstatus=%s\n' "$step" "$status" >"$receipt"
+  printf 'gate infrastructure aborted\nstep=%s\nstatus=%s\n' "$step" "$status" >"$receipt" || return 1
   GATE_ABORT_RECORDED=1
 }
 
@@ -1134,10 +1134,13 @@ run_step() {
 }
 
 # Waits for the command, then records and prints the verdict. Returns the
-# step's status, or 75 with aborted=1 when the step was interrupted.
+# step's status, or 75 with aborted=1 when the step was interrupted. A verdict
+# that cannot be recorded or printed is a failure. Each such command says so
+# itself: errexit is off in here whenever a caller tests the result, as every
+# parallel step's does.
 gate_step_finish() {
   local retire_status=0 externally_signalled=0 step_members="" peak_rss_kb=0
-  local elapsed_ns elapsed_s failure_dir failure_log slug
+  local elapsed_ns elapsed_s failure_dir failure_log slug unrecorded=""
   set +e
   if [ -n "$command_pid" ]; then
     wait "$command_pid" 2>/dev/null
@@ -1163,25 +1166,38 @@ gate_step_finish() {
     rm -f "$rss_tracker_file" "$rss_tracker_file.partial"
   fi
   set -e
-  elapsed_ns="$(gate_elapsed_ns "$start")"
+  elapsed_ns="$(gate_elapsed_ns "$start")" || { elapsed_ns=0; unrecorded="elapsed time"; }
   elapsed_s="$((elapsed_ns / 1000000000))"
   # An externally signalled step is an interrupted run, not a red one, even
   # when the signal also left a residual group for retirement to reap.
   if [ "$externally_signalled" -eq 1 ] || gate_step_is_infrastructure_abort "$status" "$log"; then
-    gate_metric "$name" abort "$status" "$elapsed_ns" "$rerun" "$peak_rss_kb"
-    echo "gate infrastructure aborted: step=$name status=$status" >&2
-    echo "rerun: $rerun" >&2
-    tail -n "${GATE_LOG_TAIL:-200}" "$log" >&2
-    gate_record_infrastructure_abort "$name" "$status"
+    gate_metric "$name" abort "$status" "$elapsed_ns" "$rerun" "$peak_rss_kb" || unrecorded="evidence row"
+    {
+      echo "gate infrastructure aborted: step=$name status=$status" &&
+        echo "rerun: $rerun" &&
+        tail -n "${GATE_LOG_TAIL:-200}" "$log"
+    } >&2 || unrecorded="output"
+    [ -n "$unrecorded" ] || gate_record_infrastructure_abort "$name" "$status" || unrecorded="abort receipt"
     rm -f "$log"
+    if [ -n "$unrecorded" ]; then
+      echo "ERROR gate step $name: could not record its $unrecorded" >&2
+      return 1
+    fi
     aborted=1
     return 75
   fi
-  gate_metric "$name" "$([[ "$status" -eq 0 ]] && echo pass || echo fail)" "$status" "$elapsed_ns" "$rerun" "$peak_rss_kb"
+  gate_metric "$name" "$([[ "$status" -eq 0 ]] && echo pass || echo fail)" "$status" "$elapsed_ns" "$rerun" "$peak_rss_kb" \
+    || unrecorded="evidence row"
+  if [ -n "$unrecorded" ]; then
+    echo "ERROR gate step $name: could not record its $unrecorded" >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
   if [[ "$status" -eq 0 ]]; then
-    echo "PASS $name elapsed_s=$elapsed_s"
-    rm -f "$log"
-    [ -z "$reuse_key" ] || gate_step_reuse_record "$name" "$rerun" "$reuse_policy" "$reuse_material" "$elapsed_ns" "$reuse_key"
+    echo "PASS $name elapsed_s=$elapsed_s" || return 1
+    rm -f "$log" || return 1
+    if [ -n "$reuse_key" ]; then
+      gate_step_reuse_record "$name" "$rerun" "$reuse_policy" "$reuse_material" "$elapsed_ns" "$reuse_key" || return 1
+    fi
     return 0
   fi
   echo "FAIL $name elapsed_s=$elapsed_s" >&2

@@ -83,12 +83,33 @@ case " ${ABORT_STEPS:-} " in *" $step "*)
   kill -"${ABORT_SIGNAL:-TERM}" -- "-$(ps -o pgid= -p $$ | tr -d ' ')"
   sleep 60 ;;
 esac
+# One step ends while its evidence row cannot be written. Its peer repairs the
+# file once the gate has said so, so nothing later trips over it.
+case "${UNRECORDED:-}:$step" in
+  coverage:coverage) . "$EVIDENCE_BREAK" ;;
+  coverage:race-short) . "$EVIDENCE_REPAIR" ;;
+esac
 echo "end $step" >>"$EVENTS"
 case " ${FAIL_STEPS:-} " in *" $step "*) echo "FAIL stub $step"; exit 1 ;; esac
 case " ${EXIT75_STEPS:-} " in *" $step "*) exit 75 ;; esac
 SH
 command cp -f "$TMP/bin/go" "$TMP/bin/make"
 chmod +x "$TMP/bin/go" "$TMP/bin/make" "$TMP/lanes.sh"
+
+export GATE_OUT="$TMP/out" EVIDENCE_BREAK="$TMP/break.sh" EVIDENCE_REPAIR="$TMP/repair.sh"
+cat >"$EVIDENCE_BREAK" <<'SH'
+mv .agent-evidence/gate-runs.jsonl .agent-evidence/kept
+mkdir .agent-evidence/gate-runs.jsonl
+SH
+cat >"$EVIDENCE_REPAIR" <<'SH'
+tries=400
+until grep -q '^ERROR: release evidence row could not be written' "$GATE_OUT" || [ "$tries" -eq 0 ]; do
+  tries=$((tries - 1))
+  sleep 0.05
+done
+rmdir .agent-evidence/gate-runs.jsonl
+mv .agent-evidence/kept .agent-evidence/gate-runs.jsonl
+SH
 
 REPO="$TMP/repo"
 command cp -f "$ROOT/script/race-test.sh" "$REPO/script/race-test.sh"
@@ -414,12 +435,77 @@ start_parallel_step pid_aborted aborted aborted
 got=0
 wait_parallel 999999 "$pid_aborted" || got=$?
 [ "$got" -eq 1 ] || { echo "WAIT an abort hid a lost step: $got"; exit 1; }
+# Both forms fail a step whose verdict cannot be recorded, with errexit off too.
+in_parallel() { start_parallel_step pid_only "$@"; wait_parallel "$pid_only"; }
+broken() { # broken <part> <run_step or in_parallel> <command>
+  case "$1" in
+    row) gate_metric() { [ "$2" = running ]; } ;;
+    timer) gate_elapsed_ns() { return 1; } ;;
+    receipt) GATE_INFRASTRUCTURE_ABORT_FILE="$PWD/absent/receipt" ;;
+  esac
+  "$2" "$3" "$3"
+}
+for form in run_step in_parallel; do
+  for case in "row pass" "timer pass" "row aborted" "timer aborted" "receipt aborted"; do
+    got=0
+    rm -f "$GATE_INFRASTRUCTURE_ABORT_FILE"
+    (GATE_PARALLEL_FAILED=0; broken "${case% *}" "$form" "${case#* }") || got=$?
+    [ "$got" -eq 1 ] && [ ! -e "$GATE_INFRASTRUCTURE_ABORT_FILE" ] \
+      || { echo "WAIT $form with a broken $case: $got, want 1 and no receipt"; exit 1; }
+  done
+done
 echo "wait_parallel: ok"
 ''')
 PY
 (cd "$REPO" && GATE_STEP_REUSE=0 GATE_INFRASTRUCTURE_ABORT_FILE="$TMP/receipt" bash "$TMP/wait.sh") >"$TMP/out" 2>&1 \
   || fail "wait_parallel lost a result"
 grep -qx 'wait_parallel: ok' "$TMP/out" || fail "wait_parallel checks did not finish"
+
+# A pass whose evidence row was refused is a failure, as it is in serial order.
+GATE_MODE=release UNRECORDED=coverage BARRIER=1 lanes "$BIG"
+[ "$RC" -eq 1 ] || fail "coverage without an evidence row: exit $RC, want 1"
+lane_results "coverage without an evidence row" failed passed passed
+metric race-short pass || fail "coverage without an evidence row: the evidence file was not repaired"
+
+# The earlier lint, build and fuzz wave follows the same rule.
+WAVE="$TMP/wave"
+mkdir -p "$WAVE/bin" "$WAVE/script"
+python3 - "${GATE_GO_LANES_TEST_GATE:-$ROOT/tools/gate/gate.sh}" "$TMP/lanes.sh" "$TMP/wave.sh" <<'PY'
+from pathlib import Path
+import sys
+
+gate, lanes = (Path(path).read_text() for path in sys.argv[1:3])
+start = gate.index("\nstart_parallel_step pid_golangci_lint ")
+last = '\nwait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_scenario_ledger"\n'
+end = gate.index(last, start) + len(last)
+Path(sys.argv[3]).write_text(
+    lanes[:lanes.index("\nrun_docker_step() {")] + gate[start:end] + 'echo "wave: green"\n')
+PY
+cat >"$WAVE/bin/go" <<'SH'
+#!/usr/bin/env bash
+started() { tries=400; until [ -e "started-$1" ] || [ "$tries" -eq 0 ]; do tries=$((tries - 1)); sleep 0.05; done; }
+case "${UNRECORDED:-}:${0##*/} $*" in
+  # go build ends while fuzz and the capability manifest still run.
+  1:go\ build*) started fuzz; started capability; . "$EVIDENCE_BREAK" ;;
+  1:make\ fuzz) : >started-fuzz; started build-broken; . "$EVIDENCE_REPAIR"; : >started-repaired ;;
+  1:capability*) : >started-capability; started repaired ;;
+esac
+case "$*" in build*) : >started-build-broken ;; esac
+SH
+chmod +x "$WAVE/bin/go"
+for stub in bin/make script/capability-manifest-check.sh script/client-drm-eme-check.sh; do
+  command cp -f "$WAVE/bin/go" "$WAVE/$stub"
+done
+wave() { # wave: run the early parallel steps; sets RC, writes out
+  rm -rf "$WAVE/.agent-evidence" "$WAVE"/started-*
+  RC=0
+  (cd "$WAVE" && GATE_MODE=release GATE_STEP_REUSE=0 PATH="$WAVE/bin:$PATH" bash "$TMP/wave.sh") >"$TMP/out" 2>&1 || RC=$?
+}
+wave
+[ "$RC" -eq 0 ] && grep -qx 'wave: green' "$TMP/out" || fail "early wave: exit $RC"
+UNRECORDED=1 wave
+grep -qx 'ERROR: release evidence row could not be written: go build' "$TMP/out" || fail "early wave: evidence row was not refused"
+[ "$RC" -eq 1 ] && ! grep -q '^wave: green' "$TMP/out" || fail "early wave without an evidence row for go build: exit $RC, want 1"
 
 # A serial failure still stops the gate at once.
 FAIL_STEPS=coverage lanes "$SMALL"

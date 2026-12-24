@@ -21,14 +21,18 @@ memory cannot be read, it SHALL run them in the serial order. It SHALL print the
 
 Both overlapped lanes SHALL finish and be reported, a failure in either SHALL fail the gate, and
 `race-short` SHALL start only after `race-prove` passes. Interrupting the gate SHALL retire both.
-A signal from outside the gate to a lane's processes SHALL have the serial outcome: exit 75, an abort
-row, the abort receipt and the sender note. When one lane is interrupted and the other fails, the gate
-SHALL exit 1 and leave no abort receipt. Only the gate's own shell SHALL write to the gate's output.
 
 #### Scenario: One lane fails
 
 - **WHEN** coverage fails while `race-short` passes
 - **THEN** the gate prints both results, exits non-zero and does not start the latency budgets
+
+### Requirement: Parallel steps share the serial verdicts
+
+A signal from outside the gate to a parallel step's processes SHALL have the serial outcome: exit 75,
+an abort row, the abort receipt and the sender note. When another step fails, the gate SHALL exit 1
+and leave no abort receipt. A step whose verdict cannot be recorded SHALL fail the gate in either
+layout. Only the gate's own shell SHALL write to the gate's output.
 
 #### Scenario: One lane is interrupted
 
@@ -44,3 +48,8 @@ SHALL exit 1 and leave no abort receipt. Only the gate's own shell SHALL write t
 
 - **WHEN** both lanes end at the same moment and the gate's output is a regular file
 - **THEN** every line of both lanes appears once
+
+#### Scenario: A release evidence row cannot be written
+
+- **WHEN** a parallel step passes in release mode but its evidence row cannot be written
+- **THEN** the step fails and the gate exits non-zero

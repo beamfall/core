@@ -20,6 +20,15 @@ and `race-short` 1064 s, one after the other, while the whole gate peaked at 6.7
   share `run_step`'s launch and verdict code in the gate's own shell. That shell alone writes the
   output, and an interrupted parallel step is an abort (75) as it is in the serial order.
 
+## Ticket status
+
+This change does not meet CORE-0980's own acceptance criteria, and the ticket stays open. Still
+missing:
+
+- wall time and peak memory for at least two overlap layouts against the serial one on the same host;
+- five consecutive runs of the adopted layout with no new false reds;
+- the causes of the slow secret-scan and support script test steps.
+
 ## Non-goals
 
 - Changing what any step runs, its floors, deadlines or test selection.
