@@ -407,6 +407,14 @@ export function SleepTimerMenu({
       ? (String(sleep.minutes) as SleepChoice)
       : sleep.kind;
   const left = sleepRemaining === null ? "" : formatClockTime(Math.ceil(sleepRemaining));
+  // An armed timer with no countdown yet (the item's length is unknown) names its target.
+  const state =
+    left ||
+    (sleep?.kind === "item"
+      ? t("listenSleepItem")
+      : sleep?.kind === "chapter"
+        ? t("listenSleepChapter")
+        : t("listenSleepOff"));
   const item = (choice: SleepChoice, label: string) => (
     <Menu.RadioItem key={choice} value={choice} closeOnClick className="bf-menu-option">
       {label}
@@ -417,7 +425,7 @@ export function SleepTimerMenu({
       <Menu.Trigger
         className="bf-settings-row"
         data-active={sleep ? "" : undefined}
-        aria-label={left ? t("listenSleepLeft", { time: left }) : t("listenSleep")}
+        aria-label={left ? t("listenSleepLeft", { time: left }) : `${t("listenSleep")}: ${state}`}
       >
         <span aria-hidden="true" className="bf-settings-tile">
           <Moon />
@@ -426,7 +434,7 @@ export function SleepTimerMenu({
           {t("listenSleep")}
         </span>
         <span aria-hidden="true" className="bf-settings-value">
-          {left || t("listenSleepOff")}
+          {state}
         </span>
         <ChevronRight aria-hidden="true" className="bf-settings-chevron" />
       </Menu.Trigger>
