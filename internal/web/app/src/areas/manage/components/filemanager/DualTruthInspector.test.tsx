@@ -207,6 +207,33 @@ describe("DualTruthInspector", () => {
     },
   );
 
+  it("offers both bulk actions for an uncompared AVI that has an .nfo", () => {
+    const onSyncToDisk = vi.fn();
+    render(
+      <DualTruthInspector
+        values={{ title: "Solaris", sortTitle: "Solaris", year: "1972", summary: "" }}
+        onChange={vi.fn()}
+        isLocked={() => false}
+        onToggleLock={vi.fn()}
+        filePath="/films/Solaris.avi"
+        sidecars={[SIDECARS[0]]}
+        storageBacked
+        fileManagementSpec={{
+          ...SPEC,
+          capabilities: ["manage.files.browse", "manage.files.sidecars"],
+          tagWriteback: { supported: true, formats: ["mkv", "nfo-sidecar"] },
+        }}
+        writebackMode="manual-only"
+        onSave={vi.fn()}
+        onSyncFromDisk={vi.fn()}
+        onSyncToDisk={onSyncToDisk}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Read all" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Write all" }));
+    expect(onSyncToDisk).toHaveBeenCalledWith();
+  });
+
   it("says in French that the tags were not compared", () => {
     renderUncompared("/films/Solaris.mkv", ["mkv"], "fr");
     expect(screen.getByText("Étiquettes pas encore comparées")).toBeInTheDocument();

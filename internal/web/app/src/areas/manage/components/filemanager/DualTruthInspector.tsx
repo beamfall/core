@@ -94,9 +94,8 @@ export function DualTruthInspector({
     (embeddedTags || fileManagementSpec.capabilities.includes("manage.files.sidecars")) &&
     writebackMode === "manual-only";
   // Without the embedded capability the server never writes into the media file.
-  const writebackSupported =
-    writebackAllowed &&
-    (embeddedTags || hasSeparateTagFile(fileManagementSpec, filePath, sidecars));
+  const separateTagFile = hasSeparateTagFile(fileManagementSpec, filePath, sidecars);
+  const writebackSupported = writebackAllowed && (embeddedTags || separateTagFile);
   const writeHint = writebackSupported
     ? embeddedTags
       ? "inspectorWriteAllHint"
@@ -117,50 +116,51 @@ export function DualTruthInspector({
 
   return (
     <div className="space-y-3 text-xs" data-testid="dual-truth-inspector">
-      {storageBacked && (compared || hasTagFormat(fileManagementSpec, filePath)) && (
-        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded border bg-muted/30 px-2 py-1.5">
-          <div className="flex items-center gap-1.5">
-            <span className="font-semibold">{t("inspectorDiskHeading")}</span>
-            {!compared ? (
-              <span className="text-muted-foreground">{t("inspectorNotCompared")}</span>
-            ) : hasDrift ? (
-              <StatusBadge state="amber">{t("inspectorTagDrift")}</StatusBadge>
-            ) : (
-              <StatusBadge state="green">{t("inspectorInSync")}</StatusBadge>
-            )}
+      {storageBacked &&
+        (compared || hasTagFormat(fileManagementSpec, filePath) || separateTagFile) && (
+          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded border bg-muted/30 px-2 py-1.5">
+            <div className="flex items-center gap-1.5">
+              <span className="font-semibold">{t("inspectorDiskHeading")}</span>
+              {!compared ? (
+                <span className="text-muted-foreground">{t("inspectorNotCompared")}</span>
+              ) : hasDrift ? (
+                <StatusBadge state="amber">{t("inspectorTagDrift")}</StatusBadge>
+              ) : (
+                <StatusBadge state="green">{t("inspectorInSync")}</StatusBadge>
+              )}
+            </div>
+            <div className="flex items-center gap-1">
+              {onSyncFromDisk && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void onSyncFromDisk()}
+                  className="h-6 px-2 text-xs"
+                  title={t("inspectorReadAllHint")}
+                >
+                  <ArrowLeft className="mr-1 h-3 w-3" />
+                  {t("inspectorReadAll")}
+                </Button>
+              )}
+              {onSyncToDisk && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || !writebackSupported}
+                  onClick={() => void onSyncToDisk()}
+                  className="h-6 px-2 text-xs"
+                  title={t(writeHint)}
+                >
+                  {t("inspectorWriteAll")}
+                  <ArrowRight className="ml-1 h-3 w-3" />
+                </Button>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-1">
-            {onSyncFromDisk && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() => void onSyncFromDisk()}
-                className="h-6 px-2 text-xs"
-                title={t("inspectorReadAllHint")}
-              >
-                <ArrowLeft className="mr-1 h-3 w-3" />
-                {t("inspectorReadAll")}
-              </Button>
-            )}
-            {onSyncToDisk && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busy || !writebackSupported}
-                onClick={() => void onSyncToDisk()}
-                className="h-6 px-2 text-xs"
-                title={t(writeHint)}
-              >
-                {t("inspectorWriteAll")}
-                <ArrowRight className="ml-1 h-3 w-3" />
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
+        )}
 
       <div className="space-y-2.5">
         {CORE_FIELDS.map((field) => {

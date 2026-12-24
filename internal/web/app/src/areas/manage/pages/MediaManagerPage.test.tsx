@@ -1188,6 +1188,80 @@ describe("MediaManagerPage", () => {
     expect(screen.getByRole("tab", { name: /Tag Drift/i })).not.toHaveTextContent("7");
   });
 
+  it("starts the template drawer afresh for another library", async () => {
+    const spec = (id: string) => ({
+      ...DISK_SPEC,
+      presets: [{ id, label: id, template: `${id} {media.title}`, folderUnit: id === "preset-a" }],
+    });
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      { id: "lib-a", title: "Library A", roots: [], fileManagementSpec: spec("preset-a") } as never,
+      { id: "lib-b", title: "Library B", roots: [], fileManagementSpec: spec("preset-b") } as never,
+    ]);
+    const user = userEvent.setup();
+    renderPage("/?tool=organize");
+    expect(await screen.findByLabelText("Template")).toHaveValue("preset-a {media.title}");
+    await user.click(screen.getByRole("button", { name: "Close drawer" }));
+    await openLibrary(user, "Library B");
+    await user.click(screen.getByRole("button", { name: /Organize/ }));
+    expect(await screen.findByLabelText("Template")).toHaveValue("preset-b {media.title}");
+    expect(screen.getByRole("switch", { name: "Organize into subfolders" })).not.toBeChecked();
+  });
+
+  it("keeps queued uploads with the library they were dropped on", async () => {
+    twoLibraries();
+    vi.mocked(planMediaUploads).mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Solaris");
+    await user.click(screen.getByRole("button", { name: "Smart upload" }));
+    fireEvent.drop(await screen.findByTestId("smart-upload-dropzone"), {
+      dataTransfer: { files: [new File(["x"], "Dune.mkv")], items: [] },
+    });
+    const queued = "Destination preview Dune.mkv";
+    expect(await screen.findByLabelText(queued)).toBeInTheDocument();
+    await openLibrary(user, "Library B");
+    await waitFor(() => expect(screen.queryByLabelText(queued)).not.toBeInTheDocument());
+    await openLibrary(user, "Library A");
+    expect(await screen.findByLabelText(queued)).toBeInTheDocument();
+  });
+
+  it("does not wait for the disk audit after an action, and marks its old counts", async () => {
+    const audit = (tagDriftCount: number) => ({ libraryID: "lib-1", tagDriftCount }) as never;
+    const finish: ((value: never) => void)[] = [];
+    vi.mocked(auditLibraryDiskHygiene)
+      .mockResolvedValueOnce(audit(7))
+      .mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+    vi.mocked(fetchRecentBatches).mockResolvedValue([
+      { batchID: "b1", kind: "move", affected: 1, reversible: true, createdAt: "" },
+    ]);
+    vi.mocked(undoBatch).mockResolvedValue({ batchID: "b1", kind: "move", affected: 1 });
+    const user = userEvent.setup();
+    renderPage();
+    const drift = () => screen.getByRole("tab", { name: /Tag Drift/i });
+    await waitFor(() => expect(drift()).toHaveTextContent("7"));
+    const old = /Disk counts are from before your last change/;
+    expect(screen.queryByText(old)).not.toBeInTheDocument();
+
+    const undo = await screen.findByRole("button", { name: "Undo move batch b1" });
+    await user.click(undo);
+    await waitFor(() => expect(undo).toBeEnabled());
+    expect(screen.getByText(old)).toBeInTheDocument();
+    expect(drift()).toHaveTextContent("7");
+
+    // A second change during the audit makes that audit old too, and one more follows it.
+    await user.click(undo);
+    await waitFor(() => expect(undoBatch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(undo).toBeEnabled());
+    expect(auditLibraryDiskHygiene).toHaveBeenCalledTimes(2);
+    finish[0](audit(5));
+    await waitFor(() => expect(drift()).toHaveTextContent("5"));
+    expect(screen.getByText(old)).toBeInTheDocument();
+    await waitFor(() => expect(finish).toHaveLength(2));
+    finish[1](audit(4));
+    await waitFor(() => expect(drift()).toHaveTextContent("4"));
+    expect(screen.queryByText(old)).not.toBeInTheDocument();
+  });
+
   it("loads the policy without waiting for the disk audit or the history", async () => {
     vi.mocked(auditLibraryDiskHygiene).mockReturnValue(new Promise(() => {}));
     vi.mocked(fetchRecentBatches).mockReturnValue(new Promise(() => {}));

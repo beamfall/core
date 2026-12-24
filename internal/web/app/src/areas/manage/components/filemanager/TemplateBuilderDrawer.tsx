@@ -104,6 +104,18 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const MASK_TOKEN = /\{([a-zA-Z0-9_.-]+)(?::([^}]*))?\}/g;
+
+/** Why the server would refuse the mask (compileFilenameMask), or null. Names compare exactly. */
+function maskProblem(mask: string): { key: StringKey; token: string } | null {
+  const seen = new Set<string>();
+  for (const [, name] of mask.matchAll(MASK_TOKEN)) {
+    if (seen.has(name)) return { key: "templateReasonRepeatedToken", token: `{${name}}` };
+    seen.add(name);
+  }
+  return seen.size === 0 ? { key: "templateReasonNoToken", token: "" } : null;
+}
+
 /**
  * Lightweight client-side reverse mask preview when server preview hasn't arrived yet. Not for
  * masks with "/": the server matches those below the library root, which the client may not know.
@@ -118,7 +130,7 @@ function computeLocalParsePreview(
   // between tokens is escaped: a token name may itself contain a dot.
   let patternStr = "";
   let last = 0;
-  for (const match of mask.trim().matchAll(/\{([a-zA-Z0-9_.-]+)(?::([^}]*))?\}/g)) {
+  for (const match of mask.trim().matchAll(MASK_TOKEN)) {
     const [token, name, format = ""] = match;
     patternStr += escapeRegExp(mask.trim().slice(last, match.index));
     last = match.index + token.length;
@@ -130,26 +142,10 @@ function computeLocalParsePreview(
   }
   patternStr += escapeRegExp(mask.trim().slice(last));
 
-  let regex: RegExp | null = null;
-  try {
-    regex = new RegExp(`^${patternStr}$`);
-  } catch {
-    regex = null;
-  }
+  const regex = new RegExp(`^${patternStr}$`);
 
   return items.slice(0, 5).map((item) => {
     const [stem] = splitExt(item.fileName || item.title);
-    if (!regex || tokenNames.length === 0) {
-      return {
-        mediaID: item.id,
-        fileName: item.fileName,
-        filePath: item.filePath,
-        matched: false,
-        ambiguous: false,
-        reason: t("templateReasonNoToken"),
-        fields: [],
-      };
-    }
     const match = stem.match(regex);
     if (!match) {
       return {
@@ -232,12 +228,14 @@ export function TemplateBuilderDrawer({
     parsePreview.requested.every(
       (item, i) => item.id === selectedItems[i].id && item.filePath === selectedItems[i].filePath,
     );
+  const maskError = useMemo(() => maskProblem(mask), [mask]);
   const needsServerPreview = mask.includes("/") && !serverPreviewed;
 
   const localParseRows = useMemo(() => {
+    if (maskError) return [];
     if (serverPreviewed && parsePreview) return parsePreview.rows;
     return needsServerPreview ? [] : computeLocalParsePreview(mask, selectedItems, t);
-  }, [serverPreviewed, needsServerPreview, parsePreview, mask, selectedItems, t]);
+  }, [maskError, serverPreviewed, needsServerPreview, parsePreview, mask, selectedItems, t]);
 
   const regexError = useMemo(() => validatePatternRegex(pattern), [pattern]);
   const findReplacePreviews = useMemo(
@@ -452,6 +450,8 @@ export function TemplateBuilderDrawer({
                   <Input
                     id="parse-mask-input"
                     value={mask}
+                    aria-invalid={maskError !== null}
+                    aria-describedby={maskError ? "parse-mask-error" : undefined}
                     onChange={(e) => setMask(e.target.value)}
                     className="font-mono text-xs"
                   />
@@ -460,13 +460,18 @@ export function TemplateBuilderDrawer({
                       type="button"
                       size="sm"
                       variant="outline"
-                      disabled={busy || !mask.trim()}
+                      disabled={busy || maskError !== null}
                       onClick={() => void onPreviewParse(mask.trim())}
                     >
                       {t("refresh")}
                     </Button>
                   )}
                 </div>
+                {maskError && (
+                  <p id="parse-mask-error" role="alert" className="text-xs text-destructive">
+                    {t(maskError.key, { token: maskError.token })}
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-1">
@@ -501,7 +506,7 @@ export function TemplateBuilderDrawer({
                 <span className="font-semibold text-muted-foreground">
                   {t("templateParsedPreview")}
                 </span>
-                {needsServerPreview ? (
+                {maskError ? null : needsServerPreview ? (
                   <p className="text-muted-foreground">
                     {t("templateFolderMask", { action: t("refresh") })}
                   </p>
@@ -560,7 +565,7 @@ export function TemplateBuilderDrawer({
                   type="button"
                   size="sm"
                   disabled={
-                    busy || !mask.trim() || selectedItems.length === 0 || needsServerPreview
+                    busy || maskError !== null || selectedItems.length === 0 || needsServerPreview
                   }
                   onClick={() => void onApplyParse({ mask: mask.trim(), lockOnApply })}
                 >

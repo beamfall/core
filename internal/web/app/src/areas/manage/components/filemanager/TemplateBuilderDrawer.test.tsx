@@ -206,6 +206,36 @@ describe("TemplateBuilderDrawer", () => {
     expect(screen.getByTestId("parse-row-m-2")).toHaveAttribute("data-status", "unmatched");
   });
 
+  it.each([
+    ["{title} - {title}", "Use {title} only once in the mask"],
+    ["{album}/{title:2} {title}", "Use {title} only once in the mask"],
+    ["Solaris", "Add at least one token to the mask"],
+  ])("explains why the server would refuse %s, and blocks it", (mask, reason) => {
+    render(
+      <TemplateBuilderDrawer
+        open
+        onClose={vi.fn()}
+        initialTab="file-to-tag"
+        selectedItems={ITEMS}
+        fileManagementSpec={SPEC}
+        onPreviewOrganize={vi.fn()}
+        onPreviewParse={vi.fn()}
+        onApplyParse={vi.fn()}
+        onPreviewFindReplace={vi.fn()}
+      />,
+    );
+    const input = screen.getByLabelText("Reverse filename mask");
+    const apply = screen.getByRole("button", { name: "Apply Parsed Tags" });
+    fireEvent.change(input, { target: { value: mask } });
+    expect(screen.getByRole("alert")).toHaveTextContent(reason);
+    expect(apply).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+    // The server compares names exactly, so these two are different tokens to it.
+    fireEvent.change(input, { target: { value: "{title} ({media.title})" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(apply).toBeEnabled();
+  });
+
   it("offers no ignore token, and shows a typed one as the field it would write", () => {
     const { unmount } = renderParse();
     expect(screen.queryByRole("button", { name: "{ignore}" })).not.toBeInTheDocument();

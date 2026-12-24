@@ -6,6 +6,7 @@ export const fileWorkbenchStrings = {
     fileWorkTagsRefused: "The server refused to write some tags. Files left unchanged: {count}.",
     fileWorkTagDrift: "Tag Drift",
     fileWorkNonStandard: "Non-Standard Paths",
+    fileWorkAuditStale: "Disk counts are from before your last change. Checking the disk again…",
     fileWorkUndone: "Undid {kind} ({count} affected).",
     fileWorkUndoFailed: "Could not undo batch.",
     fileWorkPolicyFailed: "Could not save writeback settings.",
@@ -48,6 +49,8 @@ export const fileWorkbenchStrings = {
       "Le serveur a refusé d’écrire certaines étiquettes. Fichiers laissés tels quels : {count}.",
     fileWorkTagDrift: "Étiquettes divergentes",
     fileWorkNonStandard: "Chemins non standards",
+    fileWorkAuditStale:
+      "Les nombres du disque datent d’avant votre dernier changement. Nouvelle vérification du disque…",
     fileWorkUndone: "Lot annulé : {kind} ({count}).",
     fileWorkUndoFailed: "Impossible d’annuler le lot.",
     fileWorkPolicyFailed: "Impossible d’enregistrer les réglages d’écriture.",
@@ -93,6 +96,8 @@ export const fileWorkbenchStrings = {
       "Der Server hat das Schreiben einiger Tags abgelehnt. Unveränderte Dateien: {count}.",
     fileWorkTagDrift: "Tag-Abweichung",
     fileWorkNonStandard: "Abweichende Pfade",
+    fileWorkAuditStale:
+      "Die Datenträgerzahlen stammen von vor Ihrer letzten Änderung. Der Datenträger wird erneut geprüft…",
     fileWorkUndone: "Rückgängig gemacht: {kind} ({count} betroffen).",
     fileWorkUndoFailed: "Der Stapel konnte nicht rückgängig gemacht werden.",
     fileWorkPolicyFailed: "Die Schreibeinstellungen konnten nicht gespeichert werden.",
@@ -137,6 +142,8 @@ export const fileWorkbenchStrings = {
       "El servidor rechazó escribir algunas etiquetas. Archivos sin cambios: {count}.",
     fileWorkTagDrift: "Etiquetas distintas",
     fileWorkNonStandard: "Rutas no estándar",
+    fileWorkAuditStale:
+      "Los recuentos del disco son anteriores a su último cambio. Comprobando el disco de nuevo…",
     fileWorkUndone: "Se deshizo: {kind} ({count}).",
     fileWorkUndoFailed: "No se pudo deshacer el lote.",
     fileWorkPolicyFailed: "No se pudieron guardar los ajustes de escritura.",
@@ -182,6 +189,8 @@ export const fileWorkbenchStrings = {
       "O servidor recusou gravar algumas tags. Arquivos sem alterações: {count}.",
     fileWorkTagDrift: "Tags divergentes",
     fileWorkNonStandard: "Caminhos fora do padrão",
+    fileWorkAuditStale:
+      "As contagens do disco são anteriores à sua última alteração. Verificando o disco novamente…",
     fileWorkUndone: "Desfeito: {kind} ({count}).",
     fileWorkUndoFailed: "Não foi possível desfazer o lote.",
     fileWorkPolicyFailed: "Não foi possível salvar as configurações de gravação.",

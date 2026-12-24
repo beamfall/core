@@ -155,6 +155,7 @@ type InspectorTarget =
 
 interface SmartUploadRow {
   clientID: string;
+  libraryID: string;
   file: File;
   relativeDir: string;
   destination: string;
@@ -332,7 +333,12 @@ export function MediaManagerPage() {
   const [uploaderDragging, setUploaderDragging] = useState(false);
   const [uploadMode, setUploadMode] = useState<UploadPlacementMode>("auto");
   const [uploadTargetFolder, setUploadTargetFolder] = useState("");
-  const [uploadRows, setUploadRows] = useState<SmartUploadRow[]>([]);
+  const [allUploadRows, setUploadRows] = useState<SmartUploadRow[]>([]);
+  // Destinations belong to the library the files were dropped on; its queue waits there.
+  const uploadRows = useMemo(
+    () => allUploadRows.filter((row) => row.libraryID === libraryID),
+    [allUploadRows, libraryID],
+  );
   const [uploadBusy, setUploadBusy] = useState(false);
   const itemsRequest = useRef(0);
   const [nextOffset, setNextOffset] = useState(0);
@@ -344,6 +350,10 @@ export function MediaManagerPage() {
   const [recentBatches, setRecentBatches] = useState<RecentBatchInfo[]>([]);
   const [undoingBatchID, setUndoingBatchID] = useState<string | null>(null);
   const [hygieneAudit, setHygieneAudit] = useState<DiskHygieneAuditInfo | null>(null);
+  // The audit on screen is from before the last change; another one is running.
+  const [auditStale, setAuditStale] = useState(false);
+  // Libraries being audited, and whether something changed there since the audit started.
+  const audits = useRef(new Map<string, boolean>());
   const [filePolicy, setFilePolicy] = useState<FileManagementPolicyInfo | null>(null);
   const [cullMode, setCullMode] = useState(false);
   const cullScope = useMemo<CullMarkScope>(
@@ -558,6 +568,27 @@ export function MediaManagerPage() {
     [libraryID, selectedFolder, includeSubfolders, filter, search],
   );
 
+  // Reads the whole disk and can take long, so nothing waits for it. One audit runs at a time per
+  // library: changes made during it are covered by a single further one.
+  const loadAudit = useCallback(async (libID: string, changed: boolean) => {
+    const running = audits.current.has(libID);
+    if (running && changed) audits.current.set(libID, true);
+    if (!libID || libID !== shownLibrary.current) return;
+    if (changed) setAuditStale(true);
+    if (running) return;
+    try {
+      do {
+        audits.current.set(libID, false);
+        const audit = await auditLibraryDiskHygiene(libID).catch(() => null);
+        if (libID !== shownLibrary.current) return;
+        setHygieneAudit(audit ?? null);
+        setAuditStale(audits.current.get(libID) === true);
+      } while (audits.current.get(libID));
+    } finally {
+      audits.current.delete(libID);
+    }
+  }, []);
+
   const loadWorkbenchMetadata = useCallback(async (libID: string, storageBacked: boolean) => {
     if (!libID || libID !== shownLibrary.current) return;
     const request = ++policyRequest.current;
@@ -567,22 +598,16 @@ export function MediaManagerPage() {
       setFilePolicy(null);
       return;
     }
-    // Loaded side by side: the audit reads the disk and can take long, and must not hold up the
-    // policy that the writeback settings wait for.
     const loadBatches = async () => {
       const batches = await fetchRecentBatches(libID, 10).catch(() => []);
       if (libID === shownLibrary.current) setRecentBatches(batches ?? []);
-    };
-    const loadAudit = async () => {
-      const audit = await auditLibraryDiskHygiene(libID).catch(() => null);
-      if (libID === shownLibrary.current) setHygieneAudit(audit ?? null);
     };
     const loadPolicy = async () => {
       const policy = await fetchFileManagementPolicy(libID).catch(() => null);
       if (libID === shownLibrary.current && request === policyRequest.current)
         setFilePolicy(policy);
     };
-    await Promise.all([loadBatches(), loadAudit(), loadPolicy()]);
+    await Promise.all([loadBatches(), loadPolicy()]);
   }, []);
 
   useEffect(() => {
@@ -598,6 +623,10 @@ export function MediaManagerPage() {
     // The previous library's undo buttons and counts must not act on or describe this one.
     setRecentBatches([]);
     setHygieneAudit(null);
+    setAuditStale(false);
+    setParsePreview(null);
+    setCreatingFolderUnder(null);
+    setExpandedFolders(new Set());
     setSelectedFolder("");
     setSelectedPaths(new Set());
     setInspector(null);
@@ -615,9 +644,10 @@ export function MediaManagerPage() {
       );
     } else {
       void loadTree(libraryID);
+      void loadAudit(libraryID, false);
     }
     void loadWorkbenchMetadata(libraryID, isStorageBacked);
-  }, [libraryID, isStorageBacked, loadTree, loadWorkbenchMetadata]);
+  }, [libraryID, isStorageBacked, loadTree, loadAudit, loadWorkbenchMetadata]);
 
   useEffect(() => {
     if (inspector?.kind !== "item") return;
@@ -671,11 +701,17 @@ export function MediaManagerPage() {
     void loadItems();
   }, [loadItems]);
 
+  // Also called when an action fails: the server may have done it, or part of it.
+  const recheckDisk = () => {
+    if (isStorageBacked) void loadAudit(libraryID, true);
+  };
+
   // An action refreshes after the server answers, and the user may have opened another
   // folder by then: reload the list on screen now, not the one the action started from.
   const reload = useRef(async () => {});
   useLayoutEffect(() => {
     reload.current = async () => {
+      recheckDisk();
       // Reload everything already shown, so acting on a late item keeps its place.
       await Promise.all([
         isStorageBacked ? loadTree(libraryID) : Promise.resolve(),
@@ -696,6 +732,7 @@ export function MediaManagerPage() {
       await refreshWorkspace();
       setError(undoProblems(res, t));
     } catch {
+      recheckDisk();
       setError(t("fileWorkUndoFailed"));
     } finally {
       setUndoingBatchID(null);
@@ -859,6 +896,7 @@ export function MediaManagerPage() {
       if (refused > 0 && libraryID === shownLibrary.current)
         setError(t("fileWorkTagsRefused", { count: refused }));
     } catch {
+      recheckDisk();
       if (libraryID === shownLibrary.current) setError(t("fileWorkApplyFailed"));
     } finally {
       applying.current = false;
@@ -888,6 +926,7 @@ export function MediaManagerPage() {
       setNotice(t("fileWorkTagged", { count: selectedItems.length, tag: tag.name }));
       await refreshWorkspace();
     } catch {
+      recheckDisk();
       setError(t("itemMetadataSaveFailed"));
     } finally {
       setBulkTagBusy(false);
@@ -1036,6 +1075,7 @@ export function MediaManagerPage() {
       const local = computeLocalSmartDestination(baseRoot, file.name, relativeDir, uploadMode);
       return {
         clientID: `up-${++uploadClientSeq}`,
+        libraryID,
         file,
         relativeDir,
         destination: local.destination,
@@ -1788,7 +1828,9 @@ export function MediaManagerPage() {
                     >
                       <span>{t(entry.labelKey)}</span>
                       {typeof badgeCount === "number" && badgeCount > 0 && (
-                        <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                        <span
+                          className={`ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] tabular-nums text-muted-foreground${auditStale && entry.storageOnly ? " opacity-60" : ""}`}
+                        >
                           {badgeCount}
                         </span>
                       )}
@@ -1834,6 +1876,10 @@ export function MediaManagerPage() {
                 </Button>
               </div>
             </div>
+
+            {isStorageBacked && auditStale && hygieneAudit && (
+              <p className="text-xs text-muted-foreground">{t("fileWorkAuditStale")}</p>
+            )}
 
             {cullMode && (
               <div
@@ -2431,6 +2477,8 @@ export function MediaManagerPage() {
       {/* Slide-Over Token-Chip Template & Bidirectional Drawer */}
       {isStorageBacked && (
         <TemplateBuilderDrawer
+          // Presets, template and mask belong to one library.
+          key={libraryID}
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
           initialTab={drawerTab}
@@ -2455,9 +2503,9 @@ export function MediaManagerPage() {
                 mediaIDs: requested.map((i) => i.id),
                 mask,
               });
-              setParsePreview({ ...res, requested });
+              if (libraryID === shownLibrary.current) setParsePreview({ ...res, requested });
             } catch {
-              setError(t("fileWorkParsePreviewFailed"));
+              if (libraryID === shownLibrary.current) setError(t("fileWorkParsePreviewFailed"));
             }
           }}
           onApplyParse={async ({ mask, lockOnApply }) => {
@@ -2471,13 +2519,15 @@ export function MediaManagerPage() {
                 mask,
                 lockOnApply,
               }).finally(reloadInspector);
+              if (libraryID !== shownLibrary.current) return;
               setDrawerOpen(false);
               setNotice(t("fileWorkParsed", { count: res.updatedCount, locked: res.lockedCount }));
               await refreshWorkspace();
             } catch {
-              setError(t("fileWorkParseFailed"));
+              recheckDisk();
+              if (libraryID === shownLibrary.current) setError(t("fileWorkParseFailed"));
             } finally {
-              setPlanBusy(false);
+              if (libraryID === shownLibrary.current) setPlanBusy(false);
             }
           }}
           onPreviewFindReplace={(renames) =>
