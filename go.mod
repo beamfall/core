@@ -3,15 +3,15 @@ module github.com/beamfall/core
 go 1.27.5
 
 require (
-	github.com/beamfall/plugin-archive v0.2.1
-	github.com/beamfall/plugin-audiobook v0.1.29
+	github.com/beamfall/plugin-archive v0.2.2
+	github.com/beamfall/plugin-audiobook v0.1.31
 	github.com/beamfall/plugin-enrichment v0.1.0
-	github.com/beamfall/plugin-filmtv v0.1.39
-	github.com/beamfall/plugin-karaoke v0.1.19
-	github.com/beamfall/plugin-livetv v0.0.8
-	github.com/beamfall/plugin-music v0.1.28
-	github.com/beamfall/plugin-photos v0.1.22
-	github.com/beamfall/plugin-podcasts v0.1.25
+	github.com/beamfall/plugin-filmtv v0.1.41
+	github.com/beamfall/plugin-karaoke v0.1.21
+	github.com/beamfall/plugin-livetv v0.0.10
+	github.com/beamfall/plugin-music v0.1.30
+	github.com/beamfall/plugin-photos v0.1.23
+	github.com/beamfall/plugin-podcasts v0.1.26
 	github.com/beamfall/plugin-sdk v0.7.15
 	github.com/brutella/dnssd v1.2.14
 	github.com/fsnotify/fsnotify v1.10.1
