@@ -49,7 +49,8 @@ PY
 
 mkdir -p "$TMP/bin" "$TMP/repo/script"
 # One stub serves `go` and `make`: it names the step and logs its start and end.
-# It can wait for the other lane to start (proof of overlap), hang, or fail.
+# It can wait for the other lane to start (proof of overlap), hang, fail, or have
+# its whole process group signalled from outside the gate.
 cat >"$TMP/bin/go" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
@@ -73,13 +74,18 @@ if [ -n "$peer" ]; then
     sleep 0.05
   done
 fi
-if [ "${HANG:-}" = 1 ]; then
+case " ${HANG_STEPS:-} " in *" $step "*)
   echo "$$" >>"$EVENTS.pids"
-  exec sleep 300
-fi
+  exec sleep 300 ;;
+esac
+case " ${ABORT_STEPS:-} " in *" $step "*)
+  echo "output before the signal"
+  kill -"${ABORT_SIGNAL:-TERM}" -- "-$(ps -o pgid= -p $$ | tr -d ' ')"
+  sleep 60 ;;
+esac
 echo "end $step" >>"$EVENTS"
 case " ${FAIL_STEPS:-} " in *" $step "*) echo "FAIL stub $step"; exit 1 ;; esac
-case " ${ABORT_STEPS:-} " in *" $step "*) exit 75 ;; esac
+case " ${EXIT75_STEPS:-} " in *" $step "*) exit 75 ;; esac
 SH
 command cp -f "$TMP/bin/go" "$TMP/bin/make"
 chmod +x "$TMP/bin/go" "$TMP/bin/make" "$TMP/lanes.sh"
@@ -108,9 +114,10 @@ export EVENTS="$TMP/events"
 export GATE_PROCESS_SUPERVISOR="$ROOT/script/test-process-supervisor.py"
 lanes() { # lanes <capacity>: run the gate tail; sets RC, writes out and events
   : >"$EVENTS"
-  rm -rf "$REPO/.agent-evidence"
+  rm -rf "$REPO/.agent-evidence" "$TMP/receipt"
   RC=0
-  (cd "$REPO" && HOST_CAPACITY="$1" GATE_STEP_REUSE="${REUSE:-0}" PATH="$TMP/bin:$PATH" \
+  (cd "$REPO" && HOST_CAPACITY="$1" GATE_STEP_REUSE="${REUSE:-0}" \
+    GATE_INFRASTRUCTURE_ABORT_FILE="$TMP/receipt" PATH="${SHIM:+$SHIM:}$TMP/bin:$PATH" \
     "$TMP/lanes.sh") >"$TMP/out" 2>&1 || RC=$?
 }
 metric() { # metric <step> <status>: the evidence holds exactly one such row
@@ -151,6 +158,49 @@ assert at("start latency") > max(at("end coverage"), at("end race-short"))
 assert at("end latency") < at("start livetv")
 PY
 
+# GNU cat 9 can copy with copy_file_range, which does not lock the shared offset
+# of a regular file: two that run together overwrite each other. These stand-ins
+# always leave that gap open, so output written by both lanes at once is lost.
+mkdir -p "$TMP/unlocked"
+cat >"$TMP/unlocked/cat" <<'PY'
+#!/usr/bin/env python3
+import os
+import stat
+import subprocess
+import sys
+import time
+
+tool = os.path.basename(sys.argv[0])
+data = subprocess.run([f"/usr/bin/{tool}" if tool == "tail" else "/bin/cat", *sys.argv[1:]],
+                      stdout=subprocess.PIPE).stdout
+if stat.S_ISREG(os.fstat(1).st_mode):
+    at = os.lseek(1, 0, os.SEEK_CUR)
+    time.sleep(1)
+    os.pwrite(1, data, at)
+    os.lseek(1, at + len(data), os.SEEK_SET)
+else:
+    sys.stdout.buffer.write(data)
+PY
+chmod +x "$TMP/unlocked/cat"
+command cp -f "$TMP/unlocked/cat" "$TMP/unlocked/tail"
+whole_output() { # whole_output <verdict> <step>...: each lane's lines appear once
+  local verdict="$1" step
+  shift
+  for step in "$@"; do
+    [ "$(grep -cxF "RUN $step" "$TMP/out")" -eq 1 ] && [ "$(grep -c "^$verdict $step elapsed_s=" "$TMP/out")" -eq 1 ] \
+      || fail "lanes that ended together lost output of $step"
+  done
+}
+SHIM="$TMP/unlocked" BARRIER=1 lanes "$BIG"
+expect_overlap "lanes ending together"
+whole_output PASS "go test + line-coverage ratchet" race-prove race-short
+SHIM="$TMP/unlocked" BARRIER=1 FAIL_STEPS="coverage race-short" lanes "$BIG"
+[ "$RC" -eq 1 ] || fail "both lanes failed: exit $RC"
+whole_output FAIL "go test + line-coverage ratchet" race-short
+for step in coverage race-short; do
+  [ "$(grep -cx "FAIL stub $step" "$TMP/out")" -eq 1 ] || fail "failure output of $step was lost"
+done
+
 # Every other host keeps the serial order.
 lanes "$SMALL"; expect_serial "12-core host"
 lanes "23 $((60 * GIB))"; expect_serial "host one CPU short"
@@ -169,6 +219,56 @@ elif [ "$(uname -s)" != Linux ] || [ -f /sys/fs/cgroup/cgroup.controllers ]; the
   fail "host capacity probe failed"
 fi
 
+# The tightest cgroup v2 limit on the way up to the mount counts, and a limit
+# that could go unseen makes the host unknown. The probe's own code runs here
+# against a made-up cgroup tree on a 64-CPU host with 48 GiB available.
+CG="$TMP/cgroup"
+python3 - "$TMP/probe.sh" "$TMP/cgroup-probe.sh" "$CG" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+text = text[text.index("gate_host_capacity() {"):]
+for old, new in {
+    'sys.platform == "linux"': "True",
+    "len(os.sched_getaffinity(0))": "64",
+    '"/sys/fs/cgroup"': repr(sys.argv[3]),
+    '"/proc/self/cgroup"': repr(sys.argv[3] + ".self"),
+}.items():
+    assert text.count(old) == 1, f"probe no longer reads {old} once"
+    text = text.replace(old, new)
+Path(sys.argv[2]).write_text(
+    "gate_host_memory_snapshot() { echo '0 %d 0'; }\n" % (48 * 1024 * 1024) + text)
+PY
+capacity() { # capacity <what> <expected; empty = unknown>
+  local got
+  got="$(bash -c '. "$1"; gate_host_capacity' _ "$TMP/cgroup-probe.sh" 2>/dev/null)" || got=""
+  [ "$got" = "$2" ] || fail "cgroup capacity, $1: '$got', want '$2'"
+}
+memory_limit() { # memory_limit <cgroup dir> <max> <current> <inactive_file>
+  echo "$2" >"$1/memory.max"
+  echo "$3" >"$1/memory.current"
+  printf 'anon 1\ninactive_file %s\n' "$4" >"$1/memory.stat"
+}
+mkdir -p "$CG/slice/job"
+echo "0::/slice/job" >"$CG.self"
+capacity "no cgroup v2" ""
+echo "cpu memory" >"$CG/cgroup.controllers"
+capacity "no limits" "64 $((48 * GIB))"
+echo "max 100000" >"$CG/slice/job/cpu.max"
+memory_limit "$CG/slice/job" max 0 0
+capacity "limits set to max" "64 $((48 * GIB))"
+echo "850000 100000" >"$CG/slice/job/cpu.max"
+capacity "own CPU quota" "8 $((48 * GIB))"
+echo "400000 100000" >"$CG/slice/cpu.max"
+capacity "parent CPU quota" "4 $((48 * GIB))"
+memory_limit "$CG/slice/job" $((30 * GIB * 1024)) $((12 * GIB * 1024)) $((2 * GIB * 1024))
+capacity "own memory limit less what is in use" "4 $((20 * GIB))"
+memory_limit "$CG/slice" $((10 * GIB * 1024)) $((11 * GIB * 1024)) 0
+capacity "exhausted parent memory limit" "4 0"
+echo "0::/elsewhere" >"$CG.self"
+capacity "own cgroup out of sight" ""
+
 # race-short could run a heavy package's full suite: stay serial.
 commit_file internal/app/one.go
 lanes "$BIG"; expect_serial "changed heavy package"
@@ -177,6 +277,18 @@ git -C "$REPO" reset -q --hard HEAD~1
 commit_file internal/app/sub/one.go
 lanes "$BIG"; expect_overlap "subpackage of a heavy package"
 git -C "$REPO" reset -q --hard HEAD~1
+
+# Without a readable list of heavy packages, any change might touch one.
+printf '#!/usr/bin/env bash\n' >"$REPO/script/race-test.sh"
+git -C "$REPO" commit -qam "no heavy package list"
+lanes "$BIG"; expect_serial "missing heavy package list"
+grep -q 'full suite of a changed heavy package' "$TMP/out" || fail "missing heavy package list was not named"
+git -C "$REPO" reset -q --hard HEAD~1
+# Without a diff base race-short runs its full-tree scope, which promotes nothing.
+git -C "$REPO" branch -q -m main trunk
+lanes "$BIG"; expect_overlap "no diff base"
+grep -qx "base race-short none" "$EVENTS" || fail "race-short had a diff base after all"
+git -C "$REPO" branch -q -m trunk main
 
 # A failure in either lane fails the gate, after the other lane has finished.
 FAIL_STEPS=coverage BARRIER=1 lanes "$BIG"
@@ -202,11 +314,112 @@ grep -qx 'GO LANES results: coverage passed; race-prove failed; race-short not r
 ! grep -q '^start race-short' "$EVENTS" || fail "race-short ran without a live detector"
 ! grep -q '^start latency' "$EVENTS" || fail "gate went on after race-prove failed"
 
-# An aborted lane stays an abort (75) unless the other lane really failed.
+# A signal from outside the gate to a step's processes interrupts the gate (75)
+# in either layout: an abort row, a receipt, the sender note and the output.
+expect_abort() { # expect_abort <what> <step> <status>
+  [ "$RC" -eq 75 ] || fail "$1: exit $RC, want 75"
+  metric "$2" abort || fail "$1: no abort row"
+  printf 'gate infrastructure aborted\nstep=%s\nstatus=%s\n' "$2" "$3" | cmp -s - "$TMP/receipt" \
+    || fail "$1: wrong or missing receipt"
+  grep -qx "gate infrastructure aborted: step=$2 status=$3" "$TMP/out" || fail "$1: abort was not reported"
+  grep -qx "output before the signal" "$TMP/out" || fail "$1: output was lost"
+  [ "$3" -ne 143 ] || grep -q '^NOTE gate step wrapper received SIGTERM at ' "$TMP/out" || fail "$1: no sender note"
+  ! grep -q '^gate: green' "$TMP/out" || fail "$1: gate went green"
+}
+lane_results() { # lane_results <what> <coverage> <race-prove> <race-short>
+  grep -qx "GO LANES results: coverage $2; race-prove $3; race-short $4" "$TMP/out" || fail "$1: wrong results line"
+  ! grep -q '^start latency' "$EVENTS" || fail "$1: gate went on"
+}
+COVERAGE="go test + line-coverage ratchet"
+ABORT_STEPS=coverage lanes "$SMALL"
+expect_abort "serial coverage hit by TERM" "$COVERAGE" 143
 ABORT_STEPS=coverage lanes "$BIG"
-[ "$RC" -eq 75 ] || fail "aborted lane: exit $RC, want 75"
+expect_abort "coverage hit by TERM" "$COVERAGE" 143
+lane_results "coverage hit by TERM" aborted passed passed
+metric race-short pass || fail "coverage hit by TERM: no pass row for race-short"
+ABORT_STEPS=race-short lanes "$BIG"
+expect_abort "race-short hit by TERM" race-short 143
+lane_results "race-short hit by TERM" passed passed aborted
+ABORT_SIGNAL=KILL ABORT_STEPS=coverage lanes "$BIG"
+expect_abort "coverage hit by KILL" "$COVERAGE" 137
+ABORT_STEPS=race-prove lanes "$BIG"
+expect_abort "aborted race-prove" race-prove 143
+lane_results "aborted race-prove" passed aborted "not run (race-prove aborted)"
+! grep -q '^start race-short' "$EVENTS" || fail "race-short ran without a live detector"
+ABORT_STEPS="coverage race-prove" lanes "$BIG"
+[ "$RC" -eq 75 ] && [ -s "$TMP/receipt" ] || fail "both lanes aborted: exit $RC, want 75 and a receipt"
+lane_results "both lanes aborted" aborted aborted "not run (race-prove aborted)"
+
+# A real failure in the other lane outranks the abort, and no receipt says
+# otherwise. Neither lane's outcome depends on which ended first.
+expect_failure_over_abort() { # expect_failure_over_abort <what> <failed step> <aborted step>
+  [ "$RC" -eq 1 ] || fail "$1: exit $RC, want 1"
+  metric "$2" fail || fail "$1: no fail row"
+  metric "$3" abort || fail "$1: no abort row"
+  [ ! -e "$TMP/receipt" ] || fail "$1: an abort receipt contradicts the failure"
+}
 ABORT_STEPS=coverage FAIL_STEPS=race-short lanes "$BIG"
-[ "$RC" -eq 1 ] || fail "abort hid a failure: exit $RC"
+expect_failure_over_abort "failed race-short, aborted coverage" race-short "$COVERAGE"
+lane_results "failed race-short, aborted coverage" aborted passed failed
+ABORT_STEPS=race-short FAIL_STEPS=coverage lanes "$BIG"
+expect_failure_over_abort "failed coverage, aborted race-short" "$COVERAGE" race-short
+lane_results "failed coverage, aborted race-short" failed passed aborted
+ABORT_STEPS=race-prove FAIL_STEPS=coverage lanes "$BIG"
+expect_failure_over_abort "failed coverage, aborted race-prove" "$COVERAGE" race-prove
+lane_results "failed coverage, aborted race-prove" failed aborted "not run (race-prove aborted)"
+ABORT_STEPS=coverage FAIL_STEPS=race-prove lanes "$BIG"
+expect_failure_over_abort "failed race-prove, aborted coverage" race-prove "$COVERAGE"
+lane_results "failed race-prove, aborted coverage" aborted failed "not run (race-prove failed)"
+
+# A command that merely exits 75 failed; nothing interrupted it.
+EXIT75_STEPS=race-short lanes "$BIG"
+[ "$RC" -eq 1 ] && metric race-short fail && [ ! -e "$TMP/receipt" ] || fail "plain exit 75 passed for an abort: exit $RC"
+lane_results "plain exit 75" passed passed failed
+
+# wait_parallel itself: order never matters, a failure nobody waited for still
+# counts, and a step without a result is a failure.
+python3 - "$TMP/lanes.sh" "$TMP/wait.sh" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+Path(sys.argv[2]).write_text(text[:text.index("\nrun_docker_step() {")] + r'''
+pass() { :; }
+fails() { echo "FAIL stub"; return 9; }
+aborted() { bash -c 'kill -TERM -- "-$(ps -o pgid= -p $$ | tr -d " ")"; sleep 60'; }
+expect() { # expect <status> <start these> <wait for these>
+  local want="$1" got=0 step pid pids=""
+  GATE_PARALLEL_FAILED=0
+  rm -f "$GATE_INFRASTRUCTURE_ABORT_FILE"
+  for step in $2; do start_parallel_step "pid_$step" "$step" "$step"; done
+  sleep "${SETTLE:-0}"
+  for step in $3; do pid="pid_$step"; pids="$pids ${!pid}"; done
+  wait_parallel $pids || got=$?
+  [ "$got" -eq "$want" ] || { echo "WAIT started ($2), waited for ($3): $got, want $want"; exit 1; }
+  if [ "$want" -eq 75 ]; then test -s "$GATE_INFRASTRUCTURE_ABORT_FILE"; else test ! -e "$GATE_INFRASTRUCTURE_ABORT_FILE"; fi \
+    || { echo "WAIT started ($2), waited for ($3): wrong receipt"; exit 1; }
+  [ -z "${GATE_PARALLEL_RUNNING// /}" ] || { echo "WAIT left steps unreported: $GATE_PARALLEL_RUNNING"; exit 1; }
+}
+expect 0 "pass" "pass"
+expect 75 "aborted pass" "aborted pass"
+expect 75 "aborted pass" "pass aborted"
+expect 1 "fails aborted" "fails aborted"
+expect 1 "aborted fails" "aborted fails"
+SETTLE=2 expect 1 "aborted fails" "aborted"
+GATE_PARALLEL_FAILED=0
+for lost in 999999 ""; do
+  if wait_parallel "$lost"; then echo "WAIT passed a step it never started: '$lost'"; exit 1; fi
+done
+start_parallel_step pid_aborted aborted aborted
+got=0
+wait_parallel 999999 "$pid_aborted" || got=$?
+[ "$got" -eq 1 ] || { echo "WAIT an abort hid a lost step: $got"; exit 1; }
+echo "wait_parallel: ok"
+''')
+PY
+(cd "$REPO" && GATE_STEP_REUSE=0 GATE_INFRASTRUCTURE_ABORT_FILE="$TMP/receipt" bash "$TMP/wait.sh") >"$TMP/out" 2>&1 \
+  || fail "wait_parallel lost a result"
+grep -qx 'wait_parallel: ok' "$TMP/out" || fail "wait_parallel checks did not finish"
 
 # A serial failure still stops the gate at once.
 FAIL_STEPS=coverage lanes "$SMALL"
@@ -223,25 +436,26 @@ for layouts in "$SMALL|$BIG" "$BIG|$SMALL"; do
   [ "$RC" -eq 0 ] && [ "$(reused)" -eq 3 ] || fail "layouts do not share reuse records: exit $RC"
 done
 
-# Interruption retires both lanes.
-rm -f "$EVENTS.pids"
-: >"$EVENTS"
-(cd "$REPO" && HANG=1 HOST_CAPACITY="$BIG" GATE_STEP_REUSE=0 PATH="$TMP/bin:$PATH" \
-  exec "$TMP/lanes.sh") >"$TMP/out" 2>&1 &
-gate_pid=$!
-tries=400
-# coverage and race-prove are the first pair of lanes.
-until [ -f "$EVENTS.pids" ] && [ "$(wc -l <"$EVENTS.pids")" -ge 2 ]; do
-  tries=$((tries - 1))
-  [ "$tries" -gt 0 ] || fail "both lanes did not start"
-  sleep 0.05
+# Interrupting the gate retires both lanes, whichever pair is running.
+for pair in "coverage race-prove" "coverage race-short"; do
+  rm -f "$EVENTS.pids"
+  : >"$EVENTS"
+  (cd "$REPO" && HANG_STEPS="$pair" HOST_CAPACITY="$BIG" GATE_STEP_REUSE=0 PATH="$TMP/bin:$PATH" \
+    exec "$TMP/lanes.sh") >"$TMP/out" 2>&1 &
+  gate_pid=$!
+  tries=400
+  until [ -f "$EVENTS.pids" ] && [ "$(wc -l <"$EVENTS.pids")" -ge 2 ]; do
+    tries=$((tries - 1))
+    [ "$tries" -gt 0 ] || fail "$pair did not both start"
+    sleep 0.05
+  done
+  kill -TERM "$gate_pid"
+  RC=0
+  wait "$gate_pid" || RC=$?
+  [ "$RC" -eq 143 ] || fail "gate interrupted during $pair: exit $RC, want 143"
+  while read -r pid; do
+    ! kill -0 "$pid" 2>/dev/null || fail "interruption left lane process $pid of $pair running"
+  done <"$EVENTS.pids"
 done
-kill -TERM "$gate_pid"
-RC=0
-wait "$gate_pid" || RC=$?
-[ "$RC" -eq 143 ] || fail "interrupted gate: exit $RC, want 143"
-while read -r pid; do
-  ! kill -0 "$pid" 2>/dev/null || fail "interruption left lane process $pid running"
-done <"$EVENTS.pids"
 
 echo "gate_go_lanes_test: ok"

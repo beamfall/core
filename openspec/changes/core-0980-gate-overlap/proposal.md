@@ -16,6 +16,9 @@ and `race-short` 1064 s, one after the other, while the whole gate peaked at 6.7
   can make `race-short` run a heavy package's full suite keep the existing order.
 - **Both results reported.** Each lane finishes and is reported, and a failure in either fails the
   gate. The latency budgets still run with nothing alongside.
+- **One owner for every step.** Parallel steps, the earlier lint, build and fuzz wave included, now
+  share `run_step`'s launch and verdict code in the gate's own shell. That shell alone writes the
+  output, and an interrupted parallel step is an abort (75) as it is in the serial order.
 
 ## Non-goals
 

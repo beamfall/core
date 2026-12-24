@@ -288,7 +288,9 @@ after seven days. `tools/gate/gate_step_reuse_test.sh` proves these rules.
 **Coverage and race lanes.** The coverage ratchet and `race-short` are the two longest steps. On a host
 with at least 24 usable CPUs and 20 GiB of available memory (cgroup v2 limits included) the full gate
 runs coverage beside `race-prove` then `race-short`. Both lanes finish and report, a failure in either
-fails the gate, and `race-short` starts only after `race-prove` passes. The playback latency budgets
+fails the gate, and `race-short` starts only after `race-prove` passes. A lane whose processes are
+signalled from outside the gate is an abort (exit 75), as in the serial order, unless the other lane
+failed. The playback latency budgets
 follow once both lanes have ended. Any other host, including a 12-core Mac, runs the steps one at a
 time. So does a gate whose diff changes Go files in a package with its own `race-short` full-suite
 shard, and a host whose CPUs or memory cannot be read. The `GO LANES` line in the output names the
