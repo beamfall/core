@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -44,6 +45,14 @@ type driveFixture struct {
 	drives  map[string]fakeDrive
 	// identifier reports the Plugin's media classes, if the test sets one.
 	identifier Identifier
+}
+
+// proberFunc is called for each file that a scan probes.
+type proberFunc func(path string)
+
+func (f proberFunc) Probe(_ context.Context, path string) (ffmpeg.Probe, error) {
+	f(path)
+	return ffmpeg.Probe{}, nil
 }
 
 func newDriveFixture(t *testing.T) *driveFixture {
@@ -895,7 +904,105 @@ func TestScanKeepsFilesOfDrivesTakingTurns(t *testing.T) {
 				f.wantMounts(map[string]string{"nas": otherDrive})
 			}
 		})
+		// What the folder itself has must not count for the drive over it.
+		t.Run("the first is back during a scan, "+name, func(t *testing.T) {
+			f := setup(t)
+			inFolder := numbered("nas/f", 5)
+			f.changeDrive("nas", "first", "folder", nil)
+			f.write(inFolder...)
+			f.scan()
+			onceVisited(t, map[string]func(){"a.mp4": func() {
+				f.changeDrive("nas", "folder", "first", &fakeDrive{device, drive})
+				f.write("nas/new.mp4")
+			}})
+			f.scan()
+			f.wantPresent(slices.Concat(local, first, inFolder, []string{"nas/new.mp4"})...)
+			f.changeDrive("nas", "first", "second", &fakeDrive{device, otherDrive})
+			f.write(second...)
+			f.scan()
+			f.scan()
+			f.wantPresent(append(slices.Clone(all), "nas/new.mp4")...)
+			f.changeDrive("nas", "second", "folder", nil)
+			f.scan()
+			f.wantPresent(slices.Concat(all, inFolder, []string{"nas/new.mp4"})...)
+		})
+		t.Run("a file of both leaves the first, "+name, func(t *testing.T) {
+			f := setup(t)
+			f.changeDrive("nas", "first", "second", &fakeDrive{device, otherDrive})
+			f.write(append(slices.Clone(second), first[0])...)
+			f.scan()
+			f.changeDrive("nas", "second", "first", &fakeDrive{901, drive})
+			f.scan()
+			f.remove(first[0])
+			for range 2 {
+				f.scan()
+				f.wantPresent(slices.Clone(all)...)
+				f.wantMounts(map[string]string{"nas": firstThere})
+			}
+			f.changeDrive("nas", "first", "second", &fakeDrive{device, otherDrive})
+			f.remove(first[0])
+			f.scan()
+			f.wantPresent(slices.Concat(local, first[1:], second)...)
+		})
 	}
+	t.Run("changed twice during a scan", func(t *testing.T) {
+		f := setup(t)
+		f.changeDrive("nas", "first", "folder", nil)
+		third := []string{"nas/old/t1.mp4", "nas/old/t2.mp4"}
+		onceVisited(t, map[string]func(){
+			"a.mp4": func() {
+				f.changeDrive("nas", "folder", "second", &fakeDrive{902, otherDrive})
+				f.write(second...)
+				f.write("nas/old/s.mp4")
+			},
+			"old": func() {
+				f.changeDrive("nas", "second", "third", &fakeDrive{903, "ef53:0c"})
+				f.write(third...)
+			},
+		})
+		f.scan()
+		for range 2 {
+			f.wantPresent(slices.Concat(all, third)...)
+			f.wantMounts(map[string]string{"nas": "ef53:0c " + secondThere})
+			f.scan()
+		}
+	})
+	// The pipeline reads files ahead, and catalogs them after the walk has found
+	// their drive gone.
+	t.Run("lost while files wait for a slow one", func(t *testing.T) {
+		f := setup(t)
+		added := numbered("nas/new", 4)
+		f.write(append(slices.Clone(added), "a.mp4", "z.mp4")...)
+		lost, read := make(chan struct{}), make(chan struct{}, len(added))
+		prober := proberFunc(func(path string) {
+			switch rel, _ := filepath.Rel(f.root, path); {
+			case rel == "a.mp4":
+				<-lost
+			case slices.Contains(added, filepath.ToSlash(rel)):
+				read <- struct{}{}
+			}
+		})
+		onceVisited(t, map[string]func(){
+			"old": func() {
+				for range added {
+					<-read
+				}
+				f.changeDrive("nas", "first", "folder", nil)
+			},
+			"z.mp4": func() { close(lost) },
+		})
+		_, err := scanFromCheckpoint(context.Background(), f.st, prober, nil, nil, nil, nil, nil, nil, fixedGovernor(8), nil, f.req, jobCheckpoint{Version: 1, Stage: "scanning"}, time.Now().UTC(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.wantPresent(slices.Concat(local, first, added, []string{"a.mp4", "z.mp4"})...)
+		f.changeDrive("nas", "folder", "second", &fakeDrive{902, otherDrive})
+		f.write(second...)
+		for range 2 {
+			f.scan()
+			f.wantPresent(slices.Concat(all, added, []string{"a.mp4", "z.mp4"})...)
+		}
+	})
 	// A failing share can leave an empty mount of its type, which is not another
 	// drive.
 	t.Run("the first is given up while a share fails", func(t *testing.T) {

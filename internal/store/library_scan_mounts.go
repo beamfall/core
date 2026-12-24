@@ -32,7 +32,8 @@ type ScanMount struct {
 	// missed the drive wrote it. It is empty while the drive is there.
 	Held []byte `json:"held,omitempty"`
 	// Others are the drives seen at the same mount point before, while files that
-	// they held stay listed.
+	// they held stay listed. The drive itself can be among them too, for files
+	// that it was not known to hold otherwise.
 	Others []ScanMount `json:"others,omitempty"`
 }
 

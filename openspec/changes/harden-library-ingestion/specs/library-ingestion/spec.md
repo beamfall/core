@@ -45,7 +45,8 @@ Before it catalogs a file, a scan SHALL check each recorded mount at, above or b
 #### Scenario: Which files a drive held
 
 - **WHEN** a scan first finds a recorded drive absent
-- **THEN** it records the files listed there that carry the drive's device number or are gone, and that no other drive recorded there held, before it catalogs any file from the bare mount folder
+- **THEN** it records the files listed there that carry the drive's device number, or are gone and were not cataloged from the bare mount folder, before it catalogs any file from that folder
+- **AND** the files that it read from the drive and has yet to catalog, and those that another drive held too
 - **AND** until the drive is found again, only those of them that are still listed and not left out by `.beamfallignore` decide whether it is away
 
 #### Scenario: A drive leaves during a scan
@@ -89,8 +90,9 @@ Before it catalogs a file, a scan SHALL check each recorded mount at, above or b
 #### Scenario: Drives take turns at one mount point
 
 - **WHEN** files are cataloged from another drive that is mounted where a recorded one is absent
-- **THEN** Core records both drives, and the files of each stay listed while it is absent, also when both had the same device number
-- **AND** files deleted from the drive that is mounted are marked missing, subject to the ratio guard
+- **THEN** Core records both drives, and the files of each stay listed while it is absent, also when both had the same device number, and when a drive came or went during a scan
+- **AND** a path that both held stays listed until neither has it, and once known to be on both is no sign that the absent drive was replaced
+- **AND** other files deleted from the drive that is mounted are marked missing, subject to the ratio guard
 - **AND** giving up one of them leaves the files of the other listed
 
 #### Scenario: New files arrive where a drive is absent
@@ -121,12 +123,14 @@ Before it catalogs a file, a scan SHALL check each recorded mount at, above or b
 
 - A mount on the same device as its parent folder, such as a bind mount within one filesystem, is not recognized as a drive. Btrfs subvolumes have their own device numbers and are.
 - A disk missing inside a mergerfs or shfs pool, or behind a network server that still answers, is covered by the ratio guard alone. Smaller losses are marked missing.
-- Where the filesystem is known by type alone, a bare folder with visible content that a container mounts from another filesystem of the same type looks like the drive, and so does another drive of that type mounted in its place. The ratio guard still applies.
+- Where the filesystem is known by type alone, a bare folder with visible content that a container mounts from another filesystem of the same type looks like the drive. The ratio guard still applies.
+- Two drives of one filesystem known by type alone (exFAT, NTFS, XFS and all on macOS) are not told apart. When they change places, the files of the absent one are marked missing until it returns, unless the ratio guard keeps them.
+- When a drive is mounted inside another one's folder, and a third drive that takes the outer one's place has a real folder of the same name, that folder's files and the inner drive's are not told apart.
 - A mount known by type alone whose files were all deleted, leaving nothing visible, stays listed until something visible is on it or the operator gives it up. Files on ext2, ext3, ext4, Btrfs and ZFS are marked missing in that case.
 - A mount that loses more than half of at least 20 files stays listed until enough files return or the operator gives it up, even when the deletion was intended.
 - A drive that was reformatted, or replaced by one with less than half of the files, stays listed until half are back or the operator gives it up.
 - Files written again to the same paths in the bare mount folder count as the drive's. Once they are half of them, the others are marked missing.
-- A file catalogued without a device number, by an importer or as the last one before a scan was stopped, counts for its drive only while it is gone, so a drive can stay away longer than its files suggest.
+- A file catalogued without a device number, by an importer or as the last one before a scan was stopped, counts for its drive only while it is gone, so a drive can stay away longer than its files suggest. If such a last file was cataloged from the bare mount folder before, it does not count for the drive.
 - A drive that leaves and returns between two entries of one scan, without the walk finding it gone, can have files marked missing. The next scan lists them again.
 - Windows reports no device numbers, so only the root check and the ratio guards apply there.
 - Files last seen before mounts were recorded are judged by their old device numbers once. A file whose drive is away is marked missing if a file still on the drive around it was last seen with the same number, as when a restart between two scans passed it on. A deleted file with a number that no file left on its drive has, or without one, stays listed until the operator gives it up.

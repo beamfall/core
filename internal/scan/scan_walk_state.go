@@ -245,6 +245,7 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	if err := s.noteMount(path, identity.Device); err != nil {
 		return nil, err
 	}
+	s.mounts.noteWalked(path)
 	currentNow := now()
 	if info.ModTime().After(currentNow) {
 		slog.Warn("scan: file has future modification time (clock skew); checking stability",
