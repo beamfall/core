@@ -649,10 +649,8 @@ func smartNegate(clause string, negate bool) string {
 }
 
 // smartTextPredicateSQL compares without regard to letter case in any script.
-// SQLite's lower and NOCASE fold only ASCII, so they would miss "Étoile" for
-// "étoile"; layout_lower folds as strings.ToLower does.
 func smartTextPredicateSQL(expr, op, value string) (string, []any) {
-	folded, args := "layout_lower("+expr+")", []any{strings.ToLower(value)}
+	folded, args := "beamfall_fold_case("+expr+")", []any{foldCase(value)}
 	switch op {
 	case "isNot":
 		return folded + " <> ?", args
