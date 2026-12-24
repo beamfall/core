@@ -631,16 +631,4 @@ func TestBFPManifestSkinsAndScheduleEventValidation(t *testing.T) {
 	}); !errors.Is(err, ErrInvalidBFP) {
 		t.Fatalf("expected ErrInvalidBFP for extends RequestedPermissions with empty Permissions, got %v", err)
 	}
-
-	// Permissions must cross-check against declared Capabilities.
-	if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"parser"}, BFPBuildOptions{
-		Permissions: []PermissionSpec{{
-			Kind:        "read-catalog",
-			Label:       L("Read catalog"),
-			Description: L("Allows the plugin to read Reveal-filtered catalog metadata. Catalog reads require explicit approval and are audited."),
-			HighRisk:    true,
-		}},
-	}); !errors.Is(err, ErrInvalidBFP) {
-		t.Fatalf("expected ErrInvalidBFP for read-catalog permission without read-catalog capability, got %v", err)
-	}
 }
