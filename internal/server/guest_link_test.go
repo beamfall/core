@@ -669,22 +669,67 @@ func TestGuestLinkPathKeepsTheBasePath(t *testing.T) {
 	}
 }
 
-func TestTrashingASharedEntityEndsItsPlayback(t *testing.T) {
-	f := newGuestFixture(t)
-	_, address := f.shareWhole()
-	token := f.open(address)
-	stream := f.stream(token, f.first)
-	if code := f.bytes(stream); code != http.StatusOK {
-		t.Fatalf("stream = %d", code)
-	}
+func TestTrashingASharedItemEndsItsPlayback(t *testing.T) {
 	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}
-	if err := f.st.TrashEntity(t.Context(), f.entity, filter, f.clock()); err != nil {
+	for name, tc := range map[string]struct {
+		target func(f *guestFixture) string
+		trash  func(f *guestFixture) error
+	}{
+		"the shared Entity": {
+			target: func(f *guestFixture) string { return `"entityID":"` + string(f.entity) + `"` },
+			trash:  func(f *guestFixture) error { return f.st.TrashEntity(t.Context(), f.entity, filter, f.clock()) },
+		},
+		"Media the shared Entity holds": {
+			target: func(f *guestFixture) string { return `"entityID":"` + string(f.entity) + `"` },
+			trash:  func(f *guestFixture) error { return f.st.TrashMedia(t.Context(), f.first, filter) },
+		},
+		"the shared Media": {
+			target: func(f *guestFixture) string { return `"mediaID":"` + string(f.first) + `"` },
+			trash:  func(f *guestFixture) error { return f.st.TrashMedia(t.Context(), f.first, filter) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newGuestFixture(t)
+			_, address := f.share(tc.target(f))
+			token := f.open(address)
+			stream := f.stream(token, f.first)
+			if code := f.bytes(stream); code != http.StatusOK {
+				t.Fatalf("stream = %d", code)
+			}
+			if err := tc.trash(f); err != nil {
+				t.Fatal(err)
+			}
+			if code := f.bytes(stream); code < 400 {
+				t.Fatalf("stream after trash = %d", code)
+			}
+			beat := f.guest(http.MethodPost, "/api/guest/heartbeat", `{"mediaID":"`+string(f.first)+`","watching":true}`, token)
+			f.want(beat, http.StatusNotFound, "heartbeat after trash")
+			f.want(f.play(token, f.first), http.StatusNotFound, "play after trash")
+		})
+	}
+}
+
+func TestTrashingSharedMediaCutsAStreamInProgress(t *testing.T) {
+	f := newGuestFixture(t)
+	film := f.addMedia("film", 64<<20)
+	_, address := f.share(`"mediaID":"` + string(film) + `"`)
+	stream := f.stream(f.open(address), film)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.srv.ServeHTTP(w, throughRelay(r)) }))
+	defer server.Close()
+	resp, err := http.Get(server.URL + stream)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if code := f.bytes(stream); code < 400 {
-		t.Fatalf("stream of a trashed item = %d", code)
+	defer resp.Body.Close()
+	if _, err := io.ReadFull(resp.Body, make([]byte, 1<<16)); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream = %d, %v", resp.StatusCode, err)
 	}
-	beat := f.guest(http.MethodPost, "/api/guest/heartbeat", `{"mediaID":"`+string(f.first)+`","watching":true}`, token)
-	f.want(beat, http.StatusNotFound, "heartbeat of a trashed item")
-	f.want(f.play(token, f.first), http.StatusNotFound, "play a trashed item")
+	if err := f.st.TrashMedia(t.Context(), film, store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Leave the response blocked on a slow reader for longer than a recheck.
+	time.Sleep(2500 * time.Millisecond)
+	if n, err := io.Copy(io.Discard, resp.Body); err == nil {
+		t.Fatalf("the trashed film streamed to its end (%d more bytes)", n)
+	}
 }

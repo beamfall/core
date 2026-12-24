@@ -63,6 +63,8 @@ var (
 	ErrGuestLinkInUse = errors.New("guest link is in use")
 	// ErrGuestMediaRefused means the Media is not the one the guest may play.
 	ErrGuestMediaRefused = errors.New("media unavailable")
+	// ErrGuestItemGone means the shared item no longer holds the Media.
+	ErrGuestItemGone     = errors.New("shared item is gone")
 	ErrGuestLinkNotFound = errors.New("guest link not found")
 )
 
@@ -583,8 +585,13 @@ func (s *Store) TouchGuestPlace(ctx context.Context, id SessionID, mediaID Media
 	if mediaID == "" || mediaID != session.CurrentMedia || !session.Admits(mediaID, now) {
 		return GuestSession{}, ErrGuestMediaRefused
 	}
-	if err := s.guestTargetStands(ctx, session); err != nil {
+	// The shared item, or the part of it that is playing, may be in the trash.
+	holds, err := s.GuestTargetHolds(ctx, s.GuestTarget(session.Link), mediaID, session.Filter())
+	if err != nil {
 		return GuestSession{}, err
+	}
+	if !holds {
+		return GuestSession{}, ErrGuestItemGone
 	}
 	if idle := now.Sub(session.LastActive); idle >= 0 && idle < guestViewerLease-guestLeaseRenewAt && session.Link.Watching > 0 {
 		held, err := s.guestPlaceHeld(ctx, id, now.Add(guestLeaseRenewAt))
@@ -595,20 +602,19 @@ func (s *Store) TouchGuestPlace(ctx context.Context, id SessionID, mediaID Media
 	return session, s.takeGuestPlace(ctx, session, mediaID, now, true)
 }
 
-// guestTargetStands reports not found once a shared Entity is trashed or deleted, which
-// leaves its Media rows as they were. Whether the Entity still holds the Media
-// is checked when a stream address is issued.
-func (s *Store) guestTargetStands(ctx context.Context, session GuestSession) error {
-	if session.Link.EntityID == "" {
-		return nil
-	}
+// SetGuestLinkNesting names the relations that lead from a shared Entity to
+// the Media of its nested Entities, as the active plugins declare them.
+func (s *Store) SetGuestLinkNesting(parentRelations []string, nests []ContainerNest) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.guestParentRelations, s.guestContainerNests = parentRelations, nests
+}
+
+// GuestTarget returns the item a guest link shares.
+func (s *Store) GuestTarget(link GuestLink) ItemTarget {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if err := s.guardLocked(); err != nil {
-		return err
-	}
-	_, err := s.visibleEntitySQLFrom(ctx, s.catalogR, session.Link.EntityID, session.Filter())
-	return err
+	return link.Target(s.guestParentRelations, s.guestContainerNests)
 }
 
 func (s *Store) guestPlaceHeld(ctx context.Context, id SessionID, until time.Time) (held bool, err error) {

@@ -211,6 +211,7 @@ function GuestItems({
   // A place is held once the server has answered playback info.
   const [placedID, setPlacedID] = useState<string | null>(null);
   const [inUse, setInUse] = useState(false);
+  const [gone, setGone] = useState(false);
   const positionRef = useRef<GuestPosition | null>(null);
   const castingRef = useRef(false);
   const keepCastRef = useRef(false);
@@ -218,6 +219,10 @@ function GuestItems({
   const onInUse = useCallback(() => {
     setPlacedID(null);
     setInUse(true);
+  }, []);
+  const onGone = useCallback(() => {
+    setPlacedID(null);
+    setGone(true);
   }, []);
   const playingID = playing?.mediaID ?? null;
   const onReady = useCallback(() => setPlacedID(playingID), [playingID]);
@@ -228,6 +233,7 @@ function GuestItems({
     castingRef,
     onEnded,
     onInUse,
+    onGone,
   });
 
   const until = new Date(view.expiresAt).toLocaleString(locale, {
@@ -239,10 +245,18 @@ function GuestItems({
     setPlaying(null);
     setPlacedID(null);
     setInUse(false);
+    setGone(false);
   };
 
   let body: ReactNode;
-  if (playing && inUse) {
+  if (playing && gone) {
+    body = (
+      <div className="space-y-4">
+        <InlineAlert tone="warning">{t("guestPageNotAvailable")}</InlineAlert>
+        <SecondaryAction onClick={close}>{t("guestPageClosePlayer")}</SecondaryAction>
+      </div>
+    );
+  } else if (playing && inUse) {
     body = (
       <div className="space-y-4">
         <InlineAlert tone="warning">

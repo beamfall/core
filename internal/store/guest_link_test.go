@@ -56,7 +56,8 @@ func TestGuestItemsFollowNestedContainersInOrder(t *testing.T) {
 	if got := link.ExpiresAt.Sub(link.CreatedAt); got != GuestLinkDefaultLifetime || link.MaxViewers != 1 {
 		t.Fatalf("defaults: lifetime %s, viewers %d", got, link.MaxViewers)
 	}
-	target := link.Target(nil, []ContainerNest{{PluginID: "nest-kit", ParentKind: "whole", ChildKind: "part", Relation: "within"}})
+	st.SetGuestLinkNesting(nil, []ContainerNest{{PluginID: "nest-kit", ParentKind: "whole", ChildKind: "part", Relation: "within"}})
+	target := st.GuestTarget(link)
 	items, err := st.GuestItems(ctx, target, filter)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +73,23 @@ func TestGuestItemsFollowNestedContainersInOrder(t *testing.T) {
 	for id, want := range map[MediaID]bool{loose: true, late: true, stray: false, "media-alpha": false, "": false} {
 		if holds, err := st.GuestTargetHolds(ctx, target, id, filter); err != nil || holds != want {
 			t.Errorf("GuestTargetHolds(%q) = %v, %v; want %v", id, holds, err, want)
+		}
+	}
+
+	// Trashing a nested Entity ends playback of its Media alone.
+	_, session, err := st.OpenGuestLink(ctx, "hash", guestStorePassword, "secret", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.TrashEntity(ctx, "entity-part-10", filter, now); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[MediaID]error{late: ErrGuestItemGone, nine: nil} {
+		if err := st.ClaimGuestPlace(ctx, session, id, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.TouchGuestPlace(ctx, session.ID, id, now); !errors.Is(err, want) {
+			t.Errorf("TouchGuestPlace(%q) = %v; want %v", id, err, want)
 		}
 	}
 }

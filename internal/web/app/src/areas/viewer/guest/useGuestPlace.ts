@@ -18,6 +18,7 @@ export function useGuestPlace({
   castingRef,
   onEnded,
   onInUse,
+  onGone,
 }: {
   token: string;
   mediaID: string | null;
@@ -25,9 +26,11 @@ export function useGuestPlace({
   castingRef: RefObject<boolean>;
   onEnded: () => void;
   onInUse: () => void;
+  /** The item was removed from what the link shares. */
+  onGone: () => void;
 }): { check: () => Promise<boolean> } {
-  const current = useRef({ mediaID, moving, onEnded, onInUse });
-  current.current = { mediaID, moving, onEnded, onInUse };
+  const current = useRef({ mediaID, moving, onEnded, onInUse, onGone });
+  current.current = { mediaID, moving, onEnded, onInUse, onGone };
   const lost = useRef(false);
 
   /** One beat; false when the place or the link is gone. An unreachable server is not that. */
@@ -38,14 +41,15 @@ export function useGuestPlace({
       await sendGuestHeartbeat(token, id, true);
     } catch (error) {
       const kind = guestErrorKind(error);
-      if (kind !== "refused" && kind !== "in-use") return true;
+      if (kind !== "refused" && kind !== "in-use" && kind !== "not-available") return true;
       // A late answer for a player that has closed changes nothing.
       if (!current.current.mediaID) return false;
       const moved = current.current.moving || current.current.mediaID !== id;
-      if (kind === "in-use" && moved) return true;
+      if (kind !== "refused" && moved) return true;
       lost.current = true;
       if (kind === "refused") current.current.onEnded();
-      else current.current.onInUse();
+      else if (kind === "in-use") current.current.onInUse();
+      else current.current.onGone();
       return false;
     }
     return true;

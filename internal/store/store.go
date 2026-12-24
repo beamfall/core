@@ -1328,6 +1328,10 @@ type Store struct {
 	// to child Entities (app-injected from the active plugins; nil means a
 	// direct Mute reaches only the Entity's own Media).
 	muteParentRelations func() []MuteTreeEdge
+	// guestParentRelations and guestContainerNests lead from a guest link's
+	// Entity to its nested Media (app-injected). Guarded by mu.
+	guestParentRelations []string
+	guestContainerNests  []ContainerNest
 	// encDerivativePurgers are the app-injected seams that remove a purged
 	// encrypted Library's regenerable derivative ciphertext (CORE-2057).
 	// Guarded by mu; called only with mu released.

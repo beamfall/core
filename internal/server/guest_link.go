@@ -50,6 +50,7 @@ type GuestLinkStore interface {
 	GuestCredentialIssued(ctx context.Context, secretHash string) (bool, error)
 	GuestLinkIssued(ctx context.Context, tokenHash string) (bool, error)
 	OpenGuestLink(ctx context.Context, tokenHash, password, secretHash string, now time.Time) (store.GuestLink, store.GuestSession, error)
+	GuestTarget(link store.GuestLink) store.ItemTarget
 	GuestItems(ctx context.Context, target store.ItemTarget, filter store.LibraryFilter) ([]store.GuestItem, error)
 	GuestTargetHolds(ctx context.Context, target store.ItemTarget, mediaID store.MediaID, filter store.LibraryFilter) (bool, error)
 	ClaimGuestPlace(ctx context.Context, session store.GuestSession, mediaID store.MediaID, now time.Time) error
@@ -63,10 +64,6 @@ type GuestLinkStore interface {
 // GuestLinkConfig wires the guest-link routes.
 type GuestLinkConfig struct {
 	Store GuestLinkStore
-	// ParentRelations and ContainerNests let an Entity link reach the Media
-	// of its nested Entities, as the active plugins declare them.
-	ParentRelations []string
-	ContainerNests  []store.ContainerNest
 	// TerminateSession aborts a guest session's transcodes; nil skips it.
 	TerminateSession func(store.SessionID) int
 	Now              func() time.Time
@@ -374,15 +371,11 @@ func writeGuestError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, r, http.StatusUnauthorized, store.ErrGuestSessionEnded.Error())
 	case errors.Is(err, store.ErrGuestLinkInUse):
 		writeError(w, r, http.StatusConflict, store.ErrGuestLinkInUse.Error())
-	case errors.Is(err, store.ErrGuestMediaRefused), store.IsEntityNotFound(err), errors.As(err, &validation):
+	case errors.Is(err, store.ErrGuestMediaRefused), errors.Is(err, store.ErrGuestItemGone), store.IsEntityNotFound(err), errors.As(err, &validation):
 		writeError(w, r, http.StatusNotFound, store.ErrGuestMediaRefused.Error())
 	default:
 		writeErrorCause(w, r, http.StatusInternalServerError, "guest request failed", err)
 	}
-}
-
-func (s *Server) guestTarget(session store.GuestSession) store.ItemTarget {
-	return session.Link.Target(s.guestLinks.ParentRelations, s.guestLinks.ContainerNests)
 }
 
 type guestItemView struct {
@@ -399,7 +392,7 @@ func (s *Server) guestView(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := s.guestLinks.Store.GuestItems(r.Context(), s.guestTarget(session), session.Filter())
+	items, err := s.guestLinks.Store.GuestItems(r.Context(), s.guestLinks.Store.GuestTarget(session.Link), session.Filter())
 	if err != nil {
 		writeGuestError(w, r, err)
 		return
@@ -430,7 +423,7 @@ func (s *Server) guestHolds(r *http.Request, session store.GuestSession, mediaID
 	if !session.Admits(mediaID, s.guestLinks.Now().UTC()) {
 		return store.ErrGuestMediaRefused
 	}
-	holds, err := s.guestLinks.Store.GuestTargetHolds(r.Context(), s.guestTarget(session), mediaID, session.Filter())
+	holds, err := s.guestLinks.Store.GuestTargetHolds(r.Context(), s.guestLinks.Store.GuestTarget(session.Link), mediaID, session.Filter())
 	if err == nil && !holds {
 		err = store.ErrGuestMediaRefused
 	}

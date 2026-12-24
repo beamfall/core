@@ -259,6 +259,21 @@ describe("GuestLinkPage opened", () => {
     expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 
+  it("stops when a heartbeat says the item is gone", async () => {
+    sessionStorage.setItem(STORAGE_KEY, CREDENTIAL);
+    renderPage();
+    const play = await screen.findByRole("button", { name: "Play" });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(play);
+    await waitFor(() => expect(video().src).toContain("signed-grant"));
+    routes["/api/guest/heartbeat"] = () => reply(404);
+    await act(() => vi.advanceTimersByTimeAsync(GUEST_HEARTBEAT_MS));
+    expect(await screen.findByRole("alert")).toHaveTextContent("not available");
+    expect(video()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close player" }));
+    expect(await screen.findByRole("button", { name: "Play" })).toBeVisible();
+  });
+
   it("sends no heartbeat for the next episode before the server grants it", async () => {
     sessionStorage.setItem(STORAGE_KEY, CREDENTIAL);
     routes["/api/guest/view"] = () => reply(200, show);

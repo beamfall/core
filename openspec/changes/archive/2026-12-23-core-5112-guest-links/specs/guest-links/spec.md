@@ -95,8 +95,9 @@ route SHALL refuse it, including browsing, search, Profiles, downloads and admin
 - **THEN** the server answers as if that `Media` does not exist
 
 #### Scenario: Shared item trashed during playback
-- **WHEN** an admin trashes the shared `Entity` while a guest is watching
-- **THEN** the server ends streams in progress and refuses later requests for them
+- **WHEN** an admin trashes the shared item, or the part of it that a guest is watching
+- **THEN** the server ends the stream in progress and refuses later requests for it
+- **AND** the guest page closes the player and says the item is not available
 
 #### Scenario: Media without a file on the server
 - **WHEN** the shared `Entity` holds `Media` that plays only from another origin, such as a live source
