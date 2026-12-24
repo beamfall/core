@@ -137,6 +137,9 @@ type batchUndo struct {
 	problems  []UndoProblem
 	// updated is the Media whose files or details this undo put back.
 	updated []MediaID
+	// returned is the Media this undo brought back to its Library, with the one
+	// it came from.
+	returned map[MediaID]LibraryID
 	// stays holds the files that could not be put back, by where they really
 	// are: nothing else can be put there.
 	stays map[string]bool
@@ -159,7 +162,7 @@ func (s *Store) newBatchUndo(ctx context.Context, tx *sql.Tx, now time.Time) (*b
 	if err != nil {
 		return nil, err
 	}
-	return &batchUndo{store: s, tx: tx, places: places, now: now, stays: map[string]bool{}}, nil
+	return &batchUndo{store: s, tx: tx, places: places, now: now, stays: map[string]bool{}, returned: map[MediaID]LibraryID{}}, nil
 }
 
 func (u *batchUndo) report(path, reason string) {
@@ -291,6 +294,7 @@ func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, librar
 			state.SourceLibraryID, item.MediaID); err != nil {
 			return err
 		}
+		u.returned[item.MediaID] = state.TargetLibraryID
 	}
 	if len(renamedRels) > 0 {
 		if err := updateSidecarCaptionRelPathsTx(ctx, u.tx, state.OldPath, renamedRels); err != nil {
@@ -519,6 +523,9 @@ func (u *batchUndo) undoPathMoveTx(ctx context.Context, item opBatchPathItem) er
 	}
 	if target == state.LibraryID {
 		return nil
+	}
+	for _, id := range media {
+		u.returned[id] = target
 	}
 	for _, path := range paths {
 		if _, err := u.tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file WHERE path = ? AND missing_at_ms IS NULL)`, state.LibraryID, path); err != nil {

@@ -1157,6 +1157,9 @@ func (s *Store) ExecuteManagedMediaMove(
 	if err != nil {
 		return ManagedMoveResult{}, err
 	}
+	if slices.ContainsFunc(plan.Items, func(item ManagedMovePlanItem) bool { return item.ConflictReason == string(errMoveSplitsMedia) }) {
+		return ManagedMoveResult{}, errMoveSplitsMedia
+	}
 	if plan.HasConflicts {
 		return ManagedMoveResult{}, ValidationError("destination already holds one or more conflicting paths")
 	}
@@ -1469,6 +1472,26 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 		}
 	}
 
+	if sourceLibraryID == destinationLibraryID {
+		return plan, internal, nil
+	}
+	var sources []string
+	var items []int
+	for i, item := range plan.Items {
+		if item.Kind != "sidecar" {
+			sources, items = append(sources, item.SourcePath), append(items, i)
+		}
+	}
+	split, err := s.splitMediaMoves(ctx, s.catalogR, places, sourceLibraryID, destinationLibraryID, sources)
+	if err != nil {
+		return ManagedMovePlan{}, movePlanInternal{}, err
+	}
+	for i := range split {
+		if item := &plan.Items[items[i]]; !item.Conflict {
+			item.Conflict, item.ConflictReason = true, string(errMoveSplitsMedia)
+		}
+		plan.HasConflicts = true
+	}
 	return plan, internal, nil
 }
 

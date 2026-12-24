@@ -224,3 +224,92 @@ func TestHiddenTreeInheritsWithinItsRoot(t *testing.T) {
 	place(f.shown, f.path("A/Season/one.mp4"), nil)
 	check(map[string]bool{"A/Season": false})
 }
+
+func (f hiddenFixture) tree(t *testing.T) hiddenTree {
+	t.Helper()
+	library, _, err := f.st.healthLibraryLocked(t.Context(), undoScopeLibrary, f.filter)
+	writeScopeOK(t, err)
+	tree, err := f.st.hiddenTreeLocked(t.Context(), library, f.filter)
+	writeScopeOK(t, err)
+	return tree
+}
+
+// Where names that differ in letter case or Unicode form are two folders, a
+// visible one does not show the hidden one beside it.
+func TestHiddenTreeKeepsFoldersApart(t *testing.T) {
+	for name, names := range map[string][2]string{"case": {"Secret", "secret"}, "unicode form": {composed, decomposed}} {
+		t.Run(name, func(t *testing.T) {
+			f := newHiddenFixture(t, ".mp4", nil)
+			hidden, shown := names[0], names[1]
+			mkdirAt(t, f.path(hidden+"/Sub"))
+			if _, err := os.Lstat(f.path(shown)); err == nil {
+				t.Skip("the volume takes both names for one folder")
+			}
+			mkdirAt(t, f.path(shown+"/Sub"))
+			for id, dir := range map[MediaID]string{f.hidden: hidden, f.shown: shown} {
+				writeAt(t, f.path(dir+"/"+dir+".mp4"), "text")
+				execWriteScopeSQL(t, f.st, `UPDATE media_file SET path = ? WHERE media_id = ?`, f.path(dir+"/"+dir+".mp4"), id)
+			}
+			tree := f.tree(t)
+			for path, want := range map[string]bool{hidden: true, hidden + "/Sub": true, shown: false, shown + "/Sub": false} {
+				if got := tree.folder(f.path(path)); got != want {
+					t.Errorf("folder %s hidden = %v, want %v", path, got, want)
+				}
+			}
+			entry, err := f.st.FolderTree(t.Context(), undoScopeLibrary, f.root, 3, f.filter)
+			writeScopeOK(t, err)
+			node, err := f.st.MediaManagerFolderTree(t.Context(), undoScopeLibrary, f.root, 3, f.filter)
+			writeScopeOK(t, err)
+			for browser, answer := range map[string]any{"folder browser": entry, "manager tree": node} {
+				text, err := json.Marshal(answer)
+				writeScopeOK(t, err)
+				if strings.Contains(string(text), "/"+hidden) || !strings.Contains(string(text), "/"+shown) {
+					t.Errorf("%s: %s", browser, text)
+				}
+			}
+
+			// Two files of one folder, too.
+			for id, file := range map[MediaID]string{f.hidden: hidden, f.shown: shown} {
+				writeAt(t, f.path("Both/"+file+".mp4"), "text")
+				execWriteScopeSQL(t, f.st, `UPDATE media_file SET path = ? WHERE media_id = ?`, f.path("Both/"+file+".mp4"), id)
+			}
+			tree = f.tree(t)
+			if !tree.file(f.path("Both/"+hidden+".mp4")) || tree.file(f.path("Both/"+shown+".mp4")) {
+				t.Error("one of two files decides for the other")
+			}
+		})
+	}
+}
+
+// Another spelling of a hidden folder or file is hidden too where it reaches
+// the same one, and where the disk cannot tell.
+func TestHiddenTreeHidesOtherSpellings(t *testing.T) {
+	for name, names := range map[string][2]string{"case": {"Secret", "secret"}, "unicode form": {composed, decomposed}} {
+		for _, gone := range []bool{false, true} {
+			title := name + " on disk"
+			if gone {
+				title = name + " gone"
+			}
+			t.Run(title, func(t *testing.T) {
+				f := newHiddenFixture(t, ".mp4", nil)
+				path := f.path(names[0] + "/" + names[0] + ".mp4")
+				if !gone {
+					needFolding(t, f.root, name == "case", name != "case")
+					writeAt(t, path, "text")
+				}
+				execWriteScopeSQL(t, f.st, `UPDATE media_file SET path = ? WHERE media_id = ?`, path, f.hidden)
+				tree := f.tree(t)
+				for _, dir := range names {
+					if !tree.folder(f.path(dir)) || !tree.folder(f.path(dir+"/Sub")) {
+						t.Errorf("folder %s is not hidden", dir)
+					}
+					for _, file := range names {
+						if !tree.file(f.path(dir + "/" + file + ".mp4")) {
+							t.Errorf("file %s/%s.mp4 is not hidden", dir, file)
+						}
+					}
+				}
+			})
+		}
+	}
+}

@@ -2589,8 +2589,9 @@ func managedMediaPaths(ctx context.Context, tx *sql.Tx, path, kind string, foldC
 }
 
 type managedMediaRow struct {
-	id   int64
-	path string
+	id    int64
+	path  string
+	media MediaID
 }
 
 // managedMediaRows returns the media_file rows that match path exactly (for any
@@ -2606,7 +2607,7 @@ type managedMediaRow struct {
 // it folds case, /Photos and /photos name one folder, so saved paths under
 // either spelling are descendants (an external case-only rename must not strand
 // them); otherwise the comparison is exact and byte-wise.
-func managedMediaRows(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, where string, args ...any) ([]managedMediaRow, error) {
+func managedMediaRows(ctx context.Context, tx rowQuerier, path, kind string, foldCase bool, where string, args ...any) ([]managedMediaRow, error) {
 	prefix := path + string(filepath.Separator)
 	match := `path = ?`
 	switch {
@@ -2620,7 +2621,7 @@ func managedMediaRows(ctx context.Context, tx *sql.Tx, path, kind string, foldCa
 		args = append(args, path)
 	}
 	//nolint:gosec // G202: where and match are fixed text; every value is bound as an argument.
-	rows, err := tx.QueryContext(ctx, `SELECT rowid, path FROM media_file WHERE `+where+` AND `+match, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT rowid, path, media_id FROM media_file WHERE `+where+` AND `+match, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -2628,7 +2629,7 @@ func managedMediaRows(ctx context.Context, tx *sql.Tx, path, kind string, foldCa
 	var out []managedMediaRow
 	for rows.Next() {
 		var row managedMediaRow
-		if err := rows.Scan(&row.id, &row.path); err != nil {
+		if err := rows.Scan(&row.id, &row.path, &row.media); err != nil {
 			return nil, err
 		}
 		if managedPathWithin(row.path, path, prefix, foldCase) {
