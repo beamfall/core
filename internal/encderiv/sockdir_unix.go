@@ -38,9 +38,9 @@ const (
 // pid for a dead server's (a container restarts its server with the same pid).
 var liveSocketDirs sync.Map
 
-// socketDirMu is held while a directory is made and registered, and while the
-// sweep judges and removes one, so a directory not yet registered is never
-// taken for an orphan.
+// socketDirMu is held while a directory is made and registered, while a run's
+// end removes and deregisters it, and while the sweep judges and removes one,
+// so a directory being made or removed is never taken for an orphan.
 var socketDirMu sync.Mutex
 
 // SweepSocketDirs removes the socket directories (bfo-*) that a server which

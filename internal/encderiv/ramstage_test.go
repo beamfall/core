@@ -7,6 +7,18 @@ import (
 	"testing"
 )
 
+// privateTempDir is t.TempDir without group or other access. t.TempDir's mode
+// follows the umask, and under 0002 it is group-writable, which NewRAMStage
+// refuses.
+func privateTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- a directory needs its execute bit
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestRAMStageBoundsReservations(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "ram")
 	stage, err := NewRAMStage(root, 10<<20)
@@ -55,7 +67,7 @@ func TestRAMStageBoundsReservations(t *testing.T) {
 }
 
 func TestRAMStageRefusesUnboundedAndOversizedJobs(t *testing.T) {
-	stage, err := NewRAMStage(t.TempDir(), 1<<20)
+	stage, err := NewRAMStage(privateTempDir(t), 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +111,7 @@ func TestNewRAMStageValidatesItsRoot(t *testing.T) {
 }
 
 func TestRAMStageSweepRemovesLeftoverJobs(t *testing.T) {
-	root := t.TempDir()
+	root := privateTempDir(t)
 	stage, err := NewRAMStage(root, 1<<20)
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +142,7 @@ func TestRAMStageSweepRemovesLeftoverJobs(t *testing.T) {
 // directory writes only ciphertext there, and leaves nothing once released.
 func TestRunStagesOnRAMStageDirWithoutPlaintext(t *testing.T) {
 	fx, job := newJobFixture(t)
-	stage, err := NewRAMStage(t.TempDir(), 64<<20)
+	stage, err := NewRAMStage(privateTempDir(t), 64<<20)
 	if err != nil {
 		t.Fatal(err)
 	}

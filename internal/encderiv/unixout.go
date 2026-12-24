@@ -918,6 +918,10 @@ func (o *unixOutput) abort() {
 // directory.
 func (o *unixOutput) close() {
 	o.loops.Wait()
+	// Removing and deregistering the directory is one step to a sweep, which
+	// would otherwise find it unregistered and take it for a predecessor's.
+	socketDirMu.Lock()
+	defer socketDirMu.Unlock()
 	if filepath.Base(o.dir) != unixPairSubdir {
 		_ = os.Remove(filepath.Join(o.dir, socketDirMarker))
 	}
