@@ -51,10 +51,12 @@ func TestWriteManagedTrashManifestIsAtomic(t *testing.T) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readManagedTrashManifest(dir)
+	pinned, err := openManagedTrashEntry(dir)
 	if err != nil {
-		t.Fatalf("readManagedTrashManifest after a failed rewrite: %v", err)
+		t.Fatalf("openManagedTrashEntry after a failed rewrite: %v", err)
 	}
+	defer pinned.close()
+	got := pinned.manifest
 	if got.ID != first.ID || got.OriginalPath != first.OriginalPath || got.Kind != first.Kind {
 		t.Fatalf("manifest = %#v, want the intact first record", got)
 	}

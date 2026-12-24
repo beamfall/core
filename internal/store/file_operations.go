@@ -195,9 +195,8 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	targets := make([]ownedPath, len(plan))
-	for i, m := range plan {
-		if _, targets[i], err = places.checkAction(libraryID, libraryID, FilePlanAction{
+	for _, m := range plan {
+		if _, _, err := places.checkAction(libraryID, libraryID, FilePlanAction{
 			Op: "move", SourcePath: m.oldPath, TargetPath: m.newPath, destRoot: m.destRoot,
 		}); err != nil {
 			return BulkOpBatch{}, err
@@ -206,13 +205,13 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 
 	// Trash existing targets first when policy == trash-existing.
 	type trashedExisting struct {
-		trashID      string
 		originalPath string
 		trashPath    string
 		trashDir     string
-		root         string
+		prior        []byte
 		move         managedMove
 	}
+	var replaced []MediaID
 	var trashedList []trashedExisting
 	rollbackTrashed := func() {
 		for i := len(trashedList) - 1; i >= 0; i-- {
@@ -223,7 +222,7 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 		}
 	}
 
-	for i, m := range plan {
+	for _, m := range plan {
 		if !m.trashExisting {
 			continue
 		}
@@ -232,8 +231,12 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 			return BulkOpBatch{}, err
 		}
 		// The trash knows files by where they really are.
-		existing := filepath.Join(filepath.Dir(targets[i].real), filepath.Base(m.target.path))
-		realRoot := places.roots[targets[i].root].real
+		displaced, ownErr := places.owner(libraryID, m.target.path)
+		if ownErr != nil {
+			rollbackTrashed()
+			return BulkOpBatch{}, ownErr
+		}
+		existing, realRoot := displaced.real, places.roots[displaced.root].real
 		trID, trErr := newManagedTrashID()
 		if trErr != nil {
 			rollbackTrashed()
@@ -273,13 +276,30 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 			return BulkOpBatch{}, err
 		}
 		trashedList = append(trashedList, trashedExisting{
-			trashID:      trID,
 			originalPath: existing,
 			trashPath:    trPath,
 			trashDir:     trDir,
-			root:         realRoot,
 			move:         mv,
 		})
+		foldCase := s.managedPathFoldsCase(existing)
+		gone, err := managedMediaIDsTx(ctx, tx, places.spellings(displaced), "file", foldCase)
+		if err == nil {
+			for _, path := range places.spellings(displaced) {
+				if err = markManagedMediaMissingTx(ctx, tx, path, "file", foldCase, now); err != nil {
+					break
+				}
+			}
+		}
+		if err == nil {
+			trashedList[len(trashedList)-1].prior, err = json.Marshal(pathItemTrashState{
+				movedFileState: movedState(realRoot, existing, trPath), TrashID: trID, LibraryID: libraryID, Root: realRoot, Kind: "file",
+			})
+		}
+		if err != nil {
+			rollbackTrashed()
+			return BulkOpBatch{}, err
+		}
+		replaced = append(replaced, gone...)
 	}
 
 	plan, err = s.prepareFileMoves(plan)
@@ -300,12 +320,7 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 
 	pathSeq := 0
 	for _, tr := range trashedList {
-		prior, mErr := json.Marshal(pathItemTrashState{TrashID: tr.trashID, LibraryID: libraryID, Root: tr.root})
-		if mErr != nil {
-			rollbackTrashed()
-			return BulkOpBatch{}, mErr
-		}
-		if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "trash", tr.originalPath, tr.trashPath, prior); err != nil {
+		if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "trash", tr.originalPath, tr.trashPath, tr.prior); err != nil {
 			rollbackTrashed()
 			return BulkOpBatch{}, err
 		}
@@ -344,8 +359,12 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 	}
 
 	for _, item := range plan[:moved] {
-		if eventErr := s.appendMediaEventLocked(ctx, MediaEventUpdated, item.mediaID, nil, now); eventErr != nil {
-			slog.Warn("media outbox event append failed", "kind", MediaEventUpdated, "media", item.mediaID, "error", eventErr)
+		replaced = append(replaced, item.mediaID)
+	}
+	slices.Sort(replaced)
+	for _, id := range slices.Compact(replaced) {
+		if eventErr := s.appendMediaEventLocked(ctx, MediaEventUpdated, id, nil, now); eventErr != nil {
+			slog.Warn("media outbox event append failed", "kind", MediaEventUpdated, "media", id, "error", eventErr)
 		}
 	}
 	return BulkOpBatch{ID: batchID, Kind: opKindOrganize, Affected: moved}, nil

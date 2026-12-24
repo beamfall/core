@@ -214,6 +214,20 @@ stays.
 - **WHEN** a moved file was deleted and an unrelated file has its old name
 - **THEN** the undo names it, and its catalog entry does not point at that file
 
+### Requirement: A trash record moves nothing from elsewhere
+
+The record of a trashed file lies in the Library, where others can edit it. An
+undo or restore SHALL refuse a record that names a file outside its own trash
+folder, reaches one through a link, or sends a companion to another folder than
+the file it came with. An undo SHALL also refuse a record that names another
+path than its journal.
+
+#### Scenario: A companion name leads out of the trash
+
+- **WHEN** a trash record names a companion `../../../notes.txt` and the trash is
+  undone
+- **THEN** the undo is refused and no file moves
+
 ### Requirement: Undo waits for a missing drive
 
 An undo SHALL fail, change nothing and stay available while a mount the batch

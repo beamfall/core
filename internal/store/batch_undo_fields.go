@@ -117,7 +117,7 @@ func fieldMarksTx(ctx context.Context, tx *sql.Tx, ids []MediaID, names []string
 	return marks, nil
 }
 
-func eachRow(ctx context.Context, tx *sql.Tx, scan func(*sql.Rows) error, query string, args ...any) error {
+func eachRow(ctx context.Context, tx rowQuerier, scan func(*sql.Rows) error, query string, args ...any) error {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err

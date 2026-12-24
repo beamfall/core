@@ -2113,7 +2113,7 @@ func (s *Store) FilePlanApply(
 			var manifestComps []managedTrashCompanion
 			for i, cp := range act.Companions {
 				tName := fmt.Sprintf("%03d-%s", i, filepath.Base(cp))
-				cTrash := filepath.Join(trDir, "companions", tName)
+				cTrash := filepath.Join(trDir, managedTrashCompanionsName, tName)
 				cmv, cpErr := s.prepareManagedMove(cp, cTrash)
 				if cpErr != nil {
 					rollbackAll()
@@ -2133,7 +2133,7 @@ func (s *Store) FilePlanApply(
 				return BulkOpBatch{}, nil, err
 			}
 			if len(ta.companions) > 0 {
-				if err := os.MkdirAll(filepath.Join(trDir, "companions"), 0o700); err != nil {
+				if err := os.MkdirAll(filepath.Join(trDir, managedTrashCompanionsName), 0o700); err != nil {
 					_ = os.RemoveAll(trDir)
 					rollbackAll()
 					return BulkOpBatch{}, nil, err
@@ -2492,7 +2492,7 @@ func (s *Store) FilePlanApply(
 		pruned := pruneEmptyDirsAfterMoves(executedMoves)
 		removedDirs = append(removedDirs, pruned...)
 		for _, dir := range pruned {
-			prior, _ := json.Marshal(pathItemMoveState{LibraryID: req.LibraryID})
+			prior, _ := json.Marshal(pathItemMoveState{movedFileState: movedState(places.rootByName(dir), dir, ""), LibraryID: req.LibraryID})
 			if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "rmdir", dir, "", prior); err != nil {
 				rollbackAll()
 				return BulkOpBatch{}, nil, err

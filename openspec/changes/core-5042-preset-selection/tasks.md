@@ -21,6 +21,7 @@
 - [x] 1.19 Undo a bulk edit and its written tags as one batch
 - [x] 1.20 Refuse a tag write that would change anything else in a file
 - [x] 1.21 Keep tag writes out of media files in this release
+- [x] 1.22 Undo and restore only what the trash record can rightly name
 
 ## 2. Releases
 

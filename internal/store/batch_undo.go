@@ -185,6 +185,13 @@ func (u *batchUndo) place(library LibraryID, path string) (own ownedPath, refusa
 // putBack moves a file or folder from where the batch left it to where it was,
 // and reports it when it cannot. stamp is what movedStamp said of it.
 func (u *batchUndo) putBack(library LibraryID, from, to, stamp string) (putBackResult, error) {
+	return u.putBackBy(library, from, to, stamp, func(move managedMove, _ ownedPath) error {
+		return executeManagedMove(move, from, to)
+	})
+}
+
+// putBackBy is putBack with another way to run the prepared move.
+func (u *batchUndo) putBackBy(library LibraryID, from, to, stamp string, run func(managedMove, ownedPath) error) (putBackResult, error) {
 	target, refusal, err := u.place(library, to)
 	if err != nil {
 		return putBackRefused, err
@@ -203,7 +210,7 @@ func (u *batchUndo) putBack(library LibraryID, from, to, stamp string) (putBackR
 	}
 	move, err := u.store.prepareManagedMove(from, to)
 	if err == nil {
-		err = executeManagedMove(move, from, to)
+		err = run(move, target)
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		if _, statErr := os.Lstat(to); statErr != nil { //nolint:gosec // checked by place above.
@@ -383,6 +390,9 @@ func (u *batchUndo) checkDrives(items []opBatchItem, pathItems []opBatchPathItem
 		if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
 			return err
 		}
+		if item.Op == "rmdir" && state.OldRoot == "" {
+			state.OldRoot = left[u.places.rootByName(item.SourcePath)] // Some batches lack it.
+		}
 		if err := see(state.movedFileState, item.TargetPath, item.SourcePath); err != nil {
 			return err
 		}
@@ -526,11 +536,12 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 	if state.TrashID == "" || state.Root == "" {
 		return "", nil
 	}
-	if _, _, err := u.place(library, item.SourcePath); err != nil {
+	own, refusal, err := u.place(library, item.SourcePath)
+	if err != nil {
 		return "", err
 	}
 	trashDir := filepath.Join(managedTrashRoot(state.Root), state.TrashID)
-	manifest, err := readManagedTrashManifest(trashDir)
+	pinned, err := openManagedTrashEntry(trashDir)
 	if errors.Is(err, os.ErrNotExist) {
 		// Restored from the trash since, or purged.
 		if _, statErr := os.Lstat(item.SourcePath); statErr != nil { //nolint:gosec // journaled by the batch.
@@ -543,7 +554,35 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 	if err != nil {
 		return "", err
 	}
-	result, err := u.putBack(library, manifest.TrashPath, manifest.OriginalPath, state.Stamp)
+	defer pinned.close()
+	// The manifest lies in the Library, where others may write. The journal
+	// does not, so it says which file this is.
+	manifest := pinned.manifest
+	named, namedRefusal := u.places.owner(library, manifest.OriginalPath)
+	if (refusal == nil) != (namedRefusal == nil) || nameKey(named.real, true, true) != nameKey(own.real, true, true) ||
+		state.Kind != "" && manifest.Kind != state.Kind {
+		return "", ValidationError("managed trash manifest does not match the change to undo: " + item.SourcePath)
+	}
+	realRoot, err := filepath.EvalSymlinks(state.Root)
+	if err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(realRoot)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	trashDirRel, err := managedRootRelative(state.Root, trashDir)
+	if err != nil {
+		return "", err
+	}
+	result, err := u.putBackBy(library, manifest.TrashPath, manifest.OriginalPath, state.Stamp, func(move managedMove, target ownedPath) error {
+		rel, err := managedRootRelative(realRoot, target.real)
+		if err != nil {
+			return err
+		}
+		return pinned.moveEntryOut(move, root, trashDirRel, rel)
+	})
 	if err != nil {
 		return "", err
 	}
@@ -554,7 +593,13 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 			kept = true
 			continue
 		}
-		companion, err := u.putBack(library, filepath.Join(trashDir, "companions", c.TrashName), c.OriginalPath, "")
+		companion, err := u.putBackBy(library, filepath.Join(trashDir, managedTrashCompanionsName, c.TrashName), c.OriginalPath, "", func(move managedMove, target ownedPath) error {
+			rel, err := managedRootRelative(realRoot, target.real)
+			if err != nil {
+				return err
+			}
+			return pinned.moveCompanionOut(move, root, trashDirRel, c.TrashName, rel)
+		})
 		if err != nil {
 			return "", err
 		}
@@ -581,7 +626,12 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 			u.updated = append(u.updated, media...)
 		}
 	}
-	if kept {
+	// A companion the manifest left out is still there, and stays.
+	beside, err := os.ReadDir(filepath.Join(trashDir, managedTrashCompanionsName))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if kept || slices.ContainsFunc(beside, func(file os.DirEntry) bool { return !isShareClientMetadata(file.Name()) }) {
 		return "", nil
 	}
 	return trashDir, nil
