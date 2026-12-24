@@ -108,8 +108,6 @@ func (s *Store) OrganizePreviewWithOptions(ctx context.Context, libraryID Librar
 	if err != nil {
 		return nil, err
 	}
-	// The resolver reads the store, so it runs before the lock.
-	opts.Spec, _ = s.resolveLibraryFileSpec(ctx, libraryID, opts.Spec, nil)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -157,8 +155,6 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	// The resolver reads the store, so it runs before the lock.
-	opts.Spec, _ = s.resolveLibraryFileSpec(ctx, libraryID, opts.Spec, nil)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -719,6 +715,13 @@ func (s *Store) organizePlanWithOptionsLocked(
 	opts OrganizeOptions,
 	roots []string,
 ) (plan, skipped []organizeMove, err error) {
+	owner, familyScope, err := s.libraryFileManagementLocked(ctx, q, libraryID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if opts.Spec == nil {
+		opts.Spec = owner.Spec
+	}
 	chosenPresetID := ""
 	if opts.Spec != nil {
 		policy, err := s.loadLibraryFilePolicySQL(ctx, q, libraryID)
@@ -773,7 +776,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 
 	rows, err := q.QueryContext(ctx, `
 		SELECT m.id, m.title, COALESCE(ms.sort_title, ''), COALESCE(m.year, 0), m.media_class,
-		       f.path, f.version_label, f.part_ordinal
+		       f.path, f.version_label, f.part_ordinal, f.part_role
 		FROM media m
 		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
 		LEFT JOIN media_sort_title ms ON ms.media_id = m.id
@@ -794,15 +797,29 @@ func (s *Store) organizePlanWithOptionsLocked(
 		oldPath      string
 		versionLabel string
 		partOrdinal  int
+		partRole     string
 	}
+	type version struct {
+		id    MediaID
+		label string
+	}
+	// Copies of one part share its ordinal.
+	partOrdinals := map[version]map[int]bool{}
 	var fileRows []mediaFileRow
 	for rows.Next() {
 		var r mediaFileRow
-		if err := rows.Scan(&r.id, &r.title, &r.sortTitle, &r.year, &r.mediaClass, &r.oldPath, &r.versionLabel, &r.partOrdinal); err != nil {
+		if err := rows.Scan(&r.id, &r.title, &r.sortTitle, &r.year, &r.mediaClass, &r.oldPath, &r.versionLabel, &r.partOrdinal, &r.partRole); err != nil {
 			return nil, nil, err
 		}
 		if idFilter != nil && !idFilter[r.id] {
 			continue
+		}
+		if r.partRole == "" {
+			v := version{r.id, r.versionLabel}
+			if partOrdinals[v] == nil {
+				partOrdinals[v] = map[int]bool{}
+			}
+			partOrdinals[v][r.partOrdinal] = true
 		}
 		fileRows = append(fileRows, r)
 	}
@@ -829,8 +846,10 @@ func (s *Store) organizePlanWithOptionsLocked(
 		return c
 	}
 
+	// Name every file first. One that keeps its path holds it whatever the row
+	// order, so no other file is planned onto it.
 	plannedTargets := make(map[string]MediaID)
-	plan = make([]organizeMove, 0, len(fileRows))
+	moves := make([]organizeMove, 0, len(fileRows))
 
 	for _, r := range fileRows {
 		meta, ok := metaCache[r.id]
@@ -868,9 +887,18 @@ func (s *Store) organizePlanWithOptionsLocked(
 		if r.year > 0 {
 			yearStr = strconv.Itoa(r.year)
 		}
+		// Ordinals count from 0 and names from 1. The only part of a version
+		// needs no number.
+		partNumber := 0
+		switch {
+		case r.partRole != "":
+			partNumber = r.partOrdinal
+		case r.partOrdinal > 0 || len(partOrdinals[version{r.id, r.versionLabel}]) > 1:
+			partNumber = r.partOrdinal + 1
+		}
 		partStr := ""
-		if r.partOrdinal > 0 {
-			partStr = strconv.Itoa(r.partOrdinal)
+		if partNumber > 0 {
+			partStr = strconv.Itoa(partNumber)
 		}
 		sortTitle := r.sortTitle
 		if sortTitle == "" {
@@ -890,13 +918,15 @@ func (s *Store) organizePlanWithOptionsLocked(
 			Relations:    meta.relations,
 			Tags:         meta.tags,
 		})
+		keep := organizeMove{mediaID: r.id, title: r.title, oldPath: r.oldPath, newPath: r.oldPath}
 		if skip {
-			// Its path stays taken, so nothing else is planned onto it.
+			keep.conflictMsg = fileSkipReason
 			plannedTargets[normKey(r.oldPath)] = r.id
-			skipped = append(skipped, organizeMove{mediaID: r.id, title: r.title, oldPath: r.oldPath, newPath: r.oldPath})
+			skipped = append(skipped, keep)
 			continue
 		}
 		if rel == "" {
+			plannedTargets[normKey(r.oldPath)] = r.id
 			continue
 		}
 
@@ -921,7 +951,38 @@ func (s *Store) organizePlanWithOptionsLocked(
 			plannedTargets[normKey(newPath)] = r.id
 			continue
 		}
+		// A preset's name must read back as the same item. A template written by
+		// hand is the operator's own choice.
+		if naming.preset != nil && owner.ParsePath != nil {
+			parse := func(path string) (sdk.ParsedMedia, bool) { return owner.ParsePath(path, familyScope) }
+			part := partNumber
+			if r.partRole != "" {
+				part = 0
+			}
+			if !nameKeepsIdentity(parse, r.oldPath, newPath, meta.fields, part) {
+				keep.conflictMsg = fileMisreadReason
+				plannedTargets[normKey(r.oldPath)] = r.id
+				skipped = append(skipped, keep)
+				continue
+			}
+		}
+		moves = append(moves, organizeMove{
+			mediaID:    r.id,
+			title:      r.title,
+			oldPath:    r.oldPath,
+			newPath:    newPath,
+			owningRoot: owningRoot,
+			destRoot:   destRoot,
+		})
+	}
 
+	moving := make(map[string]bool, len(moves))
+	for _, m := range moves {
+		moving[normKey(m.oldPath)] = true
+	}
+	plan = make([]organizeMove, 0, len(moves))
+	for _, m := range moves {
+		newPath, destRoot := m.newPath, m.destRoot
 		// Collision detection: intra-batch (including intra-media multi-version/part)
 		// and existing on-disk targets.
 		key := normKey(newPath)
@@ -952,17 +1013,21 @@ func (s *Store) organizePlanWithOptionsLocked(
 			case OrganizeCollisionTrashExisting:
 				if inBatch {
 					conflict = true
-					if batchOwner == r.id {
+					if batchOwner == m.mediaID {
 						conflictMsg = "intra-media version/part collision at " + newPath
 					} else {
 						conflictMsg = "multiple media items target the same path: " + newPath
 					}
+				} else if moving[key] {
+					// Trashing it would lose a file this plan is renaming.
+					conflict = true
+					conflictMsg = "organize target is the current path of a file this plan moves: " + newPath
 				} else if onDisk {
 					trashExisting = true
 				}
 			default: // OrganizeCollisionFail
 				conflict = true
-				if inBatch && batchOwner == r.id {
+				if inBatch && batchOwner == m.mediaID {
 					conflictMsg = "intra-media version/part collision at " + newPath
 				} else if inBatch {
 					conflictMsg = "multiple media items target the same path: " + newPath
@@ -972,9 +1037,9 @@ func (s *Store) organizePlanWithOptionsLocked(
 			}
 		}
 
-		plannedTargets[key] = r.id
+		plannedTargets[key] = m.mediaID
 
-		unit, unitErr := s.resolveFileUnitLocked(ctx, q, libraryID, r.oldPath, opts.Spec, nil)
+		unit, unitErr := s.resolveFileUnitLocked(ctx, q, libraryID, m.oldPath, opts.Spec, owner.InteractiveSidecars)
 		if unitErr != nil {
 			return nil, nil, unitErr
 		}
@@ -986,18 +1051,12 @@ func (s *Store) organizePlanWithOptionsLocked(
 			}
 		}
 
-		plan = append(plan, organizeMove{
-			mediaID:       r.id,
-			title:         r.title,
-			oldPath:       r.oldPath,
-			newPath:       newPath,
-			owningRoot:    owningRoot,
-			destRoot:      destRoot,
-			companions:    compPlans,
-			conflict:      conflict,
-			conflictMsg:   conflictMsg,
-			trashExisting: trashExisting,
-		})
+		m.newPath = newPath
+		m.companions = compPlans
+		m.conflict = conflict
+		m.conflictMsg = conflictMsg
+		m.trashExisting = trashExisting
+		plan = append(plan, m)
 	}
 	return plan, skipped, nil
 }

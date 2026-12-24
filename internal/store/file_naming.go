@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strconv"
 	"strings"
 
 	sdk "github.com/beamfall/plugin-sdk"
@@ -12,6 +13,52 @@ import (
 const fileOpSkip = "skip"
 
 const fileSkipReason = "the naming preset has no name for this item; it keeps its current name"
+
+const fileMisreadReason = "a scan would read the preset's name for this item as a different item; it keeps its current name"
+
+// parsedIdentity is what a file's path says it is.
+type parsedIdentity struct {
+	class       string
+	hasSequence bool // the number itself can be corrected apart from the file
+	index       int
+	indexEnd    int
+}
+
+func identityOf(parsed sdk.ParsedMedia) (identity parsedIdentity, part int) {
+	identity = parsedIdentity{class: parsed.Class, hasSequence: parsed.Sequence != ""}
+	if parsed.PartGroup != "" {
+		return identity, parsed.Index
+	}
+	identity.index, identity.indexEnd = parsed.Index, parsed.IndexEnd
+	return identity, 0
+}
+
+// nameKeepsIdentity reports whether a scan reads newPath as the item the
+// catalog holds: the class and numbers in fields, the same part, and still a
+// year if oldPath carries one. A value the catalog took from elsewhere may
+// instead match what oldPath already says, so a rename never makes the reading
+// worse.
+func nameKeepsIdentity(parse func(path string) (sdk.ParsedMedia, bool), oldPath, newPath string, fields map[string]string, part int) bool {
+	number := func(name string) int {
+		n, _ := strconv.Atoi(fields[name])
+		return n
+	}
+	renamed, renamedOK := parse(newPath)
+	current, currentOK := parse(oldPath)
+	if !renamedOK {
+		return !currentOK
+	}
+	got, gotPart := identityOf(renamed)
+	was, wasPart := identityOf(current)
+	if wasPart > 0 {
+		part = wasPart
+	}
+	return gotPart == part && (renamed.Year > 0 || current.Year == 0) &&
+		(got.class == fields["class"] || got.class == was.class) &&
+		(got.hasSequence == (fields["sequence"] != "") || got.hasSequence == was.hasSequence) &&
+		(got.index == number("index") || got.index == was.index) &&
+		(got.indexEnd == number("index-end") || got.indexEnd == was.indexEnd)
+}
 
 // organizeNaming names Media for one organize template. A preset's template
 // selects as that preset does, through its alternatives and conditions; any

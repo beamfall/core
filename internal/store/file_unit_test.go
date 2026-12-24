@@ -257,13 +257,13 @@ func TestFileUnitWiredIntoRenameMoveBatchRenameDeleteRestoreAndCaptionRelPath(t 
 		t.Fatal(err)
 	}
 
-	st.SetFileManagementSpecResolver(func(_ context.Context, _ LibraryID) (*sdk.FileManagementSpec, []string) {
-		return &sdk.FileManagementSpec{
+	st.SetFileManagementResolver(func(string) FileManagementPlugin {
+		return FileManagementPlugin{Spec: &sdk.FileManagementSpec{
 			StorageBacked: true,
 			CompanionSidecars: []sdk.CompanionSidecarSpec{
 				{Kind: "artwork", MatchMode: "stem-suffix", Suffixes: []string{"-poster"}, Extensions: []string{".jpg"}, RenameWithMedia: true},
 			},
-		}, []string{"funscript"}
+		}, InteractiveSidecars: []string{"funscript"}}
 	})
 
 	srcDir := filepath.Join(root, "Source")

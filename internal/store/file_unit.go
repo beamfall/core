@@ -13,14 +13,27 @@ import (
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
-// FileManagementSpecResolver resolves a Library's owning plugin
-// FileManagementSpec and Bundle.InteractiveSidecars extensions (lowercase, no
-// leading dot). Wired by the composition root; nil uses Core base defaults.
-type FileManagementSpecResolver func(ctx context.Context, libraryID LibraryID) (*sdk.FileManagementSpec, []string)
+// FileManagementPlugin is what a Library's owning plugin contributes to file
+// management. The zero value uses Core base defaults.
+type FileManagementPlugin struct {
+	Spec *sdk.FileManagementSpec
+	// InteractiveSidecars are Bundle.InteractiveSidecars extensions (lowercase,
+	// no leading dot).
+	InteractiveSidecars []string
+	// ParsePath reads a file path as a scan of a Library with this family scope
+	// would. Nil when the plugin has no parser that can run under the store lock.
+	ParsePath func(path, familyScope string) (sdk.ParsedMedia, bool)
+}
 
-// SetFileManagementSpecResolver registers the composition-root resolver for
-// per-library plugin FileManagementSpec and InteractiveSidecars.
-func (s *Store) SetFileManagementSpecResolver(fn FileManagementSpecResolver) {
+// FileManagementResolver looks up a plugin by its canonical ID, "" for a
+// Library bound to none. It runs with the store lock held, often inside a write
+// transaction, so it MUST NOT call the Store: a nested read lock deadlocks
+// against a waiting writer.
+type FileManagementResolver func(pluginID string) FileManagementPlugin
+
+// SetFileManagementResolver registers the composition root's plugin lookup.
+// Nil uses Core base defaults for every Library.
+func (s *Store) SetFileManagementResolver(fn FileManagementResolver) {
 	if fn == nil {
 		s.fileMgmtResolver.Store(nil)
 		return
@@ -28,20 +41,41 @@ func (s *Store) SetFileManagementSpecResolver(fn FileManagementSpecResolver) {
 	s.fileMgmtResolver.Store(&fn)
 }
 
-func (s *Store) resolveLibraryFileSpec(ctx context.Context, libraryID LibraryID, spec *sdk.FileManagementSpec, interactive []string) (*sdk.FileManagementSpec, []string) {
+// libraryFileManagementLocked returns what libraryID's plugin contributes and
+// the Library's family scope, read through the caller's reader or transaction.
+func (s *Store) libraryFileManagementLocked(ctx context.Context, q queryRower, libraryID LibraryID) (FileManagementPlugin, string, error) {
+	resolve := s.fileMgmtResolver.Load()
+	if resolve == nil || libraryID == "" {
+		return FileManagementPlugin{}, "", nil
+	}
+	var pluginID, familyScope sql.NullString
+	err := q.QueryRowContext(ctx, "SELECT plugin_id, family_scope FROM library WHERE id = ?", libraryID).Scan(&pluginID, &familyScope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FileManagementPlugin{}, "", nil
+	}
+	if err != nil {
+		return FileManagementPlugin{}, "", err
+	}
+	return (*resolve)(CanonicalPluginID(pluginID.String)), familyScope.String, nil
+}
+
+// resolveLibraryFileSpecLocked fills in whichever of spec and interactive the
+// caller did not supply from the Library's plugin.
+func (s *Store) resolveLibraryFileSpecLocked(ctx context.Context, q queryRower, libraryID LibraryID, spec *sdk.FileManagementSpec, interactive []string) (*sdk.FileManagementSpec, []string, error) {
 	if spec != nil && len(interactive) > 0 {
-		return spec, interactive
+		return spec, interactive, nil
 	}
-	if ptr := s.fileMgmtResolver.Load(); ptr != nil && *ptr != nil {
-		resolvedSpec, resolvedInteractive := (*ptr)(ctx, libraryID)
-		if spec == nil {
-			spec = resolvedSpec
-		}
-		if len(interactive) == 0 {
-			interactive = resolvedInteractive
-		}
+	owner, _, err := s.libraryFileManagementLocked(ctx, q, libraryID)
+	if err != nil {
+		return nil, nil, err
 	}
-	return spec, interactive
+	if spec == nil {
+		spec = owner.Spec
+	}
+	if len(interactive) == 0 {
+		interactive = owner.InteractiveSidecars
+	}
+	return spec, interactive, nil
 }
 
 // FileUnitCompanion describes one companion sidecar file coupled to a primary
@@ -98,7 +132,7 @@ func (s *Store) ResolveFileUnit(
 
 func (s *Store) resolveFileUnitLocked(
 	ctx context.Context,
-	q rowsQueryer,
+	q catalogQueryer,
 	libraryID LibraryID,
 	mediaPath string,
 	spec *sdk.FileManagementSpec,
@@ -113,7 +147,10 @@ func (s *Store) resolveFileUnitLocked(
 	ext := filepath.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
 
-	spec, interactiveSidecars = s.resolveLibraryFileSpec(ctx, libraryID, spec, interactiveSidecars)
+	spec, interactiveSidecars, err := s.resolveLibraryFileSpecLocked(ctx, q, libraryID, spec, interactiveSidecars)
+	if err != nil {
+		return FileUnit{}, err
+	}
 
 	foldCase := s.managedPathFoldsCase(dir)
 	catalogedInDir, distinctMediaCount, err := catalogedMediaInDirSQL(ctx, q, libraryID, dir, foldCase)

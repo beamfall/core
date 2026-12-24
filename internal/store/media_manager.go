@@ -1382,7 +1382,11 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 			}
 			// Preserve legacy sidecar discovery (.nfo, -poster, -fanart) when no
 			// plugin FileManagementSpec is registered for this Library.
-			if resolvedSpec, _ := s.resolveLibraryFileSpec(ctx, sourceLibraryID, spec, nil); resolvedSpec == nil {
+			resolvedSpec, _, specErr := s.resolveLibraryFileSpecLocked(ctx, s.catalogR, sourceLibraryID, spec, nil)
+			if specErr != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, specErr
+			}
+			if resolvedSpec == nil {
 				sidecars, scErr := DiscoverCompanionSidecars(src.Path)
 				if scErr != nil {
 					return ManagedMovePlan{}, movePlanInternal{}, scErr

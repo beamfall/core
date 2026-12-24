@@ -496,7 +496,10 @@ func (s *Store) MediaDiskTags(
 	if err != nil {
 		return nil, err
 	}
-	spec, _ := s.resolveLibraryFileSpec(ctx, libraryID, nil, nil)
+	spec, _, err := s.resolveLibraryFileSpecLocked(ctx, s.catalogR, libraryID, nil, nil)
+	if err != nil {
+		return nil, err
+	}
 	diskTags := reverseMapDiskTags(readDiskTagsForPath(ctx, s.catalogR, libraryID, filePath), filePath, spec)
 	if diskTags == nil {
 		diskTags = map[string][]string{}

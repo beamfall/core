@@ -23,6 +23,9 @@ import (
 // scrapers so that nothing leaves the machine.
 func filePlanServer(t *testing.T) string {
 	t.Helper()
+	// These tests scan when they mean to. A watched folder starts a scan of its
+	// own while a plan moves files, which can import one again at its old path.
+	t.Setenv("BEAMFALL_WATCHER_DISABLED", "1")
 	// The development seed designates an owner, whose session may add Libraries.
 	env := map[string]string{
 		"BEAMFALL_ADDR":         "127.0.0.1:0",
@@ -347,5 +350,111 @@ func TestFilmTVFilePlanSkipsAndRenamesInPlace(t *testing.T) {
 		if !slices.Contains(libraryFiles(t, root), name) {
 			t.Errorf("skipped file %q moved", name)
 		}
+	}
+}
+
+// TestFilmTVFilePlanNumbersParts (CORE-5042): the discs of a film are numbered
+// from 1, so a rename, a rescan and a second plan agree.
+func TestFilmTVFilePlanNumbersParts(t *testing.T) {
+	want := map[string]string{
+		"in/Alien (1979) cd1.avi": "Alien (1979)/Alien (1979) - cd1.avi",
+		"in/Alien (1979) cd2.avi": "Alien (1979)/Alien (1979) - cd2.avi",
+		"in/Heat.1995.cd1.avi":    "Heat (1995)/Heat (1995) - cd1.avi",
+		"in/Heat.1995.cd2.avi":    "Heat (1995)/Heat (1995) - cd2.avi",
+		"in/Heat.1995.cd3.avi":    "Heat (1995)/Heat (1995) - cd3.avi",
+		"in/Inception.2010.mkv":   "Inception (2010)/Inception (2010).mkv",
+	}
+	addr := filePlanServer(t)
+	root := writeFilePlanTree(t, slices.Collect(maps.Keys(want)))
+	library := createFilePlanLibrary(t, addr, "films", root)
+	plan, moves, skips := previewFilePlan(t, addr, library, root, "organize", "")
+	if !maps.Equal(moves, want) || len(skips) != 0 {
+		t.Fatalf("plan moves = %#v, skips %v; want %#v", moves, skips, want)
+	}
+	if applied, _ := applyFilePlan(t, addr, library, plan.PlanHash); applied != len(want) {
+		t.Fatalf("applied %d, want %d", applied, len(want))
+	}
+	scanFilePlanLibrary(t, addr, library)
+	if _, moves, skips := previewFilePlan(t, addr, library, root, "organize", ""); len(moves)+len(skips) != 0 {
+		t.Fatalf("second plan = %#v, skips %v; want no changes", moves, skips)
+	}
+
+	fresh := filePlanServer(t)
+	copied := writeFilePlanTree(t, slices.Collect(maps.Values(want)))
+	freshLibrary := createFilePlanLibrary(t, fresh, "films", copied)
+	if _, moves, skips := previewFilePlan(t, fresh, freshLibrary, copied, "organize", ""); len(moves)+len(skips) != 0 {
+		t.Fatalf("plan of correctly named files = %#v, skips %v; want no changes", moves, skips)
+	}
+}
+
+// TestFilmTVFilePlanInPlaceKeepsIdentity (CORE-5042): a name that a rescan of
+// the same folder would read as something else is not proposed.
+func TestFilmTVFilePlanInPlaceKeepsIdentity(t *testing.T) {
+	addr := filePlanServer(t)
+	unsafe := []string{
+		"Downloads/One.Piece.S21E1071.mkv",
+		"Downloads/[SubsPlease] Frieren - 05 (1080p) [ABCD1234].mkv",
+	}
+	root := writeFilePlanTree(t, append([]string{"Downloads/Breaking.Bad.S02E04.mkv", "One Piece/One.Piece.S21E1072.mkv"}, unsafe...))
+	library := createFilePlanLibrary(t, addr, "mixed", root)
+	template := ""
+	for _, preset := range filmtv.Bundle().FileManagement.Presets {
+		if preset.Default {
+			template = preset.Template[strings.LastIndex(preset.Template, "/")+1:]
+		}
+	}
+	_, moves, skips := previewFilePlan(t, addr, library, root, "rename", template)
+	wantMoves := map[string]string{
+		"Downloads/Breaking.Bad.S02E04.mkv": "Downloads/Breaking Bad - S02E04.mkv",
+		"One Piece/One.Piece.S21E1072.mkv":  "One Piece/One Piece - 1072.mkv",
+	}
+	if !maps.Equal(moves, wantMoves) || !slices.Equal(skips, unsafe) {
+		t.Fatalf("in place = %#v, skips %v; want %#v, %v", moves, skips, wantMoves, unsafe)
+	}
+
+	// Under their show's folder the same names read back, so organizing works.
+	plan, moves, skips := previewFilePlan(t, addr, library, root, "organize", "")
+	if len(moves) != 4 || len(skips) != 0 {
+		t.Fatalf("organize = %#v, skips %v; want 4 moves", moves, skips)
+	}
+	applyFilePlan(t, addr, library, plan.PlanHash)
+	scanFilePlanLibrary(t, addr, library)
+	if _, moves, skips := previewFilePlan(t, addr, library, root, "organize", ""); len(moves)+len(skips) != 0 {
+		t.Fatalf("second plan = %#v, skips %v; want no changes", moves, skips)
+	}
+}
+
+// TestFilmTVFilePlanKeepsWhatTheFileSays (CORE-5042): an NFO's air date and a
+// title shared by two shows do not change what a file is named for.
+func TestFilmTVFilePlanKeepsWhatTheFileSays(t *testing.T) {
+	want := map[string]string{
+		"One Piece/One Piece - 063.mkv":            "One Piece/Season 01/One Piece - 063.mkv",
+		"Synthetic Daily 2024-03-18.mkv":           "Synthetic Daily/Season 2024/Synthetic Daily - 2024-03-18.mkv",
+		"BG (1978)/Season 1/BG (1978) S01E01.mkv":  "BG (1978)/Season 01/BG (1978) - S01E01.mkv",
+		"BG (2003)/Season 1/BG (2003) S01E01.mkv":  "BG (2003)/Season 01/BG (2003) - S01E01.mkv",
+		"Plain/Season 01/Plain - S01E01 extra.mkv": "Plain/Season 01/Plain - S01E01 - extra.mkv",
+	}
+	addr := filePlanServer(t)
+	root := writeFilePlanTree(t, append(slices.Collect(maps.Keys(want)), "Named/Season 01/Named - S01E01.mkv"))
+	for name, aired := range map[string]string{
+		"One Piece/One Piece - 063":           "2001-02-21",
+		"Synthetic Daily 2024-03-18":          "2024-03-17",
+		"Named/Season 01/Named - S01E01":      "2011-04-17",
+		"BG (2003)/Season 1/BG (2003) S01E01": "2004-10-18",
+	} {
+		nfo := "<episodedetails><aired>" + aired + "</aired></episodedetails>"
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(name)+".nfo"), []byte(nfo), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	library := createFilePlanLibrary(t, addr, "mixed", root)
+	plan, moves, skips := previewFilePlan(t, addr, library, root, "organize", "")
+	if !maps.Equal(moves, want) || len(skips) != 0 {
+		t.Fatalf("plan moves = %#v, skips %v; want %#v", moves, skips, want)
+	}
+	applyFilePlan(t, addr, library, plan.PlanHash)
+	scanFilePlanLibrary(t, addr, library)
+	if _, moves, skips := previewFilePlan(t, addr, library, root, "organize", ""); len(moves)+len(skips) != 0 {
+		t.Fatalf("second plan = %#v, skips %v; want no changes", moves, skips)
 	}
 }

@@ -284,7 +284,7 @@ func (s *Store) AuditLibraryDiskHygiene(
 
 func (s *Store) auditLibraryDiskHygieneLocked(
 	ctx context.Context,
-	q rowsQueryer,
+	q catalogQueryer,
 	libraryID LibraryID,
 	spec *sdk.FileManagementSpec,
 	filter LibraryFilter,
@@ -293,7 +293,10 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 		return DiskHygieneReport{}, err
 	}
 
-	spec, interactive := s.resolveLibraryFileSpec(ctx, libraryID, spec, nil)
+	spec, interactive, err := s.resolveLibraryFileSpecLocked(ctx, q, libraryID, spec, nil)
+	if err != nil {
+		return DiskHygieneReport{}, err
+	}
 	roots, err := s.visibleLibraryRootsLocked(ctx, libraryID, filter)
 	if err != nil {
 		return DiskHygieneReport{}, err
@@ -807,7 +810,10 @@ func (s *Store) buildFilePlanLocked(
 	spec *sdk.FileManagementSpec,
 	filter LibraryFilter,
 ) (FilePlan, error) {
-	spec, _ = s.resolveLibraryFileSpec(ctx, req.LibraryID, spec, nil)
+	spec, _, err := s.resolveLibraryFileSpecLocked(ctx, q, req.LibraryID, spec, nil)
+	if err != nil {
+		return FilePlan{}, err
+	}
 	roots, err := s.visibleLibraryRootsLocked(ctx, req.LibraryID, filter)
 	if err != nil {
 		return FilePlan{}, err
@@ -974,7 +980,7 @@ func (s *Store) buildFilePlanLocked(
 					MediaID:     m.mediaID,
 					SourcePath:  m.oldPath,
 					TargetPath:  m.oldPath,
-					ConflictMsg: fileSkipReason,
+					ConflictMsg: m.conflictMsg,
 				})
 			}
 		}
@@ -1349,7 +1355,10 @@ func (s *Store) FilePlanApply(
 			return BulkOpBatch{}, nil, dErr
 		}
 	}
-	spec, _ = s.resolveLibraryFileSpec(ctx, req.LibraryID, spec, nil)
+	spec, _, err = s.resolveLibraryFileSpecLocked(ctx, tx, req.LibraryID, spec, nil)
+	if err != nil {
+		return BulkOpBatch{}, nil, err
+	}
 
 	results := make([]FileActionResult, 0, len(plan.Actions))
 	var updatedMedia []MediaID
