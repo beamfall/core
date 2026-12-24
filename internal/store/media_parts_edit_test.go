@@ -287,3 +287,53 @@ func TestCombineMediaMapsLastSourceResumeWithUnknownRuntime(t *testing.T) {
 		t.Fatalf("mapped resume = %+v, want position 3600 (3000 + 600), not watched, no runtime shorter than the position", progress)
 	}
 }
+
+// TestCombineMediaKeepsUnplayedPartsUnwatched: a finished disc one combined
+// with a disc two the Profile never played resumes at disc two, and only two
+// finished discs make a finished Media.
+func TestCombineMediaKeepsUnplayedPartsUnwatched(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		disc2       *PlaybackProgress
+		finishDisc2 bool
+		watched     bool
+	}{
+		{name: "disc two never played"},
+		{name: "disc two begun before disc one was finished", disc2: &PlaybackProgress{PositionSeconds: 600, DurationSeconds: 2400}},
+		{name: "both finished", disc2: &PlaybackProgress{DurationSeconds: 2400}, finishDisc2: true, watched: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := context.Background()
+			filter := LibraryFilter{Revealed: true, AllLibraries: true}
+			disc1, disc2, _, _ := partEditFixture(t, st)
+			policy := ResumePolicy{Class: MediaClassVideo}
+			if tc.disc2 != nil {
+				progress := *tc.disc2
+				progress.ProfileID, progress.MediaID = "profile-default", disc2
+				if err := st.UpsertPlaybackProgress(ctx, progress, tc.finishDisc2, policy); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+			if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+				ProfileID: "profile-default", MediaID: disc1, PositionSeconds: 3000, DurationSeconds: 3000,
+			}, true, policy); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.CombineMedia(ctx, disc1, []MediaID{disc2}, filter, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			progress, ok, err := st.PlaybackProgressFor(ctx, "profile-default", disc1)
+			if err != nil || !ok {
+				t.Fatalf("combined progress ok=%v err=%v", ok, err)
+			}
+			if progress.Watched != tc.watched || progress.PlayCount != 1 || !tc.watched && (progress.PositionSeconds != 3000 || progress.DurationSeconds != 5400) {
+				t.Fatalf("combined progress = %+v, want watched %v, one play, and unfinished Media resuming at 3000 of 5400", progress, tc.watched)
+			}
+			if err := st.rebuildEngagementProjections(ctx); err != nil {
+				t.Fatalf("rebuild: %v", err)
+			}
+		})
+	}
+}

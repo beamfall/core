@@ -908,6 +908,11 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 	if err != nil {
 		return err
 	}
+	unseen, err := watchedWithoutSourceTx(ctx, tx, source, target)
+	if err != nil {
+		return err
+	}
+	events = append(events, unseen...)
 	for _, event := range events {
 		event.Operation = playbackProjectionOperationCombineParts
 		event.MergedFromMediaID = string(source)
@@ -933,6 +938,10 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 			return err
 		default:
 			watched = current.watched && event.Watched
+			if current.watched {
+				// A finished target stands at its end, where source begins.
+				current.position = offset
+			}
 			playCount = max(current.playCount, playCount)
 			if current.updated >= event.UpdatedAtMS {
 				position, event.UpdatedAtMS, event.ContinueHidden = current.position, current.updated, current.hidden
@@ -950,6 +959,22 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 		}
 	}
 	return nil
+}
+
+// watchedWithoutSourceTx returns, for each Profile that finished target and
+// never played source, an event standing at the start of source: the combined
+// Media then resumes where the finished Parts end instead of reading watched.
+func watchedWithoutSourceTx(ctx context.Context, tx *sql.Tx, source, target MediaID) ([]playbackProjectionEvent, error) {
+	events, err := versionMergeProgressEventsTx(ctx, tx, target, source, false)
+	if err != nil {
+		return nil, err
+	}
+	events = slices.DeleteFunc(events, func(event playbackProjectionEvent) bool { return !event.Watched })
+	for i := range events {
+		events[i].MediaID = string(target)
+		events[i].PositionSeconds, events[i].Watched = 0, false
+	}
+	return events, nil
 }
 
 // mapCombinedResumeToSplitTx carries progress a Profile made on the combined
