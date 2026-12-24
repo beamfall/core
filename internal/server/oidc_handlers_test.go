@@ -583,4 +583,21 @@ func testOIDCUnlink(t *testing.T, query, count string, wantReleased []store.Devi
 	if !slices.Equal(released, wantReleased) {
 		t.Fatalf("released Devices = %v, want %v", released, wantReleased)
 	}
+	entries, err := st.ActivityEntries(ctx, store.ActivityQuery{Filter: store.LibraryFilter{AllLibraries: true}, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded []store.DeviceID
+	for _, entry := range entries {
+		if entry.Action != store.ActivityDeviceRevoke {
+			continue
+		}
+		if entry.TargetType != "device" || entry.SessionID != "session-manager" || entry.ProfileID != "profile-default" {
+			t.Errorf("revocation entry = %+v, want the Device as target and the admin as actor", entry)
+		}
+		recorded = append(recorded, store.DeviceID(entry.TargetID))
+	}
+	if !slices.Equal(recorded, wantReleased) {
+		t.Fatalf("recorded revocations = %v, want %v", recorded, wantReleased)
+	}
 }

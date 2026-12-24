@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -34,6 +35,7 @@ type OIDCStore interface {
 	UnlinkOIDCSubject(ctx context.Context, subjectKey string) (bool, error)
 	UnlinkOIDCSubjectWithOptions(ctx context.Context, subjectKey string, revokeDevices bool) (bool, []store.DeviceID, error)
 	EnrollOIDCSignInDevice(ctx context.Context, subjectKey string, device store.Device, sessionID store.SessionID, now time.Time) (store.Profile, store.Session, error)
+	AppendActivity(ctx context.Context, entry store.ActivityEntry) error
 }
 
 // ReleaseRevokedDevice ends what a revoked Device still holds: its in-flight
@@ -398,30 +400,30 @@ type oidcLinkSubjectRequest struct {
 	Issuer    string `json:"issuer"`
 }
 
-func (s *Server) requireAdminManagerOIDCScope(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) requireAdminManagerOIDCScope(w http.ResponseWriter, r *http.Request) (auth.Scope, bool) {
 	if r.Header.Get(auth.CSRFHeader) == "" {
 		writeError(w, r, http.StatusForbidden, "missing CSRF header")
-		return false
+		return auth.Scope{}, false
 	}
 	if rejectPublicPlainHTTPWebCredentials(w, r) {
-		return false
+		return auth.Scope{}, false
 	}
 	scope, err := s.auth.ScopeFromRequest(r.Context(), r)
 	if err != nil {
 		writeScopeError(w, r, err, "invalid session")
-		return false
+		return auth.Scope{}, false
 	}
 	if scope.SessionID == "" || scope.APITokenID != "" || scope.APIKeyID != "" || scope.DeviceRole != store.DeviceRoleManager || !scope.Admin {
 		writeError(w, r, http.StatusForbidden, "admin manager session required")
-		return false
+		return auth.Scope{}, false
 	}
-	return true
+	return scope, true
 }
 
 func (s *Server) oidcLinkSubject(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = r.Body.Close() }()
 	r.Body = http.MaxBytesReader(w, r.Body, maxControlBody)
-	if !s.requireAdminManagerOIDCScope(w, r) {
+	if _, ok := s.requireAdminManagerOIDCScope(w, r); !ok {
 		return
 	}
 	if s.oidc == nil {
@@ -475,7 +477,8 @@ func (s *Server) oidcLinkSubject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) oidcUnlinkSubject(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdminManagerOIDCScope(w, r) {
+	scope, ok := s.requireAdminManagerOIDCScope(w, r)
+	if !ok {
 		return
 	}
 	if s.oidc == nil {
@@ -523,8 +526,22 @@ func (s *Server) oidcUnlinkSubject(w http.ResponseWriter, r *http.Request) {
 		writeErrorCause(w, r, http.StatusInternalServerError, "could not unlink OIDC subject", err)
 		return
 	}
+	// The revocations are committed, so a client that leaves stops neither the
+	// records nor the releases.
+	ctx := context.WithoutCancel(r.Context())
 	for _, id := range revoked {
-		s.oidc.release(context.WithoutCancel(r.Context()), id)
+		if err := s.oidc.store.AppendActivity(ctx, store.ActivityEntry{
+			OccurredAt: time.Now().UTC(),
+			Action:     store.ActivityDeviceRevoke,
+			SessionID:  scope.SessionID,
+			DeviceID:   scope.DeviceID,
+			ProfileID:  scope.ProfileID,
+			TargetType: "device",
+			TargetID:   string(id),
+		}); err != nil {
+			slog.Error("OIDC unlink device revocation audit failed", "device", id, "error", err)
+		}
+		s.oidc.release(ctx, id)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"subjectKey":     subjectKey,
