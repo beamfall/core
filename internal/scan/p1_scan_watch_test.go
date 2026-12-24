@@ -2,8 +2,10 @@ package scan
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -92,7 +94,7 @@ func TestScanMissingGuardPerDeviceAndEmptyTransition(t *testing.T) {
 	}
 	byDevice := map[int64]deviceMissingCounts{
 		1: {present: 80, stale: 0},
-		2: {present: 10, stale: 10},
+		2: {present: 10, stale: 10, detached: 10},
 	}
 	if reason := missingPassSkipReasonWithDevices(90, 10, 80, 1, byDevice); !strings.Contains(reason, "per-device guard") {
 		t.Fatalf("per-device reason = %q, want per-device guard", reason)
@@ -120,5 +122,85 @@ func TestScanSidecarAndExtraNFCMatching(t *testing.T) {
 	}
 	if got := extraParentMediaID(root, extraPath, byDir, byDirTitle); got != "media-main" {
 		t.Fatalf("extraParentMediaID = %q, want media-main", got)
+	}
+}
+
+func TestScanMarksMissingAfterDeviceRenumber(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	var doomed []string
+	for i := range 30 {
+		path := writeScanFile(t, root, fmt.Sprintf("album/%02d.mp4", i), fmt.Appendf(nil, "file-%d", i))
+		if i < 25 {
+			doomed = append(doomed, path)
+		}
+	}
+	for i := range 40 {
+		writeScanFile(t, root, fmt.Sprintf("kept/%02d.mp4", i), fmt.Appendf(nil, "kept-%d", i))
+	}
+	st := storetest.Open(t)
+	req := Request{LibraryID: "library-local", Root: root}
+	if _, err := Scan(ctx, st, nil, nil, nil, nil, nil, req); err != nil {
+		t.Fatalf("first scan: %v", err)
+	}
+	// Deleted rows keep the old device number; survivors are restamped.
+	for _, path := range doomed {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var files []store.MediaFile
+	if err := st.ForEachMediaFileForLibrary(ctx, req.LibraryID, func(file store.MediaFile) error {
+		if slices.Contains(doomed, file.Path) {
+			files = append(files, file)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		identity := store.FileIdentity{Device: file.Device + 1, Inode: 1, CtimeNS: 1}
+		if err := st.RecordMediaFileIdentity(ctx, req.LibraryID, file.Path, file.ContentFingerprint, identity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale := 0
+	if err := st.ForEachMediaFileForLibrary(ctx, req.LibraryID, func(file store.MediaFile) error {
+		if slices.Contains(doomed, file.Path) && file.Device == files[0].Device+1 {
+			stale++
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stale != len(doomed) {
+		t.Fatalf("rows with a retired device = %d, want %d", stale, len(doomed))
+	}
+	time.Sleep(5 * time.Millisecond)
+	res, err := Scan(ctx, st, nil, nil, nil, nil, nil, req)
+	if err != nil {
+		t.Fatalf("second scan: %v", err)
+	}
+	if res.FilesMissing != len(doomed) {
+		t.Fatalf("FilesMissing = %d, want %d", res.FilesMissing, len(doomed))
+	}
+}
+
+func TestUnderEmptyDirectory(t *testing.T) {
+	root := t.TempDir()
+	writeScanFile(t, root, "full/a.mp4", []byte("a"))
+	writeScanFile(t, root, "mount/.keep", nil)
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"full/gone.mp4", false},
+		{"full/gone-folder/b.mp4", false},
+		{"mount/b.mp4", true},
+		{"mount/show/season/b.mp4", true},
+	} {
+		if got := underEmptyDirectory(root, filepath.Join(root, tc.path), map[string]bool{}); got != tc.want {
+			t.Errorf("underEmptyDirectory(%s) = %v, want %v", tc.path, got, tc.want)
+		}
 	}
 }

@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -354,17 +355,17 @@ func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
 		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", "an unverified path could not be kept present")
 		return nil
 	}
-	present, stale, byDevice, err := s.presentFilesUnderRoot(scanStarted)
+	var rootDev int64
+	if info, statErr := os.Stat(s.req.Root); statErr == nil {
+		rootDev = fileIdentityOf(info).Device
+	}
+	present, stale, byDevice, err := s.presentFilesUnderRoot(scanStarted, rootDev)
 	if err != nil {
 		return err
 	}
 	walked := s.walkMediaFiles
 	if s.prunedBeforeCheckpoint {
 		walked++
-	}
-	var rootDev int64
-	if info, statErr := os.Stat(s.req.Root); statErr == nil {
-		rootDev = fileIdentityOf(info).Device
 	}
 	if reason := missingPassSkipReasonWithDevices(present, stale, walked, rootDev, byDevice); reason != "" {
 		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", reason, "present", present, "unseen", stale)
@@ -380,6 +381,31 @@ func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
 type deviceMissingCounts struct {
 	present int
 	stale   int
+	// detached counts stale rows that look like they sit under an unmounted
+	// mount point; see underEmptyDirectory.
+	detached int
+}
+
+// underEmptyDirectory reports whether the nearest existing directory above
+// path, no higher than root, holds nothing but hidden entries or cannot be
+// read. An unmounted sub-mount leaves such a directory behind. A recorded
+// device number alone cannot show this: reboots and remounts renumber devices,
+// which strands the numbers of files deleted since the last scan.
+func underEmptyDirectory(root, path string, cache map[string]bool) bool {
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		if empty, ok := cache[dir]; ok {
+			return empty
+		}
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) && dir != root && dir != filepath.Dir(dir) {
+			continue
+		}
+		empty := err != nil || !slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+			return !strings.HasPrefix(entry.Name(), ".")
+		})
+		cache[dir] = empty
+		return empty
+	}
 }
 
 func checkScanRootReadable(root string) error {
@@ -403,11 +429,12 @@ func checkScanRootReadable(root string) error {
 // out of both counts: the walk skips them on purpose, so they say nothing about
 // the root's health, and counting them would let a library with more artwork
 // than media trip the guard on every rescan and never drop them.
-func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time) (present, stale int, byDevice map[int64]deviceMissingCounts, err error) {
+func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time, rootDev int64) (present, stale int, byDevice map[int64]deviceMissingCounts, err error) {
 	root := filepath.Clean(s.req.Root)
 	prefix := rootPrefix(root)
 	cutoff := scanStarted.UnixMilli()
 	byDevice = map[int64]deviceMissingCounts{}
+	emptyDirs := map[string]bool{}
 	err = s.st.ForEachMediaFileForLibrary(s.ctx, s.req.LibraryID, func(file store.MediaFile) error {
 		if file.Path != root && !strings.HasPrefix(file.Path, prefix) {
 			return nil
@@ -425,6 +452,9 @@ func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time) (present, s
 			counts.present++
 			if unseen {
 				counts.stale++
+				if rootDev != 0 && file.Device != rootDev && underEmptyDirectory(root, file.Path, emptyDirs) {
+					counts.detached++
+				}
 			}
 			byDevice[file.Device] = counts
 		}
@@ -444,10 +474,12 @@ func missingPassSkipReasonWithDevices(present, stale, walkedMediaFiles int, root
 		if dev == 0 || counts.stale == 0 {
 			continue
 		}
-		if rootDev != 0 && dev != rootDev && counts.stale == counts.present {
+		if counts.stale == counts.present && counts.detached == counts.stale {
 			return fmt.Sprintf("per-device guard: all %d present files on device %d would be marked missing", counts.present, dev)
 		}
-		if counts.present >= missingRatioGuardMinPresent && float64(counts.stale) > missingRatioGuardThreshold*float64(counts.present) {
+		// A device with nothing seen is either detached (above) or a retired
+		// number, so its ratio says nothing about a partial listing.
+		if counts.stale < counts.present && counts.present >= missingRatioGuardMinPresent && float64(counts.stale) > missingRatioGuardThreshold*float64(counts.present) {
 			return fmt.Sprintf("per-device missing-ratio guard: %d of %d present files on device %d would be marked missing (threshold %.0f%%)", counts.stale, counts.present, dev, missingRatioGuardThreshold*100)
 		}
 	}

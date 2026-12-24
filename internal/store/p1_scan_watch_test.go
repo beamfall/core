@@ -56,7 +56,7 @@ func TestTouchMediaFilesLastSeenSkipsMediaAndOutboxWrites(t *testing.T) {
 	}
 }
 
-func TestRecordFieldProvenancePreservesParserOwnedOnSameSource(t *testing.T) {
+func TestRecordFieldProvenanceClearsParserOwnedOnSameSource(t *testing.T) {
 	ctx := context.Background()
 	st := openSeeded(t)
 	lib, err := st.CreateLibrary(ctx, "Movies", false, "video", "profile-default")
@@ -103,8 +103,10 @@ func TestRecordFieldProvenancePreservesParserOwnedOnSameSource(t *testing.T) {
 	`, m.ID).Scan(&parserOwned); err != nil {
 		t.Fatalf("query parser_owned: %v", err)
 	}
-	if parserOwned != parserOwnedStable {
-		t.Fatalf("parser_owned = %d, want %d (preserved on same-source write)", parserOwned, parserOwnedStable)
+	// Tag hydration writes with the parser's own source; a later rescan must
+	// not treat its value as the parser's to replace.
+	if parserOwned != parserOwnedNone {
+		t.Fatalf("parser_owned = %d, want %d (cleared on same-source write)", parserOwned, parserOwnedNone)
 	}
 }
 

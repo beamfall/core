@@ -175,7 +175,7 @@ func recordFieldProvenanceTx(ctx context.Context, tx *sql.Tx, id MediaID, field 
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO media_field_provenance(media_id, field, source) VALUES (?, ?, ?)
 		ON CONFLICT(media_id, field) DO UPDATE SET source = excluded.source, parser_owned = 0
-		WHERE media_field_provenance.source <> excluded.source
+		WHERE (media_field_provenance.source <> excluded.source OR media_field_provenance.parser_owned <> 0)
 		  AND ? >= (SELECT rank FROM (`+sourceRankValues()+`) WHERE src = media_field_provenance.source)
 	`, id, field, string(source), metadataSourceRank(source))
 	return err
