@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/beamfall/core/internal/libencrypt"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -106,5 +107,44 @@ func TestScanCatalogsOriginalBytesThatReturn(t *testing.T) {
 	}
 	if got := liveMediaAt(t, st, libraryID, returned); got == "" || got == media {
 		t.Errorf("returned original backs Media %q, want one of its own", got)
+	}
+}
+
+// TestScanFollowsSwappedNamesInAnEncryptedLibrary: an Encrypted Library mints
+// random Media IDs, so a swapped file it lost could never get its own back.
+func TestScanFollowsSwappedNamesInAnEncryptedLibrary(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	libraryID, identifier := imageRuleLibrary(t, st, nil)
+	if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	cipher := scanCatalogCipher{libencrypt.NewManagerWithParams(scanSecrets{}, libencrypt.TestArgon2Params)}
+	if _, err := cipher.Provision(string(libraryID), libencrypt.UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	one := writeScanFile(t, root, "Show/one.mp4", []byte("the first episode"))
+	two := writeScanFile(t, root, "Show/two.mp4", []byte("the second episode"))
+	scanImageRuleLibrary(t, st, identifier, libraryID, root, 1)
+	first, second := liveMediaAt(t, st, libraryID, one), liveMediaAt(t, st, libraryID, two)
+	if first == "" || second == "" {
+		t.Fatalf("files back Media %q and %q, want one each", first, second)
+	}
+	for _, move := range [][2]string{{one, one + ".moving"}, {two, one}, {one + ".moving", two}} {
+		if err := os.Rename(move[0], move[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scanImageRuleLibrary(t, st, identifier, libraryID, root, 1)
+	if gotOne, gotTwo := liveMediaAt(t, st, libraryID, one), liveMediaAt(t, st, libraryID, two); gotOne != second || gotTwo != first {
+		t.Fatalf("after the swap Media = %q and %q, want %q and %q", gotOne, gotTwo, second, first)
 	}
 }

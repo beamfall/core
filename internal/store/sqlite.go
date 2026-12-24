@@ -3890,7 +3890,7 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 	}
 	// Files that traded names displace each other's rows one at a time. The one
 	// whose row went missing first takes it back at its new path.
-	if mediaID == "" && !plane.encrypted && !imported.managedAdmission {
+	if mediaID == "" && !imported.managedAdmission {
 		mediaID, versionLabel, partOrdinal, err = displacedFileMediaTx(ctx, tx, imported)
 		if err != nil {
 			return Media{}, MediaFile{}, false, nil, err
