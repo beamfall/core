@@ -397,7 +397,9 @@ func (s *Store) retentionRuleMatches(ctx context.Context, rule RetentionRule, me
 	return matches[mediaID], nil
 }
 
-// ApplyRetentionRules runs the ADR-0051 autonomous retention sweep.
+// ApplyRetentionRules runs the ADR-0051 autonomous retention sweep. Rules are
+// independent: one that cannot run, such as a rule whose Library was purged,
+// is reported in err and the rest still run.
 func (s *Store) ApplyRetentionRules(ctx context.Context, now time.Time) (trashed int, skipped bool, err error) {
 	rules, err := s.retentionRules(ctx)
 	if err != nil {
@@ -411,76 +413,89 @@ func (s *Store) ApplyRetentionRules(ctx context.Context, now time.Time) (trashed
 		return 0, true, ErrTrashDisabledConfirmationRequired
 	}
 	now = now.UTC()
+	var errs []error
 	for _, rule := range rules {
 		if !rule.Enabled {
 			continue
 		}
-		if err := s.validateRetentionRule(ctx, rule); err != nil {
-			return trashed, false, err
-		}
-		query, err := decodeRetentionSourceExpr(rule.SourceExpr)
+		count, err := s.applyRetentionRule(ctx, rule, now)
+		trashed += count
 		if err != nil {
-			return trashed, false, err
+			errs = append(errs, fmt.Errorf("retention rule %s: %w", rule.ID, err))
 		}
-		query.LibraryID = rule.TargetLibraryID
-		matches, err := s.retentionSourceMediaSet(ctx, rule, query)
-		if err != nil {
-			return trashed, false, err
-		}
-		candidates, err := s.retentionCandidates(ctx, rule.ID)
-		if err != nil {
-			return trashed, false, err
-		}
-		for id := range candidates {
-			if !matches[id] {
-				delete(candidates, id)
-			}
-		}
-		due := make([]MediaID, 0, len(matches))
-		for id := range matches {
-			c := candidates[id]
-			if c.FirstMatchedAt.IsZero() {
-				c.FirstMatchedAt = now
-			}
-			c.LastSeenAt = now
-			candidates[id] = c
-			if !c.HeldAt.IsZero() {
-				continue
-			}
-			kept, err := s.mediaFavoritedByAny(ctx, id)
-			if err != nil {
-				return trashed, false, err
-			}
-			if kept {
-				continue
-			}
-			if !c.FirstMatchedAt.Add(time.Duration(rule.GraceDays) * 24 * time.Hour).After(now) {
-				due = append(due, id)
-			}
-		}
-		sort.Slice(due, func(i, j int) bool { return due[i] < due[j] })
-		filter := LibraryFilter{AllowedIDs: []LibraryID{rule.TargetLibraryID}, Revealed: rule.RevealedAtAuthoring}
-		for _, id := range due {
-			if err := s.trashMediaAt(ctx, id, filter, now); err != nil {
-				return trashed, false, err
-			}
-			delete(candidates, id)
-			trashed++
-			if err := s.AppendActivity(ctx, ActivityEntry{
-				OccurredAt: now,
-				Action:     ActivityRetentionTrash,
-				TargetType: "retention_rule",
-				TargetID:   rule.ID,
-				LibraryID:  rule.TargetLibraryID,
-			}); err != nil {
-				return trashed, false, err
-			}
-		}
-		if err := s.saveRetentionCandidates(ctx, rule.ID, candidates, now); err != nil {
-			return trashed, false, err
+		if ctx.Err() != nil {
+			break
 		}
 	}
-	return trashed, false, nil
+	return trashed, false, errors.Join(errs...)
+}
+
+func (s *Store) applyRetentionRule(ctx context.Context, rule RetentionRule, now time.Time) (trashed int, err error) {
+	if err := s.validateRetentionRule(ctx, rule); err != nil {
+		return trashed, err
+	}
+	query, err := decodeRetentionSourceExpr(rule.SourceExpr)
+	if err != nil {
+		return trashed, err
+	}
+	query.LibraryID = rule.TargetLibraryID
+	matches, err := s.retentionSourceMediaSet(ctx, rule, query)
+	if err != nil {
+		return trashed, err
+	}
+	candidates, err := s.retentionCandidates(ctx, rule.ID)
+	if err != nil {
+		return trashed, err
+	}
+	for id := range candidates {
+		if !matches[id] {
+			delete(candidates, id)
+		}
+	}
+	due := make([]MediaID, 0, len(matches))
+	for id := range matches {
+		c := candidates[id]
+		if c.FirstMatchedAt.IsZero() {
+			c.FirstMatchedAt = now
+		}
+		c.LastSeenAt = now
+		candidates[id] = c
+		if !c.HeldAt.IsZero() {
+			continue
+		}
+		kept, err := s.mediaFavoritedByAny(ctx, id)
+		if err != nil {
+			return trashed, err
+		}
+		if kept {
+			continue
+		}
+		if !c.FirstMatchedAt.Add(time.Duration(rule.GraceDays) * 24 * time.Hour).After(now) {
+			due = append(due, id)
+		}
+	}
+	sort.Slice(due, func(i, j int) bool { return due[i] < due[j] })
+	filter := LibraryFilter{AllowedIDs: []LibraryID{rule.TargetLibraryID}, Revealed: rule.RevealedAtAuthoring}
+	for _, id := range due {
+		if err := s.trashMediaAt(ctx, id, filter, now); err != nil {
+			return trashed, err
+		}
+		delete(candidates, id)
+		trashed++
+		if err := s.AppendActivity(ctx, ActivityEntry{
+			OccurredAt: now,
+			Action:     ActivityRetentionTrash,
+			TargetType: "retention_rule",
+			TargetID:   rule.ID,
+			LibraryID:  rule.TargetLibraryID,
+		}); err != nil {
+			return trashed, err
+		}
+	}
+	if err := s.saveRetentionCandidates(ctx, rule.ID, candidates, now); err != nil {
+		return trashed, err
+	}
+	return trashed, nil
 }
 
 func (s *Store) retentionSourceMediaSet(ctx context.Context, rule RetentionRule, query SourceQuery) (map[MediaID]bool, error) {
