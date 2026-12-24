@@ -70,8 +70,12 @@ type cancellingProber struct {
 }
 
 func (p *cancellingProber) Probe(ctx context.Context, _ string) (ffmpeg.Probe, error) {
-	if p.calls.Add(1) == p.cancelAt {
+	switch n := p.calls.Add(1); {
+	case n == p.cancelAt:
 		p.cancel()
+	case n > p.cancelAt:
+		// Another worker is still inside cancel; its probe came first.
+		<-ctx.Done()
 	}
 	if err := ctx.Err(); err != nil {
 		return ffmpeg.Probe{}, err
@@ -135,7 +139,9 @@ func TestPreemptedScanLeavesFolderPreflightUndecided(t *testing.T) {
 			if parses != 0 {
 				t.Fatalf("plugin was asked to parse %d files on probes a cancelled scan never ran", parses)
 			}
-			if limit := prober.cancelAt + int64(workers); prober.calls.Load() > limit {
+			// Each worker can already hold one probe, and the walk can hand it
+			// one more file as the cancel lands.
+			if limit := prober.cancelAt + 2*int64(workers); prober.calls.Load() > limit {
 				t.Fatalf("%d probes started, want at most %d after cancelling on probe %d", prober.calls.Load(), limit, prober.cancelAt)
 			}
 		})
