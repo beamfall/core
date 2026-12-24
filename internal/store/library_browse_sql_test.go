@@ -70,7 +70,7 @@ func TestLibraryBrowseSQLMatchesGoPath(t *testing.T) {
 		}
 		if i%5 != 4 {
 			exec(`INSERT INTO media_field_date(media_id, field, field_type, value_ms) VALUES (?, 'release-date', 'date', ?)`,
-				id, int64(i-12)*86_400_000*120) // i == 12 is 1970-01-01, stored as 0
+				id, int64(i-13)*86_400_000*120) // i == 13 is 1970-01-01, stored as 0
 		}
 		if i%2 == 0 {
 			score := float64((i%9)+1) + 0.25
