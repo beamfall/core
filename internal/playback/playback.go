@@ -875,6 +875,9 @@ type decision struct {
 	subtitles        subtitleResolution
 	verdict          Decision
 	reason           string
+	// audioConverted marks a copied-video stream whose audio is re-encoded,
+	// which the reason alone does not tell.
+	audioConverted bool
 	streams          []StreamChoice
 	timeline         Timeline
 	assets           *AssetsInfo
@@ -2036,6 +2039,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			media:          media,
 			verdict:        "direct-stream",
 			reason:         reason,
+			audioConverted: encodeAudio,
 			streams:        []StreamChoice{hls},
 			timeline:       timeline,
 			parts:          parts,

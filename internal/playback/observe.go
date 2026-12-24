@@ -176,7 +176,7 @@ func (s *Service) observe(sessionID store.SessionID, dec decision, file store.Me
 		// The video is copied either way. Repackaging alone is a remux;
 		// converting the audio is a transcode the operator pays for.
 		obs.Method = PlayMethodRemux
-		if dec.reason == "audio-transcode-only" {
+		if dec.audioConverted {
 			obs.Method = PlayMethodTranscode
 		}
 		obs.Reason = cause

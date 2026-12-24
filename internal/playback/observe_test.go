@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -261,5 +262,26 @@ func TestEncodeStateReportsLeadAndPause(t *testing.T) {
 	st, ok = service.EncodeState("session-follower", "media-alpha")
 	if !ok || !st.Paused || st.LeadKnown {
 		t.Fatalf("follower encode state = %#v (ok %v), want leader's pause and no lead", st, ok)
+	}
+}
+
+// A container the client does not declare is a remux by reason, but the
+// operator still pays for audio that HLS packaging re-encodes.
+func TestPlayObservationCountsReencodedAudioInARemuxAsTranscode(t *testing.T) {
+	service, st, scope := capabilityTestService(t)
+	mediaID := importProbedMedia(t, st, "fp-mkv-opus-observation", "matroska", "h264", 1920, 1080,
+		[]store.MediaFileStream{videoStream("h264", "High", 0, ""), audioStream(1, "opus", 2)})
+	profile := browserProfile
+	profile.AudioCodecs = append(slices.Clone(profile.AudioCodecs), AudioCodecCap{Codec: "opus"})
+	resp, err := service.Info(context.Background(), scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: profile})
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	if resp.Decision != "direct-stream" || resp.Reason != "container-remux" {
+		t.Fatalf("Decision/Reason = %q/%q, want direct-stream/container-remux", resp.Decision, resp.Reason)
+	}
+	obs, ok := service.PlayObservation(scope.SessionID, mediaID)
+	if !ok || obs.Method != PlayMethodTranscode {
+		t.Fatalf("observation = %#v, want transcode for re-encoded audio", obs)
 	}
 }
