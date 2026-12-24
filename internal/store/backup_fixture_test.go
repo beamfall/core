@@ -422,6 +422,15 @@ func verifyHistoricalFixture(ctx context.Context, restoreDir string, encryptedID
 				}
 				expected.Tables[key] = migrated
 			}
+			if key == "catalog.pairing_code" && expected.Tables[key].Rows != 0 {
+				// Opening the Store hashes plaintext pairing codes. Hash the old
+				// rows with only that change.
+				hashed, err := fixtureHashedPairingCodes(ctx, db, names)
+				if err != nil {
+					return nil, nil, fmt.Errorf("%s expected hashed codes: %w", key, err)
+				}
+				expected.Tables[key] = hashed
+			}
 		}
 	}
 	var queue []fixtureQueueRow
@@ -1356,6 +1365,29 @@ func fixtureTableChecksum(ctx context.Context, db *sql.DB, table, selected strin
 		return fixtureTableExpectation{}, err
 	}
 	return fixtureRowsChecksum(rows)
+}
+
+// fixtureHashedPairingCodes returns the checksum pairing_code has once its one
+// plaintext code is replaced by its domain-separated SHA-256. The digest is computed here, not
+// with the Store's own helper, so a change to that helper fails the drill.
+func fixtureHashedPairingCodes(ctx context.Context, db *sql.DB, columns []fixtureSelectedColumn) (fixtureTableExpectation, error) {
+	var count int
+	var code string
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(code) FROM pairing_code`).Scan(&count, &code); err != nil {
+		return fixtureTableExpectation{}, err
+	}
+	if count != 1 {
+		return fixtureTableExpectation{}, fmt.Errorf("corpus holds %d pairing codes, want 1: hashing may reorder rows", count)
+	}
+	digest := sha256.Sum256([]byte("beamfall:pairing-code:v1:" + code))
+	selected := make([]string, len(columns))
+	for index, column := range columns {
+		selected[index] = quoteFixtureIdentifier(column.name)
+		if column.name == "code" {
+			selected[index] = "'" + hex.EncodeToString(digest[:]) + "'"
+		}
+	}
+	return fixtureTableChecksum(ctx, db, "pairing_code", strings.Join(selected, ", "), []string{"code"})
 }
 
 func fixtureRowsChecksum(rows *sql.Rows) (fixtureTableExpectation, error) {
