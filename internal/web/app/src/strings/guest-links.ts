@@ -37,6 +37,8 @@ export const guestLinkStrings = {
     guestLinkCopyFailed: "Copying did not work. Select the text and copy it.",
     guestLinkHomeOnly:
       "This server has no public address, so the link works only on your home network.",
+    guestLinkThisComputerOnly:
+      "You opened Beamfall at an address that exists only on this computer, so the link works only here.",
     guestLinksHeading: "Guest links",
     guestLinksLead: "Links that let a guest play one item with a password.",
     guestLinksEmpty: "No guest links yet. Create one from an item's page.",
@@ -93,6 +95,8 @@ export const guestLinkStrings = {
     guestLinkCopyFailed: "La copie n'a pas fonctionné. Sélectionnez le texte et copiez-le.",
     guestLinkHomeOnly:
       "Ce serveur n'a pas d'adresse publique. Le lien fonctionne donc seulement sur votre réseau domestique.",
+    guestLinkThisComputerOnly:
+      "Vous avez ouvert Beamfall à une adresse qui n'existe que sur cet ordinateur. Le lien fonctionne donc seulement ici.",
     guestLinksHeading: "Liens d'invité",
     guestLinksLead: "Des liens qui permettent à un invité de lire un élément avec un mot de passe.",
     guestLinksEmpty: "Aucun lien d'invité. Créez-en un à partir de la page d'un élément.",
@@ -150,6 +154,8 @@ export const guestLinkStrings = {
     guestLinkCopyFailed: "Kopieren hat nicht geklappt. Markiere den Text und kopiere ihn.",
     guestLinkHomeOnly:
       "Dieser Server hat keine öffentliche Adresse. Der Link funktioniert daher nur in deinem Heimnetz.",
+    guestLinkThisComputerOnly:
+      "Du hast Beamfall unter einer Adresse geöffnet, die es nur auf diesem Computer gibt. Der Link funktioniert daher nur hier.",
     guestLinksHeading: "Gastlinks",
     guestLinksLead: "Links, mit denen ein Gast einen Inhalt mit Passwort abspielen kann.",
     guestLinksEmpty: "Noch keine Gastlinks. Erstelle einen auf der Seite eines Inhalts.",
@@ -207,6 +213,8 @@ export const guestLinkStrings = {
     guestLinkCopyFailed: "No se pudo copiar. Selecciona el texto y cópialo.",
     guestLinkHomeOnly:
       "Este servidor no tiene una dirección pública, así que el enlace solo funciona en tu red doméstica.",
+    guestLinkThisComputerOnly:
+      "Abriste Beamfall en una dirección que solo existe en este equipo, así que el enlace solo funciona aquí.",
     guestLinksHeading: "Enlaces de invitado",
     guestLinksLead: "Enlaces que permiten a un invitado reproducir un elemento con contraseña.",
     guestLinksEmpty: "Aún no hay enlaces de invitado. Crea uno desde la página de un elemento.",
@@ -261,6 +269,8 @@ export const guestLinkStrings = {
     guestLinkCopyFailed: "Não foi possível copiar. Selecione o texto e copie.",
     guestLinkHomeOnly:
       "Este servidor não tem endereço público, então o link só funciona na sua rede doméstica.",
+    guestLinkThisComputerOnly:
+      "Você abriu o Beamfall em um endereço que só existe neste computador, então o link só funciona aqui.",
     guestLinksHeading: "Links de convidado",
     guestLinksLead: "Links que permitem a um convidado reproduzir um item com senha.",
     guestLinksEmpty: "Ainda não há links de convidado. Crie um na página de um item.",

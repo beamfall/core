@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, postJSON } from "@/lib/api";
 import { verifyAdminSession } from "@/lib/graphql";
-import { generateGuestPassword } from "@/lib/guestLinks";
+import { generateGuestPassword, guestLinkAddress } from "@/lib/guestLinks";
 import { I18nProvider } from "@/lib/i18n";
 import { shareOrigin } from "@/lib/shareAddress";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -98,14 +98,29 @@ describe("GuestLinkDialog", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("says a server with no public address only works at home", async () => {
+  it("says a link made at a loopback address works only on this computer", async () => {
     vi.mocked(shareOrigin).mockResolvedValue(null);
     renderDialog();
     await create();
     expect(await screen.findByLabelText("Link")).toHaveValue(
       `${window.location.origin}/web/guest/tok`,
     );
-    expect(screen.getByText(/only on your home network/)).toBeVisible();
+    expect(screen.getByText(/only on this computer/)).toBeVisible();
+    expect(screen.queryByText(/only on your home network/)).toBeNull();
+  });
+
+  it.each([
+    ["http://127.0.0.1:18951", "this-computer"],
+    ["http://[::1]:8080", "this-computer"],
+    ["http://192.168.1.20:8080", "home"],
+    ["https://media.example.com", "anywhere"],
+  ])("knows where a link made at %s opens", async (here, reach) => {
+    vi.mocked(shareOrigin).mockResolvedValue(null);
+    const signal = new AbortController().signal;
+    expect(await guestLinkAddress("/web/guest/tok", signal, here)).toEqual({
+      href: `${here}/web/guest/tok`,
+      reach,
+    });
   });
 
   it.each([

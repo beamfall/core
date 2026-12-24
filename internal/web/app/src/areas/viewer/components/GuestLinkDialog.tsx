@@ -18,6 +18,7 @@ import {
   createGuestLink,
   GUEST_PASSWORD_MAX,
   GUEST_PASSWORD_MIN,
+  type GuestLinkReach,
   type GuestLinkTarget,
   generateGuestPassword,
   guestLinkAddress,
@@ -57,7 +58,10 @@ export function GuestLinkDialog({
   const [hours, setHours] = useState(DEFAULT_HOURS);
   const [viewers, setViewers] = useState(1);
   const [adminPassword, setAdminPassword] = useState("");
-  const [address, setAddress] = useState({ href: "", homeOnly: false });
+  const [address, setAddress] = useState<{ href: string; reach: GuestLinkReach }>({
+    href: "",
+    reach: "anywhere",
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<StringKey | null>(null);
   const closing = useRef(new AbortController());
@@ -147,8 +151,10 @@ export function GuestLinkDialog({
                 copyLabel={t("guestLinkCopyPassword")}
               />
               <p className="m-0 text-sm text-muted-foreground">{t("guestLinkSeparate")}</p>
-              {address.homeOnly && (
-                <InlineAlert tone="warning">{t("guestLinkHomeOnly")}</InlineAlert>
+              {address.reach !== "anywhere" && (
+                <InlineAlert tone="warning">
+                  {t(address.reach === "home" ? "guestLinkHomeOnly" : "guestLinkThisComputerOnly")}
+                </InlineAlert>
               )}
             </div>
             <DialogFooter>

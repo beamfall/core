@@ -1,4 +1,5 @@
 import { getJSON, postJSON } from "./api";
+import { isLoopbackHost } from "./loopback";
 import { publicOrigin, shareOrigin } from "./shareAddress";
 
 // Guest links as an admin sees them (CORE-5112). The guest's own client is
@@ -40,17 +41,22 @@ export async function stopGuestLink(id: string): Promise<GuestLink> {
   return (await postJSON<{ link: GuestLink }>("/api/guest-links/stop", { id })).link;
 }
 
+/** Where a guest link's address opens. */
+export type GuestLinkReach = "anywhere" | "home" | "this-computer";
+
 /**
- * The full address for a new link's path, and whether it works away from home:
- * the server's public address, or this page's own when that is public.
+ * The full address for a new link's path, and where it opens: the server's
+ * public address, or this page's own when it has none.
  */
 export async function guestLinkAddress(
   path: string,
   signal: AbortSignal,
-): Promise<{ href: string; homeOnly: boolean }> {
-  const here = window.location.origin;
+  here = window.location.origin,
+): Promise<{ href: string; reach: GuestLinkReach }> {
   const origin = (await shareOrigin(signal).catch(() => null)) ?? publicOrigin(here);
-  return { href: (origin ?? here) + path, homeOnly: origin === null };
+  if (origin) return { href: origin + path, reach: "anywhere" };
+  const local = isLoopbackHost(new URL(here).hostname);
+  return { href: here + path, reach: local ? "this-computer" : "home" };
 }
 
 // No 0/o, 1/l/i: the password may be read out loud.
