@@ -4633,6 +4633,8 @@ type FastPathSnapshot struct {
 	// the number of live Parts in the default Version.
 	PartOrdinal int
 	PartCount   int
+	// CopyOf is the path of the file row that a further copy belongs to.
+	CopyOf string
 }
 
 // FastPathMediaSnapshot reads the current Media, file VersionLabel, and
@@ -4680,10 +4682,11 @@ func (s *Store) FastPathMediaSnapshot(ctx context.Context, libraryID LibraryID, 
 	snap.Extra = extra != 0
 
 	if fromCopy {
-		var one int
 		err = plane.reader.QueryRowContext(ctx, `
-			SELECT 1 FROM media_file_copy WHERE path = ? AND content_fingerprint = ?
-		`, path, fingerprint).Scan(&one)
+			SELECT f.path FROM media_file_copy c
+			JOIN media_file f ON f.content_fingerprint = c.content_fingerprint AND f.missing_at_ms IS NULL
+			WHERE c.path = ? AND c.content_fingerprint = ? AND f.media_id = ?
+		`, path, fingerprint, mediaID).Scan(&snap.CopyOf)
 		if errors.Is(err, sql.ErrNoRows) {
 			return FastPathSnapshot{}, nil
 		}
