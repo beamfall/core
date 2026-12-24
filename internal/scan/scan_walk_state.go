@@ -135,9 +135,8 @@ type scanWalkState struct {
 	// keepPresentFailed is set when a path the walk could not judge could
 	// not be kept present either, so the missing pass must not run.
 	keepPresentFailed atomic.Bool
-	// movedDevices holds, by recorded device number, the unchanged files this
-	// scan found on another number.
-	movedDevices map[int64]movedDevice
+	// mounts holds the drives the Library's files are on (scan_mounts.go).
+	mounts *scanMounts
 	// pendingTouchPaths batches unchanged fast-path files for a single
 	// TouchMediaFilesLastSeen transaction instead of per-file ImportMediaFile.
 	pendingTouchPaths []string
@@ -206,14 +205,17 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	if err != nil {
 		return nil, err
 	}
+	path = filepath.Clean(path)
 	if entry.IsDir() {
-		if s.checkpoint.LastPath != "" && subtreeBeforeCheckpoint(s.req.Root, filepath.Clean(path), s.checkpoint.LastPath) {
+		if s.checkpoint.LastPath != "" && subtreeBeforeCheckpoint(s.req.Root, path, s.checkpoint.LastPath) {
 			s.prunedBeforeCheckpoint = true
 			return nil, fs.SkipDir
 		}
+		if mount, _ := s.mounts.at(path); mount == path {
+			s.keepAbsentMount(path)
+		}
 		return nil, nil
 	}
-	path = filepath.Clean(path)
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
 	if !entry.Type().IsRegular() || titleFromPath(path) == "" || !mediaExtensions[ext] {
 		return nil, nil
@@ -236,6 +238,9 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	}
 	if s.imageRule.skips(path) {
 		return nil, nil
+	}
+	if err := s.noteMount(path); err != nil {
+		return nil, err
 	}
 	currentNow := now()
 	if info.ModTime().After(currentNow) {
@@ -355,8 +360,11 @@ func (s *scanWalkState) skipOrPropagate(path string, err error) error {
 	slog.Warn("scan: skipping unreadable or invalid file", "path", path, "error", err.Error())
 	// The path (a file, or a directory whose listing failed) is still on
 	// disk but unjudged: keep its catalogued files present rather than let
-	// the missing pass take them. A path that is gone is left to that pass.
-	if !errors.Is(err, fs.ErrNotExist) {
+	// the missing pass take them. A path that is gone is left to that pass,
+	// unless its whole drive went.
+	if errors.Is(err, fs.ErrNotExist) {
+		s.keepAbsentMount(path)
+	} else {
 		s.keepPresent(path)
 	}
 	return nil

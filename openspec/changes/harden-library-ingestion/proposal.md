@@ -4,8 +4,8 @@ Library imports must protect private metadata, preserve operator choices and tol
 
 ## What Changes
 
-Refuse unsafe photo delivery, guard scan reconciliation, import overlay artwork, defer ambiguous matches and bound trust in cached plugin revocations. Exercise the plugin wire contract across releases.
+Refuse unsafe photo delivery, record the drives a Library's files are on so that an absent drive keeps its files listed without holding up other deletions, import overlay artwork, defer ambiguous matches and bound trust in cached plugin revocations. Exercise the plugin wire contract across releases.
 
 ## Impact
 
-Core scan, identification, artwork, media delivery and plugin host. Catalog migration adds a condition to the search index update trigger.
+Core scan, identification, artwork, media delivery and plugin host. The recorded drives are kept in the existing server and Encrypted Library metadata, without a migration. Catalog migration adds a condition to the search index update trigger.

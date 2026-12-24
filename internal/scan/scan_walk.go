@@ -2,7 +2,6 @@ package scan
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beamfall/core/internal/scan/scanignore"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -56,7 +56,6 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		imageDeriver:        imageDeriver,
 		req:                 req,
 		checkpoint:          checkpoint,
-		movedDevices:        maps.Clone(checkpoint.MovedDevices),
 		scanStarted:         scanStarted,
 		progress:            progress,
 		workers:             workers,
@@ -79,6 +78,9 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		return Result{}, err
 	}
 	state.minFileBytes = minFileBytes
+	if err := state.loadMounts(); err != nil {
+		return Result{}, err
+	}
 	for _, dir := range checkpoint.SplitVersionDirs {
 		state.splitVersionDirs[dir] = true
 	}
@@ -274,7 +276,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		if err := state.retireExcludedImages(); err != nil {
 			return Result{}, err
 		}
-		if err := state.markMissingIfPlausible(scanStarted); err != nil {
+		if err := state.markMissingIfPlausible(scanStarted, ignores); err != nil {
 			return Result{}, err
 		}
 	} else {
@@ -346,125 +348,54 @@ const (
 	missingRatioGuardMinPresent = 20
 )
 
-// markMissingIfPlausible runs the post-walk missing pass only when the walk
-// result is believable, after the caller has validated root readability.
-// A root that walked no media files while it still has present rows, or a
-// pass tripping the missing-ratio guard (globally or per-device) or empty-
-// transition guard, skips marking with a warning. Paths the walk could not
-// verify were kept present as it went (keepPresent).
-func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
-	if s.keepPresentFailed.Load() {
-		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", "an unverified path could not be kept present")
-		return nil
-	}
-	var rootDev int64
-	if info, statErr := os.Stat(s.req.Root); statErr == nil {
-		rootDev = fileIdentityOf(info).Device
-	}
-	present, stale, byDevice, err := s.presentFilesUnderRoot(scanStarted, rootDev)
+// markMissingIfPlausible runs the post-walk missing pass only where the walk
+// result is believable, after the caller has validated root readability. Files
+// of an absent drive stay listed, and a root that walked no media files while
+// it still has present rows, or that trips a guard, skips marking with a
+// warning; planMissing decides both. Paths the walk could not verify were kept
+// present as it went (keepPresent).
+func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time, ignores scanIgnores) error {
+	files, err := s.filesUnderRoot(scanStarted)
 	if err != nil {
 		return err
 	}
-	markDetachedDevices(rootDev, byDevice)
 	walked := s.walkMediaFiles
 	if s.prunedBeforeCheckpoint {
 		walked++
 	}
-	if reason := missingPassSkipReasonWithDevices(present, stale, walked, byDevice); reason != "" {
-		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", reason, "present", present, "unseen", stale)
-		return s.restampRenumberedFiles(byDevice)
+	plan, err := planMissing(filepath.Clean(s.req.Root), files, walked, s.mounts.recorded, ignores.matcher.RulesSkip, func(dir string) ([]string, error) {
+		return s.st.LibraryFilePathsUnder(s.ctx, s.req.LibraryID, dir)
+	})
+	if err != nil {
+		return err
+	}
+	// Saved before keepPresent refreshes the last-seen times that
+	// unplacedFiles goes by.
+	if len(plan.record)+len(plan.forget) > 0 {
+		if err := s.updateMounts(func(mounts map[string]string) {
+			maps.Copy(mounts, plan.record)
+			for _, mount := range plan.forget {
+				delete(mounts, mount)
+			}
+		}); err != nil {
+			return err
+		}
+	}
+	for folder, reason := range plan.keep {
+		slog.Warn("scan: keeping unseen files listed; to give them up, ignore the folder in "+scanignore.RulesFileName, "library", string(s.req.LibraryID), "folder", folder, "reason", reason)
+		s.keepPresent(folder)
+	}
+	if s.keepPresentFailed.Load() {
+		plan.skip = "an unverified path could not be kept present"
+	}
+	if plan.skip != "" {
+		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", plan.skip, "present", len(files), "unseen", len(plan.missing))
+		return nil
 	}
 	if err := s.st.MarkMissingMediaFilesNotSeenSince(s.ctx, s.req.LibraryID, s.req.Root, scanStarted); err != nil {
 		return err
 	}
-	s.result.FilesMissing = stale
-	return nil
-}
-
-// movedDevice counts the files a scan found at their recorded path, unchanged,
-// on a device number other than the recorded one, and names the new number.
-// Reboots and remounts renumber devices, so the rows left on the old number
-// are files deleted since the last scan, not an unmounted drive.
-type movedDevice struct {
-	Files int   `json:"files"`
-	To    int64 `json:"to"`
-}
-
-// deviceMissingCounts describes the rows recorded with one device number.
-type deviceMissingCounts struct {
-	present int
-	stale   int
-	moved   movedDevice
-	// stalePaths lists the stale files of a device other than the root's.
-	stalePaths []string
-	// detached is set when the device looks unmounted; see markDetachedDevices.
-	detached bool
-}
-
-// markDetachedDevices flags each device other than the root's on which this
-// scan saw nothing, unless the drive is still mounted with content. What is
-// left at the mount point does not matter: unmounting can remove the folder,
-// leave a dangling symlink, or uncover files written while the drive was away.
-func markDetachedDevices(rootDev int64, byDevice map[int64]deviceMissingCounts) {
-	for dev, counts := range byDevice {
-		if rootDev == 0 || dev == rootDev || counts.moved.Files > 0 || counts.stale == 0 || counts.stale < counts.present {
-			continue
-		}
-		counts.detached = !deviceHoldsContent(dev, counts.stalePaths)
-		byDevice[dev] = counts
-	}
-}
-
-// deviceHoldsContent reports whether the nearest existing directory above any
-// of paths is on dev and lists a visible entry. An empty directory proves
-// nothing: a failing network mount can list as empty.
-func deviceHoldsContent(dev int64, paths []string) bool {
-	checked := map[string]bool{}
-	for _, path := range paths {
-		for dir := filepath.Dir(path); !checked[dir]; dir = filepath.Dir(dir) {
-			checked[dir] = true
-			info, err := os.Stat(dir)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil || fileIdentityOf(info).Device != dev {
-				break
-			}
-			entries, err := os.ReadDir(dir)
-			if err == nil && slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
-				return !strings.HasPrefix(entry.Name(), ".")
-			}) {
-				return true
-			}
-			break
-		}
-	}
-	return false
-}
-
-// restampRenumberedFiles moves the unseen rows of a renumbered device to its
-// new number when the missing pass is skipped. The walk has already restamped
-// the files it saw, so a later scan could not tell the old number from an
-// unmounted drive and would skip the pass forever.
-func (s *scanWalkState) restampRenumberedFiles(byDevice map[int64]deviceMissingCounts) error {
-	for dev, counts := range byDevice {
-		if counts.moved.Files == 0 || counts.mostlyUnseen() {
-			continue
-		}
-		for _, path := range counts.stalePaths {
-			stored, err := s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, path)
-			if err != nil {
-				return err
-			}
-			if !stored.OK || stored.FromCopy || stored.Identity.Device != dev {
-				continue
-			}
-			stored.Identity.Device = counts.moved.To
-			if err := s.st.RecordMediaFileIdentity(s.ctx, s.req.LibraryID, path, stored.ContentFingerprint, stored.Identity); err != nil {
-				return err
-			}
-		}
-	}
+	s.result.FilesMissing = len(plan.missing)
 	return nil
 }
 
@@ -482,91 +413,52 @@ func checkScanRootReadable(root string) error {
 	return nil
 }
 
-// presentFilesUnderRoot counts the library's present files under the scan
-// root and how many of them this scan has not refreshed (the rows the missing
-// pass would flip), using the same millisecond cut as the store. Unrefreshed
-// rows that are artwork companions, catalogued before CORE-1708, are left
-// out of both counts: the walk skips them on purpose, so they say nothing about
-// the root's health, and counting them would let a library with more artwork
-// than media trip the guard on every rescan and never drop them.
-func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time, rootDev int64) (present, stale int, byDevice map[int64]deviceMissingCounts, err error) {
+// filesUnderRoot lists the library's present files under the scan root and
+// which of them this scan has not refreshed (the rows the missing pass would
+// flip), using the same millisecond cut as the store. Unrefreshed rows that
+// are artwork companions, catalogued before CORE-1708, are left out: the walk
+// skips them on purpose, so they say nothing about the root's health, and
+// counting them would let a library with more artwork than media trip the
+// guard on every rescan and never drop them.
+func (s *scanWalkState) filesUnderRoot(scanStarted time.Time) ([]catalogedFile, error) {
 	root := filepath.Clean(s.req.Root)
-	prefix := rootPrefix(root)
 	cutoff := scanStarted.UnixMilli()
-	byDevice = map[int64]deviceMissingCounts{}
-	for dev, moved := range s.movedDevices {
-		byDevice[dev] = deviceMissingCounts{moved: moved}
-	}
-	// The store holds a read lock and an open query while it yields, so this
-	// only collects paths; the file system is read afterwards.
-	err = s.st.ForEachMediaFileForLibrary(s.ctx, s.req.LibraryID, func(file store.MediaFile) error {
-		if file.Path != root && !strings.HasPrefix(file.Path, prefix) {
+	var files []catalogedFile
+	err := s.st.ForEachMediaFileForLibrary(s.ctx, s.req.LibraryID, func(file store.MediaFile) error {
+		if !pathAtOrUnder(root, file.Path) {
 			return nil
 		}
 		unseen := file.LastSeenAt.IsZero() || file.LastSeenAt.UnixMilli() < cutoff
 		if unseen && s.imageRule.skips(file.Path) {
 			return nil
 		}
-		present++
-		if unseen {
-			stale++
-		}
-		if file.Device != 0 {
-			counts := byDevice[file.Device]
-			counts.present++
-			if unseen {
-				counts.stale++
-				if file.Device != rootDev {
-					counts.stalePaths = append(counts.stalePaths, file.Path)
-				}
-			}
-			byDevice[file.Device] = counts
-		}
+		files = append(files, catalogedFile{path: file.Path, device: file.Device, lastSeen: file.LastSeenAt, unseen: unseen})
 		return nil
 	})
-	return present, stale, byDevice, err
+	return files, err
 }
 
-func missingPassSkipReasonWithDevices(present, stale, walkedMediaFiles int, byDevice map[int64]deviceMissingCounts) string {
-	if reason := missingPassSkipReason(present, stale, walkedMediaFiles); reason != "" {
-		return reason
-	}
-	if present >= 2 && stale == present {
-		return fmt.Sprintf("empty-transition guard: all %d present files would be marked missing", present)
-	}
-	for dev, counts := range byDevice {
-		if dev == 0 || counts.stale == 0 {
-			continue
-		}
-		if counts.detached {
-			return fmt.Sprintf("per-device guard: all %d present files on device %d would be marked missing", counts.present, dev)
-		}
-		if counts.mostlyUnseen() {
-			total := counts.present + counts.moved.Files
-			return fmt.Sprintf("per-device missing-ratio guard: %d of %d present files on device %d would be marked missing (threshold %.0f%%)", counts.stale, total, dev, missingRatioGuardThreshold*100)
-		}
-	}
-	return ""
-}
-
-// mostlyUnseen applies the missing-ratio guard to one device, counting files
-// that moved to a new number with the ones still recorded on the old one. A
-// device with nothing seen has either been judged detached or lost its last
-// files, so its ratio says nothing about a partial listing.
-func (c deviceMissingCounts) mostlyUnseen() bool {
-	total := c.present + c.moved.Files
-	return c.stale < total && total >= missingRatioGuardMinPresent && float64(c.stale) > missingRatioGuardThreshold*float64(total)
-}
-
-func missingPassSkipReason(present, stale, walkedMediaFiles int) string {
-	if present == 0 || stale == 0 {
+// missingPassSkipReason says why a missing pass over a root's present files
+// would not be believable, "" when it is.
+func missingPassSkipReason(present, unseen, walkedMediaFiles int) string {
+	if present == 0 || unseen == 0 {
 		return ""
 	}
 	if walkedMediaFiles == 0 {
 		return "scan root walked no media files while the library still has present files"
 	}
-	if present >= missingRatioGuardMinPresent && float64(stale) > missingRatioGuardThreshold*float64(present) {
-		return fmt.Sprintf("missing-ratio guard: %d of %d present files would be marked missing (threshold %.0f%%)", stale, present, missingRatioGuardThreshold*100)
+	if reason := missingRatioReason(present, unseen); reason != "" {
+		return reason
+	}
+	if present >= 2 && unseen == present {
+		return fmt.Sprintf("empty-transition guard: all %d present files would be marked missing", present)
 	}
 	return ""
+}
+
+func missingRatioReason(present, unseen int) string {
+	if present < missingRatioGuardMinPresent || float64(unseen) <= missingRatioGuardThreshold*float64(present) {
+		return ""
+	}
+	return fmt.Sprintf("missing-ratio guard: %d of %d present files would be marked missing (threshold %.0f%%)", unseen, present, missingRatioGuardThreshold*100)
 }

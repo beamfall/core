@@ -289,11 +289,11 @@ func (s *Store) purgeLibraryLocked(ctx context.Context, id LibraryID, trashedBef
 	if _, err := tx.ExecContext(ctx, `DELETE FROM entity WHERE library_id = ?`, id); err != nil {
 		return LibraryPurge{}, false, err
 	}
-	// Neither the scan schedule nor the icon choice is keyed by a foreign key.
+	// The scan schedule, icon choice and recorded mounts have no foreign key.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM schedules WHERE id = ?`, scanScheduleID(id)); err != nil {
 		return LibraryPurge{}, false, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM server_config WHERE key = ?`, libraryIconConfigPrefix+string(id)); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM server_config WHERE key IN (?, ?)`, libraryIconConfigPrefix+string(id), libraryScanMountsConfigPrefix+string(id)); err != nil {
 		return LibraryPurge{}, false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM server_config WHERE key IN (SELECT ? || id FROM subscription WHERE library_id = ?)`, subscriptionPollStatePrefix, id); err != nil {

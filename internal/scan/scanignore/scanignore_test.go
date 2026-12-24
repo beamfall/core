@@ -90,3 +90,41 @@ func FuzzParseRules(f *testing.F) {
 		_ = matches(rules, "/lib/a/b.mkv", false)
 	})
 }
+
+// RulesSkip answers for paths that are gone, from the globs alone.
+func TestMatcherRulesSkip(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, RulesFileName), []byte("/nas/\n*.tmp\n/shows/old\n!keep.tmp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marked := filepath.Join(root, "marked")
+	if err := os.Mkdir(marked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(marked, ".nomedia"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := New(root)
+	for _, tc := range []struct {
+		path  string
+		isDir bool
+		want  bool
+	}{
+		{"nas", true, true},
+		{"nas/show/e1.mp4", false, true},
+		{"nas", false, false},
+		{"shows/old/e1.mp4", false, true},
+		{"shows/new/e1.mp4", false, false},
+		{"shows/x.tmp", false, true},
+		{"shows/keep.tmp", false, false},
+		{"marked", true, false},
+		{"marked/e1.mp4", false, false},
+		{".", true, false},
+		{"..", true, false},
+		{"../nas/e1.mp4", false, false},
+	} {
+		if got := m.RulesSkip(filepath.Join(root, tc.path), tc.isDir); got != tc.want {
+			t.Errorf("RulesSkip(%q, %v) = %v, want %v", tc.path, tc.isDir, got, tc.want)
+		}
+	}
+}

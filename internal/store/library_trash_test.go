@@ -235,6 +235,9 @@ func TestPurgeLibraryRemovesRecordsAndLeavesFilesOnDisk(t *testing.T) {
 	if err := st.SetLibraryIcon(ctx, library.ID, "film", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.UpdateLibraryScanMounts(ctx, library.ID, time.Now(), func(map[string]string) {}); err != nil {
+		t.Fatal(err)
+	}
 	insertRawProgressRow(t, st, "profile-default", mediaID)
 	insertRawProgressRow(t, st, "profile-default", keepMediaID)
 	for _, statement := range []string{
@@ -280,6 +283,7 @@ func TestPurgeLibraryRemovesRecordsAndLeavesFilesOnDisk(t *testing.T) {
 		"root folders":      `SELECT COUNT(*) FROM library_roots WHERE library_id = '` + id + `'`,
 		"scan schedule":     `SELECT COUNT(*) FROM schedules WHERE id = 'scan:` + id + `'`,
 		"icon choice":       `SELECT COUNT(*) FROM server_config WHERE key = 'library.icon.` + id + `'`,
+		"scan mounts":       `SELECT COUNT(*) FROM server_config WHERE key = 'library.scan-mounts.` + id + `'`,
 		"foreign-key fault": `SELECT COUNT(*) FROM pragma_foreign_key_check`,
 	} {
 		if got := countCatalogRows(t, st, query); got != 0 {

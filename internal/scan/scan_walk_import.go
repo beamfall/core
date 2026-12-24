@@ -219,12 +219,6 @@ func (s *scanWalkState) recordFileIdentity(task *workerTask) error {
 		if task.stored.Identity == identity {
 			return nil
 		}
-		if was := task.stored.Identity.Device; was != 0 && was != identity.Device {
-			if s.movedDevices == nil {
-				s.movedDevices = map[int64]movedDevice{}
-			}
-			s.movedDevices[was] = movedDevice{Files: s.movedDevices[was].Files + 1, To: identity.Device}
-		}
 		fingerprint = task.stored.ContentFingerprint
 	}
 	return s.st.RecordMediaFileIdentity(s.ctx, s.req.LibraryID, task.path, fingerprint, identity)
