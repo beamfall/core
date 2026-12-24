@@ -322,7 +322,11 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 	if opts.PruneEmptyDirs {
 		prunedDirs = pruneEmptyDirsAfterMoves(plan[:moved])
 		for _, dir := range prunedDirs {
-			if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "rmdir", dir, "", []byte("{}")); err != nil {
+			prior, err := json.Marshal(movedState(places.rootByName(dir), dir, ""))
+			if err == nil {
+				err = appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "rmdir", dir, "", prior)
+			}
+			if err != nil {
 				recreateDirs(prunedDirs)
 				rbErr := compensateFileMoves(err, plan[:moved])
 				rollbackTrashed()

@@ -52,7 +52,8 @@ type movedFileState struct {
 	// is the file system everything else is on.
 	OldMount string `json:"oldMount,omitempty"`
 	NewMount string `json:"newMount,omitempty"`
-	// OldMountID and NewMountID tell those drives from others mounted there.
+	// OldMountID and NewMountID tell those drives from others mounted there,
+	// where the file system can.
 	OldMountID string `json:"oldMountId,omitempty"`
 	NewMountID string `json:"newMountId,omitempty"`
 	// OldRoot is the stamp of the root it left, which the move may have emptied.
@@ -63,6 +64,9 @@ type movedFileState struct {
 // movedState describes what was moved from one path, in root, to another just
 // now. to is empty for a folder that was removed.
 func movedState(root, from, to string) movedFileState {
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real // The undo looks there too.
+	}
 	state := movedFileState{OldMount: mountOf(from), OldRoot: movedStamp(root)}
 	if state.OldMount != "" {
 		state.OldMountID = folderBirth(state.OldMount)

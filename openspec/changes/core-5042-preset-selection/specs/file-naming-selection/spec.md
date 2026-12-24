@@ -217,10 +217,10 @@ stays.
 ### Requirement: Undo waits for a missing drive
 
 An undo SHALL fail, change nothing and stay available while a mount the batch
-recorded is gone or is another drive, or while a Library root or such a mount is
-missing, unreadable or empty. Files a system leaves in an empty mount point do
-not count. A place the batch itself emptied is not away. Otherwise the undo
-SHALL restore what it can and name each missing file.
+recorded is gone or is known to be another drive, or while a Library root or
+such a mount is missing, unreadable or empty. Files a system leaves in an empty
+mount point do not count. A place the batch itself emptied is not away.
+Otherwise the undo SHALL restore what it can and name each missing file.
 
 #### Scenario: The drive is away but its mount point remains
 

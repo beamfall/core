@@ -439,6 +439,79 @@ func TestUndoFillsARootItEmptied(t *testing.T) {
 	}
 }
 
+// So does an organize without a plan, from a root that is a link.
+func TestUndoFillsALinkedRootItEmptied(t *testing.T) {
+	for _, prune := range []bool{false, true} {
+		st, real := namingLibrary(t)
+		first := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(real, first); err != nil {
+			t.Fatal(err)
+		}
+		second, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetLibraryRoots(context.Background(), "library-local", []string{first, second}); err != nil {
+			t.Fatal(err)
+		}
+		old := "a.mp4"
+		if prune {
+			old = "in/a.mp4"
+		}
+		importFileOnDisk(t, st, "library-local", filepath.Join(first, old), "a", "a")
+		batch, err := st.OrganizeApplyWithOptions(context.Background(), "library-local",
+			OrganizeOptions{Template: "{title}.{ext}", TargetRoot: second, PruneEmptyDirs: prune},
+			LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}, time.Unix(1700000000, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entries, err := os.ReadDir(real); err != nil || len(entries) != 0 {
+			t.Fatalf("the root holds %v, %v, want nothing", entries, err)
+		}
+		if left := undoPlan(t, st, batch); len(left) != 0 || tree(t, real)[old] == "" {
+			t.Errorf("prune %v: undo left %q, first root %q", prune, left, tree(t, real))
+		}
+	}
+}
+
+// A share may make up a creation date that changes, which would refuse an undo
+// for good.
+func TestOnlyLocalDrivesAreToldByTheirDate(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		magic int64
+		want  bool
+	}{
+		{"apfs", 0, true},
+		{"hfs", 0, true},
+		{"", 0xEF53, true},     // ext4
+		{"", 0x58465342, true}, // XFS
+		{"", 0x9123683E, true}, // Btrfs
+		{"", 0x2FC12FC1, true}, // ZFS
+		{"", 0xF2F52010, true}, // F2FS
+		{"smbfs", 0, false},
+		{"nfs", 0, false},
+		{"afpfs", 0, false},
+		{"webdav", 0, false},
+		{"macfuse", 0, false},
+		{"", 0xFF534D42, false}, // CIFS
+		{"", 0xFE534D42, false}, // SMB2
+		{"", 0x517B, false},     // SMB
+		{"", 0x6969, false},     // NFS
+		{"", 0x65735546, false}, // FUSE
+		{"", 0x01021997, false}, // 9P
+		{"", 0x00C36400, false}, // Ceph
+		{"", 0, false},
+	} {
+		if got := classifyDataDirFilesystem(tc.name, tc.magic).keepsCreationDate(); got != tc.want {
+			t.Errorf("%q %#x: keeps its date = %v, want %v", tc.name, tc.magic, got, tc.want)
+		}
+	}
+	if got := folderBirth("/dev"); got != "" { // Never on a drive.
+		t.Errorf("/dev is dated %s", got)
+	}
+}
+
 // Another drive in the place of the recorded one is not that drive.
 func TestUndoKnowsTheDrive(t *testing.T) {
 	const mount = "/" // The one folder that is a mount point wherever this runs.

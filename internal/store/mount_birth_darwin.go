@@ -9,9 +9,12 @@ import (
 	"time"
 )
 
-// folderBirth returns when the folder at path was made, or "" when the file
-// system does not say.
+// folderBirth returns when the folder at path was made, or "" when its file
+// system does not keep that date.
 func folderBirth(path string) string {
+	if fs, err := filesystemAt(path); err != nil || !fs.keepsCreationDate() {
+		return ""
+	}
 	info, err := os.Stat(path) //nolint:gosec // a mount point, found by the caller or journaled by the batch.
 	if err != nil {
 		return ""
