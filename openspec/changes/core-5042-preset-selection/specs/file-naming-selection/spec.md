@@ -174,22 +174,47 @@ preview and again right before each step of the apply.
 
 ### Requirement: The apply refuses a file that changed
 
-The plan SHALL identify each file it moves or trashes by more than its path. A
-file replaced after the preview SHALL make the apply stop before it is moved.
+The plan SHALL identify each file it moves or trashes by more than its path,
+including companions and everything in a folder it takes. When any of them was
+replaced after the preview, or anything was added to or removed from such a
+folder, the apply SHALL stop and leave every file where it was.
 
 #### Scenario: The file is replaced after the preview
 
 - **WHEN** another file takes the path of a planned file before the apply
 - **THEN** the apply reports that the preview is stale, and nothing moves
 
+#### Scenario: A file appears in a folder that will move
+
+- **WHEN** a file is added to a planned folder after the preview
+- **THEN** the apply refuses the plan
+
 ### Requirement: Undo restores what it can
 
 An undo SHALL put back every file that still exists and SHALL report each one it
 could not put back, with the reason: it is gone, another file has its place, its
-old place is no longer in its Library, or its text could not be restored. While a
-Library root is unavailable, the undo SHALL fail and stay available.
+old place is no longer in its Library, its Media was purged, or its text could
+not be restored. A file already at the old place SHALL count as put back only
+when it is known to be the one that moved. Companions SHALL stay with a file that
+stays.
 
 #### Scenario: One file is missing
 
 - **WHEN** one file of a batch was deleted after the apply
 - **THEN** the undo restores the others and names the missing one
+
+#### Scenario: Another file has the old name
+
+- **WHEN** a moved file was deleted and an unrelated file has its old name
+- **THEN** the undo names it, and its catalog entry does not point at that file
+
+### Requirement: Undo waits for a missing drive
+
+While a Library root or the drive of a file is unavailable, or none of the files
+the batch moved within a root or a mount can be found, an undo SHALL fail, change
+nothing and stay available.
+
+#### Scenario: The drive is away but its mount point remains
+
+- **WHEN** an empty folder stands where the Library root was
+- **THEN** the undo fails and writes nothing, and works once the drive is back

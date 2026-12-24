@@ -383,8 +383,9 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	// Check every item before replaying any, so a hidden item refuses the
 	// undo before a file move or a resurrection runs.
 	eligible := items[:0]
+	movesFiles := kind == opKindMove || kind == opKindFileRename || kind == opKindOrganize
 	for _, item := range items {
-		if kind == opKindMove || kind == opKindFileRename || kind == opKindOrganize {
+		if movesFiles {
 			var state fileMoveItemState
 			if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
 				return BulkOpBatch{}, err
@@ -415,6 +416,13 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 				_ = pRoot.Close()
 			}
 		}
+		return BulkOpBatch{}, err
+	}
+	var moved []opBatchItem
+	if movesFiles {
+		moved = eligible
+	}
+	if err := undo.checkDrives(moved, pathItems); err != nil {
 		return BulkOpBatch{}, err
 	}
 

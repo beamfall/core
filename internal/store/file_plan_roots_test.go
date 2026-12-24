@@ -416,7 +416,7 @@ func TestUndoRestoresWhatIsLeft(t *testing.T) {
 			t.Fatal(err)
 		}
 		left := undoPlan(t, st, batch)
-		if !strings.Contains(left["a.mp4"], "outside") || !strings.Contains(left["b.srt"], "outside") {
+		if !strings.Contains(left["a.mp4"], "outside") || !strings.Contains(left["b.mp4"], "outside") || left["b.srt"] == "" {
 			t.Errorf("undo reported %q, want what could not go back", left)
 		}
 		if got, want := catalogPaths(t, st), []string{filepath.Join(root, "New a.mp4"), filepath.Join(root, "New b.mp4")}; !slices.Equal(got, want) {

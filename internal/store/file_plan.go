@@ -725,6 +725,8 @@ type FilePlanAction struct {
 	// must lie in.
 	info     os.FileInfo
 	destRoot string
+	// takes lists what a folder holds, and what a file to trash takes along.
+	takes []plannedEntry
 	// uses lists every companion of a file to trash, also those it leaves.
 	uses []string
 }
@@ -787,8 +789,11 @@ func computeFilePlanHash(plan FilePlan) (string, error) {
 	}
 	// A file that changed makes the preview stale.
 	for _, act := range plan.Actions {
-		if act.info != nil && !act.info.IsDir() {
+		if act.info != nil {
 			payload.Files = append(payload.Files, fileStamp(act.SourcePath, act.info))
+		}
+		for _, entry := range act.takes {
+			payload.Files = append(payload.Files, fileStamp(entry.path, entry.info))
 		}
 		for _, c := range act.companionMoves {
 			payload.Files = append(payload.Files, fileStamp(c.oldPath, c.info), c.newPath)
@@ -1300,6 +1305,9 @@ func (s *Store) buildFilePlanLocked(
 			return FilePlan{}, stErr
 		}
 		act.info = info
+		if act.takes, stErr = plannedTakes(*act); stErr != nil {
+			return FilePlan{}, stErr
+		}
 	}
 	hash, err := computeFilePlanHash(plan)
 	if err != nil {
@@ -1559,6 +1567,9 @@ func (s *Store) FilePlanApply(
 			if act.Op == "trash" {
 				// A file that now stays keeps the companions it uses.
 				act.Companions = slices.DeleteFunc(act.Companions, func(path string) bool { return stillUsed[paths.key(path)] })
+				if act.info == nil || !act.info.IsDir() {
+					act.takes = slices.DeleteFunc(act.takes, func(entry plannedEntry) bool { return stillUsed[paths.key(entry.path)] })
+				}
 			}
 			if !act.Conflict {
 				continue
@@ -1673,6 +1684,7 @@ func (s *Store) FilePlanApply(
 
 	mediaSeq := 0
 	pathSeq := 0
+	var changed []string // by the steps before this one
 
 	for _, act := range plan.Actions {
 		var src, dst ownedPath
@@ -1680,12 +1692,17 @@ func (s *Store) FilePlanApply(
 			// The disk may have changed since the plan was made.
 			places.refresh()
 			if src, dst, err = places.checkAction(req.LibraryID, destLib, act); err == nil {
-				err = checkPlannedSource(act)
+				err = checkPlannedSource(act, changed)
 			}
 			if err != nil {
 				rollbackAll()
 				return BulkOpBatch{}, nil, err
 			}
+			changed = append(changed, act.SourcePath, act.TargetPath)
+			for _, c := range act.companionMoves {
+				changed = append(changed, c.oldPath, c.newPath)
+			}
+			changed = append(changed, act.TrashedPaths()...)
 		}
 		srcRoot, dstRoot := src.spelled, dst.spelled
 		switch act.Op {
@@ -1753,10 +1770,11 @@ func (s *Store) FilePlanApply(
 						}
 					}
 					trPrior, mErr := json.Marshal(pathItemTrashState{
-						TrashID:   trID,
-						Root:      realRoot,
-						LibraryID: destLib,
-						Kind:      "file",
+						movedFileState: movedState(existing, trPath),
+						TrashID:        trID,
+						Root:           realRoot,
+						LibraryID:      destLib,
+						Kind:           "file",
 					})
 					if mErr != nil {
 						rollbackAll()
@@ -1856,7 +1874,11 @@ func (s *Store) FilePlanApply(
 					rollbackAll()
 					return BulkOpBatch{}, nil, err
 				}
+				for i := range compStates {
+					compStates[i].Stamp = movedStamp(compStates[i].NewPath)
+				}
 				state, mErr := json.Marshal(fileMoveItemState{
+					movedFileState:    movedState(om.oldPath, om.newPath),
 					OldPath:           om.oldPath,
 					NewPath:           om.newPath,
 					Companions:        compStates,
@@ -1915,6 +1937,7 @@ func (s *Store) FilePlanApply(
 						}
 					}
 					prior, mErr := json.Marshal(pathItemMoveState{
+						movedFileState:  movedState(act.SourcePath, act.TargetPath),
 						LibraryID:       req.LibraryID,
 						TargetLibraryID: destLib,
 						SourceRoot:      srcRoot,
@@ -1930,7 +1953,7 @@ func (s *Store) FilePlanApply(
 						return BulkOpBatch{}, nil, err
 					}
 				} else {
-					prior, mErr := json.Marshal(pathItemMoveState{LibraryID: req.LibraryID, TargetLibraryID: destLib})
+					prior, mErr := json.Marshal(pathItemMoveState{movedFileState: movedState(act.SourcePath, act.TargetPath), LibraryID: req.LibraryID, TargetLibraryID: destLib})
 					if mErr != nil {
 						rollbackAll()
 						return BulkOpBatch{}, nil, mErr
@@ -2045,10 +2068,11 @@ func (s *Store) FilePlanApply(
 				}
 			}
 			prior, mErr := json.Marshal(pathItemTrashState{
-				TrashID:   trID,
-				Root:      realRoot,
-				LibraryID: req.LibraryID,
-				Kind:      kind,
+				movedFileState: movedState(act.SourcePath, trPath),
+				TrashID:        trID,
+				Root:           realRoot,
+				LibraryID:      req.LibraryID,
+				Kind:           kind,
 			})
 			if mErr != nil {
 				rollbackAll()
@@ -2111,7 +2135,7 @@ func (s *Store) FilePlanApply(
 			}
 			_ = parentRoot.Close()
 			removedDirs = append(removedDirs, act.SourcePath)
-			prior, mErr := json.Marshal(pathItemMoveState{LibraryID: req.LibraryID})
+			prior, mErr := json.Marshal(pathItemMoveState{movedFileState: movedFileState{OldMount: mountOf(act.SourcePath)}, LibraryID: req.LibraryID})
 			if mErr != nil {
 				rollbackAll()
 				return BulkOpBatch{}, nil, mErr
@@ -2412,6 +2436,7 @@ type opBatchPathItem struct {
 }
 
 type pathItemTrashState struct {
+	movedFileState
 	TrashID   string    `json:"trashId"`
 	Root      string    `json:"root"`
 	LibraryID LibraryID `json:"libraryId,omitempty"`
@@ -2419,6 +2444,7 @@ type pathItemTrashState struct {
 }
 
 type pathItemMoveState struct {
+	movedFileState
 	LibraryID       LibraryID `json:"libraryId,omitempty"`
 	TargetLibraryID LibraryID `json:"targetLibraryId,omitempty"`
 	SourceRoot      string    `json:"sourceRoot,omitempty"`

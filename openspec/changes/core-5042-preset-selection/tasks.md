@@ -14,6 +14,8 @@
 - [x] 1.12 Keep every path in its own Library root, with one check for plan, apply and undo
 - [x] 1.13 Undo what is left of a batch and report the rest
 - [x] 1.14 Stop an apply when a planned file changed, and list each folder once per plan
+- [x] 1.15 Refuse a plan when a companion or anything in a folder it takes changed
+- [x] 1.16 Keep an undo waiting for a missing drive, and never adopt another file
 
 ## 2. Releases
 

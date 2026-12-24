@@ -1045,6 +1045,10 @@ describe("MediaManagerPage", () => {
       batchID: "batch-99",
       kind: "organize",
       affected: 4,
+      notRestored: [
+        { path: "/media/in/a.mp4", reason: "another file is in its place" },
+        { path: "/media/in/b.srt", reason: "it stays with its file" },
+      ],
     });
 
     // Guard unused imported mocks
@@ -1060,6 +1064,12 @@ describe("MediaManagerPage", () => {
     expect(await screen.findByTestId("undo-history-bar")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /undo organize batch batch-99/i }));
     await waitFor(() => expect(undoBatch).toHaveBeenCalledWith("batch-99"));
+    // Files that could not go back are named, each with its reason.
+    expect(
+      await screen.findByText(
+        "Undone, but these files could not be put back: /media/in/a.mp4 (another file is in its place); /media/in/b.srt (it stays with its file)",
+      ),
+    ).toBeInTheDocument();
 
     // Disk-hygiene tabs with count badges are present
     expect(screen.getByRole("tab", { name: /Tag Drift/i })).toHaveTextContent("2");

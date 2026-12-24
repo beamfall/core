@@ -65,6 +65,7 @@ type fileMoveCompanionState struct {
 	NewPath string `json:"newPath"`
 	OldRel  string `json:"oldRel,omitempty"`
 	NewRel  string `json:"newRel,omitempty"`
+	Stamp   string `json:"stamp,omitempty"`
 }
 
 // fileMoveItemState is the per-item journal snapshot for an organize/move: the
@@ -75,6 +76,7 @@ type companionRewriteState struct {
 }
 
 type fileMoveItemState struct {
+	movedFileState
 	OldPath           string                   `json:"oldPath"`
 	NewPath           string                   `json:"newPath"`
 	Companions        []fileMoveCompanionState `json:"companions,omitempty"`
@@ -1296,23 +1298,6 @@ func loadMediaTemplateTagsSQL(ctx context.Context, q rowsQueryer, mediaID MediaI
 func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []organizeMove) (int, error) {
 	seq := 0
 	for _, m := range plan {
-		compStates := make([]fileMoveCompanionState, 0, len(m.companions))
-		for _, c := range m.companions {
-			compStates = append(compStates, fileMoveCompanionState{
-				OldPath: c.oldPath,
-				NewPath: c.newPath,
-				OldRel:  c.oldRel,
-				NewRel:  c.newRel,
-			})
-		}
-		state, err := json.Marshal(fileMoveItemState{
-			OldPath:    m.oldPath,
-			NewPath:    m.newPath,
-			Companions: compStates,
-		})
-		if err != nil {
-			return 0, compensateFileMoves(err, plan[:seq])
-		}
 		if err := executeManagedMove(m.move, m.oldPath, m.newPath); err != nil {
 			return 0, compensateFileMoves(err, plan[:seq])
 		}
@@ -1344,6 +1329,25 @@ func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []or
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE subscription_seen_entry SET path = ? WHERE path = ?`,
 			m.newPath, m.oldPath); err != nil {
+			return 0, compensateFileMoves(err, plan[:seq+1])
+		}
+		compStates := make([]fileMoveCompanionState, 0, len(m.companions))
+		for _, c := range m.companions {
+			compStates = append(compStates, fileMoveCompanionState{
+				OldPath: c.oldPath,
+				NewPath: c.newPath,
+				OldRel:  c.oldRel,
+				NewRel:  c.newRel,
+				Stamp:   movedStamp(c.newPath),
+			})
+		}
+		state, err := json.Marshal(fileMoveItemState{
+			movedFileState: movedState(m.oldPath, m.newPath),
+			OldPath:        m.oldPath,
+			NewPath:        m.newPath,
+			Companions:     compStates,
+		})
+		if err != nil {
 			return 0, compensateFileMoves(err, plan[:seq+1])
 		}
 		if err := appendBatchItemTx(ctx, tx, batchID, seq, m.mediaID, state); err != nil {

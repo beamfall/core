@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -289,10 +290,14 @@ func companionPaths(plans []companionMovePlan) []string {
 	return paths
 }
 
-// fileStamp identifies a file's current contents for the plan hash.
+// fileStamp identifies a file's current contents for the plan hash. A folder
+// is stamped by what it holds, entry by entry.
 func fileStamp(path string, info os.FileInfo) string {
 	if info == nil {
 		return path
+	}
+	if info.IsDir() {
+		return path + string(filepath.Separator)
 	}
 	return fmt.Sprintf("%s\x00%d\x00%s", path, info.Size(), info.ModTime().UTC().Format(time.RFC3339Nano))
 }
@@ -312,17 +317,91 @@ func checkPlannedFile(what, path string, planned os.FileInfo) error {
 	return nil
 }
 
-// checkPlannedSource refuses a source that is not the one the plan listed. A
-// folder is known by its identity alone: what is in it may change.
-func checkPlannedSource(act FilePlanAction) error {
+// plannedTakes lists what leaves with the source of an action: everything in a
+// folder, or the companions of a file to trash.
+func plannedTakes(act FilePlanAction) ([]plannedEntry, error) {
+	if act.info != nil && act.info.IsDir() {
+		return folderEntries(act.SourcePath)
+	}
+	if act.Op != "trash" {
+		return nil, nil // Its companionMoves say it.
+	}
+	takes := make([]plannedEntry, 0, len(act.Companions))
+	for _, path := range act.Companions {
+		info, err := os.Lstat(path) //nolint:gosec // resolved below a library root by the planner.
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		takes = append(takes, plannedEntry{path: path, info: info})
+	}
+	return takes, nil
+}
+
+// folderEntries lists everything below dir, in a fixed order. A folder that
+// cannot be read is an error: what it holds could not be shown.
+func folderEntries(dir string) ([]plannedEntry, error) {
+	var entries []plannedEntry
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == dir {
+			return err
+		}
+		info, err := entry.Info()
+		entries = append(entries, plannedEntry{path: path, info: info})
+		return err
+	})
+	return entries, err
+}
+
+// checkPlannedSource refuses a source that is not the one the plan listed, or
+// that would take along anything the plan did not. changed holds the paths the
+// steps before this one worked on, which may lie in the same folder.
+func checkPlannedSource(act FilePlanAction, changed []string) error {
 	if act.info == nil || !act.info.IsDir() {
-		return checkPlannedFile("the file", act.SourcePath, act.info)
+		if err := checkPlannedFile("the file", act.SourcePath, act.info); err != nil {
+			return err
+		}
+		for _, entry := range act.takes {
+			if err := checkPlannedFile("a companion file", entry.path, entry.info); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	now, err := os.Lstat(act.SourcePath)
-	if err == nil && !os.SameFile(act.info, now) {
-		err = ValidationError("the folder changed since the plan was made: " + act.SourcePath)
+	if err != nil {
+		return err
 	}
-	return err
+	if !os.SameFile(act.info, now) {
+		return ValidationError("the folder changed since the plan was made: " + act.SourcePath)
+	}
+	entries, err := folderEntries(act.SourcePath)
+	if err != nil {
+		return err
+	}
+	ours := func(path string) bool {
+		return slices.ContainsFunc(changed, func(done string) bool {
+			return done != "" && (pathWithinRoot(done, path) || pathWithinRoot(path, done))
+		})
+	}
+	planned := make(map[string]os.FileInfo, len(act.takes))
+	for _, entry := range act.takes {
+		planned[entry.path] = entry.info
+	}
+	for _, entry := range entries {
+		info, listed := planned[entry.path]
+		delete(planned, entry.path)
+		same := listed && os.SameFile(info, entry.info) &&
+			(entry.info.IsDir() || info.Size() == entry.info.Size() && info.ModTime().Equal(entry.info.ModTime()))
+		if !same && !ours(entry.path) {
+			return ValidationError("a file in the folder changed since the plan was made: " + entry.path)
+		}
+	}
+	for path := range planned {
+		if !ours(path) {
+			return ValidationError("a file in the folder is gone since the plan was made: " + path)
+		}
+	}
+	return nil
 }
 
 // removeRespelledFolder removes an empty folder that answers to name but is

@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/tagwrite"
@@ -16,7 +19,80 @@ import (
 const (
 	undoGoneReason     = "the file is no longer where this change put it"
 	undoOccupiedReason = "another file is in its place"
+	undoUnknownReason  = "it is gone, and the file in its place is not known to be the same one"
+	undoFollowsReason  = "it stays with its file, which could not go back"
+	undoNoMediaReason  = "its item is no longer in the Library"
 )
+
+// opNoMedia is the path item that stands in for the journal row of a moved file
+// once its Media is purged, as that row goes with the Media.
+const opNoMedia = "no-media"
+
+// keepPurgedMovesTx leaves an opNoMedia item for every file of the Media in
+// selection that a batch moved and may still be asked to put back.
+func keepPurgedMovesTx(ctx context.Context, tx *sql.Tx, selection string, args ...any) error {
+	args = append([]any{opNoMedia, opKindOrganize, opKindMove, opKindFileRename}, args...)
+	//nolint:gosec // G202: selection is a fixed internal SQL fragment; every value is bound as an argument.
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO op_batch_path_item(batch_id, seq, op, source_path, target_path, prior_state)
+		SELECT i.batch_id, -1 - i.seq, ?, json_extract(i.prior_state, '$.oldPath'), json_extract(i.prior_state, '$.newPath'),
+		       json_object('libraryId', COALESCE(json_extract(i.prior_state, '$.sourceLibraryId'), m.library_id),
+		                   'targetLibraryId', COALESCE(json_extract(i.prior_state, '$.targetLibraryId'), ''))
+		FROM op_batch_item i
+		JOIN op_batch b ON b.id = i.batch_id AND b.undone_at_ms = 0 AND b.kind IN (?, ?, ?)
+		JOIN media m ON m.id = i.media_id
+		WHERE i.media_id IN (`+selection+`)
+	`, args...)
+	return err
+}
+
+// movedFileState is what the journal knows of a file or folder it moved. Older
+// batches lack it.
+type movedFileState struct {
+	// OldMount and NewMount are the mount points both paths lay on, unless that
+	// is the file system everything else is on.
+	OldMount string `json:"oldMount,omitempty"`
+	NewMount string `json:"newMount,omitempty"`
+	Stamp    string `json:"stamp,omitempty"`
+}
+
+// movedState describes what was moved from one path to another just now.
+func movedState(from, to string) movedFileState {
+	return movedFileState{OldMount: mountOf(from), NewMount: mountOf(to), Stamp: movedStamp(to)}
+}
+
+// movedStamp tells the file at path from another: by size and time, which a
+// move by hand keeps, or for a folder by its number in the file system. It is
+// empty when nothing is known.
+func movedStamp(path string) string {
+	info, err := os.Lstat(path) //nolint:gosec // journaled by the batch, or about to be.
+	if err != nil {
+		return ""
+	}
+	if !info.IsDir() {
+		return fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+	}
+	identity, _ := mountProbeFileIdentity(info)
+	_, inode, _ := strings.Cut(identity, ":") // The device number changes when a drive is mounted again.
+	return inode
+}
+
+// mountOf returns the mount point path lies on, or "" for the main file system.
+func mountOf(path string) string {
+	existing, _, err := resolveFolder(filepath.Dir(path))
+	if err != nil {
+		return ""
+	}
+	info, err := os.Stat(existing)
+	if err != nil {
+		return ""
+	}
+	_, mount, err := mountProbeLocation(existing, info)
+	if err != nil || mount == filepath.Dir(mount) {
+		return ""
+	}
+	return mount
+}
 
 // batchUndo puts the files of one batch back. One that is gone, or whose old
 // place is no longer inside its Library, is listed in problems and the rest go
@@ -38,7 +114,8 @@ type putBackResult int
 
 const (
 	putBackDone    putBackResult = iota
-	putBackFound                 // a file was there already
+	putBackFound                 // it was there already
+	putBackUnknown               // it is gone, and something else may be there
 	putBackGone                  // there is nothing left to put back
 	putBackRefused               // it stays where it is
 )
@@ -75,8 +152,8 @@ func (u *batchUndo) place(library LibraryID, path string) (own ownedPath, refusa
 }
 
 // putBack moves a file or folder from where the batch left it to where it was,
-// and reports it when it cannot.
-func (u *batchUndo) putBack(library LibraryID, from, to string) (putBackResult, error) {
+// and reports it when it cannot. stamp is what movedStamp said of it.
+func (u *batchUndo) putBack(library LibraryID, from, to, stamp string) (putBackResult, error) {
 	target, refusal, err := u.place(library, to)
 	if err != nil {
 		return putBackRefused, err
@@ -102,6 +179,10 @@ func (u *batchUndo) putBack(library LibraryID, from, to string) (putBackResult, 
 			u.report(to, undoGoneReason)
 			return putBackGone, nil
 		}
+		if stamp == "" || movedStamp(to) != stamp {
+			u.report(to, undoUnknownReason)
+			return putBackUnknown, nil
+		}
 		return putBackFound, nil
 	}
 	if err != nil {
@@ -120,7 +201,8 @@ func occupied(from, to string) bool {
 
 // undoFileMoveTx moves one file and its journaled companions back to their
 // prior paths and repoints the catalog. The rows of a file that is gone go back
-// too, as its absence is for the next scan to settle.
+// too, as its absence is for the next scan to settle. Companions stay with a
+// file that stays.
 func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, library LibraryID) error {
 	var state fileMoveItemState
 	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
@@ -129,19 +211,25 @@ func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, librar
 	if state.SourceLibraryID != "" {
 		library = state.SourceLibraryID
 	}
-	result, err := u.putBack(library, state.NewPath, state.OldPath)
+	result, err := u.putBack(library, state.NewPath, state.OldPath, state.Stamp)
 	if err != nil {
 		return err
+	}
+	if result == putBackRefused || result == putBackUnknown {
+		for _, c := range state.Companions {
+			u.report(c.OldPath, undoFollowsReason)
+		}
+		return nil // The rows still name the path the file had.
 	}
 	restored := map[string]bool{}
 	var renamedRels [][2]string
 	for _, c := range state.Companions {
-		companion, err := u.putBack(library, c.NewPath, c.OldPath)
+		companion, err := u.putBack(library, c.NewPath, c.OldPath, c.Stamp)
 		if err != nil {
 			return err
 		}
 		restored[c.OldPath] = companion == putBackDone
-		if companion != putBackRefused && c.OldRel != c.NewRel && c.OldRel != "" && c.NewRel != "" {
+		if companion != putBackRefused && companion != putBackUnknown && c.OldRel != c.NewRel && c.OldRel != "" && c.NewRel != "" {
 			renamedRels = append(renamedRels, [2]string{c.NewRel, c.OldRel})
 		}
 	}
@@ -152,9 +240,6 @@ func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, librar
 		if err := u.restoreText(rw); err != nil {
 			u.report(rw.OldPath, "it is back, but its text still names the moved file: "+err.Error())
 		}
-	}
-	if result == putBackRefused {
-		return nil // Its rows still name the path it has.
 	}
 	if _, err := u.tx.ExecContext(ctx,
 		`UPDATE media_file SET path = ?, mtime_ms = 0 WHERE media_id = ? AND path = ?`,
@@ -177,6 +262,90 @@ func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, librar
 		`UPDATE subscription_seen_entry SET path = ? WHERE path = ?`,
 		state.OldPath, state.NewPath)
 	return err
+}
+
+// checkDrives refuses an undo that finds none of the files the batch moved
+// within a root or a mount: its drive is most likely away, and the undo would
+// fill the empty mount point and be used up. It also refuses to put a file back
+// on a mount that is not there. One file missing among others stops nothing.
+func (u *batchUndo) checkDrives(items []opBatchItem, pathItems []opBatchPathItem) error {
+	mounted := func(point string) error {
+		if point == "" {
+			return nil
+		}
+		if info, err := os.Stat(point); err == nil {
+			if _, mount, err := mountProbeLocation(point, info); err == nil && mount == point {
+				return nil
+			}
+		}
+		return ValidationError("the drive of a file to restore is not available: " + point)
+	}
+	found := map[string]bool{} // by root and by mount
+	see := func(moved movedFileState, now, old string) error {
+		_, nowErr := os.Lstat(now) //nolint:gosec // journaled by the batch.
+		_, oldErr := os.Lstat(old) //nolint:gosec // journaled by the batch.
+		for _, place := range []string{u.rootByName(now), moved.NewMount} {
+			if place != "" {
+				found[place] = found[place] || nowErr == nil || oldErr == nil
+			}
+		}
+		if nowErr != nil || moved.OldMount == moved.NewMount {
+			return nil
+		}
+		return mounted(moved.OldMount)
+	}
+	for _, item := range items {
+		var state fileMoveItemState
+		if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
+			return err
+		}
+		if err := see(state.movedFileState, state.NewPath, state.OldPath); err != nil {
+			return err
+		}
+		for _, c := range state.Companions {
+			if err := see(state.movedFileState, c.NewPath, c.OldPath); err != nil {
+				return err
+			}
+		}
+	}
+	for _, item := range pathItems {
+		if !slices.Contains([]string{"rename", "move", "trash", "rmdir"}, item.Op) {
+			continue
+		}
+		var state struct{ movedFileState }
+		if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
+			return err
+		}
+		if item.Op == "rmdir" {
+			if err := mounted(state.OldMount); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := see(state.movedFileState, item.TargetPath, item.SourcePath); err != nil {
+			return err
+		}
+	}
+	for _, place := range slices.Sorted(maps.Keys(found)) {
+		if !found[place] {
+			return ValidationError("none of the files this change moved are there now, so their drive may not be connected: " + place)
+		}
+	}
+	return nil
+}
+
+// rootByName returns the innermost root that holds path by name alone, as a
+// drive that is away cannot be asked.
+func (u *batchUndo) rootByName(path string) string {
+	found, length := "", 0
+	for _, root := range u.places.roots {
+		for _, spelled := range []string{root.saved, root.real} {
+			if pathWithinRoot(spelled, path) && len(spelled) > length {
+				found, length = root.real, len(spelled)
+			}
+		}
+	}
+	return found
 }
 
 func (u *batchUndo) restoreText(rw companionRewriteState) error {
@@ -240,8 +409,8 @@ func (u *batchUndo) undoPathMoveTx(ctx context.Context, item opBatchPathItem) er
 	if target == "" {
 		target = state.LibraryID
 	}
-	result, err := u.putBack(state.LibraryID, item.TargetPath, item.SourcePath)
-	if err != nil || result == putBackGone || result == putBackRefused || !state.IsDir {
+	result, err := u.putBack(state.LibraryID, item.TargetPath, item.SourcePath, state.Stamp)
+	if err != nil || (result != putBackDone && result != putBackFound) || !state.IsDir {
 		return err
 	}
 	from, fromErr := u.places.owner(target, item.TargetPath)
@@ -289,19 +458,26 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 		// Restored from the trash since, or purged.
 		if _, statErr := os.Lstat(item.SourcePath); statErr != nil { //nolint:gosec // journaled by the batch.
 			u.report(item.SourcePath, "it is no longer in the trash")
+		} else if state.Stamp == "" || movedStamp(item.SourcePath) != state.Stamp {
+			u.report(item.SourcePath, undoUnknownReason)
 		}
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	result, err := u.putBack(library, manifest.TrashPath, manifest.OriginalPath)
+	result, err := u.putBack(library, manifest.TrashPath, manifest.OriginalPath, state.Stamp)
 	if err != nil {
 		return "", err
 	}
 	kept := result == putBackRefused
 	for _, c := range manifest.Companions {
-		companion, err := u.putBack(library, filepath.Join(trashDir, "companions", c.TrashName), c.OriginalPath)
+		if result == putBackRefused || result == putBackUnknown {
+			u.report(c.OriginalPath, undoFollowsReason)
+			kept = true
+			continue
+		}
+		companion, err := u.putBack(library, filepath.Join(trashDir, "companions", c.TrashName), c.OriginalPath, "")
 		if err != nil {
 			return "", err
 		}
@@ -411,6 +587,9 @@ func (u *batchUndo) undoPathItemsTx(ctx context.Context, items []opBatchPathItem
 					return reverted, dirs, err
 				}
 			}
+		case opNoMedia:
+			u.report(item.SourcePath, undoNoMediaReason)
+			continue
 		case "read-tags":
 		default:
 			continue
