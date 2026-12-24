@@ -144,17 +144,20 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 
 	// Flatten requested metadata updates.
 	flat := make(map[string]string, len(updates))
+	requested := make(map[string]string, len(updates))
 	probeKeys := make([]string, 0, len(updates))
 	for k, vals := range updates {
 		lk := strings.ToLower(strings.TrimSpace(k))
 		if lk == "" {
 			continue
 		}
-		// FFmpeg reads and writes these Matroska tags under its generic names;
+		// FFmpeg reads and writes this Matroska tag under its generic name;
 		// setting the Matroska name too would leave both values in the file.
+		name := lk
 		if lk == "part_number" {
 			lk = "track"
 		}
+		requested[lk] = name
 		probeKeys = append(probeKeys, lk)
 		if len(vals) == 0 {
 			if opts.AllowClear {
@@ -173,8 +176,9 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 			return nil, fmt.Errorf("tagwrite: probe mkv metadata: %w", pErr)
 		}
 		for k, v := range probed {
-			if v != "" {
-				priorTags[k] = []string{v}
+			// An undo looks the value up under the name the caller wrote.
+			if name := requested[k]; name != "" && v != "" {
+				priorTags[name] = []string{v}
 			}
 		}
 	}
@@ -200,9 +204,9 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 	newTags := cloneTagMap(priorTags)
 	for k, v := range flat {
 		if v == "" {
-			delete(newTags, k)
+			delete(newTags, requested[k])
 		} else {
-			newTags[k] = []string{v}
+			newTags[requested[k]] = []string{v}
 		}
 	}
 	diffs := computeTagDiffs(priorTags, newTags)

@@ -158,8 +158,9 @@ type scanWalkState struct {
 	// pendingTouchPaths batches unchanged fast-path files for a single
 	// TouchMediaFilesLastSeen transaction instead of per-file ImportMediaFile.
 	pendingTouchPaths []string
-	// unparsed lists catalogued files skipped because their parse failed.
-	unparsed []string
+	// unparsedDirs holds the folders of catalogued files skipped because
+	// their parse failed.
+	unparsedDirs map[string]bool
 }
 
 func (s *scanWalkState) acquireBudget(ctx context.Context) error {

@@ -2,6 +2,7 @@ package photometa
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"io"
 	"testing"
@@ -148,5 +149,57 @@ func TestEmbedAndExtractXMPWebP(t *testing.T) {
 	}
 	if !bytes.Equal(got2, xmp2) {
 		t.Fatalf("replaced WebP XMP = %q, want %q", got2, xmp2)
+	}
+}
+
+// The writers read the old packet before replacing it, so a compressed one
+// must come back whole and an unreadable one must be an error.
+func TestExtractXMPPNGCompressed(t *testing.T) {
+	packet := []byte(`<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF>compressed</rdf:RDF></x:xmpmeta>`)
+	var deflated bytes.Buffer
+	zw := zlib.NewWriter(&deflated)
+	if _, err := zw.Write(packet); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	image := func(chunk string) []byte {
+		return bytes.Join([][]byte{pngSignature, pngChunk("IHDR", make([]byte, 13)), pngChunk("iTXt", []byte(pngXMPKeyword+"\x00"+chunk)), pngChunk("IEND", nil)}, nil)
+	}
+	got, err := ExtractXMPBytes(image("\x01\x00\x00\x00" + deflated.String()))
+	if err != nil || !bytes.Equal(got, packet) {
+		t.Fatalf("compressed packet = %q, %v; want %q", got, err, packet)
+	}
+	for name, chunk := range map[string]string{
+		"truncated deflate": "\x01\x00\x00\x00" + deflated.String()[:deflated.Len()/2],
+		"unknown method":    "\x01\x07\x00\x00" + deflated.String(),
+		"no header":         "\x00",
+		"no text separator": "\x00\x00en",
+	} {
+		if got, err := ExtractXMPBytes(image(chunk)); err == nil {
+			t.Errorf("%s: extracted %q without an error", name, got)
+		}
+	}
+}
+
+// A promoted lossless image with transparency must say so: some decoders draw
+// a VP8X image without the alpha flag as opaque.
+func TestEmbedXMPWebPKeepsAlpha(t *testing.T) {
+	for _, alpha := range []uint32{0, 1} {
+		payload := binary.LittleEndian.AppendUint32([]byte{0x2F}, 9|19<<14|alpha<<28)
+		payload = append(payload, 0, 0, 0)
+		orig := append([]byte("RIFF\x14\x00\x00\x00WEBPVP8L\x08\x00\x00\x00"), payload...)
+		out, err := EmbedXMPBytes(orig, []byte("<x/>"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := byte(webpFlagXMP)
+		if alpha == 1 {
+			want |= webpFlagAlpha
+		}
+		if string(out[12:16]) != "VP8X" || out[20] != want {
+			t.Errorf("alpha %d: chunk %q flags %#x, want VP8X %#x", alpha, out[12:16], out[20], want)
+		}
 	}
 }

@@ -90,7 +90,10 @@ func parseNFOField(dec *xml.Decoder, start xml.StartElement) (NFOField, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			hasNested = true
+			if !hasNested {
+				hasNested = true
+				_ = xml.EscapeText(&rawInner, []byte(textBuf.String()))
+			}
 			depth++
 			rawInner.WriteByte('<')
 			rawInner.WriteString(t.Name.Local)
@@ -181,8 +184,8 @@ func extractNFONestedChild(rawInner, childName string) string {
 	}
 }
 
-// WriteNFO updates a single-root (or first-block) .nfo XML document deterministically,
-// preserving unrecognized and nested XML elements.
+// WriteNFO updates the first block of an .nfo XML document, or writes a new one.
+// The replaced fields move to the end of the block; every other byte stays.
 func WriteNFO(existing []byte, defaultRoot string, updates map[string][]string, opts WriteOptions) ([]byte, error) {
 	if defaultRoot == "" {
 		defaultRoot = "item"
@@ -195,11 +198,67 @@ func WriteNFO(existing []byte, defaultRoot string, updates map[string][]string, 
 			return nil, err
 		}
 	}
-	if len(blocks) == 0 {
-		blocks = []NFOBlock{{RootTag: defaultRoot}}
+	norm := make(map[string][]string, len(updates))
+	for k, vals := range updates {
+		if len(vals) > 0 || opts.AllowClear {
+			norm[strings.TrimSpace(k)] = vals
+		}
 	}
-	blocks[0] = applyNFOUpdates(blocks[0], updates, opts)
-	return SerializeNFO(blocks)
+	if len(blocks) == 0 {
+		return SerializeNFO([]NFOBlock{{RootTag: defaultRoot, Fields: nfoFields(norm)}})
+	}
+	return patchNFO(existing, norm)
+}
+
+// patchNFO replaces the fields updates names in the first block of data.
+func patchNFO(data []byte, updates map[string][]string) ([]byte, error) {
+	var added []string
+	for _, f := range nfoFields(updates) {
+		var buf bytes.Buffer
+		writeNFOField(&buf, f)
+		added = append(added, buf.String())
+	}
+	patch := xmlPatch{data: data}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	root, body := int64(-1), int64(0)
+	for {
+		start := dec.InputOffset()
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("tagwrite: parse nfo: %w", err)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if root < 0 {
+				root, body = start, dec.InputOffset()
+				continue
+			}
+			f, err := parseNFOField(dec, t)
+			if err != nil {
+				return nil, err
+			}
+			_, replaced := updates[nfoFieldKey(f)]
+			if f.Name == "actor" && f.RawInner != "" && !replaced {
+				_, replaced = updates["actor/name"]
+			}
+			if replaced {
+				patch.cut(start, dec.InputOffset())
+			}
+		case xml.EndElement:
+			patch.insert(root, body, start, "\n  ", added)
+			return patch.bytes(), nil
+		}
+	}
+}
+
+// nfoFieldKey is the update key that replaces f.
+func nfoFieldKey(f NFOField) string {
+	if f.Name == "uniqueid" {
+		if typ := nfoAttrValue(f.Attrs, "type"); typ != "" {
+			return "uniqueid[" + typ + "]"
+		}
+	}
+	return f.Name
 }
 
 // WriteMultiBlockNFO serializes multiple NFO blocks into a single deterministic
@@ -208,32 +267,9 @@ func WriteMultiBlockNFO(blocks []NFOBlock) ([]byte, error) {
 	return SerializeNFO(blocks)
 }
 
-func applyNFOUpdates(block NFOBlock, updates map[string][]string, opts WriteOptions) NFOBlock {
-	norm := make(map[string][]string, len(updates))
-	for k, vals := range updates {
-		if len(vals) == 0 && !opts.AllowClear {
-			continue
-		}
-		norm[strings.TrimSpace(k)] = vals
-	}
-
-	var kept []NFOField
-	for _, f := range block.Fields {
-		key := f.Name
-		if f.Name == "uniqueid" {
-			if typ := nfoAttrValue(f.Attrs, "type"); typ != "" {
-				key = "uniqueid[" + typ + "]"
-			}
-		} else if f.Name == "actor" && f.RawInner != "" {
-			if _, ok := norm["actor/name"]; ok {
-				continue
-			}
-		}
-		if _, replaced := norm[key]; replaced {
-			continue
-		}
-		kept = append(kept, f)
-	}
+// nfoFields renders updates as fields in a fixed order.
+func nfoFields(norm map[string][]string) []NFOField {
+	var fields []NFOField
 	keys := make([]string, 0, len(norm))
 	for k := range norm {
 		keys = append(keys, k)
@@ -244,7 +280,7 @@ func applyNFOUpdates(block NFOBlock, updates map[string][]string, opts WriteOpti
 		case strings.HasPrefix(k, "uniqueid[") && strings.HasSuffix(k, "]"):
 			typ := strings.TrimSuffix(strings.TrimPrefix(k, "uniqueid["), "]")
 			for _, v := range norm[k] {
-				kept = append(kept, NFOField{
+				fields = append(fields, NFOField{
 					Name:  "uniqueid",
 					Attrs: []xml.Attr{{Name: xml.Name{Local: "type"}, Value: typ}},
 					Value: v,
@@ -254,19 +290,39 @@ func applyNFOUpdates(block NFOBlock, updates map[string][]string, opts WriteOpti
 			for _, v := range norm[k] {
 				var esc bytes.Buffer
 				_ = xml.EscapeText(&esc, []byte(v))
-				kept = append(kept, NFOField{
+				fields = append(fields, NFOField{
 					Name:     "actor",
 					RawInner: "<name>" + esc.String() + "</name>",
 				})
 			}
 		default:
 			for _, v := range norm[k] {
-				kept = append(kept, NFOField{Name: k, Value: v})
+				fields = append(fields, NFOField{Name: k, Value: v})
 			}
 		}
 	}
-	block.Fields = kept
-	return block
+	return fields
+}
+
+func writeNFOField(buf *bytes.Buffer, f NFOField) {
+	buf.WriteByte('<')
+	buf.WriteString(f.Name)
+	for _, a := range f.Attrs {
+		buf.WriteByte(' ')
+		buf.WriteString(a.Name.Local)
+		buf.WriteString(`="`)
+		_ = xml.EscapeText(buf, []byte(a.Value))
+		buf.WriteByte('"')
+	}
+	buf.WriteByte('>')
+	if f.RawInner != "" {
+		buf.WriteString(f.RawInner)
+	} else {
+		_ = xml.EscapeText(buf, []byte(f.Value))
+	}
+	buf.WriteString("</")
+	buf.WriteString(f.Name)
+	buf.WriteByte('>')
 }
 
 // SerializeNFO renders NFO blocks with deterministic indentation.
@@ -281,24 +337,9 @@ func SerializeNFO(blocks []NFOBlock) ([]byte, error) {
 		buf.WriteString(b.RootTag)
 		buf.WriteString(">\n")
 		for _, f := range b.Fields {
-			buf.WriteString("  <")
-			buf.WriteString(f.Name)
-			for _, a := range f.Attrs {
-				buf.WriteByte(' ')
-				buf.WriteString(a.Name.Local)
-				buf.WriteString(`="`)
-				_ = xml.EscapeText(&buf, []byte(a.Value))
-				buf.WriteByte('"')
-			}
-			buf.WriteByte('>')
-			if f.RawInner != "" {
-				buf.WriteString(f.RawInner)
-			} else {
-				_ = xml.EscapeText(&buf, []byte(f.Value))
-			}
-			buf.WriteString("</")
-			buf.WriteString(f.Name)
-			buf.WriteString(">\n")
+			buf.WriteString("  ")
+			writeNFOField(&buf, f)
+			buf.WriteByte('\n')
 		}
 		buf.WriteString("</")
 		buf.WriteString(b.RootTag)
@@ -748,429 +789,4 @@ func patchOPF(data []byte, updates map[string][]string, opts WriteOptions) ([]by
 			return out.Bytes(), nil
 		}
 	}
-}
-
-// --- XMP Sidecar & Embedded Packet (MWG-Compliant RDF/XML) ---
-
-// ParseXMPPacket parses MWG-compliant XMP RDF/XML into a tag map supporting
-// dc:description, dc:title, dc:subject, lr:hierarchicalSubject, xmp:Rating,
-// and iptcExt:LocationCreated subfields.
-func ParseXMPPacket(data []byte) (map[string][]string, error) {
-	tags := make(map[string][]string)
-	if len(bytes.TrimSpace(data)) == 0 {
-		return tags, nil
-	}
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	var stack []string
-	var inLocationCreated bool
-	for {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("tagwrite: parse xmp: %w", err)
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			local := t.Name.Local
-			for _, a := range t.Attr {
-				switch a.Name.Local {
-				case "Rating":
-					tags["xmp:Rating"] = []string{a.Value}
-				case "CreateDate":
-					tags["xmp:CreateDate"] = []string{a.Value}
-				case "DateTimeOriginal":
-					tags["exif:DateTimeOriginal"] = []string{a.Value}
-				case "Make":
-					tags["tiff:Make"] = []string{a.Value}
-				case "Model":
-					tags["tiff:Model"] = []string{a.Value}
-				case "City":
-					if inLocationCreated || local == "LocationCreated" || local == "li" {
-						tags["iptcExt:LocationCreated.City"] = []string{a.Value}
-					} else {
-						tags["photoshop:City"] = []string{a.Value}
-					}
-				case "CountryName", "ProvinceState", "Sublocation":
-					if inLocationCreated || local == "LocationCreated" || local == "li" {
-						tags["iptcExt:LocationCreated."+a.Name.Local] = []string{a.Value}
-					}
-				}
-			}
-			if local == "LocationCreated" {
-				inLocationCreated = true
-			}
-			stack = append(stack, local)
-		case xml.EndElement:
-			if t.Name.Local == "LocationCreated" {
-				inLocationCreated = false
-			}
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
-			}
-		case xml.CharData:
-			text := strings.TrimSpace(string(t))
-			if text == "" || len(stack) == 0 {
-				continue
-			}
-			cur := stack[len(stack)-1]
-			switch {
-			case cur == "Rating":
-				tags["xmp:Rating"] = []string{text}
-			case cur == "CreateDate":
-				tags["xmp:CreateDate"] = []string{text}
-			case cur == "DateTimeOriginal":
-				tags["exif:DateTimeOriginal"] = []string{text}
-			case cur == "Make":
-				tags["tiff:Make"] = []string{text}
-			case cur == "Model":
-				tags["tiff:Model"] = []string{text}
-			case cur == "City" && !inLocationCreated:
-				tags["photoshop:City"] = []string{text}
-			case inLocationCreated && (cur == "CountryName" || cur == "ProvinceState" || cur == "City" || cur == "Sublocation"):
-				tags["iptcExt:LocationCreated."+cur] = []string{text}
-			case cur == "li":
-				parent := ancestorXMPField(stack)
-				switch parent {
-				case "description":
-					tags["dc:description"] = []string{text}
-				case "title":
-					tags["dc:title"] = []string{text}
-				case "subject":
-					tags["dc:subject"] = append(tags["dc:subject"], text)
-				case "hierarchicalSubject":
-					tags["lr:hierarchicalSubject"] = append(tags["lr:hierarchicalSubject"], text)
-				}
-			}
-		}
-	}
-	return tags, nil
-}
-
-func ancestorXMPField(stack []string) string {
-	for i := len(stack) - 2; i >= 0; i-- {
-		switch stack[i] {
-		case "description", "title", "subject", "hierarchicalSubject":
-			return stack[i]
-		}
-	}
-	return ""
-}
-
-// BuildXMPPacket constructs a deterministic MWG-compliant XMP RDF/XML packet,
-// merging updates onto any existing XMP packet while preserving unknown
-// namespaces, attributes, and child elements.
-func BuildXMPPacket(existing []byte, updates map[string][]string, opts WriteOptions) ([]byte, error) {
-	merged, err := ParseXMPPacket(existing)
-	if err != nil {
-		return nil, err
-	}
-	preservedNS, preservedAttrs, preservedChildren := extractUnknownXMPContent(existing)
-
-	for k, vals := range updates {
-		if len(vals) == 0 {
-			if opts.AllowClear {
-				delete(merged, k)
-			}
-			continue
-		}
-		merged[k] = append([]string(nil), vals...)
-	}
-
-	var buf bytes.Buffer
-	buf.WriteString(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>` + "\n")
-	buf.WriteString(`<x:xmpmeta xmlns:x="adobe:ns:meta/">` + "\n")
-	buf.WriteString(`  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">` + "\n")
-	buf.WriteString(`    <rdf:Description rdf:about=""`)
-	nsMap := map[string]string{
-		"dc":        "http://purl.org/dc/elements/1.1/",
-		"xmp":       "http://ns.adobe.com/xap/1.0/",
-		"lr":        "http://ns.adobe.com/lightroom/1.0/",
-		"iptcExt":   "http://iptc.org/std/Iptc4xmpExt/2008-02-29/",
-		"photoshop": "http://ns.adobe.com/photoshop/1.0/",
-		"exif":      "http://ns.adobe.com/exif/1.0/",
-		"tiff":      "http://ns.adobe.com/tiff/1.0/",
-	}
-	for k, v := range preservedNS {
-		if _, exists := nsMap[k]; !exists {
-			nsMap[k] = v
-		}
-	}
-	nsKeys := make([]string, 0, len(nsMap))
-	for k := range nsMap {
-		nsKeys = append(nsKeys, k)
-	}
-	sort.Strings(nsKeys)
-	for _, k := range nsKeys {
-		buf.WriteString(` xmlns:`)
-		buf.WriteString(k)
-		buf.WriteString(`="`)
-		_ = xml.EscapeText(&buf, []byte(nsMap[k]))
-		buf.WriteByte('"')
-	}
-	for _, a := range preservedAttrs {
-		buf.WriteByte(' ')
-		buf.WriteString(a.name)
-		buf.WriteString(`="`)
-		_ = xml.EscapeText(&buf, []byte(a.val))
-		buf.WriteByte('"')
-	}
-	for _, attr := range []struct {
-		key  string
-		name string
-	}{
-		{"xmp:Rating", "xmp:Rating"},
-		{"xmp:CreateDate", "xmp:CreateDate"},
-		{"photoshop:City", "photoshop:City"},
-		{"exif:DateTimeOriginal", "exif:DateTimeOriginal"},
-		{"tiff:Make", "tiff:Make"},
-		{"tiff:Model", "tiff:Model"},
-	} {
-		if vals := merged[attr.key]; len(vals) > 0 {
-			buf.WriteByte(' ')
-			buf.WriteString(attr.name)
-			buf.WriteString(`="`)
-			_ = xml.EscapeText(&buf, []byte(vals[0]))
-			buf.WriteByte('"')
-		}
-	}
-	buf.WriteString(">\n")
-
-	if title := merged["dc:title"]; len(title) > 0 {
-		writeXMPAlt(&buf, "dc:title", title[0])
-	}
-	if desc := merged["dc:description"]; len(desc) > 0 {
-		writeXMPAlt(&buf, "dc:description", desc[0])
-	}
-	if subj := merged["dc:subject"]; len(subj) > 0 {
-		writeXMPBag(&buf, "dc:subject", subj)
-	}
-	if hsubj := merged["lr:hierarchicalSubject"]; len(hsubj) > 0 {
-		writeXMPBag(&buf, "lr:hierarchicalSubject", hsubj)
-	}
-
-	locFields := []string{"CountryName", "ProvinceState", "City", "Sublocation"}
-	hasLoc := false
-	for _, lf := range locFields {
-		if len(merged["iptcExt:LocationCreated."+lf]) > 0 {
-			hasLoc = true
-			break
-		}
-	}
-	if hasLoc {
-		buf.WriteString("      <iptcExt:LocationCreated>\n        <rdf:Bag>\n          <rdf:li rdf:parseType=\"Resource\">\n")
-		for _, lf := range locFields {
-			if vals := merged["iptcExt:LocationCreated."+lf]; len(vals) > 0 {
-				buf.WriteString("            <iptcExt:")
-				buf.WriteString(lf)
-				buf.WriteByte('>')
-				_ = xml.EscapeText(&buf, []byte(vals[0]))
-				buf.WriteString("</iptcExt:")
-				buf.WriteString(lf)
-				buf.WriteString(">\n")
-			}
-		}
-		buf.WriteString("          </rdf:li>\n        </rdf:Bag>\n      </iptcExt:LocationCreated>\n")
-	}
-	for _, child := range preservedChildren {
-		buf.WriteString("      ")
-		buf.WriteString(child)
-		buf.WriteByte('\n')
-	}
-
-	buf.WriteString("    </rdf:Description>\n")
-	buf.WriteString("  </rdf:RDF>\n")
-	buf.WriteString("</x:xmpmeta>\n")
-	buf.WriteString(`<?xpacket end="w"?>` + "\n")
-	return buf.Bytes(), nil
-}
-
-type xmpRawAttr struct {
-	name string
-	val  string
-}
-
-func extractUnknownXMPContent(existing []byte) (map[string]string, []xmpRawAttr, []string) {
-	ns := map[string]string{}
-	var attrs []xmpRawAttr
-	var children []string
-	if len(bytes.TrimSpace(existing)) == 0 {
-		return ns, attrs, children
-	}
-	managedAttrs := map[string]bool{
-		"about": true, "Rating": true, "CreateDate": true,
-		"City": true, "DateTimeOriginal": true, "Make": true, "Model": true,
-	}
-	managedElems := map[string]bool{
-		"title": true, "description": true, "subject": true,
-		"hierarchicalSubject": true, "LocationCreated": true,
-	}
-	dec := xml.NewDecoder(bytes.NewReader(existing))
-	inDesc := false
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			break
-		}
-		se, ok := tok.(xml.StartElement)
-		if !ok {
-			continue
-		}
-		if !inDesc && se.Name.Local != "Description" {
-			for _, a := range se.Attr {
-				if a.Name.Space == "xmlns" && a.Name.Local != "x" && a.Name.Local != "rdf" {
-					ns[a.Name.Local] = a.Value
-				}
-			}
-		}
-		if se.Name.Local == "Description" {
-			inDesc = true
-			for _, a := range se.Attr {
-				if a.Name.Space == "xmlns" {
-					ns[a.Name.Local] = a.Value
-					continue
-				}
-				if a.Name.Local == "xmlns" {
-					continue
-				}
-				if managedAttrs[a.Name.Local] {
-					continue
-				}
-				qname := a.Name.Local
-				if a.Name.Space != "" {
-					if prefix := xmpSpacePrefix(ns, a.Name.Space); prefix != "" {
-						qname = prefix + ":" + a.Name.Local
-					}
-				}
-				attrs = append(attrs, xmpRawAttr{name: qname, val: a.Value})
-			}
-			continue
-		}
-		if !inDesc {
-			continue
-		}
-		if managedElems[se.Name.Local] {
-			_ = dec.Skip()
-			continue
-		}
-		rawElem, rErr := readXMPRawElement(dec, se, ns)
-		if rErr == nil && rawElem != "" {
-			children = append(children, rawElem)
-		}
-	}
-	return ns, attrs, children
-}
-
-func xmpSpacePrefix(ns map[string]string, space string) string {
-	for p, uri := range ns {
-		if uri == space {
-			return p
-		}
-	}
-	switch space {
-	case "http://www.w3.org/1999/02/22-rdf-syntax-ns#":
-		return "rdf"
-	case "http://www.w3.org/XML/1998/namespace":
-		return "xml"
-	case "adobe:ns:meta/":
-		return "x"
-	case "http://purl.org/dc/elements/1.1/":
-		return "dc"
-	case "http://ns.adobe.com/xap/1.0/":
-		return "xmp"
-	case "http://ns.adobe.com/exif/1.0/":
-		return "exif"
-	case "http://ns.adobe.com/tiff/1.0/":
-		return "tiff"
-	case "http://ns.adobe.com/photoshop/1.0/":
-		return "photoshop"
-	case "http://ns.adobe.com/camera-raw-settings/1.0/":
-		return "crs"
-	default:
-		return ""
-	}
-}
-
-func readXMPRawElement(dec *xml.Decoder, start xml.StartElement, ns map[string]string) (string, error) {
-	var buf bytes.Buffer
-	writeStart := func(se xml.StartElement) {
-		for _, a := range se.Attr {
-			if a.Name.Space == "xmlns" {
-				ns[a.Name.Local] = a.Value
-			}
-		}
-		name := se.Name.Local
-		if p := xmpSpacePrefix(ns, se.Name.Space); p != "" {
-			name = p + ":" + se.Name.Local
-		}
-		buf.WriteByte('<')
-		buf.WriteString(name)
-		for _, a := range se.Attr {
-			aname := a.Name.Local
-			if a.Name.Space == "xmlns" {
-				aname = "xmlns:" + a.Name.Local
-			} else if p := xmpSpacePrefix(ns, a.Name.Space); p != "" {
-				aname = p + ":" + a.Name.Local
-			}
-			buf.WriteByte(' ')
-			buf.WriteString(aname)
-			buf.WriteString(`="`)
-			_ = xml.EscapeText(&buf, []byte(a.Value))
-			buf.WriteByte('"')
-		}
-		buf.WriteByte('>')
-	}
-	writeEnd := func(ee xml.EndElement) {
-		name := ee.Name.Local
-		if p := xmpSpacePrefix(ns, ee.Name.Space); p != "" {
-			name = p + ":" + ee.Name.Local
-		}
-		buf.WriteString("</")
-		buf.WriteString(name)
-		buf.WriteByte('>')
-	}
-	writeStart(start)
-	depth := 1
-	for depth > 0 {
-		tok, err := dec.Token()
-		if err != nil {
-			return "", err
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			depth++
-			writeStart(t)
-		case xml.EndElement:
-			depth--
-			writeEnd(t)
-		case xml.CharData:
-			_ = xml.EscapeText(&buf, t)
-		}
-	}
-	return buf.String(), nil
-}
-
-func writeXMPAlt(buf *bytes.Buffer, elem, val string) {
-	buf.WriteString("      <")
-	buf.WriteString(elem)
-	buf.WriteString(">\n        <rdf:Alt>\n          <rdf:li xml:lang=\"x-default\">")
-	_ = xml.EscapeText(buf, []byte(val))
-	buf.WriteString("</rdf:li>\n        </rdf:Alt>\n      </")
-	buf.WriteString(elem)
-	buf.WriteString(">\n")
-}
-
-func writeXMPBag(buf *bytes.Buffer, elem string, vals []string) {
-	buf.WriteString("      <")
-	buf.WriteString(elem)
-	buf.WriteString(">\n        <rdf:Bag>\n")
-	for _, v := range vals {
-		buf.WriteString("          <rdf:li>")
-		_ = xml.EscapeText(buf, []byte(v))
-		buf.WriteString("</rdf:li>\n")
-	}
-	buf.WriteString("        </rdf:Bag>\n      </")
-	buf.WriteString(elem)
-	buf.WriteString(">\n")
 }

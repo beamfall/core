@@ -447,6 +447,10 @@ func parseID3Tag(tag []byte) (byte, []id3Frame, error) {
 		return 0, nil, fmt.Errorf("%w: ID3v2 tag truncated", ErrInvalidContainer)
 	}
 	body := tag[10 : 10+tagSize]
+	unsynced := flags&0x80 != 0
+	if ver == 3 && unsynced {
+		body = undoUnsync(body)
+	}
 	pos := 0
 	// Skip optional extended header.
 	if flags&0x40 != 0 {
@@ -486,10 +490,34 @@ func parseID3Tag(tag []byte) (byte, []id3Frame, error) {
 			return 0, nil, fmt.Errorf("%w: ID3v2 frame %q truncated", ErrInvalidContainer, id)
 		}
 		frameData := append([]byte(nil), body[pos:pos+frameSize]...)
+		if ver == 4 {
+			// serializeID3Tag writes plain frames, so the flags go with the encoding.
+			if unsynced || frFlags[1]&id3v24Unsync != 0 {
+				frameData = undoUnsync(frameData)
+				frFlags[1] &^= id3v24Unsync
+			}
+			if frFlags[1]&id3v24FormatMask == id3v24DataLength && len(frameData) >= 4 {
+				frameData = frameData[4:]
+				frFlags[1] &^= id3v24DataLength
+			}
+		}
 		frames = append(frames, id3Frame{id: id, flags: frFlags, data: frameData})
 		pos += frameSize
 	}
 	return ver, frames, nil
+}
+
+// Bits of the second flag byte of an ID3v2.4 frame. The mask covers every one
+// that changes how the data after the frame header is laid out.
+const (
+	id3v24DataLength = 0x01
+	id3v24Unsync     = 0x02
+	id3v24FormatMask = 0x4F
+)
+
+// undoUnsync removes the zero byte ID3 unsynchronisation puts after each 0xFF.
+func undoUnsync(data []byte) []byte {
+	return bytes.ReplaceAll(data, []byte{0xFF, 0x00}, []byte{0xFF})
 }
 
 func serializeID3Tag(ver byte, frames []id3Frame) ([]byte, error) {

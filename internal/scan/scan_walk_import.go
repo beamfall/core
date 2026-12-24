@@ -179,7 +179,7 @@ func (s *scanWalkState) skipUnparsed(task *workerTask, failed error) error {
 	slog.Warn("scan: skipping file the library plugin could not parse", "path", task.path, "error", failed.Error())
 	s.keepPresent(task.path)
 	if task.stored.OK || task.relinked {
-		s.unparsed = append(s.unparsed, task.path)
+		s.unparsedDirs[filepath.Dir(task.path)] = true
 	}
 	return nil
 }

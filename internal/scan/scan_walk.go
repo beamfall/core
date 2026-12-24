@@ -66,6 +66,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		versionAnchors:      map[string]versionAnchor{},
 		versionDirsSeeded:   map[string]bool{},
 		splitVersionDirs:    map[string]bool{},
+		unparsedDirs:        map[string]bool{},
 		sidecars:            newSidecarDiscovery(interactiveSidecarExts),
 		pendingCompletions:  make([]*completedFile, 0, workers),
 		containerArt:        map[store.EntityID]*containerArtChoice{},
@@ -79,6 +80,9 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	}
 	state.minFileBytes = minFileBytes
 	state.ignores = newScanIgnores(req.Root)
+	for _, dir := range checkpoint.UnparsedDirs {
+		state.unparsedDirs[dir] = true
+	}
 	for _, dir := range checkpoint.SplitVersionDirs {
 		state.splitVersionDirs[dir] = true
 	}
