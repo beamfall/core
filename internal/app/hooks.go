@@ -34,14 +34,18 @@ import (
 type Hooks struct {
 	HostEncoder func(ffmpeg.HardwareEncode)
 	// HostScanResult is a process-local observer supplied only by the host executable.
-	HostScanResult                 func(success bool)
-	Parsers                        map[string]scan.FilenameParser
-	IdentifyScorers                map[string]IdentifyScorerHook
-	MigrationSourceFactories       map[MigrationSourceKey]MigrationSourceFactory
-	LocalExtractors                map[string][]scan.LocalExtractor
-	HydrationMappers               map[string]HydrationMapper
-	EntityPosterRules              []EntityPosterRule
-	FolderOwnerRules               []FolderOwnerRule
+	HostScanResult           func(success bool)
+	Parsers                  map[string]scan.FilenameParser
+	IdentifyScorers          map[string]IdentifyScorerHook
+	MigrationSourceFactories map[MigrationSourceKey]MigrationSourceFactory
+	LocalExtractors          map[string][]scan.LocalExtractor
+	HydrationMappers         map[string]HydrationMapper
+	EntityPosterRules        []EntityPosterRule
+	FolderOwnerRules         []FolderOwnerRule
+	// OwnsFolderFiles tells file management, by plugin ID, whether an item with
+	// these fields is what the fixed-name files beside it describe. A plugin
+	// without one owns them. It MUST NOT call the Store.
+	OwnsFolderFiles                map[string]func(fields map[string]string) bool
 	EntityBrowseRules              []EntityBrowseRule
 	EntityGroupRules               []EntityGroupRule
 	EntityEnrichments              []EntityEnrichment

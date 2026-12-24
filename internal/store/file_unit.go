@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -25,6 +26,10 @@ type FileManagementPlugin struct {
 	// ParsePath reads a file path as a scan of a Library with this family scope
 	// would. Nil when the plugin has no parser that can run under the store lock.
 	ParsePath func(path, familyScope string) (sdk.ParsedMedia, bool)
+	// OwnsFolderFiles reports whether an item with these fields is what the
+	// fixed-name files beside it describe. Where it is not, they describe a
+	// container and stay when the item leaves. Nil means every item does.
+	OwnsFolderFiles func(fields map[string]string) bool
 }
 
 // FileManagementResolver looks up a plugin by its canonical ID, "" for a
@@ -104,6 +109,9 @@ type FileUnit struct {
 	FolderUnitDegraded bool                `json:"folderUnitDegraded,omitempty"`
 	FolderUnitDir      string              `json:"folderUnitDir,omitempty"`
 	Companions         []FileUnitCompanion `json:"companions"`
+
+	// folderFiles are the fixed-name files that describe the item's container.
+	folderFiles []string
 }
 
 var coreBaseCaptionExts = []string{".srt", ".vtt", ".ass"}
@@ -220,6 +228,11 @@ func (s *Store) resolveFileUnitLocked(
 		}
 	}
 
+	// Looked up once, and only for a folder that holds a fixed-name file.
+	ownsFolder := sync.OnceValues(func() (bool, error) {
+		return s.ownsFolderFilesLocked(ctx, q, libraryID, cleanPath, catalogedInDir[nameKey(cleanPath, foldCase, true)])
+	})
+
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == managedFileTrashDir || strings.EqualFold(norm.NFC.String(name), norm.NFC.String(base)) || entry.IsDir() {
@@ -230,11 +243,23 @@ func (s *Store) resolveFileUnitLocked(
 			continue
 		}
 		fullPath := filepath.Join(dir, name)
-		if catalogedInDir[nameKey(fullPath, foldCase, true)] {
+		if catalogedInDir[nameKey(fullPath, foldCase, true)] != "" {
 			continue
 		}
 
-		matched, ok := matchCompanionEntry(name, lowerBase, lowerStem, stemRunes, rules, allowFolderFixed)
+		matched, ok := matchCompanionEntry(name, lowerBase, lowerStem, stemRunes, rules, true)
+		if ok && matched.MatchMode == "folder-fixed" {
+			owns, err := ownsFolder()
+			if err != nil {
+				return FileUnit{}, err
+			}
+			if !owns || !allowFolderFixed {
+				matched, ok = matchCompanionEntry(name, lowerBase, lowerStem, stemRunes, rules, false)
+			}
+			if !owns && !ok {
+				unit.folderFiles = append(unit.folderFiles, fullPath)
+			}
+		}
 		if !ok || ownedByLongerStem(name, longerMedia, rules) {
 			continue
 		}
@@ -244,6 +269,7 @@ func (s *Store) resolveFileUnitLocked(
 		unit.Companions = append(unit.Companions, matched)
 	}
 
+	slices.Sort(unit.folderFiles)
 	sort.Slice(unit.Companions, func(i, j int) bool {
 		return unit.Companions[i].RelPath < unit.Companions[j].RelPath
 	})
@@ -255,6 +281,33 @@ func (s *Store) resolveFileUnitLocked(
 		unit.FolderUnitDegraded = true
 	}
 	return unit, nil
+}
+
+// ownsFolderFilesLocked asks the Library's plugin whether the item at path is
+// what the fixed-name files beside it describe. A file with no catalog row yet
+// answers for what its path says it is.
+func (s *Store) ownsFolderFilesLocked(ctx context.Context, q queryRower, libraryID LibraryID, path string, id MediaID) (bool, error) {
+	owner, familyScope, err := s.libraryFileManagementLocked(ctx, q, libraryID)
+	if err != nil || owner.OwnsFolderFiles == nil {
+		return true, err
+	}
+	fields := map[string]string{}
+	if id == "" {
+		if owner.ParsePath != nil {
+			if parsed, ok := owner.ParsePath(path, familyScope); ok {
+				fields["class"] = parsed.Class
+			}
+		}
+		return owner.OwnsFolderFiles(fields), nil
+	}
+	values, err := s.mediaFieldsSQL(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	for _, f := range values {
+		fields[f.Name] = fieldDisplayValue(f)
+	}
+	return owner.OwnsFolderFiles(fields), nil
 }
 
 func (u FileUnit) movableDirectory(root string) bool {
@@ -453,10 +506,10 @@ func companionStemSuffix(name string, stemRunes int, renameWithMedia bool) strin
 	return string(runes[stemRunes:])
 }
 
-// catalogedMediaInDirSQL returns the set of available cataloged media_file
-// paths directly inside dir (not subdirectories) and the number of distinct
-// Media rows owning them.
-func catalogedMediaInDirSQL(ctx context.Context, q rowsQueryer, libraryID LibraryID, dir string, foldCase bool) (map[string]bool, int, error) {
+// catalogedMediaInDirSQL returns the Media of each available cataloged
+// media_file path directly inside dir (not subdirectories) and the number of
+// distinct Media rows owning them.
+func catalogedMediaInDirSQL(ctx context.Context, q rowsQueryer, libraryID LibraryID, dir string, foldCase bool) (map[string]MediaID, int, error) {
 	prefix := dir
 	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
 		prefix += string(filepath.Separator)
@@ -486,7 +539,7 @@ func catalogedMediaInDirSQL(ctx context.Context, q rowsQueryer, libraryID Librar
 	}
 	defer rows.Close()
 
-	paths := map[string]bool{}
+	paths := map[string]MediaID{}
 	mediaIDs := map[MediaID]bool{}
 	cleanDir := filepath.Clean(dir)
 	for rows.Next() {
@@ -504,7 +557,7 @@ func catalogedMediaInDirSQL(ctx context.Context, q rowsQueryer, libraryID Librar
 		if !sameDir {
 			continue
 		}
-		paths[nameKey(cleanP, foldCase, true)] = true
+		paths[nameKey(cleanP, foldCase, true)] = mediaID
 		mediaIDs[mediaID] = true
 	}
 	if err := rows.Err(); err != nil {

@@ -1266,12 +1266,92 @@ func (s *Store) buildFilePlanLocked(
 		return FilePlan{}, ValidationError("unknown file plan kind: " + string(req.Kind))
 	}
 
+	if req.Kind == FilePlanOrganize || req.Kind == FilePlanMove {
+		left, err := s.folderFilesLeftBehindLocked(ctx, q, req.LibraryID, spec, plan.Actions)
+		if err != nil {
+			return FilePlan{}, err
+		}
+		plan.Actions = append(plan.Actions, left...)
+	}
+
 	hash, err := computeFilePlanHash(plan)
 	if err != nil {
 		return FilePlan{}, err
 	}
 	plan.PlanHash = hash
 	return plan, nil
+}
+
+// folderFilesLeftBehindLocked lists, as skipped, the files that describe a
+// folder no cataloged item is left in or below once actions have run. A folder
+// that keeps an item, or gains one below it, still has what they describe.
+func (s *Store) folderFilesLeftBehindLocked(ctx context.Context, q catalogQueryer, libraryID LibraryID, spec *sdk.FileManagementSpec, actions []FilePlanAction) ([]FilePlanAction, error) {
+	owner, _, err := s.libraryFileManagementLocked(ctx, q, libraryID)
+	if err != nil || owner.OwnsFolderFiles == nil {
+		return nil, err
+	}
+	paths := s.newPlanPaths()
+	occupied := map[string]bool{}
+	occupy := func(path string) {
+		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+			key := paths.lexicalKey(dir)
+			if occupied[key] {
+				return
+			}
+			occupied[key] = true
+			if dir == filepath.Dir(dir) {
+				return
+			}
+		}
+	}
+	leaving := map[string]bool{}
+	sources := map[string]string{} // one leaving file for each folder
+	for _, act := range actions {
+		if act.Op != "move" || act.Conflict {
+			continue
+		}
+		leaving[paths.lexicalKey(act.SourcePath)] = true
+		occupy(act.TargetPath)
+		if act.MediaID != "" {
+			sources[filepath.Dir(act.SourcePath)] = act.SourcePath
+		}
+	}
+	if len(sources) == 0 {
+		return nil, nil
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT f.path FROM media_file f JOIN media m ON m.id = f.media_id
+		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL AND f.missing_at_ms IS NULL`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		if !leaving[paths.lexicalKey(path)] {
+			occupy(path)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var left []FilePlanAction
+	for _, dir := range slices.Sorted(maps.Keys(sources)) {
+		if occupied[paths.lexicalKey(dir)] {
+			continue
+		}
+		unit, err := s.resolveFileUnitLocked(ctx, q, libraryID, sources[dir], spec, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range unit.folderFiles {
+			left = append(left, FilePlanAction{Op: fileOpSkip, SourcePath: path, TargetPath: path, ConflictMsg: fileFolderReason})
+		}
+	}
+	return left, nil
 }
 
 // FilePlanApply verifies ExpectedPlanHash under live Reveal/PIN write-scope,

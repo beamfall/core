@@ -486,3 +486,70 @@ func TestFilmTVFilePlanCarriesFolderFiles(t *testing.T) {
 		t.Fatalf("second plan = %#v, skips %v; want no changes", moves, skips)
 	}
 }
+
+// TestFilmTVFilePlanLeavesShowFiles (CORE-5042): what describes a show or a
+// season never goes with an episode, even the only one in the folder. The plan
+// lists such files when the folder keeps nothing they describe, and undo
+// restores every file.
+func TestFilmTVFilePlanLeavesShowFiles(t *testing.T) {
+	addr := filePlanServer(t)
+	for name, tc := range map[string]struct {
+		folder string
+		files  []string
+		listed bool
+	}{
+		"into a season folder": {"Show Name", []string{"tvshow.nfo", "poster.jpg"}, false},
+		"to another folder": {"old rip", []string{
+			"tvshow.nfo", "season.nfo", "poster.jpg", "fanart.jpg", "cover.png", "folder.jpg", "backdrop.jpg",
+			"thumb.jpg", "landscape.jpg", "banner.jpg", "clearart.png", "disc.png",
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			episode := tc.folder + "/Show.Name.S01E01"
+			before := []string{episode + ".mkv", episode + ".srt", episode + "-thumb.jpg"}
+			want := []string{
+				"Show Name/Season 01/Show Name - S01E01.mkv", "Show Name/Season 01/Show Name - S01E01.srt",
+				"Show Name/Season 01/Show Name - S01E01-thumb.jpg",
+			}
+			var left []string
+			for _, file := range tc.files {
+				left = append(left, tc.folder+"/"+file)
+			}
+			before, want = append(before, left...), append(want, left...)
+			slices.Sort(before)
+			slices.Sort(want)
+			slices.Sort(left)
+			if !tc.listed {
+				left = nil
+			}
+			root := writeFilePlanTree(t, before)
+			library := createFilePlanLibrary(t, addr, "tvshows", root)
+
+			plan, moves, skips := previewFilePlan(t, addr, library, root, "organize", "")
+			if len(moves) != 1 || !slices.Equal(skips, left) {
+				t.Fatalf("plan moves = %#v, skips %q; want one move and %q", moves, skips, left)
+			}
+			var result struct{ BatchID string }
+			filePlanGraphQL(t, addr, `mutation($libraryID:String!,$planHash:String!){
+				filePlanApply(libraryID:$libraryID,planHash:$planHash){ batchID } }`,
+				map[string]any{"libraryID": library, "planHash": plan.PlanHash}, "filePlanApply", &result)
+			if got := libraryFiles(t, root); !slices.Equal(got, want) {
+				t.Fatalf("files = %q, want %q", got, want)
+			}
+			if _, moves, skips := previewFilePlan(t, addr, library, root, "organize", ""); len(moves)+len(skips) != 0 {
+				t.Fatalf("second plan = %#v, skips %v; want no changes", moves, skips)
+			}
+			var undone struct{ BatchID string }
+			filePlanGraphQL(t, addr, `mutation($batchID:String!){ undoBatch(batchID:$batchID){ batchID } }`,
+				map[string]any{"batchID": result.BatchID}, "undoBatch", &undone)
+			if got := libraryFiles(t, root); !slices.Equal(got, before) {
+				t.Fatalf("files after undo = %q, want %q", got, before)
+			}
+			for _, file := range before {
+				if got, err := os.ReadFile(filepath.Join(root, file)); err != nil || string(got) != file { //nolint:gosec // the test reads its own temporary folder.
+					t.Errorf("%s holds %q after undo, %v", file, got, err)
+				}
+			}
+		})
+	}
+}

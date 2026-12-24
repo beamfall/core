@@ -272,6 +272,118 @@ func TestFilePlanMovesOnlyListedCompanions(t *testing.T) {
 	}
 }
 
+// Where the plugin says fixed-name files describe a container, they are no
+// companion of a lone item: moves, renames and trash leave them, a move by hand
+// or by template lists them once nothing they describe is left, and a file with
+// no catalog row answers for its path (CORE-5042).
+func TestContainerFilesStayWhenAnItemLeaves(t *testing.T) {
+	filter := LibraryFilter{AllLibraries: true}
+	setup := func(t *testing.T) (*Store, string, string) {
+		st, root := namingLibrary(t)
+		st.SetFileManagementResolver(func(string) FileManagementPlugin {
+			spec := companionSpec()
+			spec.FolderUnitMode = "dedicated-media-dir"
+			return FileManagementPlugin{Spec: spec,
+				ParsePath: func(path, _ string) (sdk.ParsedMedia, bool) {
+					return sdk.ParsedMedia{Class: strings.TrimSuffix(filepath.Base(path), ".mp4")}, true
+				},
+				OwnsFolderFiles: func(fields map[string]string) bool { return fields["class"] != "part" }}
+		})
+		source := filepath.Join(root, "Set", "part.mp4")
+		id := importFileOnDisk(t, st, "library-local", source, "One", "a")
+		if err := st.SetMediaFields(context.Background(), id, []MediaField{{Name: "class", Type: EntityFieldText, Text: "part"}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"group.nfo", "cover.jpg", "part-cover.jpg"} {
+			writeAt(t, filepath.Join(root, "Set", name), name)
+		}
+		return st, root, source
+	}
+	kept := func(t *testing.T, root string) {
+		t.Helper()
+		files := filesByName(t, root)
+		if files["Set/group.nfo"] != "group.nfo" || files["Set/cover.jpg"] != "cover.jpg" {
+			t.Errorf("files = %q, want group.nfo and cover.jpg left in Set", files)
+		}
+	}
+	for name, tc := range map[string]struct {
+		template string
+		other    bool
+		want     []string
+	}{
+		"below the folder":     {"Set/Inner/{title}.{ext}", false, nil},
+		"out of the folder":    {"Else/{title}.{ext}", false, []string{"cover.jpg", "group.nfo"}},
+		"the last of several":  {"Else/{title}.{ext}", true, []string{"cover.jpg", "group.nfo"}},
+		"renamed where it was": {"Set/{title}.{ext}", false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, root, _ := setup(t)
+			if tc.other {
+				id := importFileOnDisk(t, st, "library-local", filepath.Join(root, "Set", "2.mp4"), "Two", "b")
+				if err := st.SetMediaFields(context.Background(), id, []MediaField{{Name: "class", Type: EntityFieldText, Text: "part"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := filesByName(t, root)
+			req := organizeRequest(tc.template, OrganizeCollisionFail)
+			req.Organize.PruneEmptyDirs = true
+			plan := previewPlan(t, st, req, nil)
+			var left []string
+			for _, act := range plan.Actions {
+				if act.Op == fileOpSkip && act.ConflictMsg == fileFolderReason {
+					left = append(left, filepath.Base(act.SourcePath))
+				}
+			}
+			if !slices.Equal(left, tc.want) {
+				t.Errorf("plan leaves %q, want %q", left, tc.want)
+			}
+			batch, err := applyPlan(st, req, nil, plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept(t, root)
+			if _, err := st.UndoBatch(context.Background(), batch.ID, filter, time.Unix(1700000060, 0)); err != nil {
+				t.Fatal(err)
+			}
+			if got := filesByName(t, root); !maps.Equal(got, before) {
+				t.Errorf("after undo files = %q, want %q", got, before)
+			}
+		})
+	}
+	t.Run("moved by hand", func(t *testing.T) {
+		st, root, source := setup(t)
+		writeAt(t, filepath.Join(root, "out", "other.txt"), "other")
+		req := FilePlanRequest{LibraryID: "library-local", Kind: FilePlanMove, Paths: []string{source}, DestinationFolder: filepath.Join(root, "out")}
+		plan := previewPlan(t, st, req, nil)
+		if len(plan.Actions) != 3 || !slices.Equal(plan.Actions[0].Companions, []string{filepath.Join(root, "Set", "part-cover.jpg")}) {
+			t.Fatalf("plan = %+v, want one move with its own artwork and two files left", plan.Actions)
+		}
+		if _, err := applyPlan(st, req, nil, plan); err != nil {
+			t.Fatal(err)
+		}
+		kept(t, root)
+	})
+	t.Run("trashed", func(t *testing.T) {
+		st, root, source := setup(t)
+		req := FilePlanRequest{LibraryID: "library-local", Kind: FilePlanTrash, Paths: []string{source}}
+		if _, err := applyPlan(st, req, nil, previewPlan(t, st, req, nil)); err != nil {
+			t.Fatal(err)
+		}
+		kept(t, root)
+	})
+	t.Run("not cataloged", func(t *testing.T) {
+		st, root, _ := setup(t)
+		for name, want := range map[string]int{"part": 0, "whole": 1} {
+			writeAt(t, filepath.Join(root, name, name+".mp4"), name)
+			writeAt(t, filepath.Join(root, name, "group.nfo"), name)
+			unit, err := st.ResolveFileUnit(context.Background(), "library-local", filepath.Join(root, name, name+".mp4"), nil)
+			if err != nil || len(unit.Companions) != want {
+				t.Errorf("%s: companions %+v, %v; want %d", name, unit.Companions, err, want)
+			}
+		}
+	})
+}
+
 // A move to another folder takes along what its preview listed, with or without
 // a plugin's companion rules, and shows a companion whose target is taken.
 func TestFilePlanMoveTakesListedCompanions(t *testing.T) {

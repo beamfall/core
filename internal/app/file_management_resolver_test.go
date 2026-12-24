@@ -32,18 +32,22 @@ func TestFileManagementResolver(t *testing.T) {
 		t.Fatal(err)
 	}
 	parser := &scopeParser{}
-	owner := fileManagementResolver(registry, map[string]scanpkg.FilenameParser{"examplefiles": parser})("examplefiles")
+	owner := fileManagementResolver(registry, map[string]scanpkg.FilenameParser{"examplefiles": parser},
+		map[string]func(map[string]string) bool{"examplefiles": func(f map[string]string) bool { return f["class"] == "whole" }})("examplefiles")
 	if owner.Spec == nil || !owner.Spec.StorageBacked || owner.ParsePath == nil {
 		t.Fatalf("owner = %+v, want the plugin's spec and parser", owner)
 	}
 	if parsed, ok := owner.ParsePath("/x", "scope"); !ok || parsed.Title != "read" || parser.scope != "scope" {
 		t.Errorf("ParsePath = %+v, %v with scope %q", parsed, ok, parser.scope)
 	}
-	sandboxed := fileManagementResolver(registry, map[string]scanpkg.FilenameParser{"examplefiles": &wasmScanParser{}})("examplefiles")
+	if owner.OwnsFolderFiles == nil || !owner.OwnsFolderFiles(map[string]string{"class": "whole"}) || owner.OwnsFolderFiles(nil) {
+		t.Error("the plugin's folder file rule is not offered")
+	}
+	sandboxed := fileManagementResolver(registry, map[string]scanpkg.FilenameParser{"examplefiles": &wasmScanParser{}}, nil)("examplefiles")
 	if sandboxed.Spec == nil || sandboxed.ParsePath != nil {
 		t.Errorf("sandboxed owner = %+v, want a spec and no parser", sandboxed)
 	}
-	if unbound := fileManagementResolver(registry, nil)(""); unbound.Spec != nil || unbound.ParsePath != nil {
+	if unbound := fileManagementResolver(registry, nil, nil)(""); unbound.Spec != nil || unbound.ParsePath != nil {
 		t.Errorf("unbound owner = %+v, want nothing", unbound)
 	}
 }

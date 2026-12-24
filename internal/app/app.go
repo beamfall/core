@@ -1756,7 +1756,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 		return edges
 	})
-	st.SetFileManagementResolver(fileManagementResolver(plugins, parsers))
+	st.SetFileManagementResolver(fileManagementResolver(plugins, parsers, hooks.OwnsFolderFiles))
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
 	graphHandler.SetConfigChangeBus(configBus)
 	if cfg.DataDir != "" {
@@ -3968,13 +3968,15 @@ func activeBundle(registry *plugin.Registry, id string) (plugin.Bundle, bool) {
 // fileManagementResolver looks up what a plugin contributes to file management.
 // The Store calls it with its lock held, so it has no Store to call. A sandboxed
 // parser is left out for the same reason: its host calls may reach the Store.
-func fileManagementResolver(registry *plugin.Registry, parsers map[string]scanpkg.FilenameParser) store.FileManagementResolver {
+func fileManagementResolver(registry *plugin.Registry, parsers map[string]scanpkg.FilenameParser, ownsFolderFiles map[string]func(map[string]string) bool) store.FileManagementResolver {
 	return func(pluginID string) store.FileManagementPlugin {
 		bundle, ok := activeBundle(registry, pluginID)
 		if !ok {
 			return store.FileManagementPlugin{}
 		}
-		owner := store.FileManagementPlugin{Spec: bundle.FileManagement, InteractiveSidecars: bundle.InteractiveSidecars}
+		owner := store.FileManagementPlugin{
+			Spec: bundle.FileManagement, InteractiveSidecars: bundle.InteractiveSidecars, OwnsFolderFiles: ownsFolderFiles[pluginID],
+		}
 		parser := parsers[pluginID]
 		if _, sandboxed := parser.(*wasmScanParser); parser == nil || sandboxed {
 			return owner

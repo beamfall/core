@@ -16,6 +16,8 @@ const fileSkipReason = "the naming preset has no name for this item; it keeps it
 
 const fileTargetTakenReason = "it keeps its current name, because another file already has or takes the name "
 
+const fileFolderReason = "it describes this folder, not the items that leave it, so it stays here"
+
 const fileMisreadReason = "a scan would read the preset's name for this item as a different item; it keeps its current name"
 
 // parsedIdentity is what a file's path says it is.

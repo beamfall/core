@@ -9,6 +9,7 @@
 - [x] 1.7 Look up a Library's plugin without taking the store lock again
 - [x] 1.8 Tell files apart as their own volume does, and never collide with itself
 - [x] 1.9 Move exactly the companions the preview lists, and show taken names
+- [x] 1.10 Leave files that describe a show or season where they are
 
 ## 2. Releases
 

@@ -98,6 +98,25 @@ SHALL be a conflict in the preview, or a kept file under the skip policy.
 - **WHEN** a plan moves every item out of a folder that holds one shared folder file
 - **THEN** the preview does not list that file, and the apply leaves it in place
 
+### Requirement: Files that describe a container stay with it
+
+Where the plugin says the fixed-name files beside an item describe its container,
+they SHALL NOT be companions of that item, however few items the folder holds.
+No move, rename or trash of the item SHALL take or delete them. When a plan
+leaves no item in or below their folder, it SHALL list each of them as staying,
+with the reason. For Film & TV this holds for every fixed name beside an episode,
+such as `tvshow.nfo`, `season.nfo` and `poster.jpg`; a film's still go with it.
+
+#### Scenario: The only episode moves to a season folder
+
+- **WHEN** a show folder holds one episode, `tvshow.nfo` and `poster.jpg`, and the plan names the episode into a season folder
+- **THEN** only the episode and its own companions move, and undo restores every file
+
+#### Scenario: The only episode leaves for another folder
+
+- **WHEN** the plan moves that episode out of the folder and no other item is left in or below it
+- **THEN** the plan lists `tvshow.nfo` and `poster.jpg` as staying, and the apply leaves them in place
+
 ### Requirement: A colliding file kept by the skip policy is reported
 
 With the skip policy, a file kept because its new name is taken SHALL be shown
