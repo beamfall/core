@@ -312,3 +312,61 @@ func TestSmartRulesValidation(t *testing.T) {
 		t.Fatal("the generic decoder must refuse rule sources")
 	}
 }
+
+// Text rules ignore case in every script, not only ASCII.
+func TestSmartRulesFoldNonASCIICase(t *testing.T) {
+	st := openSeeded(t)
+	seedSmartTracks(t, st, []smartTrack{
+		{title: "Étoile Filante", duration: 200, year: 1979, genre: "Électro"},
+		{title: "ÜBER ALLE BERGE", duration: 320, year: 1994, genre: "Jazz"},
+		{title: "ΚΟΣΜΟΣ", duration: 180, year: 2001, genre: "Λαϊκά"},
+	})
+	for _, tc := range []struct {
+		name  string
+		rules string
+		want  []string
+	}{
+		{"contains", `[{"field":"title","op":"contains","value":"étoile"}]`, []string{"Étoile Filante"}},
+		{"begins", `[{"field":"title","op":"beginsWith","value":"über"}]`, []string{"ÜBER ALLE BERGE"}},
+		{"is", `[{"field":"title","op":"is","value":"über alle berge"}]`, []string{"ÜBER ALLE BERGE"}},
+		{"is not", `[{"field":"title","op":"isNot","value":"ÉTOILE FILANTE"},{"field":"year","op":"gt","value":0}]`, []string{"ÜBER ALLE BERGE", "ΚΟΣΜΟΣ"}},
+		{"not contains", `[{"field":"title","op":"notContains","value":"ÉTOILE"},{"field":"year","op":"gt","value":0}]`, []string{"ÜBER ALLE BERGE", "ΚΟΣΜΟΣ"}},
+		{"Greek final sigma is", `[{"field":"title","op":"is","value":"κοσμος"}]`, []string{"ΚΟΣΜΟΣ"}},
+		{"Greek final sigma contains", `[{"field":"title","op":"contains","value":"σμος"}]`, []string{"ΚΟΣΜΟΣ"}},
+		{"accents count", `[{"field":"title","op":"contains","value":"etoile"}]`, []string{}},
+		{"entity is", `[{"field":"entity:genre","op":"is","value":"électro"}]`, []string{"Étoile Filante"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := mustSmartCollection(t, st, "library-local", `{"kind":"rules","rules":`+tc.rules+`}`, "")
+			if got := smartItems(t, st, smartLocal, "profile-default", id, 50, 0); !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		node SmartRuleNode
+		want []string
+	}{
+		{"title in", SmartRuleNode{Field: "title", Op: "in", Value: []any{"étoile filante", "κοσμος"}}, []string{"Étoile Filante", "ΚΟΣΜΟΣ"}},
+		{"title not in", SmartRuleNode{Field: "title", Op: "notIn", Value: []any{"étoile filante", "κοσμος"}}, []string{"ÜBER ALLE BERGE"}},
+		{"entity in", SmartRuleNode{Field: "entity:genre", Op: "in", Value: []any{"électro"}}, []string{"Étoile Filante"}},
+		{"entity not in", SmartRuleNode{Field: "entity:genre", Op: "notIn", Value: []any{"électro"}}, []string{"ÜBER ALLE BERGE", "ΚΟΣΜΟΣ"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			group := SmartRuleGroup{Match: "all", Conditions: []SmartRuleNode{tc.node, {Field: "year", Op: "gt", Value: float64(0)}}}
+			items, _, err := st.EvaluateSmartRules(t.Context(), smartLocal, nil, "profile-default", group, HomeShelfSort{By: "title"}, "", 20, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := []string{}
+			for _, item := range items {
+				got = append(got, item.Title)
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
