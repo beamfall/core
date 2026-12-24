@@ -617,8 +617,17 @@ func (s *Service) GenerateTrickplay(ctx context.Context, id store.MediaID) error
 	if media.DurationSeconds < defaultIntervalSeconds || discImageSource(file.Path, media.Container) {
 		return nil
 	}
+	return s.flight.Do(ctx, file.ContentFingerprint, ManifestName, func() error {
+		return s.generateTrickplay(ctx, id, media, file)
+	})
+}
+
+func (s *Service) generateTrickplay(ctx context.Context, id store.MediaID, media store.Media, file store.MediaFile) error {
 	s.trickplay.Lock()
 	defer s.trickplay.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	manifestPath := s.ManifestPath(file.ContentFingerprint)
 	if regularFileExists(manifestPath) {
 		return nil

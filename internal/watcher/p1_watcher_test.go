@@ -175,6 +175,28 @@ func TestWatcherRemoteFSDetectionAndClassification(t *testing.T) {
 	}
 }
 
+func TestWatcherRemoteRootStaysDegradedOnReobserve(t *testing.T) {
+	svc := NewService(Options{
+		DetectRemoteFS: func(string) (string, bool) { return "nfs", true },
+		NewWatcher:     func() (Backend, error) { return newRecordingBackend(), nil },
+	})
+	defer svc.Close()
+
+	root := t.TempDir()
+	svc.Observe("lib-nfs", root)
+	if st := svc.Observe("lib-nfs", root); st.Active || st.Available {
+		t.Fatalf("second Observe = %+v, want degraded schedule-backed status", st)
+	}
+}
+
+func TestClassifyDarwinFSType(t *testing.T) {
+	for name, remote := range map[string]bool{"nfs": true, "smbfs": true, "macfuse": true, "apfs": false, "hfs": false} {
+		if _, got := classifyDarwinFSType(name); got != remote {
+			t.Errorf("classifyDarwinFSType(%q) remote = %v, want %v", name, got, remote)
+		}
+	}
+}
+
 func TestWatcherPostStabilityRescan(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "fresh.mp4")

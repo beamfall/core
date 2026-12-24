@@ -204,7 +204,11 @@ type rootState struct {
 	// closed under mu before it waits, so once close returns nothing of this
 	// root runs and no scan for it can be enqueued (CORE-0699).
 	work sync.WaitGroup
+	// detectRemoteFS reports a mount where live watching is unreliable.
+	detectRemoteFS func(string) (string, bool)
 }
+
+var errRemoteFS = errors.New("using scheduled scans")
 
 // NewService creates a watcher service. A nil logger defaults to slog.Default().
 func NewService(opts Options) *Service {
@@ -301,6 +305,7 @@ func (s *Service) Observe(libraryID store.LibraryID, root string) Status {
 		maxWatch:        s.maxWatch,
 		addWait:         s.addWait,
 		newWatch:        s.newWatch,
+		detectRemoteFS:  s.detectRemoteFS,
 		retryBase:       s.retryBase,
 		retryMax:        s.retryMax,
 		stableAfter:     s.stableAfter,
@@ -313,12 +318,8 @@ func (s *Service) Observe(libraryID store.LibraryID, root string) Status {
 	}
 	state.ctx, state.cancel = context.WithCancel(s.ctx)
 	s.roots[key] = state
-	detectRemote := s.detectRemoteFS
 	s.mu.Unlock()
 
-	if fsKind, remote := detectRemote(root); remote {
-		return state.markUnavailable(fmt.Errorf("live watch on %s mount is unreliable; using scheduled scans", fsKind))
-	}
 	return state.startOrRetry()
 }
 
@@ -454,7 +455,9 @@ func (s *Service) Close() error {
 func (s *rootState) startOrRetry() Status {
 	if err := s.start(); err != nil {
 		status := s.markUnavailable(err)
-		s.scheduleRestart()
+		if !errors.Is(err, errRemoteFS) {
+			s.scheduleRestart()
+		}
 		return status
 	}
 	return s.status()
@@ -469,6 +472,15 @@ func (s *rootState) start() error {
 	s.starting = true
 	s.mu.Unlock()
 
+	// Checked on every start, so no retry can arm a watch on a remote mount.
+	if s.detectRemoteFS != nil {
+		if fsKind, remote := s.detectRemoteFS(s.key.root); remote {
+			s.mu.Lock()
+			s.starting = false
+			s.mu.Unlock()
+			return fmt.Errorf("live watch on %s mount is unreliable; %w", fsKind, errRemoteFS)
+		}
+	}
 	backend, err := s.newWatch()
 	if err != nil {
 		s.mu.Lock()

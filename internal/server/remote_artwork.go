@@ -11,7 +11,7 @@ const remoteArtworkPattern = "/api/remote-artwork/{key}"
 // RemoteArtworkServer serves directory artwork the graph registered
 // (remoteart.Proxy).
 type RemoteArtworkServer interface {
-	Serve(w http.ResponseWriter, r *http.Request, key string)
+	Serve(w http.ResponseWriter, r *http.Request, key, user string)
 }
 
 // SetRemoteArtwork wires the remote artwork proxy. The route is always
@@ -35,5 +35,9 @@ func (s *Server) remoteArtworkRoute(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusServiceUnavailable, "remote artwork unavailable")
 		return
 	}
-	s.remoteArtwork.Serve(w, r, r.PathValue("key"))
+	user := string(scope.ProfileID)
+	if user == "" {
+		user = string(scope.SessionID)
+	}
+	s.remoteArtwork.Serve(w, r, r.PathValue("key"), user)
 }

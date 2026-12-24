@@ -20,8 +20,8 @@
 //   - TIFF and TIFF-based RAW: the GPS IFD is emptied and the XMP and IPTC tag
 //     values are zeroed in place. Make and Model stay: RAW decoders need them.
 //   - QuickTime/MP4 movies (via StripMovie): moov/udta, moov/meta, trak/udta,
-//     trak/meta, top-level udta/meta and the XMP uuid box are renamed "free"
-//     and zeroed in place so no byte offset moves (CORE-4303).
+//     trak/meta and every other udta, meta and uuid box are renamed "free"
+//     and zeroed in place so no byte offset moves (CORE-4303, CORE-5045).
 //
 // Anything else (GIF, BMP, CR3, RAF, MKV/WebM/AVI, unknown bytes) is refused
 // with ErrUnstrippable when stripping is requested.

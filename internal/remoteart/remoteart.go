@@ -14,6 +14,7 @@ import (
 	"container/list"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	stdimage "image"
@@ -56,7 +57,7 @@ type Fetcher interface {
 var (
 	errThrottled   = errors.New("remote artwork fetch budget exhausted")
 	errNotAnImage  = errors.New("remote artwork is not an allowed image type")
-	allowedImageCT = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true}
+	allowedImageCT = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true}
 )
 
 type image struct {
@@ -85,7 +86,6 @@ type call struct {
 type Proxy struct {
 	fetcher Fetcher
 	now     func() time.Time
-	userKey func(*http.Request) string
 
 	mu          sync.Mutex
 	sources     map[string]*list.Element
@@ -113,14 +113,6 @@ func New(fetcher Fetcher, now func() time.Time) *Proxy {
 		inFlight:    map[string]*call{},
 		userFetches: map[string][]time.Time{},
 	}
-}
-
-// SetUserKey overrides how Serve derives the per-user rate-limit key from a
-// request. When unset, Serve uses the client's remote host.
-func (p *Proxy) SetUserKey(fn func(*http.Request) string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.userKey = fn
 }
 
 // Allowed reports whether Register would accept rawURL: an https address the
@@ -174,14 +166,18 @@ func (p *Proxy) Register(rawURL string) string {
 }
 
 // Serve writes the image registered under key. The caller has authenticated
-// the request. An unknown key and a refused or failed fetch answer the same
+// the request and names its user, whose fetch budget a miss spends (the
+// client's remote host when empty). An unknown key and a refused or failed fetch answer the same
 // 404, so the route reveals nothing about the upstream.
-func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, key string) {
+func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, key, user string) {
 	if !validKey(key) {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	img, ok := p.image(r.Context(), key, p.requestUserKey(r))
+	if user == "" {
+		user = remoteHost(r)
+	}
+	img, ok := p.image(r.Context(), key, user)
 	if !ok {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
@@ -219,18 +215,7 @@ func validKey(key string) bool {
 	return true
 }
 
-func (p *Proxy) requestUserKey(r *http.Request) string {
-	p.mu.Lock()
-	fn := p.userKey
-	p.mu.Unlock()
-	if fn != nil {
-		if u := fn(r); u != "" {
-			return u
-		}
-	}
-	if r == nil || r.RemoteAddr == "" {
-		return ""
-	}
+func remoteHost(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
@@ -321,14 +306,49 @@ func validateImageBytes(data []byte) (string, bool) {
 	if !allowedImageCT[ct] {
 		return "", false
 	}
-	cfg, format, err := stdimage.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxImageDimension || cfg.Height > maxImageDimension {
-		return "", false
+	var width, height int
+	if ct == "image/webp" {
+		width, height = webpSize(data)
+	} else {
+		cfg, format, err := stdimage.DecodeConfig(bytes.NewReader(data))
+		if err != nil || "image/"+format != ct {
+			return "", false
+		}
+		width, height = cfg.Width, cfg.Height
 	}
-	if "image/"+format != ct {
+	if width <= 0 || height <= 0 || width > maxImageDimension || height > maxImageDimension {
 		return "", false
 	}
 	return ct, true
+}
+
+// webpSize reads the canvas size from the first chunk of a WebP, or zeros when
+// the header is truncated or inconsistent. The standard library has no WebP
+// decoder.
+func webpSize(data []byte) (int, int) {
+	if len(data) < 25 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WEBP" ||
+		int64(binary.LittleEndian.Uint32(data[4:8]))+8 > int64(len(data)) ||
+		int64(binary.LittleEndian.Uint32(data[16:20]))+20 > int64(len(data)) {
+		return 0, 0
+	}
+	chunk := data[20:]
+	switch string(data[12:16]) {
+	case "VP8 ":
+		if len(chunk) >= 10 && bytes.Equal(chunk[3:6], []byte{0x9d, 0x01, 0x2a}) {
+			return int(binary.LittleEndian.Uint16(chunk[6:8]) & 0x3fff), int(binary.LittleEndian.Uint16(chunk[8:10]) & 0x3fff)
+		}
+	case "VP8L":
+		if len(chunk) >= 5 && chunk[0] == 0x2f {
+			bits := binary.LittleEndian.Uint32(chunk[1:5])
+			return int(bits&0x3fff) + 1, int(bits>>14&0x3fff) + 1
+		}
+	case "VP8X":
+		if len(chunk) >= 10 {
+			uint24 := func(b []byte) int { return int(b[0]) | int(b[1])<<8 | int(b[2])<<16 }
+			return uint24(chunk[4:7]) + 1, uint24(chunk[7:10]) + 1
+		}
+	}
+	return 0, 0
 }
 
 func (p *Proxy) storeLocked(key string, img image) {

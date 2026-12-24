@@ -31,7 +31,7 @@ func assertWireContractRoundTrip[T any](t *testing.T, name, canonicalJSON string
 
 func TestABIWireContractGoldenFixtures(t *testing.T) {
 	// Keep these canonical JSON payloads identical to
-	// beamfall-plugin-sdk/wasmguest/abi_contract_test.go.
+	// beamfall-plugin-sdk/wasmguest/abiv1/abi_contract_test.go.
 	assertWireContractRoundTrip[ABIRequest](t, "ABIRequest", `{
 		"abiVersion": 1,
 		"operation": "parse_filename",
@@ -53,13 +53,21 @@ func TestABIWireContractGoldenFixtures(t *testing.T) {
 
 	assertWireContractRoundTrip[ParseFilenameRequest](t, "ParseFilenameRequest", `{
 		"path": "/movies/Horizon.2024.mkv",
-		"context": {"directoryMediaFileCount":"single","familyScope":"scope"},
 		"probe": {"HasVideo": true, "HasAudio": true, "DurationSeconds": 5400, "Tags": null}
+	}`)
+	assertWireContractRoundTrip[ParseFilenameRequest](t, "ParseFilenameRequestContext", `{
+		"path": "/movies/Horizon.2024.mkv",
+		"probe": {"HasVideo": true, "HasAudio": true, "DurationSeconds": 5400, "Tags": null},
+		"context": {"directoryMediaFileCount": "single", "familyScope": "tv-anime"}
+	}`)
+	assertWireContractRoundTrip[ParseFilenameResponse](t, "ParseFilenameResponseFields", `{
+		"matched": true,
+		"parsed": {"Title": "Horizon", "Class": "movie", "Year": 2024, "Sequence": "", "Index": 0, "IndexEnd": 0, "PartGroup": "", "AbsoluteOrdinal": 0, "ProviderIDs": null, "HintSource": "", "VersionLabel": ""},
+		"mediaFields": [{"name":"studio","text":"Example"}],
+		"typedMediaFields": [{"name":"edition","text":"Extended"},{"name":"released","date":"2024-01-01T00:00:00Z"}]
 	}`)
 	assertWireContractRoundTrip[ParseFilenameResponse](t, "ParseFilenameResponse", `{
 		"matched": true,
-		"mediaFields": [{"name":"label","text":"one"}],
-		"typedMediaFields": [{"name":"date","date":"2026-01-01T00:00:00Z"}],
 		"parsed": {"Title": "Horizon", "Class": "movie", "Year": 2024, "Sequence": "", "Index": 0, "IndexEnd": 0, "PartGroup": "", "AbsoluteOrdinal": 0, "ProviderIDs": null, "HintSource": "", "VersionLabel": ""}
 	}`)
 	assertWireContractRoundTrip[ParseFilenameBatchRequest](t, "ParseFilenameBatchRequest", `{
@@ -243,13 +251,7 @@ func TestABIWireContractGoldenFixtures(t *testing.T) {
 
 	// Hostcall envelopes
 	assertWireContractRoundTrip[catalogSetArtworkRequest](t, "CatalogSetArtworkRequest", `{
-		"mediaID":"m-1","slot":"poster","imageBase64":"AQID"
-	}`)
-	assertWireContractRoundTrip[extensionListRequest](t, "ExtensionListRequest", `{
-		"extensionPointID":"metadata-slot"
-	}`)
-	assertWireContractRoundTrip[extensionListResult](t, "ExtensionListResult", `{
-		"extensions":[{"parentPluginID":"parent-plugin","extensionPointID":"metadata-slot","childPluginID":"child-meta","interface":"beamfall.metadata","interfaceVersion":"1.0.0"}]
+		"mediaID": "m-1", "slot": "primary", "imageBase64": "cG5nZGF0YQ=="
 	}`)
 	assertWireContractRoundTrip[httpReqEnvelope](t, "HTTPRequest", `{
 		"method": "POST",
@@ -269,14 +271,12 @@ func TestABIWireContractGoldenFixtures(t *testing.T) {
 		"found": true,
 		"entry": {"key": "cursor", "value": {"page": 2}, "updatedAt": "2026-12-07T12:00:00Z"}
 	}`)
-
 	assertWireContractRoundTrip[extIDLookupReq](t, "ExternalIDLookupRequest", `{
 		"queries": [{"scheme": "tmdb", "value": "550"}]
 	}`)
 	assertWireContractRoundTrip[extIDLookupResp](t, "ExternalIDLookupResponse", `{
 		"matches": {"tmdb:550": "media-550"}
 	}`)
-
 	assertWireContractRoundTrip[createColEnvelope](t, "CatalogCreateCollectionResponse", `{
 		"collection": {"id": "col-1", "libraryID": "lib-1", "name": "Favorites", "itemCount": 2}
 	}`)
@@ -316,5 +316,15 @@ func TestABIWireContractGoldenFixtures(t *testing.T) {
 		"output": {"score": 1},
 		"durationMS": 12,
 		"capabilityOK": true
+	}`)
+}
+
+// TestABIWireContractHostOnlyFixtures covers envelopes the SDK set does not.
+func TestABIWireContractHostOnlyFixtures(t *testing.T) {
+	assertWireContractRoundTrip[extensionListRequest](t, "ExtensionListRequest", `{
+		"extensionPointID":"metadata-slot"
+	}`)
+	assertWireContractRoundTrip[extensionListResult](t, "ExtensionListResult", `{
+		"extensions":[{"parentPluginID":"parent-plugin","extensionPointID":"metadata-slot","childPluginID":"child-meta","interface":"beamfall.metadata","interfaceVersion":"1.0.0"}]
 	}`)
 }

@@ -436,9 +436,8 @@ func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit I
 		if err := purgeScraperArtworkCandidatesTx(ctx, tx, id); err != nil {
 			return 0, err
 		}
-		if err := purgeAutoDerivedMediaExternalIDsTx(ctx, tx, id); err != nil {
-			return 0, err
-		}
+		// External IDs stay: every writer of media_external_id is the operator,
+		// file tags or a subscription feed, never identification.
 	}
 	if err := upsertMediaMetadataProvenance(ctx, tx, id, commit.Provenance); err != nil {
 		return 0, err

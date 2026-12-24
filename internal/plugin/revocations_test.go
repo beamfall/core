@@ -167,3 +167,37 @@ func TestRevocationConsumerLifecycleAndRollback(t *testing.T) {
 	}
 	ts.Close()
 }
+
+func TestRevocationNotFoundAfterCacheKeepsRevocations(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := PluginTrustRoots{Registries: map[string]RegistryTrustRoot{"reg-1": {PublicKey: pub}}}
+	served := signedRevocationJSON(t, priv, "reg-1", 1, []string{"author-1"})
+	gone := false
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gone {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(served)
+	}))
+	defer ts.Close()
+	consumer, err := NewRevocationConsumer(ts.URL+"/revocations.json", filepath.Join(t.TempDir(), "revocations.json"), roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consumer.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	gone = true
+	got, err := consumer.Check(context.Background())
+	// Install treats only the bare sentinel as an optional endpoint.
+	if err == errRevocationNotFound || !errors.Is(err, errRevocationNotFound) { //nolint:errorlint // identity is the contract
+		t.Fatalf("404 with a cache err = %v, want a blocking wrapped not-found", err)
+	}
+	if len(got.List.RevokedKeyIDs) != 1 {
+		t.Fatalf("404 with a cache dropped revocations: %#v", got)
+	}
+}

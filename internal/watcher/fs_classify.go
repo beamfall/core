@@ -19,3 +19,18 @@ func classifyLinuxFSType(fsType int64) (string, bool) {
 		return "", false
 	}
 }
+
+func classifyDarwinFSType(name string) (string, bool) {
+	switch name {
+	case "nfs":
+		return "nfs", true
+	case "smbfs":
+		return "smb", true
+	case "afpfs", "webdav":
+		return name, true
+	case "macfuse", "osxfuse", "fusefs", "fuse-t":
+		return "fuse", true
+	default:
+		return "", false
+	}
+}

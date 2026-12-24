@@ -29,6 +29,8 @@ const (
 	tagCameraOwnerName     = 0xA430
 	tagBodySerialNumber    = 0xA431
 	tagLensSerialNumber    = 0xA435
+	tagCameraSerialNumber  = 0xC62F
+	tagDNGPrivateData      = 0xC634
 	maxIFDEntries          = 4096
 	maxIFDs                = 64
 )
@@ -245,7 +247,8 @@ func stripTIFF(src io.ReaderAt, size int64) (*plan, error) {
 					tagCopyright, tagDateTimeOriginal, tagDateTimeDigitized,
 					tagOffsetTime, tagOffsetTimeOriginal, tagOffsetTimeDigitized,
 					tagMakerNote, tagUserComment,
-					tagCameraOwnerName, tagBodySerialNumber, tagLensSerialNumber:
+					tagCameraOwnerName, tagBodySerialNumber, tagLensSerialNumber,
+					tagCameraSerialNumber, tagDNGPrivateData:
 					r, err := t.valueRange(e)
 					if err != nil {
 						return err
