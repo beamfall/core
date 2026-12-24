@@ -103,7 +103,7 @@ func (h *Handler) assignTag(ctx context.Context, scope auth.Scope, req request) 
 		return TagAssignmentInfo{}, err
 	}
 	if assignment.TargetKind == store.TagTargetMedia {
-		h.writeTagsOnEdit(ctx, scope, []store.MediaID{store.MediaID(assignment.TargetID)})
+		h.writeTagsOnEdit(ctx, scope, []store.MediaID{store.MediaID(assignment.TargetID)}, "")
 	}
 	return tagAssignmentInfo(assignment), nil
 }
@@ -117,7 +117,7 @@ func (h *Handler) unassignTag(ctx context.Context, scope auth.Scope, req request
 		return TagAssignmentInfo{}, err
 	}
 	if assignment.TargetKind == store.TagTargetMedia {
-		h.writeTagsOnEdit(ctx, scope, []store.MediaID{store.MediaID(assignment.TargetID)})
+		h.writeTagsOnEdit(ctx, scope, []store.MediaID{store.MediaID(assignment.TargetID)}, "")
 	}
 	return tagAssignmentInfo(assignment), nil
 }
@@ -141,7 +141,7 @@ func (h *Handler) bulkAssignTags(ctx context.Context, scope auth.Scope, req requ
 		for i, id := range targets {
 			ids[i] = store.MediaID(id)
 		}
-		h.writeTagsOnEdit(ctx, scope, ids)
+		h.writeTagsOnEdit(ctx, scope, ids, "")
 	}
 	return TagBulkAssignmentInfo{Affected: result.Affected, Tags: tagInfos(result.Tags)}, nil
 }

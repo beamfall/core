@@ -131,7 +131,7 @@ func (s *Store) OrganizePreviewWithOptions(ctx context.Context, libraryID Librar
 	if len(roots) == 0 {
 		return []FileChange{}, nil
 	}
-	plan, _, err := s.organizePlanWithOptionsLocked(ctx, s.catalogR, libraryID, opts)
+	plan, _, err := s.organizePlanWithOptionsLocked(ctx, s.catalogR, libraryID, opts, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +178,7 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 	if len(roots) == 0 {
 		return BulkOpBatch{}, ValidationError("library has no roots")
 	}
-	plan, _, err := s.organizePlanWithOptionsLocked(ctx, tx, libraryID, opts)
+	plan, _, err := s.organizePlanWithOptionsLocked(ctx, tx, libraryID, opts, writePolicies(filter, live)...)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
@@ -668,11 +668,14 @@ func duplicateClusterTx(ctx context.Context, catalog rowsQueryer, libraryID Libr
 	return members, nil
 }
 
+// organizePlanWithOptionsLocked names the files of a Library after opts, without
+// those of the Media policies hide.
 func (s *Store) organizePlanWithOptionsLocked(
 	ctx context.Context,
 	q catalogQueryer,
 	libraryID LibraryID,
 	opts OrganizeOptions,
+	policies ...LibraryFilter,
 ) (plan, skipped []organizeMove, err error) {
 	owner, familyScope, err := s.libraryFileManagementLocked(ctx, q, libraryID)
 	if err != nil {
@@ -695,6 +698,10 @@ func (s *Store) organizePlanWithOptionsLocked(
 	}
 
 	places, err := s.newLibraryPlaces(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	hidden, err := hiddenLibraryMedia(ctx, q, places, libraryID, policies...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -765,7 +772,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 		if err := rows.Scan(&r.id, &r.title, &r.sortTitle, &r.year, &r.mediaClass, &r.oldPath, &r.versionLabel, &r.partOrdinal, &r.partRole); err != nil {
 			return nil, nil, err
 		}
-		if idFilter != nil && !idFilter[r.id] {
+		if hidden.ids[r.id] || idFilter != nil && !idFilter[r.id] {
 			continue
 		}
 		if r.partRole == "" {
@@ -1019,6 +1026,8 @@ func (s *Store) organizePlanWithOptionsLocked(
 				case moving[key] || moving[paths.key(m.target.path)]:
 					// Trashing it would lose a file this plan is renaming.
 					conflictMsg = "organize target is the current path of a file this plan moves: " + m.newPath
+				case hidden.refuse(places, libraryID, m.target.path) != nil:
+					conflictMsg = "organize target already exists: " + m.newPath
 				case !m.target.certain || !m.target.info.Mode().IsRegular():
 					conflictMsg = "organize target exists and cannot be identified as a file to trash: " + m.newPath
 				default:
@@ -1173,6 +1182,7 @@ func loadSecondHopRelationsSQL(ctx context.Context, q rowsQueryer, entityID Enti
 	defer rows.Close()
 
 	out := map[string]filetemplate.RelationValue{}
+	ids := map[string]EntityID{}
 	for rows.Next() {
 		var rel, title, attrsRaw string
 		var id EntityID
@@ -1186,8 +1196,20 @@ func loadSecondHopRelationsSQL(ctx context.Context, q rowsQueryer, entityID Enti
 			Title: title,
 			Attrs: parseRelationAttrsMap(attrsRaw),
 		}
+		ids[rel] = id
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	_ = rows.Close()
+	for rel, id := range ids {
+		value := out[rel]
+		if value.Fields, err = loadEntityFieldDisplayMapSQL(ctx, q, id); err != nil {
+			return nil, err
+		}
+		out[rel] = value
+	}
+	return out, nil
 }
 
 func loadEntityFieldDisplayMapSQL(ctx context.Context, q rowsQueryer, entityID EntityID) (map[string]string, error) {

@@ -724,6 +724,14 @@ func (s *Store) ParseFilenamesPreview(
 	}
 	defer rows.Close()
 
+	places, err := s.newLibraryPlaces(ctx, s.catalogR)
+	if err != nil {
+		return ParseFilenamesPreviewResult{}, err
+	}
+	hidden, err := hiddenLibraryMedia(ctx, s.catalogR, places, libraryID, filter)
+	if err != nil {
+		return ParseFilenamesPreviewResult{}, err
+	}
 	idSet := map[MediaID]bool{}
 	for _, id := range mediaIDs {
 		idSet[id] = true
@@ -736,7 +744,7 @@ func (s *Store) ParseFilenamesPreview(
 		if err := rows.Scan(&id, &filePath); err != nil {
 			return ParseFilenamesPreviewResult{}, err
 		}
-		if len(idSet) > 0 && !idSet[id] {
+		if hidden.ids[id] || len(idSet) > 0 && !idSet[id] {
 			continue
 		}
 		if seenMedia[id] {
@@ -792,14 +800,38 @@ func (s *Store) ParseFilenamesPreview(
 	return res, nil
 }
 
+// importedField types a value read from a tag or a filename as the plugin
+// declared the field. It reports false for a value that type cannot hold.
+func importedField(name, value string, types map[string]EntityFieldType) (MediaField, bool) {
+	typ, declared := types[name]
+	if !declared {
+		typ = EntityFieldText
+		if name == "index" || name == "sequence" {
+			if field, ok := importedField(name, value, map[string]EntityFieldType{name: EntityFieldNumber}); ok {
+				return field, true
+			}
+		}
+	}
+	if typ == EntityFieldNumber {
+		value, _, _ = strings.Cut(value, "/") // "3/12" is the third of twelve
+	}
+	field, err := coerceBatchValue(name, typ, value)
+	if err == nil {
+		err = validateMediaFields([]MediaField{field})
+	}
+	return field, err == nil
+}
+
 // ParseFilenamesApply extracts metadata from filenames using mask and writes
-// the parsed fields to the catalog as a single undoable bulk-edit batch.
+// the parsed fields to the catalog as a single undoable bulk-edit batch. types
+// are the declared types of the Library's Media fields.
 func (s *Store) ParseFilenamesApply(
 	ctx context.Context,
 	libraryID LibraryID,
 	mediaIDs []MediaID,
 	mask string,
 	lockOnApply bool,
+	types map[string]EntityFieldType,
 	filter LibraryFilter,
 	now time.Time,
 ) (ParseFilenamesApplyResult, error) {
@@ -839,6 +871,16 @@ func (s *Store) ParseFilenamesApply(
 	if len(matchedRows) == 0 {
 		return ParseFilenamesApplyResult{}, nil
 	}
+	// The preview read under the request alone, before the writer was reserved.
+	visible, err := visibleLibraryWriteMedia(ctx, mediaReaders{catalog: tx}, editIDs, filter, live)
+	if err != nil {
+		return ParseFilenamesApplyResult{}, err
+	}
+	for _, id := range editIDs {
+		if media, ok := visible[id]; !ok || media.LibraryID != libraryID {
+			return ParseFilenamesApplyResult{}, errPlaneMediaNotFound
+		}
+	}
 
 	editedNames := make([]string, 0, len(fieldNamesSet))
 	for name := range fieldNamesSet {
@@ -873,6 +915,7 @@ func (s *Store) ParseFilenamesApply(
 		_ = tx.QueryRowContext(ctx, `SELECT COALESCE(title, ''), COALESCE(year, 0), COALESCE(summary, '') FROM media WHERE id = ?`, r.MediaID).Scan(&origTitle, &origYear, &origSummary)
 
 		fields := make([]MediaField, 0, len(r.Fields))
+		var written []string
 		coreUpdated := false
 		for _, f := range r.Fields {
 			if f.Locked {
@@ -897,20 +940,13 @@ func (s *Store) ParseFilenamesApply(
 				}
 				coreUpdated = true
 			default:
-				mf := MediaField{
-					Name: f.Field,
-					Type: EntityFieldText,
-					Text: f.Value,
-				}
-				if f.Field == "index" || f.Field == "sequence" {
-					if n, pErr := strconv.Atoi(f.Value); pErr == nil {
-						mf.Type = EntityFieldNumber
-						mf.Number = float64(n)
-						mf.Text = ""
-					}
+				mf, ok := importedField(f.Field, f.Value, types)
+				if !ok {
+					continue
 				}
 				fields = append(fields, mf)
 			}
+			written = append(written, f.Field)
 			if lockOnApply {
 				if _, lErr := tx.ExecContext(ctx, `
 					INSERT OR REPLACE INTO media_field_provenance(media_id, field, source)
@@ -945,10 +981,10 @@ func (s *Store) ParseFilenamesApply(
 			if err := insertMediaFieldsBatchTx(ctx, tx, []MediaID{r.MediaID}, fields); err != nil {
 				return ParseFilenamesApplyResult{}, err
 			}
-			if !lockOnApply {
-				if err := recordFieldProvenanceBatchTx(ctx, tx, []MediaID{r.MediaID}, fieldNames, MutationSourceScan); err != nil {
-					return ParseFilenamesApplyResult{}, err
-				}
+		}
+		if !lockOnApply {
+			if err := recordFieldProvenanceBatchTx(ctx, tx, []MediaID{r.MediaID}, written, MutationSourceScan); err != nil {
+				return ParseFilenamesApplyResult{}, err
 			}
 		}
 	}

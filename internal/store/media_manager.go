@@ -1074,7 +1074,17 @@ func (s *Store) PreviewManagedMediaMove(
 		return ManagedMovePlan{}, err
 	}
 	plan, _, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, filter, nil)
-	return plan, err
+	if err != nil {
+		return ManagedMovePlan{}, err
+	}
+	sources := make([]string, len(plan.Items))
+	for i, item := range plan.Items {
+		sources[i] = item.SourcePath
+	}
+	if err := s.refuseHiddenMediaLocked(ctx, s.catalogR, sourceLibraryID, []LibraryFilter{filter}, sources...); err != nil {
+		return ManagedMovePlan{}, err
+	}
+	return plan, nil
 }
 
 // ExecuteManagedMediaMove atomically moves the planned media files, folders, and
@@ -1120,6 +1130,13 @@ func (s *Store) ExecuteManagedMediaMove(
 		return ManagedMoveResult{}, ValidationError("destination already holds one or more conflicting paths")
 	}
 
+	sources := make([]string, len(plan.Items))
+	for i, item := range plan.Items {
+		sources[i] = item.SourcePath
+	}
+	if err := s.refuseHiddenMediaLocked(ctx, tx, sourceLibraryID, writePolicies(filter, live), sources...); err != nil {
+		return ManagedMoveResult{}, err
+	}
 	prepared := make([]managedMove, len(plan.Items))
 	for i, item := range plan.Items {
 		m, prepErr := s.prepareManagedMoveForItem(item.SourcePath, item.DestinationPath, item.Kind)

@@ -463,6 +463,13 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 		MediaIDs:           mediaIDs,
 		Fields:             fields,
 	}
+	if storeKind == store.FilePlanReadTags {
+		types, err := h.batchFieldTypes(ctx, storeReq.LibraryID)
+		if err != nil {
+			return FilePlanPreviewInfo{}, err
+		}
+		storeReq.FieldTypes = types
+	}
 	if storeKind == store.FilePlanOrganize {
 		// Folder layout is independent of consent to remove empty directories.
 		// The store applies the saved policy only when it also picks the template,
@@ -633,8 +640,9 @@ func (h *Handler) filePlanApply(ctx context.Context, scope auth.Scope, req reque
 
 // writeTagsOnEdit writes edited catalog fields to disk for libraries whose
 // policy is on-edit. The catalog edit has already committed, so a failed
-// writeback is logged and left for the tag drift audit to report.
-func (h *Handler) writeTagsOnEdit(ctx context.Context, scope auth.Scope, ids []store.MediaID) {
+// writeback is logged and left for the tag drift audit to report. batchID names
+// the undoable batch of that edit, if it has one: undoing it restores the files.
+func (h *Handler) writeTagsOnEdit(ctx context.Context, scope auth.Scope, ids []store.MediaID, batchID string) {
 	filter := scope.LibraryWriteFilter(store.LibraryWriteManager)
 	byLibrary := make(map[store.LibraryID][]store.MediaID)
 	for _, id := range ids {
@@ -646,13 +654,13 @@ func (h *Handler) writeTagsOnEdit(ctx context.Context, scope auth.Scope, ids []s
 		byLibrary[media.LibraryID] = append(byLibrary[media.LibraryID], id)
 	}
 	for libraryID, mediaIDs := range byLibrary {
-		if err := h.writeLibraryTagsOnEdit(ctx, libraryID, mediaIDs, filter); err != nil {
+		if err := h.writeLibraryTagsOnEdit(ctx, libraryID, mediaIDs, batchID, filter); err != nil {
 			slog.WarnContext(ctx, "on-edit tag writeback failed", "libraryID", libraryID, "error", err)
 		}
 	}
 }
 
-func (h *Handler) writeLibraryTagsOnEdit(ctx context.Context, libraryID store.LibraryID, mediaIDs []store.MediaID, filter store.LibraryFilter) error {
+func (h *Handler) writeLibraryTagsOnEdit(ctx context.Context, libraryID store.LibraryID, mediaIDs []store.MediaID, batchID string, filter store.LibraryFilter) error {
 	policy, err := h.store.LibraryFileManagementPolicy(ctx, libraryID, filter)
 	if err != nil || policy.TagWritebackMode != store.TagWritebackOnEdit {
 		return err
@@ -666,7 +674,7 @@ func (h *Handler) writeLibraryTagsOnEdit(ctx context.Context, libraryID store.Li
 	if err != nil || len(plan.Actions) == 0 {
 		return err
 	}
-	planReq.ExpectedPlanHash = plan.PlanHash
+	planReq.ExpectedPlanHash, planReq.JoinBatchID = plan.PlanHash, batchID
 	_, _, err = h.store.FilePlanApply(ctx, planReq, spec, filter, time.Now().UTC())
 	return err
 }
@@ -877,11 +885,15 @@ func (h *Handler) parseFilenamesApply(ctx context.Context, scope auth.Scope, req
 	for _, id := range mediaIDStrs {
 		mediaIDs = append(mediaIDs, store.MediaID(id))
 	}
-	res, err := h.store.ParseFilenamesApply(ctx, store.LibraryID(libraryID), mediaIDs, mask, lockOnApply, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
+	types, err := h.batchFieldTypes(ctx, store.LibraryID(libraryID))
 	if err != nil {
 		return ParseFilenamesApplyResultInfo{}, err
 	}
-	h.writeTagsOnEdit(ctx, scope, mediaIDs)
+	res, err := h.store.ParseFilenamesApply(ctx, store.LibraryID(libraryID), mediaIDs, mask, lockOnApply, types, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
+	if err != nil {
+		return ParseFilenamesApplyResultInfo{}, err
+	}
+	h.writeTagsOnEdit(ctx, scope, mediaIDs, res.BatchID)
 	return ParseFilenamesApplyResultInfo{
 		BatchID:      res.BatchID,
 		UpdatedCount: res.UpdatedCount,

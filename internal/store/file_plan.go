@@ -695,6 +695,12 @@ type FilePlanRequest struct {
 	MediaIDs           []MediaID             `json:"mediaIds,omitempty"`
 	Fields             []string              `json:"fields,omitempty"`
 	ExcludedIndices    []int                 `json:"excludedIndices,omitempty"`
+	// JoinBatchID journals a write-tags plan in the bulk edit it follows, so
+	// undoing that edit restores the files too. Never set it from a client.
+	JoinBatchID string `json:"-"`
+	// FieldTypes are the declared types of the Library's Media fields, for the
+	// values a tag read-back stores.
+	FieldTypes map[string]EntityFieldType `json:"-"`
 }
 
 // FilePlanTagDiff describes one before/after tag change in a write-tags action.
@@ -836,7 +842,7 @@ func (s *Store) FilePlanPreview(
 	if err := s.rejectEncryptedFileManagementTx(ctx, s.catalogR, req.LibraryID); err != nil {
 		return FilePlan{}, err
 	}
-	return s.buildFilePlanLocked(ctx, s.catalogR, req, spec, filter)
+	return s.buildFilePlanLocked(ctx, s.catalogR, req, spec, filter, []LibraryFilter{filter})
 }
 
 type catalogQueryer interface {
@@ -844,12 +850,15 @@ type catalogQueryer interface {
 	queryRower
 }
 
+// buildFilePlanLocked plans req under filter. A plan for a whole Library or for
+// named Media leaves out what policies hide; one that names a path refuses it.
 func (s *Store) buildFilePlanLocked(
 	ctx context.Context,
 	q catalogQueryer,
 	req FilePlanRequest,
 	spec *sdk.FileManagementSpec,
 	filter LibraryFilter,
+	policies []LibraryFilter,
 ) (FilePlan, error) {
 	spec, _, err := s.resolveLibraryFileSpecLocked(ctx, q, req.LibraryID, spec, nil)
 	if err != nil {
@@ -861,6 +870,10 @@ func (s *Store) buildFilePlanLocked(
 	}
 
 	places, err := s.newLibraryPlaces(ctx, q)
+	if err != nil {
+		return FilePlan{}, err
+	}
+	hidden, err := hiddenLibraryMedia(ctx, q, places, req.LibraryID, policies...)
 	if err != nil {
 		return FilePlan{}, err
 	}
@@ -1038,7 +1051,7 @@ func (s *Store) buildFilePlanLocked(
 			return FilePlan{}, err
 		}
 		if len(roots) > 0 {
-			moves, skipped, mErr := s.organizePlanWithOptionsLocked(ctx, q, req.LibraryID, opts)
+			moves, skipped, mErr := s.organizePlanWithOptionsLocked(ctx, q, req.LibraryID, opts, policies...)
 			if mErr != nil {
 				return FilePlan{}, mErr
 			}
@@ -1149,7 +1162,7 @@ func (s *Store) buildFilePlanLocked(
 				_ = rows.Close()
 				return FilePlan{}, err
 			}
-			if len(idSet) > 0 && !idSet[id] {
+			if hidden.ids[id] || len(idSet) > 0 && !idSet[id] {
 				continue
 			}
 			targets := []string{p}
@@ -1236,7 +1249,7 @@ func (s *Store) buildFilePlanLocked(
 				_ = rows.Close()
 				return FilePlan{}, err
 			}
-			if len(idSet) > 0 && !idSet[id] {
+			if hidden.ids[id] || len(idSet) > 0 && !idSet[id] {
 				continue
 			}
 			diskTags := importableDiskTags(readDiskTagsForPath(ctx, q, req.LibraryID, p), p, spec)
@@ -1312,6 +1325,9 @@ func (s *Store) buildFilePlanLocked(
 		info, stErr := os.Lstat(act.SourcePath)
 		if stErr != nil && !errors.Is(stErr, os.ErrNotExist) {
 			return FilePlan{}, stErr
+		}
+		if err := hidden.refuse(places, req.LibraryID, act.SourcePath); err != nil {
+			return FilePlan{}, err
 		}
 		act.info = info
 		if act.takes, stErr = plannedTakes(*act); stErr != nil {
@@ -1532,7 +1548,7 @@ func (s *Store) FilePlanApply(
 		return BulkOpBatch{}, nil, err
 	}
 
-	plan, err := s.buildFilePlanLocked(ctx, tx, req, spec, live)
+	plan, err := s.buildFilePlanLocked(ctx, tx, req, spec, live, writePolicies(filter, live))
 	if err != nil {
 		return BulkOpBatch{}, nil, err
 	}
@@ -1617,13 +1633,22 @@ func (s *Store) FilePlanApply(
 		return BulkOpBatch{ID: "", Kind: opKindForFilePlan(req.Kind), Affected: 0}, unchanged, nil
 	}
 
-	batchID, err := newBatchID()
-	if err != nil {
-		return BulkOpBatch{}, nil, err
-	}
 	opKind := opKindForFilePlan(req.Kind)
-	if err := insertBatchTx(ctx, tx, batchID, opKind, now); err != nil {
-		return BulkOpBatch{}, nil, err
+	batchID, pathSeq := req.JoinBatchID, 0
+	if batchID != "" {
+		if opKind != opKindFileWriteTags {
+			return BulkOpBatch{}, nil, ValidationError("only tag writes can join a batch")
+		}
+		if pathSeq, err = joinBulkEditBatchTx(ctx, tx, batchID); err != nil {
+			return BulkOpBatch{}, nil, err
+		}
+	} else {
+		if batchID, err = newBatchID(); err != nil {
+			return BulkOpBatch{}, nil, err
+		}
+		if err := insertBatchTx(ctx, tx, batchID, opKind, now); err != nil {
+			return BulkOpBatch{}, nil, err
+		}
 	}
 
 	places, err := s.newLibraryPlaces(ctx, tx)
@@ -1695,7 +1720,14 @@ func (s *Store) FilePlanApply(
 	}
 
 	mediaSeq := 0
-	pathSeq := 0
+	step := 0
+	// movedNow is movedState with the place of the move in the batch.
+	movedNow := func(from, to string) movedFileState {
+		step++
+		state := movedState(places.rootByName(from), from, to)
+		state.Step = step
+		return state
+	}
 	var changed []string // keys of what the steps before this one worked on
 
 	for _, act := range plan.Actions {
@@ -1787,7 +1819,7 @@ func (s *Store) FilePlanApply(
 						}
 					}
 					trPrior, mErr := json.Marshal(pathItemTrashState{
-						movedFileState: movedState(places.rootByName(existing), existing, trPath),
+						movedFileState: movedNow(existing, trPath),
 						TrashID:        trID,
 						Root:           realRoot,
 						LibraryID:      destLib,
@@ -1893,7 +1925,7 @@ func (s *Store) FilePlanApply(
 					compStates[i].Stamp = movedStamp(compStates[i].NewPath)
 				}
 				state, mErr := json.Marshal(fileMoveItemState{
-					movedFileState:    movedState(places.rootByName(om.oldPath), om.oldPath, om.newPath),
+					movedFileState:    movedNow(om.oldPath, om.newPath),
 					OldPath:           om.oldPath,
 					NewPath:           om.newPath,
 					Companions:        compStates,
@@ -1939,6 +1971,12 @@ func (s *Store) FilePlanApply(
 						rollbackAll()
 						return BulkOpBatch{}, nil, uErr
 					}
+					movedMedia, mErr := mediaAtPathsTx(ctx, tx, movedPaths)
+					if mErr != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, mErr
+					}
+					updatedMedia = append(updatedMedia, movedMedia...)
 					if mErr := s.migrateFolderMetadataOnMoveTx(ctx, tx, req.LibraryID, destLib, srcRoot, dstRoot, act.SourcePath, act.TargetPath, now); mErr != nil {
 						rollbackAll()
 						return BulkOpBatch{}, nil, mErr
@@ -1952,7 +1990,7 @@ func (s *Store) FilePlanApply(
 						}
 					}
 					prior, mErr := json.Marshal(pathItemMoveState{
-						movedFileState:  movedState(places.rootByName(act.SourcePath), act.SourcePath, act.TargetPath),
+						movedFileState:  movedNow(act.SourcePath, act.TargetPath),
 						LibraryID:       req.LibraryID,
 						TargetLibraryID: destLib,
 						SourceRoot:      srcRoot,
@@ -1968,7 +2006,7 @@ func (s *Store) FilePlanApply(
 						return BulkOpBatch{}, nil, err
 					}
 				} else {
-					prior, mErr := json.Marshal(pathItemMoveState{movedFileState: movedState(places.rootByName(act.SourcePath), act.SourcePath, act.TargetPath), LibraryID: req.LibraryID, TargetLibraryID: destLib})
+					prior, mErr := json.Marshal(pathItemMoveState{movedFileState: movedNow(act.SourcePath, act.TargetPath), LibraryID: req.LibraryID, TargetLibraryID: destLib})
 					if mErr != nil {
 						rollbackAll()
 						return BulkOpBatch{}, nil, mErr
@@ -2083,7 +2121,7 @@ func (s *Store) FilePlanApply(
 				}
 			}
 			prior, mErr := json.Marshal(pathItemTrashState{
-				movedFileState: movedState(places.rootByName(act.SourcePath), act.SourcePath, trPath),
+				movedFileState: movedNow(act.SourcePath, trPath),
 				TrashID:        trID,
 				Root:           realRoot,
 				LibraryID:      req.LibraryID,
@@ -2212,9 +2250,12 @@ func (s *Store) FilePlanApply(
 				rollbackAll()
 				return BulkOpBatch{}, nil, wErr
 			}
-			newFP := oldFP
+			newFP, targetHash := oldFP, writeRes.SidecarHash
 			if !writeRes.RedirectedToSidecar && act.TargetPath == "" {
 				newFP, err = rekeyWrittenFile(ctx, tx, dirRoot, baseName, oldFP, writeTags, now)
+				if err == nil {
+					targetHash, err = tagFileHash(dirRoot, baseName)
+				}
 				if err != nil {
 					_ = dirRoot.Close()
 					rollbackAll()
@@ -2230,7 +2271,7 @@ func (s *Store) FilePlanApply(
 			wtState := pathItemWriteTagsState{
 				LibraryID:           req.LibraryID,
 				Companion:           act.TargetPath != "",
-				SidecarHash:         writeRes.SidecarHash,
+				TargetHash:          targetHash,
 				OldFingerprint:      oldFP,
 				NewFingerprint:      newFP,
 				WrittenKeys:         writtenKeys,
@@ -2290,13 +2331,13 @@ func (s *Store) FilePlanApply(
 				rollbackAll()
 				return BulkOpBatch{}, nil, sErr
 			}
-			coreChanged := false
+			var written []string
 			if vals := diskTags["title"]; len(vals) > 0 && vals[0] != "" && !lockedSet["title"] && (len(allow) == 0 || allow["title"]) {
 				if _, uErr := tx.ExecContext(ctx, `UPDATE media SET title = ? WHERE id = ?`, vals[0], act.MediaID); uErr != nil {
 					rollbackAll()
 					return BulkOpBatch{}, nil, uErr
 				}
-				coreChanged = true
+				written = append(written, "title")
 			}
 			if vals := diskTags["year"]; len(vals) > 0 && vals[0] != "" && !lockedSet["year"] && (len(allow) == 0 || allow["year"]) {
 				if y, pErr := strconv.Atoi(vals[0]); pErr == nil && y > 0 {
@@ -2304,7 +2345,7 @@ func (s *Store) FilePlanApply(
 						rollbackAll()
 						return BulkOpBatch{}, nil, uErr
 					}
-					coreChanged = true
+					written = append(written, "year")
 				}
 			}
 			if vals := diskTags["summary"]; len(vals) > 0 && vals[0] != "" && !lockedSet["summary"] && (len(allow) == 0 || allow["summary"]) {
@@ -2312,7 +2353,7 @@ func (s *Store) FilePlanApply(
 					rollbackAll()
 					return BulkOpBatch{}, nil, uErr
 				}
-				coreChanged = true
+				written = append(written, "summary")
 			}
 			var extraFields []MediaField
 			var extraNames []string
@@ -2324,7 +2365,11 @@ func (s *Store) FilePlanApply(
 					continue
 				}
 				if vals := diskTags[k]; len(vals) > 0 && vals[0] != "" {
-					extraFields = append(extraFields, MediaField{Name: k, Type: EntityFieldText, Text: vals[0]})
+					field, ok := importedField(k, vals[0], req.FieldTypes)
+					if !ok {
+						continue
+					}
+					extraFields = append(extraFields, field)
 					extraNames = append(extraNames, k)
 				}
 			}
@@ -2348,9 +2393,13 @@ func (s *Store) FilePlanApply(
 					rollbackAll()
 					return BulkOpBatch{}, nil, err
 				}
-				coreChanged = true
+				written = append(written, extraNames...)
 			}
-			if coreChanged {
+			if len(written) > 0 {
+				if err := recordFieldProvenanceBatchTx(ctx, tx, []MediaID{act.MediaID}, written, MutationSourceScan); err != nil {
+					rollbackAll()
+					return BulkOpBatch{}, nil, err
+				}
 				updatedMedia = append(updatedMedia, act.MediaID)
 			}
 			prior, _ := json.Marshal(pathItemCoreMetadataState{
@@ -2393,7 +2442,12 @@ func (s *Store) FilePlanApply(
 		slog.Error("clean up committed file plan", "batch", batchID, "error", err)
 	}
 
+	announced := map[MediaID]bool{}
 	for _, id := range updatedMedia {
+		if announced[id] {
+			continue
+		}
+		announced[id] = true
 		if eventErr := s.appendMediaEventLocked(ctx, MediaEventUpdated, id, nil, now); eventErr != nil {
 			slog.Warn("media outbox event append failed", "kind", MediaEventUpdated, "media", id, "error", eventErr)
 		}
@@ -2419,6 +2473,18 @@ func (s *Store) FilePlanApply(
 
 func skippedFileResult(act FilePlanAction) FileActionResult {
 	return FileActionResult{Op: act.Op, MediaID: act.MediaID, SourcePath: act.SourcePath, TargetPath: act.TargetPath, Skipped: true}
+}
+
+// joinBulkEditBatchTx returns the next path sequence of a bulk edit that has
+// not been undone.
+func joinBulkEditBatchTx(ctx context.Context, tx *sql.Tx, batchID string) (next int, err error) {
+	err = tx.QueryRowContext(ctx, `
+		SELECT (SELECT COALESCE(MAX(seq) + 1, 0) FROM op_batch_path_item WHERE batch_id = op_batch.id)
+		FROM op_batch WHERE id = ? AND kind = ? AND undone_at_ms = 0`, batchID, opKindBulkEdit).Scan(&next)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ValidationError("the edit was already undone")
+	}
+	return next, err
 }
 
 func opKindForFilePlan(kind FilePlanKind) string {
@@ -2476,7 +2542,9 @@ type pathItemCoreMetadataState struct {
 }
 
 type pathItemWriteTagsState struct {
-	SidecarHash         string                     `json:"sidecarHash,omitempty"`
+	// TargetHash is the SHA-256 of the written file. Older batches have it for a
+	// sidecar only.
+	TargetHash          string                     `json:"sidecarHash,omitempty"`
 	Companion           bool                       `json:"companion,omitempty"`
 	LibraryID           LibraryID                  `json:"libraryId,omitempty"`
 	OldFingerprint      string                     `json:"oldFingerprint,omitempty"`
@@ -2666,11 +2734,12 @@ func (s *Store) RecentBatches(ctx context.Context, libraryID LibraryID, limit in
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT b.id, b.kind, b.created_at_ms, b.undone_at_ms,
 		       (SELECT COUNT(*) FROM op_batch_item i WHERE i.batch_id = b.id) +
-		       (SELECT COUNT(*) FROM op_batch_path_item p WHERE p.batch_id = b.id) AS item_count
+		       (SELECT COUNT(*) FROM op_batch_path_item p WHERE p.batch_id = b.id
+		           AND NOT (b.kind = ? AND p.op = 'write-tags')) AS item_count
 		FROM op_batch b
 		ORDER BY b.created_at_ms DESC, b.id DESC
 		LIMIT ?
-	`, limit*4)
+	`, opKindBulkEdit, limit*4)
 	if err != nil {
 		return nil, err
 	}
@@ -2772,12 +2841,42 @@ type RekeyMediaFileFingerprintParams struct {
 	LastTagSyncAt  time.Time
 }
 
+func mediaFileCopyPathsTx(ctx context.Context, tx *sql.Tx, fingerprint string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT path FROM media_file_copy WHERE content_fingerprint = ?`, fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, rows.Err()
+}
+
+func repointMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, paths []string, fingerprint string) error {
+	for _, path := range paths {
+		if _, err := tx.ExecContext(ctx, `UPDATE media_file_copy SET content_fingerprint = ? WHERE path = ?`, fingerprint, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RekeyMediaFileFingerprintTx atomically re-keys a media_file row's
 // content_fingerprint, oshash, size_bytes, last_tag_hash, last_tag_sync_ms,
 // and all fingerprint-keyed dependent tables (media_file_stream,
-// media_file_sidecar_caption, media_file_font_attachment, media_file_copy,
+// media_file_sidecar_caption, media_file_font_attachment,
 // source_end_observation, media_embedding) inside a single catalog transaction
 // while preserving PRAGMA foreign_keys = ON and playback history.
+//
+// Recorded copies keep the fingerprint of the bytes they still hold. The old row
+// then stays as a missing file to carry them, as when a scan finds one of two
+// copies changed, and re-keying back takes them up again.
 func RekeyMediaFileFingerprintTx(ctx context.Context, tx *sql.Tx, params RekeyMediaFileFingerprintParams) error {
 	if params.OldFingerprint == "" || params.NewFingerprint == "" {
 		return ValidationError("old and new content fingerprints are required")
@@ -2818,8 +2917,26 @@ func RekeyMediaFileFingerprintTx(ctx context.Context, tx *sql.Tx, params RekeyMe
 		return err
 	}
 
+	// Refused before any change: an undo that goes on keeps the transaction.
+	var taken bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL)`,
+		params.NewFingerprint).Scan(&taken); err != nil {
+		return err
+	}
+	if taken {
+		return errSameContents
+	}
+
 	// 1. Remove any stale missing row that already carries NewFingerprint so
 	//    re-keying back to a previously seen fingerprint does not collide on PK.
+	//    Its copies wait on the old row, as they go with their own.
+	copies, err := mediaFileCopyPathsTx(ctx, tx, params.NewFingerprint)
+	if err != nil {
+		return err
+	}
+	if err := repointMediaFileCopiesTx(ctx, tx, copies, params.OldFingerprint); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NOT NULL`,
 		params.NewFingerprint,
@@ -2857,7 +2974,6 @@ func RekeyMediaFileFingerprintTx(ctx context.Context, tx *sql.Tx, params RekeyMe
 		`UPDATE media_file_stream SET content_fingerprint = ? WHERE content_fingerprint = ?`,
 		`UPDATE media_file_sidecar_caption SET content_fingerprint = ? WHERE content_fingerprint = ?`,
 		`UPDATE media_file_font_attachment SET content_fingerprint = ? WHERE content_fingerprint = ?`,
-		`UPDATE media_file_copy SET content_fingerprint = ? WHERE content_fingerprint = ?`,
 		`UPDATE source_end_observation SET content_fingerprint = ? WHERE content_fingerprint = ?`,
 		`UPDATE media_embedding SET media_fingerprint = ? WHERE media_fingerprint = ?`,
 		`UPDATE playback_rendition SET content_fingerprint = ? WHERE content_fingerprint = ?`,
@@ -2870,8 +2986,21 @@ func RekeyMediaFileFingerprintTx(ctx context.Context, tx *sql.Tx, params RekeyMe
 		}
 	}
 
-	// 3. Delete the old media_file row (all child rows already repointed).
-	if _, err := tx.ExecContext(ctx, `DELETE FROM media_file WHERE content_fingerprint = ?`, params.OldFingerprint); err != nil {
+	if err := repointMediaFileCopiesTx(ctx, tx, copies, params.NewFingerprint); err != nil {
+		return err
+	}
+
+	// 3. Delete the old media_file row, or mark it missing while copies of its
+	//    bytes remain.
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM media_file WHERE content_fingerprint = ?1
+		  AND NOT EXISTS (SELECT 1 FROM media_file_copy WHERE content_fingerprint = ?1)
+	`, params.OldFingerprint); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE media_file SET missing_at_ms = COALESCE(missing_at_ms, ?) WHERE content_fingerprint = ?
+	`, timeToMillis(time.Now().UTC()), params.OldFingerprint); err != nil {
 		return err
 	}
 
