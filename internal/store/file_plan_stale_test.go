@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -117,13 +118,17 @@ func TestFilePlanStopsWhenWhatItTakesAlongChanged(t *testing.T) {
 
 // changeOnce is a context that runs change as soon as when is true. The apply
 // asks its context at every statement, so this is a change between two steps.
+// database/sql also asks from its own goroutines, so mu guards change.
 type changeOnce struct {
 	context.Context
+	mu     sync.Mutex
 	when   func() bool
 	change func()
 }
 
 func (c *changeOnce) Done() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.change != nil && c.when() {
 		change := c.change
 		c.change = nil
