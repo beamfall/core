@@ -231,37 +231,22 @@ func CatchUpHandler(service *Service) jobs.Handler {
 // generateMediaAssets is the shared per-item recipe for full sweeps and catch-up.
 // Asset failures do not prevent other asset families or later items from running.
 func generateMediaAssets(ctx context.Context, service *Service, id store.MediaID) (failed bool) {
-	var fp string
-	if service.store != nil {
-		if file, err := service.store.PrimaryMediaFile(ctx, id, serverFilter); err == nil {
-			fp = file.ContentFingerprint
-		}
-	}
-	for _, item := range []struct {
-		asset    string
-		generate func(context.Context, store.MediaID) error
-	}{
-		{ManifestName, service.GenerateTrickplay},
-		{"marker-thumbs", service.GenerateMarkerThumbs},
-		{PreviewClipName, service.GeneratePreviewClip},
-		{WaveformName, service.GenerateWaveform},
-		{SilenceMapName, service.GenerateSilenceMap},
-		{LoudnessName, service.GenerateLoudness},
+	ctx = context.WithValue(ctx, failureCacheKey{}, true)
+	for _, item := range []func(context.Context, store.MediaID) error{
+		service.GenerateTrickplay,
+		service.GenerateMarkerThumbs,
+		service.GeneratePreviewClip,
+		service.GenerateWaveform,
+		service.GenerateSilenceMap,
+		service.GenerateLoudness,
 		// GenerateImageEnrich is deliberately absent: it is an experimental
 		// stand-in, not a production enrichment capability (CORE-0700).
 	} {
 		if ctx.Err() != nil {
 			break
 		}
-		if fp != "" && service.failures.failed(fp, item.asset, time.Now()) {
+		if err := item(ctx, id); err != nil {
 			failed = true
-			continue
-		}
-		if err := item.generate(ctx, id); err != nil {
-			failed = true
-			if fp != "" && ctx.Err() == nil && !errors.Is(err, ErrLibrarySealed) {
-				service.failures.record(fp, item.asset, time.Now())
-			}
 		}
 	}
 	return failed

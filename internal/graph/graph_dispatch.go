@@ -4132,7 +4132,7 @@ func dispatchFieldBlock110(dispatch *fieldDispatchContext) response {
 			}
 		}
 		if fields["mediamanageritems"] {
-			items, err := h.mediaManagerItems(ctx, scope, req, selects(dispatch.selections, "items", "sidecars"))
+			items, err := h.mediaManagerItems(ctx, scope, req, selects(dispatch.selections, "items", "diskTags"), selects(dispatch.selections, "items", "sidecars"))
 			if resp := resolveField(dispatch, "mediamanageritems", items, err); len(resp.Errors) > 0 {
 				return resp
 			}

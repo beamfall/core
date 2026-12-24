@@ -3,6 +3,7 @@ package genassets
 import (
 	"container/list"
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -62,6 +63,30 @@ retry:
 	c.err = fn()
 	c.abandoned = c.err != nil && ctx.Err() != nil
 	return c.err
+}
+
+// errRecentlyFailed reports a source skipped because the same generation failed
+// on it within failureCacheTTL.
+var errRecentlyFailed = errors.New("generation recently failed for this source")
+
+// failureCacheKey marks a context whose generations use the failure cache.
+// Sweeps set it; a direct Generate call always tries.
+type failureCacheKey struct{}
+
+// generateFrom runs one asset's generation for the source it was given, once
+// per source at a time. Under a sweep it skips a source that recently failed
+// and records a new failure. Callers pass the source they selected: a Media can
+// fall back to another Version, and that failure says nothing about its primary.
+func (s *Service) generateFrom(ctx context.Context, fingerprint, asset string, fn func() error) error {
+	cached := ctx.Value(failureCacheKey{}) != nil
+	if cached && s.failures.failed(fingerprint, asset, time.Now()) {
+		return errRecentlyFailed
+	}
+	err := s.flight.Do(ctx, fingerprint, asset, fn)
+	if cached && err != nil && ctx.Err() == nil && !errors.Is(err, ErrLibrarySealed) {
+		s.failures.record(fingerprint, asset, time.Now())
+	}
+	return err
 }
 
 const (

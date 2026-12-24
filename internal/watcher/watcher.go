@@ -68,7 +68,11 @@ type Options struct {
 	Debounce    time.Duration
 	NewWatcher  func() (Backend, error)
 	EnqueueScan EnqueueScan
-	Logger      *slog.Logger
+	// EnqueueRescan asks for a scan that starts after the call even when one is
+	// already running, which may have passed the changed path. Nil uses
+	// EnqueueScan.
+	EnqueueRescan EnqueueScan
+	Logger        *slog.Logger
 	// MaxWatchedDirs caps the watched-directory count per root (fd-leak guard).
 	// Zero uses defaultMaxWatchedDirs.
 	MaxWatchedDirs int
@@ -107,6 +111,7 @@ type Service struct {
 	debounce time.Duration
 	newWatch func() (Backend, error)
 	enqueue  EnqueueScan
+	rescan   EnqueueScan
 	logger   *slog.Logger
 	maxWatch int
 	addWait  time.Duration
@@ -145,6 +150,7 @@ type rootState struct {
 	debounce        time.Duration
 	stabilityWindow time.Duration
 	enqueue         EnqueueScan
+	rescan          EnqueueScan
 	logger          *slog.Logger
 	maxWatch        int
 	addWait         time.Duration
@@ -161,12 +167,14 @@ type rootState struct {
 	timer          *time.Timer
 	stabilityTimer *time.Timer
 	pendingStable  map[string]fileSnapshot
-	active         bool
-	available      bool
-	starting       bool
-	err            string
-	closed         bool
-	timedOut       bool
+	// needRescan makes the next fire use rescan.
+	needRescan bool
+	active     bool
+	available  bool
+	starting   bool
+	err        string
+	closed     bool
+	timedOut   bool
 	// watched is the set of directories this root has armed a native watch
 	// for. It dedupes Add calls (handleEvent re-walks subtrees on every Create
 	// event) and enforces maxWatch so a huge tree can't exhaust the kernel
@@ -249,6 +257,7 @@ func NewService(opts Options) *Service {
 		detectRemoteFS:  detectRemoteFS,
 		newWatch:        opts.NewWatcher,
 		enqueue:         opts.EnqueueScan,
+		rescan:          opts.EnqueueRescan,
 		logger:          opts.Logger,
 		maxWatch:        opts.MaxWatchedDirs,
 		addWait:         opts.AddTimeout,
@@ -301,6 +310,7 @@ func (s *Service) Observe(libraryID store.LibraryID, root string) Status {
 		debounce:        s.debounce,
 		stabilityWindow: s.stabilityWindow,
 		enqueue:         s.enqueue,
+		rescan:          s.rescan,
 		logger:          s.logger,
 		maxWatch:        s.maxWatch,
 		addWait:         s.addWait,
@@ -681,7 +691,7 @@ func (s *rootState) recoverOverflow() {
 				}
 			}
 		}
-		s.trigger()
+		s.triggerRescan()
 	}()
 }
 
@@ -690,7 +700,7 @@ func (s *rootState) handleEvent(event fsnotify.Event) {
 		return
 	}
 	if s.handleIgnoreMarker(event) {
-		s.trigger()
+		s.triggerRescan()
 		return
 	}
 	wasDir := false
@@ -722,10 +732,13 @@ func (s *rootState) handleEvent(event fsnotify.Event) {
 	if !wasDir && isIgnoredWatchTempFile(event.Name) {
 		return
 	}
-	if event.Op&(fsnotify.Create|fsnotify.Write) != 0 {
-		s.trackFreshFile(event.Name)
+	// A running scan skips a fresh file anyway, and the file gets its own
+	// rescan once it settles, so only other changes need one here.
+	if event.Op&(fsnotify.Create|fsnotify.Write) != 0 && s.trackFreshFile(event.Name) {
+		s.trigger()
+		return
 	}
-	s.trigger()
+	s.triggerRescan()
 }
 
 func isIgnoredWatchTempFile(path string) bool {
@@ -797,24 +810,26 @@ func (s *rootState) handleChmod(name string) {
 	after := len(s.watched)
 	s.mu.Unlock()
 	if after > before {
-		s.trigger()
+		s.triggerRescan()
 	}
 }
 
-func (s *rootState) trackFreshFile(name string) {
+// trackFreshFile arms the settle check for a file still inside the stability
+// window and reports whether it did.
+func (s *rootState) trackFreshFile(name string) bool {
 	info, err := os.Stat(name)
 	if err != nil || !info.Mode().IsRegular() {
-		return
+		return false
 	}
 	age := time.Since(info.ModTime())
 	if age < 0 || age >= s.stabilityWindow {
-		return
+		return false
 	}
 	delay := (s.stabilityWindow - age) + 50*time.Millisecond
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return
+		return false
 	}
 	if s.pendingStable == nil {
 		s.pendingStable = map[string]fileSnapshot{}
@@ -822,10 +837,11 @@ func (s *rootState) trackFreshFile(name string) {
 	s.pendingStable[filepath.Clean(name)] = fileSnapshot{size: info.Size(), modTime: info.ModTime()}
 	if s.stabilityTimer == nil {
 		s.stabilityTimer = time.AfterFunc(delay, s.checkStability)
-		return
+		return true
 	}
 	s.stabilityTimer.Stop()
 	s.stabilityTimer.Reset(delay)
+	return true
 }
 
 func (s *rootState) checkStability() {
@@ -900,6 +916,7 @@ func (s *rootState) checkStability() {
 	s.mu.Unlock()
 
 	if settledAny {
+		s.requireRescan()
 		s.fire()
 	}
 }
@@ -936,6 +953,19 @@ func (s *rootState) forgetWatchLocked(path string) {
 	}
 }
 
+func (s *rootState) requireRescan() {
+	s.mu.Lock()
+	s.needRescan = true
+	s.mu.Unlock()
+}
+
+// triggerRescan is trigger for a change that a scan already running may have
+// passed, so a later scan has to cover it.
+func (s *rootState) triggerRescan() {
+	s.requireRescan()
+	s.trigger()
+}
+
 func (s *rootState) trigger() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -958,6 +988,10 @@ func (s *rootState) fire() {
 		return
 	}
 	enqueue := s.enqueue
+	if s.needRescan && s.rescan != nil {
+		enqueue = s.rescan
+	}
+	s.needRescan = false
 	key := s.key
 	ctx := s.ctx
 	s.work.Add(1)

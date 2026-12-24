@@ -192,7 +192,7 @@ func (h *Handler) mediaManagerFolderTree(ctx context.Context, scope auth.Scope, 
 	return managedFolderNodeInfo(node), nil
 }
 
-func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req request, withSidecars bool) (MediaManagerItemsResultInfo, error) {
+func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req request, withDiskTags, withSidecars bool) (MediaManagerItemsResultInfo, error) {
 	if h.store == nil {
 		return MediaManagerItemsResultInfo{Items: []MediaManagerItemInfo{}}, nil
 	}
@@ -242,7 +242,7 @@ func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req r
 		if item.FilePath != "" {
 			ext := strings.ToLower(filepath.Ext(item.FilePath))
 			isHeavyVideo := ext == ".mkv" || ext == ".mka" || ext == ".mks" || ext == ".webm" || ext == ".avi"
-			if !isHeavyVideo && item.SizeBytes <= 64<<20 {
+			if withDiskTags && !isHeavyVideo && item.SizeBytes <= 64<<20 {
 				if dt, dtErr := h.store.MediaDiskTags(ctx, item.LibraryID, item.ID, item.FilePath, locks, scope.LibraryFilter()); dtErr == nil && len(dt) > 0 {
 					diskTags = dt
 				}

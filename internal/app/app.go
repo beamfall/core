@@ -269,6 +269,16 @@ func enqueueAndWake(ctx context.Context, st *store.Store, wake *jobWake, job sto
 	return created, err
 }
 
+// enqueueRerunAndWake is enqueueAndWake for a change that an active job may
+// already have passed; see store.EnqueueJobRerun.
+func enqueueRerunAndWake(ctx context.Context, st *store.Store, wake *jobWake, job store.Job) (store.Job, error) {
+	created, err := st.EnqueueJobRerun(ctx, job)
+	if err == nil {
+		wake.notify()
+	}
+	return created, err
+}
+
 var (
 	listenTCP                                 = net.Listen
 	assertIntegrationHostPermissionVocabulary = integrationhost.AssertPermissionVocabularyInSync
@@ -1251,6 +1261,15 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		Debounce: 100 * time.Millisecond,
 		EnqueueScan: func(ctx context.Context, libraryID store.LibraryID, root string) {
 			enqueueScanJob(ctx, st, logger, jobWake, libraryID, root)
+		},
+		EnqueueRescan: func(ctx context.Context, libraryID store.LibraryID, root string) {
+			job, err := newScanJob(libraryID, root, time.Now().UTC())
+			if err == nil {
+				_, err = enqueueRerunAndWake(ctx, st, jobWake, job)
+			}
+			if err != nil {
+				logger.Warn("scan enqueue failed", "library", string(libraryID), "root", root, "error", err)
+			}
 		},
 		Logger:   logger,
 		Disabled: watcherDisabled,

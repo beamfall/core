@@ -85,3 +85,57 @@ func TestMediaManagerItemsResolvesCompanionsOncePerPage(t *testing.T) {
 		})
 	}
 }
+
+// Reading embedded tags can read a whole file, so the page does it only for a
+// query that asks for them. Each read looks up the Library's tag rules once.
+func TestMediaManagerItemsReadsDiskTagsOnlyWhenSelected(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "Song.mp3")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: "library-local", Path: path, Title: "Song",
+		Container: "mp3", Codec: "mp3", Class: store.MediaClassAudio, ContentFingerprint: "fp-song",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := plugin.NewRegistry(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(manifest.NewService(st, nil, reg), auth.NewService(st), st, reg)
+	var lookups atomic.Int64
+	st.SetFileManagementResolver(func(string) store.FileManagementPlugin {
+		lookups.Add(1)
+		return store.FileManagementPlugin{}
+	})
+	for name, tc := range map[string]struct {
+		selection string
+		reads     bool
+	}{
+		"selected":           {`{ mediaManagerItems(libraryID:$libraryID, folderPath:$folderPath){ items { id diskTags { field } } } }`, true},
+		"aliased":            {`{ mediaManagerItems(libraryID:$libraryID, folderPath:$folderPath){ rows: items { id onDisk: diskTags { field } } } }`, true},
+		"in a fragment":      {`{ mediaManagerItems(libraryID:$libraryID, folderPath:$folderPath){ items { ...F } } } fragment F on MediaManagerItemInfo { id diskTags { field } }`, true},
+		"not selected":       {`{ mediaManagerItems(libraryID:$libraryID, folderPath:$folderPath){ items { id title } } }`, false},
+		"another name in it": {`{ mediaManagerItems(libraryID:$libraryID, folderPath:$folderPath){ items { id diskTags: title } } }`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lookups.Store(0)
+			var page map[string]any
+			execGraph(t, handler, authorizeManager, `query($libraryID:String!,$folderPath:String)`+tc.selection,
+				map[string]any{"libraryID": "library-local", "folderPath": root}, "mediaManagerItems", &page)
+			if len(page) == 0 {
+				t.Fatal("empty page")
+			}
+			if got := lookups.Load() > 0; got != tc.reads {
+				t.Errorf("read disk tags = %v, want %v", got, tc.reads)
+			}
+		})
+	}
+}
