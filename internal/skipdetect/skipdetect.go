@@ -38,6 +38,7 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1285,22 +1286,25 @@ func ceilDiv(a, b int) int {
 }
 
 // kindFromChapterTitle maps a chapter title to a skip-segment kind by a
-// case-insensitive substring heuristic, or "" when the title names no skip
+// case-insensitive whole-word heuristic, or "" when the title names no skip
 // segment. The vocabulary is the closed three-kind set;
 // the matched phrases are generic English cues an authoring tool stamps on a
 // chapter, NOT domain vocabulary. "recap" and "previously on" both map to
 // recap; "intro"/"opening"/"theme" to intro; "credits"/"ending" to credits.
+// Words are matched whole, so a scene called "Defending the Bridge" or
+// "Introducing Ada" is not offered as skippable credits or intro; digits and
+// punctuation separate words, so "Intro2" still names an intro.
 func kindFromChapterTitle(title string) string {
-	t := strings.ToLower(strings.TrimSpace(title))
-	if t == "" {
-		return ""
+	words := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) })
+	named := func(cues ...string) bool {
+		return slices.ContainsFunc(words, func(word string) bool { return slices.Contains(cues, word) })
 	}
 	switch {
-	case strings.Contains(t, "recap"), strings.Contains(t, "previously on"):
+	case named("recap"), strings.Contains(" "+strings.Join(words, " ")+" ", " previously on "):
 		return "recap"
-	case strings.Contains(t, "intro"), strings.Contains(t, "opening"), strings.Contains(t, "theme"):
+	case named("intro", "introduction", "opening", "theme"):
 		return "intro"
-	case strings.Contains(t, "credits"), strings.Contains(t, "ending"):
+	case named("credits", "endcredits", "ending"):
 		return "credits"
 	default:
 		return ""

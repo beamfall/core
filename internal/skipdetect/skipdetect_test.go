@@ -287,6 +287,22 @@ func TestChapterImportEmitsDetected(t *testing.T) {
 	}
 }
 
+// TestChapterTitleCuesAreWordBounded keeps ordinary scene names, which only
+// contain a cue inside a longer word, from becoming auto-skipped segments.
+func TestChapterTitleCuesAreWordBounded(t *testing.T) {
+	for title, want := range map[string]string{
+		"Recap": "recap", "Previously on...": "recap",
+		"Intro": "intro", "Intro2": "intro", "Introduction": "intro", "OPENING": "intro", "Opening Credits": "intro", "Main Theme": "intro",
+		"End Credits": "credits", "end_credits": "credits", "EndCredits": "credits", "Credits": "credits", "Ending": "credits",
+		"Defending the Bridge": "", "Sending for Help": "", "A Happy Spending Spree": "", "Introducing Ada": "",
+		"Reopening the Case": "", "The Recapture": "", "Chapter 1": "", "": "",
+	} {
+		if got := kindFromChapterTitle(title); got != want {
+			t.Errorf("kindFromChapterTitle(%q) = %q, want %q", title, got, want)
+		}
+	}
+}
+
 // TestDefaultOffNoDetection verifies the per-Library toggle default-off: with
 // the Library never opted in, no detection runs and no segment is written.
 func TestDefaultOffNoDetection(t *testing.T) {
