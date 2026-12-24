@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,12 +52,29 @@ type movedFileState struct {
 	// is the file system everything else is on.
 	OldMount string `json:"oldMount,omitempty"`
 	NewMount string `json:"newMount,omitempty"`
-	Stamp    string `json:"stamp,omitempty"`
+	// OldMountID and NewMountID tell those drives from others mounted there.
+	OldMountID string `json:"oldMountId,omitempty"`
+	NewMountID string `json:"newMountId,omitempty"`
+	// OldRoot is the stamp of the root it left, which the move may have emptied.
+	OldRoot string `json:"oldRoot,omitempty"`
+	Stamp   string `json:"stamp,omitempty"`
 }
 
-// movedState describes what was moved from one path to another just now.
-func movedState(from, to string) movedFileState {
-	return movedFileState{OldMount: mountOf(from), NewMount: mountOf(to), Stamp: movedStamp(to)}
+// movedState describes what was moved from one path, in root, to another just
+// now. to is empty for a folder that was removed.
+func movedState(root, from, to string) movedFileState {
+	state := movedFileState{OldMount: mountOf(from), OldRoot: movedStamp(root)}
+	if state.OldMount != "" {
+		state.OldMountID = folderBirth(state.OldMount)
+	}
+	if to == "" {
+		return state
+	}
+	state.NewMount, state.Stamp = mountOf(to), movedStamp(to)
+	if state.NewMount != "" {
+		state.NewMountID = folderBirth(state.NewMount)
+	}
+	return state
 }
 
 // movedStamp tells the file at path from another: by size and time, which a
@@ -264,35 +280,77 @@ func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, librar
 	return err
 }
 
-// checkDrives refuses an undo that finds none of the files the batch moved
-// within a root or a mount: its drive is most likely away, and the undo would
-// fill the empty mount point and be used up. It also refuses to put a file back
-// on a mount that is not there. One file missing among others stops nothing.
+// mountPointFiles are the names a system may leave in an empty mount point.
+var mountPointFiles = []string{
+	".DS_Store", ".Spotlight-V100", ".TemporaryItems", ".Trashes", ".fseventsd",
+	"Thumbs.db", "desktop.ini",
+}
+
+// checkDrives refuses an undo while a place of the batch looks away: a mount it
+// recorded is gone or is another drive, or a root or such a mount is missing,
+// unreadable or empty. The undo would fill an empty mount point and be used up.
+// A file missing from a place that is there stops nothing.
 func (u *batchUndo) checkDrives(items []opBatchItem, pathItems []opBatchPathItem) error {
-	mounted := func(point string) error {
+	away := func(place string) error {
+		return ValidationError("the drive of a file to restore is not available: " + place)
+	}
+	mounted := func(point, id string) error {
 		if point == "" {
 			return nil
 		}
-		if info, err := os.Stat(point); err == nil {
-			if _, mount, err := mountProbeLocation(point, info); err == nil && mount == point {
-				return nil
-			}
+		info, err := os.Stat(point) //nolint:gosec // journaled by the batch.
+		if err != nil {
+			return away(point)
 		}
-		return ValidationError("the drive of a file to restore is not available: " + point)
+		if _, mount, err := mountProbeLocation(point, info); err != nil || mount != point {
+			return away(point)
+		}
+		if now := folderBirth(point); id != "" && now != "" && now != id {
+			return away(point)
+		}
+		return nil
 	}
-	found := map[string]bool{} // by root and by mount
-	see := func(moved movedFileState, now, old string) error {
-		_, nowErr := os.Lstat(now) //nolint:gosec // journaled by the batch.
-		_, oldErr := os.Lstat(old) //nolint:gosec // journaled by the batch.
-		for _, place := range []string{u.rootByName(now), moved.NewMount} {
-			if place != "" {
-				found[place] = found[place] || nowErr == nil || oldErr == nil
-			}
-		}
-		if nowErr != nil || moved.OldMount == moved.NewMount {
+	// filled refuses an empty place, unless it is the folder with this stamp,
+	// which the batch itself may have emptied.
+	filled := func(place, stamp string) error {
+		if place == "" {
 			return nil
 		}
-		return mounted(moved.OldMount)
+		entries, err := os.ReadDir(place)
+		if err != nil {
+			return away(place)
+		}
+		empty := !slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
+			return !slices.Contains(mountPointFiles, entry.Name())
+		})
+		if empty && (stamp == "" || movedStamp(place) != stamp) {
+			return away(place)
+		}
+		return nil
+	}
+	seen := map[string]bool{} // Many files share a place.
+	see := func(moved movedFileState, now, old string) error {
+		oldRoot, newRoot := u.places.rootByName(old), ""
+		if now != "" {
+			newRoot = u.places.rootByName(now)
+		}
+		key := strings.Join([]string{oldRoot, moved.OldRoot, newRoot, moved.OldMount, moved.OldMountID, moved.NewMount, moved.NewMountID}, "\x00")
+		if seen[key] {
+			return nil
+		}
+		seen[key] = true
+		for _, err := range []error{
+			mounted(moved.OldMount, moved.OldMountID),
+			mounted(moved.NewMount, moved.NewMountID),
+			filled(moved.NewMount, ""),
+			filled(oldRoot, moved.OldRoot),
+			filled(newRoot, ""),
+		} {
+			if err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	for _, item := range items {
 		var state fileMoveItemState
@@ -301,11 +359,6 @@ func (u *batchUndo) checkDrives(items []opBatchItem, pathItems []opBatchPathItem
 		}
 		if err := see(state.movedFileState, state.NewPath, state.OldPath); err != nil {
 			return err
-		}
-		for _, c := range state.Companions {
-			if err := see(state.movedFileState, c.NewPath, c.OldPath); err != nil {
-				return err
-			}
 		}
 	}
 	for _, item := range pathItems {
@@ -316,19 +369,8 @@ func (u *batchUndo) checkDrives(items []opBatchItem, pathItems []opBatchPathItem
 		if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
 			return err
 		}
-		if item.Op == "rmdir" {
-			if err := mounted(state.OldMount); err != nil {
-				return err
-			}
-			continue
-		}
 		if err := see(state.movedFileState, item.TargetPath, item.SourcePath); err != nil {
 			return err
-		}
-	}
-	for _, place := range slices.Sorted(maps.Keys(found)) {
-		if !found[place] {
-			return ValidationError("none of the files this change moved are there now, so their drive may not be connected: " + place)
 		}
 	}
 	return nil
@@ -336,9 +378,9 @@ func (u *batchUndo) checkDrives(items []opBatchItem, pathItems []opBatchPathItem
 
 // rootByName returns the innermost root that holds path by name alone, as a
 // drive that is away cannot be asked.
-func (u *batchUndo) rootByName(path string) string {
+func (p *libraryPlaces) rootByName(path string) string {
 	found, length := "", 0
-	for _, root := range u.places.roots {
+	for _, root := range p.roots {
 		for _, spelled := range []string{root.saved, root.real} {
 			if pathWithinRoot(spelled, path) && len(spelled) > length {
 				found, length = root.real, len(spelled)

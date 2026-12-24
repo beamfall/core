@@ -1342,7 +1342,7 @@ func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []or
 			})
 		}
 		state, err := json.Marshal(fileMoveItemState{
-			movedFileState: movedState(m.oldPath, m.newPath),
+			movedFileState: movedState(m.owningRoot, m.oldPath, m.newPath),
 			OldPath:        m.oldPath,
 			NewPath:        m.newPath,
 			Companions:     compStates,

@@ -154,6 +154,12 @@ cataloged file that uses it stays.
 - **WHEN** a user trashes one part of an item whose parts share a companion
 - **THEN** the companion stays with the other part
 
+#### Scenario: A folder cannot be read
+
+- **WHEN** a row would move or trash a folder that holds an unreadable folder
+- **THEN** that row is refused and names the unreadable folder, and the other
+  rows can be applied without it
+
 ### Requirement: A file stays in its own Library root
 
 Organize, rename, move, trash and undo SHALL resolve each path, and SHALL refuse
@@ -210,11 +216,24 @@ stays.
 
 ### Requirement: Undo waits for a missing drive
 
-While a Library root or the drive of a file is unavailable, or none of the files
-the batch moved within a root or a mount can be found, an undo SHALL fail, change
-nothing and stay available.
+An undo SHALL fail, change nothing and stay available while a mount the batch
+recorded is gone or is another drive, or while a Library root or such a mount is
+missing, unreadable or empty. Files a system leaves in an empty mount point do
+not count. A place the batch itself emptied is not away. Otherwise the undo
+SHALL restore what it can and name each missing file.
 
 #### Scenario: The drive is away but its mount point remains
 
 - **WHEN** an empty folder stands where the Library root was
 - **THEN** the undo fails and writes nothing, and works once the drive is back
+
+#### Scenario: The drive is away and its mount point holds a file
+
+- **WHEN** a mount the batch recorded is gone, and its folder holds another file
+- **THEN** the undo fails, writes nothing and stays available
+
+#### Scenario: The only file on a drive was deleted
+
+- **WHEN** a batch changed one file in each of two roots, one of the files was
+  deleted since, and its root holds other files
+- **THEN** the undo restores the other file and names the deleted one

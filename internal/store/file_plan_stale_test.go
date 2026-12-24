@@ -175,6 +175,80 @@ func TestFilePlanStopsWhenAFileChangesMidway(t *testing.T) {
 	}
 }
 
+// A plan may change a folder it moves later, however the catalog spells its path.
+func TestFilePlanMovesAFolderItChangedUnderAnotherSpelling(t *testing.T) {
+	const composed, split = "\u00e9.mp4", "e\u0301.mp4"
+	for _, linked := range []bool{true, false} {
+		name := map[bool]string{true: "linked root", false: "unicode"}[linked]
+		t.Run(name, func(t *testing.T) {
+			st, real := namingLibrary(t)
+			root, file := real, "a.mp4"
+			if linked {
+				root = filepath.Join(t.TempDir(), "link")
+				if err := os.Symlink(real, root); err != nil {
+					t.Fatal(err)
+				}
+				if err := st.SetLibraryRoots(context.Background(), "library-local", []string{root}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				needFolding(t, root, false, true)
+				writeAt(t, filepath.Join(root, "in", split), "")
+				file = composed
+			}
+			path := filepath.Join(root, "in", file)
+			importFileOnDisk(t, st, "library-local", path, "a", "a")
+			req := FilePlanRequest{LibraryID: "library-local", Kind: FilePlanRename, Renames: []ManagedPathRename{
+				{Path: path, Name: "c.mp4"}, {Path: filepath.Join(root, "in"), Name: "out"}}}
+			if _, err := applyPlan(st, req, nil, previewPlan(t, st, req, nil)); err != nil {
+				t.Fatal(err)
+			}
+			if got := tree(t, real); !maps.Equal(got, map[string]string{"out/c.mp4": "a bytes"}) {
+				t.Errorf("files = %q", got)
+			}
+		})
+	}
+}
+
+// A folder that cannot be read refuses its own row, and names itself.
+func TestFilePlanRefusesOnlyTheUnreadableFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	for _, kind := range []FilePlanKind{FilePlanTrash, FilePlanMove, FilePlanRename} {
+		t.Run(string(kind), func(t *testing.T) {
+			st, root := namingLibrary(t)
+			good, bad, closed := filepath.Join(root, "good"), filepath.Join(root, "bad"), filepath.Join(root, "bad", "closed")
+			importFileOnDisk(t, st, "library-local", filepath.Join(good, "a.mp4"), "a", "a")
+			importFileOnDisk(t, st, "library-local", filepath.Join(closed, "b.mp4"), "b", "b")
+			if err := errors.Join(os.Mkdir(filepath.Join(root, "Dest"), 0o750), os.Chmod(closed, 0)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(closed, 0o700) }) //nolint:gosec // a folder needs its execute bit.
+			req := FilePlanRequest{LibraryID: "library-local", Kind: kind, Paths: []string{good, bad}, DestinationFolder: filepath.Join(root, "Dest"),
+				Renames: []ManagedPathRename{{Path: good, Name: "good2"}, {Path: bad, Name: "bad2"}}}
+			plan := previewPlan(t, st, req, nil)
+			if len(plan.Actions) != 2 || !plan.HasConflicts || plan.Actions[0].Conflict || !plan.Actions[1].Conflict ||
+				!strings.Contains(plan.Actions[1].ConflictMsg, "cannot be read: "+closed) {
+				t.Fatalf("plan = %+v, want only the unreadable folder refused", plan.Actions)
+			}
+			if _, err := applyPlan(st, req, nil, plan); err == nil {
+				t.Error("applied to a folder that cannot be read")
+			}
+			req.ExcludedIndices = []int{1}
+			if _, err := applyPlan(st, req, nil, plan); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(good); err == nil {
+				t.Error("the other folder stayed")
+			}
+			if _, err := os.Lstat(closed); err != nil {
+				t.Errorf("the unreadable folder left: %v", err)
+			}
+		})
+	}
+}
+
 // A plan may change a folder and then move it.
 func TestFilePlanMovesAFolderItChanged(t *testing.T) {
 	st, root := namingLibrary(t)
@@ -194,11 +268,9 @@ func TestFilePlanMovesAFolderItChanged(t *testing.T) {
 	}
 }
 
-// An unplugged drive may leave its empty mount point. An undo that finds none
-// of its files waits for the drive.
+// An unplugged drive may leave its empty mount point. The undo waits for it.
 func TestUndoWaitsForItsDrive(t *testing.T) {
 	type library struct {
-		root  string
 		batch BulkOpBatch
 		away  string
 	}
@@ -214,7 +286,7 @@ func TestUndoWaitsForItsDrive(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return library{root, batch, root}
+			return library{batch, root}
 		}},
 		{"trashed", func(t *testing.T, st *Store, root string) library {
 			importFileOnDisk(t, st, "library-local", filepath.Join(root, "in", "x.mp4"), "A", "a")
@@ -223,7 +295,21 @@ func TestUndoWaitsForItsDrive(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return library{root, batch, root}
+			return library{batch, root}
+		}},
+		{"moved to another root", func(t *testing.T, st *Store, root string) library {
+			second := filepath.Join(t.TempDir(), "second")
+			writeAt(t, filepath.Join(second, "Dest", "other.txt"), "other")
+			if err := st.SetLibraryRoots(context.Background(), "library-local", []string{root, second}); err != nil {
+				t.Fatal(err)
+			}
+			importFileOnDisk(t, st, "library-local", filepath.Join(root, "x.mp4"), "A", "a")
+			req := FilePlanRequest{LibraryID: "library-local", Kind: FilePlanMove, Paths: []string{filepath.Join(root, "x.mp4")}, DestinationFolder: filepath.Join(second, "Dest")}
+			batch, err := applyPlan(st, req, nil, previewPlan(t, st, req, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return library{batch, root}
 		}},
 		{"mounted below the root", func(t *testing.T, st *Store, root string) library {
 			mount := filepath.Join(root, "drive")
@@ -236,7 +322,7 @@ func TestUndoWaitsForItsDrive(t *testing.T) {
 				t.Fatal(err)
 			}
 			setJournaledMount(t, st, batch, "y2.mp4", mount, mount)
-			return library{root, batch, mount}
+			return library{batch, mount}
 		}},
 		{"moved off a drive below the root", func(t *testing.T, st *Store, root string) library {
 			mount := filepath.Join(root, "drive")
@@ -250,7 +336,7 @@ func TestUndoWaitsForItsDrive(t *testing.T) {
 				t.Fatal(err)
 			}
 			setJournaledMount(t, st, batch, "Dest", mount, "")
-			return library{root, batch, mount}
+			return library{batch, mount}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -258,8 +344,14 @@ func TestUndoWaitsForItsDrive(t *testing.T) {
 			lib := tc.setup(t, st, root)
 			cataloged, files := catalogPaths(t, st), tree(t, root)
 			plugIn := swapForEmpty(t, lib.away)
-			if _, err := st.UndoBatch(context.Background(), lib.batch.ID, everyLibrary, time.Unix(1700000060, 0)); err == nil {
-				t.Error("the undo was used up while the drive was away")
+			litter := filepath.Join(lib.away, ".DS_Store")
+			if lib.away != root {
+				litter = filepath.Join(lib.away, "leftover.txt") // Not empty, yet no mount.
+			}
+			writeAt(t, litter, "left in the mount point")
+			refuseUndo(t, st, lib.batch)
+			if err := os.Remove(litter); err != nil {
+				t.Fatal(err)
 			}
 			if got := catalogPaths(t, st); !slices.Equal(got, cataloged) {
 				t.Errorf("cataloged at %q, want %q", got, cataloged)
@@ -268,13 +360,114 @@ func TestUndoWaitsForItsDrive(t *testing.T) {
 			if got := tree(t, root); !maps.Equal(got, files) {
 				t.Errorf("files = %q, want %q", got, files)
 			}
-			if tc.name == "moved off a drive below the root" {
-				return // Its folder is no real mount, so the undo keeps waiting.
+			if lib.away != root {
+				// A folder the test cannot mount: whatever it holds, its drive is away.
+				refuseUndo(t, st, lib.batch)
+				return
 			}
 			if left := undoPlan(t, st, lib.batch); len(left) != 0 {
 				t.Errorf("with the drive back, undo left %v", left)
 			}
 		})
+	}
+}
+
+func refuseUndo(t *testing.T, st *Store, batch BulkOpBatch) {
+	t.Helper()
+	_, err := st.UndoBatch(context.Background(), batch.ID, everyLibrary, time.Unix(1700000060, 0))
+	if err == nil || !strings.Contains(err.Error(), "drive") {
+		t.Errorf("undo while the drive is away = %v, want a refusal", err)
+	}
+}
+
+// A file that was deleted holds nothing up: the root it was in is there.
+func TestUndoGoesOnWithoutADeletedFile(t *testing.T) {
+	for _, kind := range []FilePlanKind{FilePlanRename, FilePlanTrash} {
+		t.Run(string(kind), func(t *testing.T) {
+			st, first := namingLibrary(t)
+			second, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetLibraryRoots(context.Background(), "library-local", []string{first, second}); err != nil {
+				t.Fatal(err)
+			}
+			a, b := filepath.Join(first, "a.mp4"), filepath.Join(second, "b.mp4")
+			importFileOnDisk(t, st, "library-local", a, "a", "a")
+			importFileOnDisk(t, st, "library-local", b, "b", "b")
+			writeAt(t, filepath.Join(second, "other.txt"), "other")
+			req := FilePlanRequest{LibraryID: "library-local", Kind: kind, Paths: []string{a, b},
+				Renames: []ManagedPathRename{{Path: a, Name: "a2.mp4"}, {Path: b, Name: "b2.mp4"}}}
+			batch, err := applyPlan(st, req, nil, previewPlan(t, st, req, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(os.RemoveAll(filepath.Join(second, "b2.mp4")), os.RemoveAll(filepath.Join(second, managedFileTrashDir))); err != nil {
+				t.Fatal(err)
+			}
+			if left := undoPlan(t, st, batch); len(left) != 1 || left["b.mp4"] == "" {
+				t.Errorf("reported %q, want b.mp4", left)
+			}
+			if got := filesByName(t, first); !maps.Equal(got, map[string]string{"a.mp4": "a bytes"}) {
+				t.Errorf("first root = %q", got)
+			}
+		})
+	}
+}
+
+// Moving the last file out empties a root. That is no missing drive.
+func TestUndoFillsARootItEmptied(t *testing.T) {
+	st, first := namingLibrary(t)
+	second, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(second, "Dest"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	importFileOnDisk(t, st, "library-local", filepath.Join(first, "a.mp4"), "a", "a")
+	req := FilePlanRequest{LibraryID: "library-local", Kind: FilePlanMove, Paths: []string{filepath.Join(first, "a.mp4")}, DestinationFolder: filepath.Join(second, "Dest")}
+	batch, err := applyPlan(st, req, nil, previewPlan(t, st, req, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := undoPlan(t, st, batch); len(left) != 0 || len(tree(t, first)) != 1 {
+		t.Errorf("undo left %q, first root %q", left, tree(t, first))
+	}
+}
+
+// Another drive in the place of the recorded one is not that drive.
+func TestUndoKnowsTheDrive(t *testing.T) {
+	const mount = "/" // The one folder that is a mount point wherever this runs.
+	if folderBirth(mount) == "" {
+		t.Skip("this file system does not date its folders")
+	}
+	for id, waits := range map[string]bool{"1": true, folderBirth(mount): false} {
+		st, root := namingLibrary(t)
+		importFileOnDisk(t, st, "library-local", filepath.Join(root, "x.mp4"), "A", "a")
+		req := FilePlanRequest{LibraryID: "library-local", Kind: FilePlanRename, Renames: []ManagedPathRename{{Path: filepath.Join(root, "x.mp4"), Name: "y.mp4"}}}
+		batch, err := applyPlan(st, req, nil, previewPlan(t, st, req, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Whatever drive the test runs on, the journal tells it from others.
+		moved := movedState(root, filepath.Join(root, "x.mp4"), filepath.Join(root, "y.mp4"))
+		if moved.OldMountID != moved.NewMountID || moved.NewMount != "" && moved.NewMountID != folderBirth(moved.NewMount) {
+			t.Errorf("journaled drive = %+v", moved)
+		}
+		setJournaledMount(t, st, batch, "y.mp4", mount, mount)
+		if _, err := st.catalogW.ExecContext(context.Background(),
+			`UPDATE op_batch_item SET prior_state = json_set(prior_state, '$.oldMountId', ?, '$.newMountId', ?)`, id, id); err != nil {
+			t.Fatal(err)
+		}
+		if waits {
+			refuseUndo(t, st, batch)
+		} else if left := undoPlan(t, st, batch); len(left) != 0 {
+			t.Errorf("undo left %q", left)
+		}
 	}
 }
 

@@ -1306,7 +1306,10 @@ func (s *Store) buildFilePlanLocked(
 		}
 		act.info = info
 		if act.takes, stErr = plannedTakes(*act); stErr != nil {
-			return FilePlan{}, stErr
+			plan.HasConflicts = true
+			if !act.Conflict {
+				act.Conflict, act.ConflictMsg = true, stErr.Error()
+			}
 		}
 	}
 	hash, err := computeFilePlanHash(plan)
@@ -1684,25 +1687,30 @@ func (s *Store) FilePlanApply(
 
 	mediaSeq := 0
 	pathSeq := 0
-	var changed []string // by the steps before this one
+	var changed []string // keys of what the steps before this one worked on
 
 	for _, act := range plan.Actions {
 		var src, dst ownedPath
 		if act.Op == "rename" || act.Op == "move" || act.Op == "trash" {
 			// The disk may have changed since the plan was made.
 			places.refresh()
+			paths := s.newPlanPaths()
 			if src, dst, err = places.checkAction(req.LibraryID, destLib, act); err == nil {
-				err = checkPlannedSource(act, changed)
+				err = checkPlannedSource(act, paths, changed)
 			}
 			if err != nil {
 				rollbackAll()
 				return BulkOpBatch{}, nil, err
 			}
-			changed = append(changed, act.SourcePath, act.TargetPath)
+			touched := append([]string{act.SourcePath, act.TargetPath}, act.TrashedPaths()...)
 			for _, c := range act.companionMoves {
-				changed = append(changed, c.oldPath, c.newPath)
+				touched = append(touched, c.oldPath, c.newPath)
 			}
-			changed = append(changed, act.TrashedPaths()...)
+			for _, path := range touched {
+				if path != "" {
+					changed = append(changed, paths.key(path))
+				}
+			}
 		}
 		srcRoot, dstRoot := src.spelled, dst.spelled
 		switch act.Op {
@@ -1770,7 +1778,7 @@ func (s *Store) FilePlanApply(
 						}
 					}
 					trPrior, mErr := json.Marshal(pathItemTrashState{
-						movedFileState: movedState(existing, trPath),
+						movedFileState: movedState(places.rootByName(existing), existing, trPath),
 						TrashID:        trID,
 						Root:           realRoot,
 						LibraryID:      destLib,
@@ -1878,7 +1886,7 @@ func (s *Store) FilePlanApply(
 					compStates[i].Stamp = movedStamp(compStates[i].NewPath)
 				}
 				state, mErr := json.Marshal(fileMoveItemState{
-					movedFileState:    movedState(om.oldPath, om.newPath),
+					movedFileState:    movedState(places.rootByName(om.oldPath), om.oldPath, om.newPath),
 					OldPath:           om.oldPath,
 					NewPath:           om.newPath,
 					Companions:        compStates,
@@ -1937,7 +1945,7 @@ func (s *Store) FilePlanApply(
 						}
 					}
 					prior, mErr := json.Marshal(pathItemMoveState{
-						movedFileState:  movedState(act.SourcePath, act.TargetPath),
+						movedFileState:  movedState(places.rootByName(act.SourcePath), act.SourcePath, act.TargetPath),
 						LibraryID:       req.LibraryID,
 						TargetLibraryID: destLib,
 						SourceRoot:      srcRoot,
@@ -1953,7 +1961,7 @@ func (s *Store) FilePlanApply(
 						return BulkOpBatch{}, nil, err
 					}
 				} else {
-					prior, mErr := json.Marshal(pathItemMoveState{movedFileState: movedState(act.SourcePath, act.TargetPath), LibraryID: req.LibraryID, TargetLibraryID: destLib})
+					prior, mErr := json.Marshal(pathItemMoveState{movedFileState: movedState(places.rootByName(act.SourcePath), act.SourcePath, act.TargetPath), LibraryID: req.LibraryID, TargetLibraryID: destLib})
 					if mErr != nil {
 						rollbackAll()
 						return BulkOpBatch{}, nil, mErr
@@ -2068,7 +2076,7 @@ func (s *Store) FilePlanApply(
 				}
 			}
 			prior, mErr := json.Marshal(pathItemTrashState{
-				movedFileState: movedState(act.SourcePath, trPath),
+				movedFileState: movedState(places.rootByName(act.SourcePath), act.SourcePath, trPath),
 				TrashID:        trID,
 				Root:           realRoot,
 				LibraryID:      req.LibraryID,
@@ -2135,7 +2143,7 @@ func (s *Store) FilePlanApply(
 			}
 			_ = parentRoot.Close()
 			removedDirs = append(removedDirs, act.SourcePath)
-			prior, mErr := json.Marshal(pathItemMoveState{movedFileState: movedFileState{OldMount: mountOf(act.SourcePath)}, LibraryID: req.LibraryID})
+			prior, mErr := json.Marshal(pathItemMoveState{movedFileState: movedState(places.rootByName(act.SourcePath), act.SourcePath, ""), LibraryID: req.LibraryID})
 			if mErr != nil {
 				rollbackAll()
 				return BulkOpBatch{}, nil, mErr

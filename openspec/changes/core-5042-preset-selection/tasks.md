@@ -16,6 +16,7 @@
 - [x] 1.14 Stop an apply when a planned file changed, and list each folder once per plan
 - [x] 1.15 Refuse a plan when a companion or anything in a folder it takes changed
 - [x] 1.16 Keep an undo waiting for a missing drive, and never adopt another file
+- [x] 1.17 Wait only while a place looks away, and refuse only the unreadable row
 
 ## 2. Releases
 

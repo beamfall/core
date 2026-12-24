@@ -330,7 +330,7 @@ func plannedTakes(act FilePlanAction) ([]plannedEntry, error) {
 	for _, path := range act.Companions {
 		info, err := os.Lstat(path) //nolint:gosec // resolved below a library root by the planner.
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
+			return nil, unreadable("companion file", path, err)
 		}
 		takes = append(takes, plannedEntry{path: path, info: info})
 	}
@@ -342,20 +342,35 @@ func plannedTakes(act FilePlanAction) ([]plannedEntry, error) {
 func folderEntries(dir string) ([]plannedEntry, error) {
 	var entries []plannedEntry
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || path == dir {
-			return err
+		if err != nil {
+			return unreadable("folder", path, err)
+		}
+		if path == dir {
+			return nil
 		}
 		info, err := entry.Info()
+		if err != nil {
+			return unreadable("file", path, err)
+		}
 		entries = append(entries, plannedEntry{path: path, info: info})
-		return err
+		return nil
 	})
 	return entries, err
 }
 
+// unreadable names what stops a row that would take it along.
+func unreadable(what, path string, err error) error {
+	reason := err
+	if pathErr := (*fs.PathError)(nil); errors.As(err, &pathErr) {
+		reason = pathErr.Err
+	}
+	return ValidationError(fmt.Sprintf("a %s it takes along cannot be read: %s (%v)", what, path, reason))
+}
+
 // checkPlannedSource refuses a source that is not the one the plan listed, or
-// that would take along anything the plan did not. changed holds the paths the
-// steps before this one worked on, which may lie in the same folder.
-func checkPlannedSource(act FilePlanAction, changed []string) error {
+// that would take along anything the plan did not. changed holds the keys of the
+// paths the steps before this one worked on, which may lie in the same folder.
+func checkPlannedSource(act FilePlanAction, paths *planPaths, changed []string) error {
 	if act.info == nil || !act.info.IsDir() {
 		if err := checkPlannedFile("the file", act.SourcePath, act.info); err != nil {
 			return err
@@ -379,8 +394,9 @@ func checkPlannedSource(act FilePlanAction, changed []string) error {
 		return err
 	}
 	ours := func(path string) bool {
+		key := paths.key(path)
 		return slices.ContainsFunc(changed, func(done string) bool {
-			return done != "" && (pathWithinRoot(done, path) || pathWithinRoot(path, done))
+			return pathWithinRoot(done, key) || pathWithinRoot(key, done)
 		})
 	}
 	planned := make(map[string]os.FileInfo, len(act.takes))

@@ -342,11 +342,6 @@ func TestUndoBatchRepointsCatalogWhenOrganizedFileIsMissing(t *testing.T) {
 	}
 	oldPath := filepath.Join(root, "unsorted", "missing.mp4")
 	mediaID := importFileOnDisk(t, st, "library-local", oldPath, "Missing", "00000000aaaa0002")
-	// An undo that finds none of its files waits for their drive.
-	other := importFileOnDisk(t, st, "library-local", filepath.Join(root, "unsorted", "other.mp4"), "Other", "00000000aaaa0003")
-	if err := st.SetMediaFields(ctx, other, []MediaField{{Name: "collection", Type: EntityFieldText, Text: "Voyages"}}); err != nil {
-		t.Fatal(err)
-	}
 	if err := st.SetMediaFields(ctx, mediaID, []MediaField{
 		{Name: "collection", Type: EntityFieldText, Text: "Voyages"},
 	}); err != nil {
@@ -379,8 +374,8 @@ func TestUndoBatchRepointsCatalogWhenOrganizedFileIsMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if undone.ID != batch.ID || undone.Kind != opKindOrganize || undone.Affected != 2 {
-		t.Fatalf("undo batch = %#v, want organize batch %q affecting 2", undone, batch.ID)
+	if undone.ID != batch.ID || undone.Kind != opKindOrganize || undone.Affected != 1 {
+		t.Fatalf("undo batch = %#v, want organize batch %q affecting 1", undone, batch.ID)
 	}
 
 	file, err := st.PrimaryMediaFile(ctx, mediaID, LibraryFilter{AllowedIDs: []LibraryID{"library-local"}})
