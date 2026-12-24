@@ -45,8 +45,9 @@ Before it catalogs a file, a scan SHALL check each recorded mount at, above or b
 #### Scenario: Which files a drive held
 
 - **WHEN** a scan first finds a recorded drive absent
-- **THEN** it records the files listed there that carry the drive's device number, or are gone and were not cataloged from the bare mount folder, before it catalogs any file from that folder
+- **THEN** it records the files listed there that carry the drive's device number, or are gone, before it catalogs any file from the bare mount folder
 - **AND** the files that it read from the drive and has yet to catalog, and those that another drive held too
+- **AND** it leaves out the gone files last cataloged from the bare mount folder if a finished scan has reached every file on the drive
 - **AND** until the drive is found again, only those of them that are still listed and not left out by `.beamfallignore` decide whether it is away
 
 #### Scenario: A drive leaves during a scan
@@ -130,7 +131,9 @@ Before it catalogs a file, a scan SHALL check each recorded mount at, above or b
 - A mount that loses more than half of at least 20 files stays listed until enough files return or the operator gives it up, even when the deletion was intended.
 - A drive that was reformatted, or replaced by one with less than half of the files, stays listed until half are back or the operator gives it up.
 - Files written again to the same paths in the bare mount folder count as the drive's. Once they are half of them, the others are marked missing.
-- A file catalogued without a device number, by an importer or as the last one before a scan was stopped, counts for its drive only while it is gone, so a drive can stay away longer than its files suggest. If such a last file was cataloged from the bare mount folder before, it does not count for the drive.
+- A file catalogued without a device number, by an importer or as the last one before a scan was stopped, counts for its drive only while it is gone, so a drive can stay away longer than its files suggest.
+- Files moved outside Beamfall from the bare mount folder to a drive that a finished scan had reached all files of do not count for the drive until a scan reaches them there. Before a scan has finished so, files hidden in that folder count for the drive too, and can get its other files marked missing if the folder shows again after another drive was mounted.
+- A drive that reuses another drive's device number at the same place, before the rescan finishes, can claim that drive's files. They can then be marked missing until that drive returns.
 - A drive that leaves and returns between two entries of one scan, without the walk finding it gone, can have files marked missing. The next scan lists them again.
 - Windows reports no device numbers, so only the root check and the ratio guards apply there.
 - Files last seen before mounts were recorded are judged by their old device numbers once. A file whose drive is away is marked missing if a file still on the drive around it was last seen with the same number, as when a restart between two scans passed it on. A deleted file with a number that no file left on its drive has, or without one, stays listed until the operator gives it up.

@@ -22,7 +22,7 @@ func TestLibraryScanMounts(t *testing.T) {
 		if got, err := st.LibraryScanMounts(ctx, id); err != nil || got == nil || len(got) != 0 {
 			t.Fatalf("after a scan without mounts = %v, %v; want empty", got, err)
 		}
-		nas := ScanMount{Filesystem: "6969", Devices: []int64{41, 42}, Held: []byte("\x00\xffpaths"), Others: []ScanMount{{Filesystem: "ef53:0b", Held: []byte("other")}}}
+		nas := ScanMount{Filesystem: "6969", Devices: []int64{41, 42}, Scanned: true, Held: []byte("\x00\xffpaths"), Others: []ScanMount{{Filesystem: "ef53:0b", Held: []byte("other")}}}
 		usb, unknown := ScanMount{Filesystem: "ef53:0a"}, ScanMount{Held: []byte("path")}
 		for mount, record := range map[string]ScanMount{"/media/nas": nas, "/media/usb": usb, "/media/gone": unknown} {
 			if _, err := st.UpdateLibraryScanMounts(ctx, id, func(mounts map[string]ScanMount) {

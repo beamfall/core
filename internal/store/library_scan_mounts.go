@@ -28,6 +28,10 @@ type ScanMount struct {
 	// Devices are the device numbers its files were seen with since every one of
 	// them last carried the same.
 	Devices []int64 `json:"devices,omitempty"`
+	// Scanned is set once a finished scan left no file there with the device
+	// number of the folder that the drive is mounted on. Until then, files with
+	// that number can be on the drive too.
+	Scanned bool `json:"scanned,omitempty"`
 	// Held is the set of the Library's files there, as the scan that first
 	// missed the drive wrote it. It is empty while the drive is there.
 	Held []byte `json:"held,omitempty"`
@@ -39,8 +43,8 @@ type ScanMount struct {
 
 // Equal reports whether both records say the same.
 func (m ScanMount) Equal(other ScanMount) bool {
-	return m.Filesystem == other.Filesystem && slices.Equal(m.Devices, other.Devices) && bytes.Equal(m.Held, other.Held) &&
-		slices.EqualFunc(m.Others, other.Others, ScanMount.Equal)
+	return m.Filesystem == other.Filesystem && slices.Equal(m.Devices, other.Devices) && m.Scanned == other.Scanned &&
+		bytes.Equal(m.Held, other.Held) && slices.EqualFunc(m.Others, other.Others, ScanMount.Equal)
 }
 
 type scanMountsRecord struct {
