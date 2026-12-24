@@ -160,6 +160,8 @@ func (s *Store) UnlinkOIDCSubjectWithOptions(ctx context.Context, subjectKey str
 		nowMS := timeToMillis(s.serverNow())
 		for _, devID := range revokedIDs {
 			_, _ = s.eventsW.ExecContext(ctx, `UPDATE party_screen SET dropped_at_ms = ? WHERE device_id = ? AND dropped_at_ms IS NULL`, nowMS, devID)
+			// Like RevokeDevice: a miss is left to the pack service's sweep.
+			_ = s.bumpOfflinePacksForDevice(ctx, devID)
 		}
 	}
 	return affected > 0, len(revokedIDs), nil

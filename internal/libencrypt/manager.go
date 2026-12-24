@@ -295,11 +295,10 @@ func (m *Manager) rewrapLocked(libraryID string, mode UnsealMode, passphrase str
 	if err := m.recoverRewrapJournal(libraryID); err != nil {
 		return RecoveryKey{}, err
 	}
-	// A rotation or passphrase change retires the PIN first (CORE-3837): the
-	// arm wraps the old DEK, and the owner re-enrolls under the new generation.
-	if err := m.clearPINLocked(libraryID); err != nil {
-		return RecoveryKey{}, err
-	}
+	// The PIN arm wraps the old DEK, so a committed rotation or passphrase
+	// change retires it (CORE-3837) — but only once the commit record is
+	// durable (rollForwardRewrapJournal). A rotation that fails and rolls back
+	// leaves the old DEK in force, so it must keep the enrolled PIN (CORE-5052).
 	oldBundle, err := m.loadBundle(libraryID)
 	if err != nil {
 		return RecoveryKey{}, err
@@ -746,6 +745,12 @@ func (m *Manager) recoverRewrapJournal(libraryID string) error {
 // in place is authoritative — never restore old key material over it. Discard the
 // leftover rollback backups and staged temps, then clear the journal.
 func (m *Manager) rollForwardRewrapJournal(libraryID string, j rewrapJournal) error {
+	// The committed DEK is new: the PIN enrolled under the old one can no
+	// longer unlock it, and the owner re-enrolls under the new generation. A
+	// failure leaves the journal in place so recovery retries the retirement.
+	if err := m.clearPINLocked(libraryID); err != nil {
+		return err
+	}
 	for i := len(j.Files) - 1; i >= 0; i-- {
 		f := j.Files[i]
 		_ = os.Remove(f.Backup)

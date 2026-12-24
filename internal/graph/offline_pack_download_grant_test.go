@@ -52,7 +52,7 @@ func TestIssueOfflinePackDownloadGrantMutation(t *testing.T) {
 		grant := resp.Data["issueOfflinePackDownloadGrant"]
 		expiry, err := time.Parse(time.RFC3339, grant.ExpiresAt)
 		if rec.Code != http.StatusOK || len(resp.Errors) != 0 || grant.Grant == "" || err != nil ||
-			!expiry.After(before) || expiry.After(time.Now().Add(3*time.Minute)) {
+			expiry.Before(before.Add(20*time.Minute).Truncate(time.Millisecond)) || expiry.After(time.Now().Add(20*time.Minute)) {
 			t.Fatalf("issue status=%d, errors=%d, grant present=%t, expiry=%v, parse error=%v", rec.Code, len(resp.Errors), grant.Grant != "", expiry, err)
 		}
 		download := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+pack.ID+"/media-alpha", nil)

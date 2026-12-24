@@ -292,4 +292,6 @@ package store
 // ADR-0258 adds 0202_file_management: library_file_policy, op_batch_path_item,
 // and two defaulted tag-writeback tracking columns on media_file, all off the
 // entity-query hot path.
-const schemaFreezeCatalogMigrations = 193
+// CORE-5053 adds 0203_offline_pack_lease_meter on download grants only,
+// outside entity queries.
+const schemaFreezeCatalogMigrations = 194

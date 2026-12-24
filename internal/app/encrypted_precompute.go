@@ -47,6 +47,18 @@ type encryptedPrecomputeGenerator struct {
 	runner  renditionPipeRunner
 	// pollInterval overrides encderiv's revocation poll (tests).
 	pollInterval time.Duration
+	// ramStage, when set, holds each job's encrypted staging file on a bounded
+	// RAM-backed directory instead of spec.StageDir. Nil (the default) stages
+	// on disk. See newEncryptedPrecomputeGenerator.
+	ramStage *encderiv.RAMStage
+}
+
+// deferredObjectWriter is the optional batch seam of precomputeContent: write
+// a member without syncing its directory, then sync the touched directories
+// once. A content without it writes every member with a full sync.
+type deferredObjectWriter interface {
+	EncryptObjectDeferredSync(libraryID store.LibraryID, src io.Reader, ciphertextPath, objectClass, immutableObjectID string) error
+	SyncObjectDirs(dirs ...string) error
 }
 
 var _ playback.EncryptedPrecomputeGenerator = encryptedPrecomputeGenerator{}
@@ -68,12 +80,29 @@ func (g encryptedPrecomputeGenerator) PrecomputeEncryptedHLS(ctx context.Context
 		return err
 	}
 	rendition := spec.Rendition()
+	stageDir := spec.StageDir
+	if g.ramStage != nil {
+		// Opt-in: the staging file is ciphertext under the job's ephemeral key,
+		// so a RAM-backed directory holds no plaintext. A job that does not fit
+		// the budget stages on disk as before. release runs after result.Close
+		// (defers unwind in reverse) so the file is gone before its room is
+		// handed back.
+		if dir, release, err := g.ramStage.Acquire(spec.MaxBytes); err == nil {
+			defer release()
+			stageDir = dir
+		}
+	}
 	result, err := encderiv.Run(ctx, encderiv.Job{
 		Open:      open,
 		Size:      size,
-		StageDir:  spec.StageDir,
+		StageDir:  stageDir,
 		StageName: spec.StageName,
 		MaxBytes:  spec.MaxBytes,
+		TTL:       encderiv.PrecomputeTTL,
+		// This generator reads neither Result.SHA256 nor anything the
+		// verification pass proves beyond what Open authenticates as it
+		// streams, so the pass would only re-read the whole staging file.
+		SkipVerifyStage: true,
 		ProbeDuration: func(ctx context.Context, in encderiv.Input) (time.Duration, error) {
 			return g.runner.ProbePipeDuration(ctx, ffmpeg.PipeInput{URL: in.URL, Secret: in.Secret})
 		},
@@ -96,13 +125,23 @@ func (g encryptedPrecomputeGenerator) PrecomputeEncryptedHLS(ctx context.Context
 	if err := os.MkdirAll(filepath.Join(spec.OutputDir, spec.RungID), 0o700); err != nil {
 		return err
 	}
+	// A member is written without syncing its directory when the content can
+	// batch: the file itself is still fsynced and renamed atomically, and every
+	// touched directory is synced once, before master.m3u8 (the member that
+	// makes the generation visible) is written.
+	deferred, canDefer := g.content.(deferredObjectWriter)
+	touched := map[string]struct{}{}
 	put := func(name string, data []byte) error {
 		if err := spec.Revoked(ctx); err != nil {
 			return err
 		}
-		return g.content.EncryptObject(spec.LibraryID, bytes.NewReader(data),
-			filepath.Join(spec.OutputDir, filepath.FromSlash(name)),
-			string(libencrypt.ObjectClassGeneratedAsset), playback.PrecomputeMemberObjectID(spec.RenditionID, name))
+		path := filepath.Join(spec.OutputDir, filepath.FromSlash(name))
+		class, id := string(libencrypt.ObjectClassGeneratedAsset), playback.PrecomputeMemberObjectID(spec.RenditionID, name)
+		if canDefer && name != "master.m3u8" {
+			touched[filepath.Dir(path)] = struct{}{}
+			return deferred.EncryptObjectDeferredSync(spec.LibraryID, bytes.NewReader(data), path, class, id)
+		}
+		return g.content.EncryptObject(spec.LibraryID, bytes.NewReader(data), path, class, id)
 	}
 	var playlist []playback.PrecomputeSegment
 	_, err = encderiv.SegmentFMP4(ctx, stream, encderiv.SegmentOptions{Target: playback.PrecomputeSegmentSeconds * time.Second}, encderiv.SegmentSink{
@@ -124,6 +163,15 @@ func (g encryptedPrecomputeGenerator) PrecomputeEncryptedHLS(ctx context.Context
 	}
 	if spec.SourceVideo.NeedsToneMap() {
 		if err := put(playback.PrecomputeToneMapMarker, []byte("ok\n")); err != nil {
+			return err
+		}
+	}
+	if canDefer {
+		dirs := make([]string, 0, len(touched))
+		for dir := range touched {
+			dirs = append(dirs, dir)
+		}
+		if err := deferred.SyncObjectDirs(dirs...); err != nil {
 			return err
 		}
 	}

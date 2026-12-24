@@ -1413,7 +1413,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Precomputed renditions of an Unsealed Encrypted Library go through the
 	// same helper (CORE-1963). Set before any job worker runs; the precompute
 	// job closure reads the handler at call time.
-	precomputeHandler.Encrypted = encryptedPrecomputeGenerator{content: appLibEncryptDBCipher{manager: libEncryptManager}, runner: ffmpegRunner}
+	// Sweep the socket directories a crashed server left behind before any
+	// session can start.
+	sweepEncderivOrphans(logger)
+	precomputeHandler.Encrypted = newEncryptedPrecomputeGenerator(logger, appLibEncryptDBCipher{manager: libEncryptManager}, ffmpegRunner)
 	precomputeHandler.Sealed = sealedPredicate
 	precomputeSchedules.setSealed(sealedPredicate)
 	artworkService.SetSealed(sealedPredicate)
@@ -1891,6 +1894,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	offlinePackAuthority.SetIssueEnabled(!cfg.Role.Attached())
 	offlinePacks := offlinepack.NewService(st, offlinePackAuthority, readClock)
+	offlinePacks.SetStorageQuota(offlinepack.StorageQuota{
+		Global: cfg.OfflinePackGlobalBytes, PerProfile: cfg.OfflinePackProfileBytes,
+		PerDevice: cfg.OfflinePackDeviceBytes, MinFreeBytes: cfg.OfflinePackMinFreeBytes,
+	})
 	offlinePacks.SetPackRoot(filepath.Join(cfg.DataDir, store.OfflinePackDirName))
 	// Manifests carry each item's Player Spec without the user layer, for a
 	// client that asks (ADR-0246 §4.3).
@@ -1900,7 +1907,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if err := offlinePacks.SweepStaging(); err != nil {
 		logger.Warn("offline pack staging sweep failed", "error", err)
 	}
-	attestationVerifier, err := offlinePackAttestationVerifier(hooks.OfflinePackAttestationVerifier, logger)
+	attestChallenges := offlinepack.NewAttestationChallenges(readClock)
+	verifiedKeys := openVerifiedDeviceKeys(cfg.DataDir, logger)
+	attestationVerifier, err := offlinePackAttestationVerifier(hooks.OfflinePackAttestationVerifier, logger, attestChallenges, verifiedKeys, filepath.Join(cfg.DataDir, "attestation-status-cache.json"), cfg.DataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1972,7 +1981,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return jobs.Result{}, photoExport.RunJob(ctx, job.Payload)
 	})
 	packHandlers := offlinepack.NewHTTPHandlers(offlinePacks, authService)
+	packHandlers.SetAuditRecorder(offlinePackAuditRecorder{recorder: observability.NewAuditLogger(logger)})
+	packHandlers.SetAttestationChallenges(attestChallenges)
+	packHandlers.SetVerifiedDeviceKeyRegistry(verifiedKeys)
 	srv.SetPackHandlers(packHandlers.Authority, packHandlers.Manifest, packHandlers.Content, packHandlers.Key, packHandlers.Status)
+	srv.SetPackTransferHandlers(packHandlers.TransferMint, packHandlers.TransferContent, packHandlers.AttestationChallenge, packHandlers.RegisterDeviceKey)
 	graphHandler.SetOfflinePacks(offlinePacks)
 	srv.SetBuildMetadata("", cfg.SeedProfile, seedProfileVersion(cfg.SeedProfile))
 	srv.SetTestFaults(cfg.SeedProfile == string(store.SeedProfileAcceptance))
@@ -5587,23 +5600,40 @@ const appleAttestAllowedAppIDsEnv = "BEAMFALL_APPLE_APP_ATTEST_APP_IDS"
 // build plus explicit opt-in.
 // Google's revocation list is fetched on the first verification and held in
 // memory.
-func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifier, logger *slog.Logger) (offlinepack.DeviceKeyAttestationVerifier, error) {
+func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifier, logger *slog.Logger, challenges *offlinepack.AttestationChallenges, verifiedKeys *offlinepack.VerifiedDeviceKeyRegistry, cachePath, cacheKeyDir string) (offlinepack.DeviceKeyAttestationVerifier, error) {
+	// Never fall back to replayable enrollment IDs in the server verifier.
+	if challenges == nil {
+		challenges = offlinepack.NewAttestationChallenges(nil)
+	}
+	if registering, ok := hook.(offlinepack.RegisteringDeviceKeyVerifier); ok {
+		return offlinepack.NewRegisteringAttestationVerifier(registering, verifiedKeys, challenges), nil
+	}
 	if hook != nil {
 		return hook, nil
 	}
-	status := &offlinepack.AttestationStatusSource{}
-	android, err := offlinepack.NewAndroidKeyAttestationVerifier(offlinepack.AndroidKeyAttestationOptions{
-		AllowSoftware: emulatorAttestationAllowed(capabilities.ReleaseVersion, logger),
-		Status:        status.Current,
-	})
+	var android offlinepack.DeviceKeyAttestationVerifier
+	if apps := androidAllowedApplications(logger); len(apps) != 0 {
+		status := &offlinepack.AttestationStatusSource{CachePath: cachePath, CacheKey: attestationStatusCacheKey(cacheKeyDir, logger)}
+		verifier, err := offlinepack.NewAndroidKeyAttestationVerifier(offlinepack.AndroidKeyAttestationOptions{
+			AllowSoftware:       emulatorAttestationAllowed(capabilities.ReleaseVersion, logger),
+			Status:              status.Current,
+			AllowedApplications: apps,
+			Challenges:          challenges,
+		})
+		if err != nil {
+			return nil, err
+		}
+		android = verifier
+	}
+	appleOpts := appleAppAttestOptions(logger)
+	appleOpts.Challenges = challenges
+	apple, err := offlinepack.NewAppleAppAttestVerifier(appleOpts)
 	if err != nil {
 		return nil, err
 	}
-	apple, err := offlinepack.NewAppleAppAttestVerifier(appleAppAttestOptions(logger))
-	if err != nil {
-		return nil, err
-	}
-	return offlinepack.NewMultiPlatformAttestationVerifier(android, apple), nil
+	multi := offlinepack.NewMultiPlatformAttestationVerifier(android, apple)
+	multi.SetVerifiedDeviceKeyRegistry(verifiedKeys)
+	return multi, nil
 }
 
 // appleAppAttestOptions is the verifier configuration the server builds from

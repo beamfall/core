@@ -25,10 +25,8 @@ import (
 // denies further bytes/key material for it.
 func (s *Service) Revoke(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) (store.OfflinePack, error) {
 	pack, err := s.store.RevokeOfflinePack(ctx, id, profileID, s.now())
-	if err == nil && s.packRoot != "" {
-		if packDir, pathErr := s.packDir(id); pathErr == nil {
-			_ = os.RemoveAll(packDir)
-		}
+	if err == nil {
+		_ = s.removePackDirs(id)
 	}
 	return pack, err
 }
@@ -39,7 +37,33 @@ func (s *Service) ExpireDue(ctx context.Context) (int, error) {
 	if err != nil {
 		return expired, err
 	}
-	return expired, s.sweepTerminalPackFiles(ctx)
+	invalidated, err := s.invalidateOrphanedPacks(ctx)
+	if err != nil {
+		return expired, err
+	}
+	return expired + invalidated, s.sweepTerminalPackFiles(ctx)
+}
+
+// invalidateOrphanedPacks retires the live packs of a revoked Device or a
+// disabled Profile that no revoke path reached, bumping the generation and
+// removing the files, so status reads destroy and the bytes are reclaimed.
+func (s *Service) invalidateOrphanedPacks(ctx context.Context) (int, error) {
+	owed, err := s.store.OfflinePacksOwedInvalidation(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var errs []error
+	retired := 0
+	for _, item := range owed {
+		if _, err := s.Invalidate(ctx, item.ID, item.Generation); err != nil {
+			if !errors.Is(err, store.ErrOfflinePackNotFound) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		retired++
+	}
+	return retired, errors.Join(errs...)
 }
 
 // HandleExpireJob executes the ADR-0013 Offline Pack expiry/eviction sweep.
@@ -134,7 +158,7 @@ func (s *Service) IssueStatus(ctx context.Context, scope auth.Scope, id store.Of
 		return "", ErrPackNotServable
 	}
 	state := protocolState(pack.State)
-	destroy := state == "revoked" || state == "expired"
+	destroy := state == "revoked" || state == "expired" || packInvalidated(pack)
 	return s.authority.SignStatus(StatusClaims{
 		V: 1, Iss: s.authority.Issuer(), Aud: OfflinePackAudience,
 		PackID: string(pack.ID), DeviceEnrollmentID: pack.DeviceEnrollmentID,
@@ -145,12 +169,66 @@ func (s *Service) IssueStatus(ctx context.Context, scope auth.Scope, id store.Of
 
 func (s *Service) Invalidate(ctx context.Context, id store.OfflinePackID, generation store.OfflinePackGeneration) (store.OfflinePack, error) {
 	pack, err := s.store.BumpOfflinePackGeneration(ctx, id, generation, s.now())
-	if err == nil && s.packRoot != "" {
-		if packDir, pathErr := s.packDir(id); pathErr == nil {
-			_ = os.RemoveAll(packDir)
-		}
+	if err == nil {
+		_ = s.removePackDirs(id)
 	}
 	return pack, err
+}
+
+// InvalidateDevice bumps rev_enrollment on every live pack sealed to deviceID
+// and reclaims their on-disk directories through an os.Root (CORE-5052).
+func (s *Service) InvalidateDevice(ctx context.Context, deviceID store.DeviceID) error {
+	ids, err := s.store.BumpOfflinePackGenerationForDevice(ctx, deviceID, s.now())
+	if err != nil {
+		return err
+	}
+	return s.removePackDirs(ids...)
+}
+
+// InvalidateProfile bumps rev_profile on every live pack owned by profileID
+// and reclaims their on-disk directories through an os.Root (CORE-5052).
+func (s *Service) InvalidateProfile(ctx context.Context, profileID store.ProfileID) error {
+	ids, err := s.store.BumpOfflinePackGenerationForProfile(ctx, profileID, s.now())
+	if err != nil {
+		return err
+	}
+	return s.removePackDirs(ids...)
+}
+
+// InvalidateAllBackup bumps rev_backup on every live pack on the server and
+// reclaims their on-disk directories through an os.Root (CORE-5052).
+func (s *Service) InvalidateAllBackup(ctx context.Context) error {
+	ids, err := s.store.BumpOfflinePackGenerationAllBackup(ctx, s.now())
+	if err != nil {
+		return err
+	}
+	return s.removePackDirs(ids...)
+}
+
+// removePackDirs deletes each pack's directory under s.packRoot using an
+// os.Root so symlinks cannot escape the pack root.
+func (s *Service) removePackDirs(ids ...store.OfflinePackID) error {
+	if s.packRoot == "" || len(ids) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(s.packRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var errs []error
+	for _, id := range ids {
+		if !ValidPackID(id) {
+			continue
+		}
+		if err := root.RemoveAll(string(id)); err != nil {
+			errs = append(errs, fmt.Errorf("remove offline pack %s: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (s *Service) packDir(id store.OfflinePackID) (string, error) {
@@ -246,6 +324,9 @@ type packBuildSource struct {
 	// duration is the source video's catalog length when a single-file Media
 	// records it, used to turn FFmpeg out_time_us into progress %.
 	duration time.Duration
+	// floor is the least a running transcode is claimed at, from what it has
+	// written so far.
+	floor uint64
 	// markers are the Media's chapter Markers, carried on its Part 0 only.
 	markers []ManifestMarker
 	// playerSpec is the Media's Player Spec without the user layer, on its
@@ -352,15 +433,33 @@ func (s *Service) preflightBuildSources(ctx context.Context, scope auth.Scope, i
 // transcodeSources replaces each marked source with its transcode in stageDir
 // and records the transcoded size. An item in an Encrypted Library is staged
 // encrypted instead, under the scope that asked for the pack.
-func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, sources []packBuildSource, stageDir, quality string, progress *buildProgress) error {
+func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, sources []packBuildSource, stageDir, quality string, progress *buildProgress, reservation *storageReservation) error {
 	defer s.clearBuildTranscodeSpeed(progress.packID())
+	// running is the bytes already committed: every original plus each
+	// transcode as it lands, so a build fails at the item that breaks a bound
+	// instead of after every transcode has run.
+	var running uint64
+	for i := range sources {
+		if !sources[i].transcode {
+			running += sources[i].size
+		}
+	}
 	for i := range sources {
 		if !sources[i].transcode {
 			continue
 		}
 		if sources[i].encrypted || s.isEncrypted(sources[i].libraryID) {
 			sources[i].encrypted = true
-			if err := s.transcodeEncrypted(ctx, scope, &sources[i], stageDir, i, quality); err != nil {
+			staged := filepath.Join(stageDir, fmt.Sprintf("%04d", i)+encderiv.StageSuffix)
+			if err := s.transcodeCapped(ctx, reservation, sources, i, quality, staged, running, func(ctx context.Context) error {
+				return s.transcodeEncrypted(ctx, scope, &sources[i], stageDir, i, quality)
+			}); err != nil {
+				return err
+			}
+			if err := s.admitTranscodedItem(&running, sources[i].size); err != nil {
+				return err
+			}
+			if err := s.growStorage(ctx, reservation, running, sources, quality); err != nil {
 				return err
 			}
 			progress.transcodeStep()
@@ -370,13 +469,21 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 			return fmt.Errorf("%w: transcoder is not configured", ErrTranscode)
 		}
 		dst := filepath.Join(stageDir, fmt.Sprintf("%04d.src.mp4", i))
-		if err := s.transcode(ctx, sources[i].path, dst, quality, sources[i].streams, progress.transcodeReporter(sources[i].duration)); err != nil {
+		src, streams, report := sources[i].path, sources[i].streams, progress.transcodeReporter(sources[i].duration)
+		var transcodeErr error
+		if err := s.transcodeCapped(ctx, reservation, sources, i, quality, dst, running, func(ctx context.Context) error {
+			transcodeErr = s.transcode(ctx, src, dst, quality, streams, report)
+			return transcodeErr
+		}); err != nil {
 			_ = os.Remove(dst)
 			// A transcoder may flatten a cancellation into its own error. Keep
 			// shutdown and preemption visible so the job yields and reruns under
 			// the same pack ID instead of failing.
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return fmt.Errorf("offline pack transcode interrupted: %w", ctxErr)
+			}
+			if transcodeErr == nil || errors.Is(err, ErrStorageFull) || errors.Is(err, ErrStorageQuota) {
+				return err
 			}
 			return fmt.Errorf("%w: %w", ErrTranscode, err)
 		}
@@ -391,8 +498,29 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 			return fmt.Errorf("%w produced no bytes", ErrTranscode)
 		}
 		sources[i].size = uint64(size)
+		if err := s.admitTranscodedItem(&running, sources[i].size); err != nil {
+			return err
+		}
+		if err := s.growStorage(ctx, reservation, running, sources, quality); err != nil {
+			return err
+		}
 		progress.transcodeStep()
 	}
+	return nil
+}
+
+// admitTranscodedItem applies the per-item bound and the build byte budget to
+// one finished transcode and adds it to the running total, so an oversized
+// result stops the build before the remaining items transcode. The staged
+// bytes of every item already transcoded are released when the build returns.
+func (s *Service) admitTranscodedItem(running *uint64, size uint64) error {
+	if size > MaxItemSize {
+		return ErrItemTooLarge
+	}
+	if size > s.buildByteBudget-min(*running, s.buildByteBudget) {
+		return ErrBuildBudget
+	}
+	*running += size
 	return nil
 }
 
@@ -436,6 +564,7 @@ func (s *Service) transcodeEncrypted(ctx context.Context, scope auth.Scope, sour
 		StageDir:      absStageDir,
 		StageName:     fmt.Sprintf("%04d", index),
 		MaxBytes:      int64(MaxItemSize),
+		TTL:           encderiv.OfflinePackTTL,
 		ProbeDuration: s.pipeProbe,
 		PollInterval:  s.pipePoll,
 		Revoked: func(ctx context.Context) error {
@@ -722,8 +851,16 @@ func protocolState(state store.OfflinePackState) string {
 // Revoked and expired packs are never servable; the eviction sweep may not have
 // run yet, so a ready pack whose expiry has passed is also treated as not
 // servable here.
+// packInvalidated reports whether a revocation generation has advanced past
+// its sealed value: the pack's Device was revoked, its Profile disabled, its
+// Library policy or backup changed, so it must be destroyed, not served.
+func packInvalidated(pack store.OfflinePack) bool {
+	return pack.RevGrant > 1 || pack.RevEnrollment > 1 || pack.RevProfile > 1 ||
+		pack.RevLibraryPolicy > 1 || pack.RevBackup > 1
+}
+
 func (s *Service) servable(pack store.OfflinePack) bool {
-	if pack.State != store.OfflinePackReady {
+	if pack.State != store.OfflinePackReady || packInvalidated(pack) {
 		return false
 	}
 	if pack.ExpiresAt != nil && !pack.ExpiresAt.After(s.now()) {

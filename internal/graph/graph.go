@@ -923,6 +923,10 @@ type OfflinePackService interface {
 	CancelBuild(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) error
 	// BuildJobCanceled fails the build an operator-cancelled job was running.
 	BuildJobCanceled(ctx context.Context, payload []byte) error
+	// InvalidateDevice bumps rev_enrollment and reclaims files for a revoked device.
+	InvalidateDevice(ctx context.Context, deviceID store.DeviceID) error
+	// InvalidateProfile bumps rev_profile and reclaims files for a disabled profile.
+	InvalidateProfile(ctx context.Context, profileID store.ProfileID) error
 }
 
 // SetOfflinePacks wires the Offline Pack substrate (ADR-0098 area 6).
@@ -3467,6 +3471,9 @@ func (h *Handler) updateProfile(ctx context.Context, scope auth.Scope, req reque
 	profile, err := h.store.UpdateProfileSettings(ctx, id, settings)
 	if err != nil {
 		return ProfileInfo{}, err
+	}
+	if settings.Disabled != nil && *settings.Disabled && h.offlinePacks != nil {
+		_ = h.offlinePacks.InvalidateProfile(context.WithoutCancel(ctx), id)
 	}
 	if settings.Kind != nil && before.Kind != profile.Kind && profile.Kind == store.ProfileManaged {
 		if err := h.emitAccessCeilingInvalidation(ctx, id); err != nil {

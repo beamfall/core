@@ -145,6 +145,13 @@ func TestUnlinkOIDCSubjectRevokesDevicesAndSessions(t *testing.T) {
 	}, "sess-oidc-revoke", now); err != nil {
 		t.Fatal(err)
 	}
+	pack, err := st.CreateOfflinePack(ctx, OfflinePack{
+		ProfileID: "profile-default", DeviceID: "dev-oidc-revoke", DeviceEnrollmentID: "dev-oidc-revoke",
+		TargetKind: "media", TargetRef: "media-alpha", State: OfflinePackReady,
+	}, []OfflinePackItem{{MediaID: "media-alpha", SortOrder: 1}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	removed, revoked, err := st.UnlinkOIDCSubjectWithOptions(ctx, subject, true)
 	if err != nil || !removed || revoked != 1 {
 		t.Fatalf("UnlinkOIDCSubjectWithOptions = (%v, %d, %v), want (true, 1, nil)", removed, revoked, err)
@@ -162,6 +169,13 @@ func TestUnlinkOIDCSubjectRevokesDevicesAndSessions(t *testing.T) {
 	}
 	if sessCount != 0 {
 		t.Fatalf("auth_session count = %d, want 0", sessCount)
+	}
+	var revEnrollment int
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT rev_enrollment FROM offline_pack WHERE id = ?`, pack.ID).Scan(&revEnrollment); err != nil {
+		t.Fatal(err)
+	}
+	if revEnrollment != 2 {
+		t.Fatalf("offline pack rev_enrollment = %d, want 2 after its device was revoked", revEnrollment)
 	}
 }
 

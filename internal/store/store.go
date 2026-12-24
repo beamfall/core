@@ -1947,7 +1947,13 @@ func (s *Store) RevokeDevice(ctx context.Context, id DeviceID) error {
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	return s.updateDeviceRevoked(ctx, id, true)
+	if err := s.updateDeviceRevoked(ctx, id, true); err != nil {
+		return err
+	}
+	// Retire the packs sealed to the Device (CORE-5052). The revoke itself has
+	// committed, so a failure here is left to the pack service's sweep.
+	_ = s.bumpOfflinePacksForDevice(ctx, id)
+	return nil
 }
 
 // SetDeviceRole changes an active Device's capability class.

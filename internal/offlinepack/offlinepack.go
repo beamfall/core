@@ -168,7 +168,12 @@ type Store interface {
 	CreateOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, libraries []store.LibraryID, now, expires time.Time) (bool, error)
 	OfflinePackDownloadGrantBinding(ctx context.Context, hash [sha256.Size]byte, target store.OfflinePackDownloadTarget, now time.Time) (store.OfflinePackDownloadBinding, error)
 	ConsumeOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, now time.Time) (bool, error)
+	ReserveOfflinePackDownload(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, now time.Time, length, limit int64) (bool, error)
+	FinishOfflinePackDownload(ctx context.Context, hash [sha256.Size]byte, first, end, size, refund int64) (bool, error)
 	BumpOfflinePackGeneration(ctx context.Context, id store.OfflinePackID, generation store.OfflinePackGeneration, now time.Time) (store.OfflinePack, error)
+	BumpOfflinePackGenerationForDevice(ctx context.Context, id store.DeviceID, now time.Time) ([]store.OfflinePackID, error)
+	BumpOfflinePackGenerationForProfile(ctx context.Context, id store.ProfileID, now time.Time) ([]store.OfflinePackID, error)
+	BumpOfflinePackGenerationAllBackup(ctx context.Context, now time.Time) ([]store.OfflinePackID, error)
 	VisibleMediaBatch(ctx context.Context, ids []store.MediaID, filter store.LibraryFilter) (map[store.MediaID]store.Media, error)
 	PrimaryMediaFile(ctx context.Context, id store.MediaID, filter store.LibraryFilter) (store.MediaFile, error)
 	MediaFilesForMedia(ctx context.Context, id store.MediaID, filter store.LibraryFilter) ([]store.MediaFile, error)
@@ -189,6 +194,12 @@ type Store interface {
 	OfflinePackBuildsForProfile(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePackBuild, error)
 	WatchedMediaForProfile(ctx context.Context, profileID store.ProfileID) (map[store.MediaID]bool, error)
 	ProfilesWithReclaimWatched(ctx context.Context) ([]store.ProfileID, error)
+	OfflinePacksOwedInvalidation(ctx context.Context) ([]store.OfflinePackInvalidation, error)
+	PendingOfflinePackRemovals(ctx context.Context) ([]store.OfflinePackID, error)
+	ClearOfflinePackRemovals(ctx context.Context, ids []store.OfflinePackID) error
+	UncatalogedOfflinePackIDs(ctx context.Context, ids []store.OfflinePackID) ([]store.OfflinePackID, error)
+	OfflinePackStorageUsage(ctx context.Context, profileID store.ProfileID, deviceID store.DeviceID) (store.OfflinePackStorageUsage, error)
+	ListJobs(ctx context.Context, statuses ...store.JobStatus) ([]store.Job, error)
 }
 
 type DeviceKeyAttestationVerifier interface {
@@ -248,14 +259,23 @@ type Service struct {
 	attester        DeviceKeyAttestationVerifier
 	packRoot        string
 	buildByteBudget uint64
-	transcode       Transcoder
-	pipeTranscode   PipeTranscoder
-	pipeProbe       PipeDurationProbe
-	qualityKbps     QualityKbps
-	deviceMu        sync.RWMutex
-	devices         map[string]deviceRegistration
-	speedMu         sync.RWMutex
-	buildSpeeds     map[store.OfflinePackID]float64
+	quota           StorageQuota
+	quotaMu         sync.Mutex
+	reservations    map[*storageReservation]struct{}
+	// freeBytes reports the pack volume's free space; nil uses statfs.
+	freeBytes func(path string) (uint64, error)
+	// transcodeHeadroom and transcodePoll override the transcode cap's
+	// defaults when set.
+	transcodeHeadroom uint64
+	transcodePoll     time.Duration
+	transcode         Transcoder
+	pipeTranscode     PipeTranscoder
+	pipeProbe         PipeDurationProbe
+	qualityKbps       QualityKbps
+	deviceMu          sync.RWMutex
+	devices           map[string]deviceRegistration
+	speedMu           sync.RWMutex
+	buildSpeeds       map[store.OfflinePackID]float64
 
 	downloadGrantMu       sync.Mutex
 	downloadGrantWindow   time.Time
@@ -595,6 +615,25 @@ func WrapRecipientKID(req BuildPackRequest) (string, error) {
 	return kid, err
 }
 
+// ValidatePackWrapBinding reports whether a stored pack is bound to the
+// recipient key and wrap suite req names: the same suite-dispatched KID as
+// WrapRecipientKID and a WrappedCEK that parses as that suite's envelope. A
+// synchronous caller uses it so a hybrid BFKW v2 pack is never handed out as
+// (or checked against) the classical P-256 thumbprint.
+func ValidatePackWrapBinding(req BuildPackRequest, pack store.OfflinePack) error {
+	suite, kid, err := selectWrapRecipient(req)
+	if err != nil {
+		return err
+	}
+	if pack.DeviceKeyThumbprint != kid {
+		return fmt.Errorf("%w: pack is not sealed to the requesting device key", errInvalidOfflinePackBytes)
+	}
+	if err := parseWrappedEnvelopeForSuite(suite, pack.WrappedCEK); err != nil {
+		return fmt.Errorf("%w: pack wrap does not match the requested suite", errInvalidOfflinePackBytes)
+	}
+	return nil
+}
+
 func selectWrapRecipient(req BuildPackRequest) (string, string, error) {
 	if err := ValidateWrapCapability(req.WrapSuite, req.HybridDevicePublicKey); err != nil {
 		return "", "", err
@@ -687,6 +726,11 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if err := os.MkdirAll(s.packRoot, 0o700); err != nil {
 		return store.OfflinePack{}, err
 	}
+	reservation := &storageReservation{profile: scope.ProfileID, device: scope.DeviceID}
+	if err := s.admitStorage(ctx, reservation, sources, quality); err != nil {
+		return store.OfflinePack{}, err
+	}
+	defer s.releaseStorage(reservation)
 	stageDir, err := os.MkdirTemp(s.packRoot, stageDirPrefix+string(packID)+"-*")
 	if err != nil {
 		return store.OfflinePack{}, err
@@ -698,7 +742,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	// Registered first so a failure part-way through the transcodes still
 	// releases the ones already staged.
 	defer removeTranscodes(sources)
-	if err := s.transcodeSources(ctx, scope, sources, stageDir, quality, progress); err != nil {
+	if err := s.transcodeSources(ctx, scope, sources, stageDir, quality, progress, reservation); err != nil {
 		return store.OfflinePack{}, err
 	}
 	bytesTotal, err := s.checkBuildBytes(sources)
@@ -707,6 +751,12 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	}
 	storageBytesTotal, err := uint64ToInt64(bytesTotal)
 	if err != nil {
+		return store.OfflinePack{}, err
+	}
+	// Staged bytes are already on disk. Reserve the sealed files still to be
+	// written, and the actual output against the quotas through publication.
+	_, pending := s.buildDemand(sources, quality)
+	if err := s.reserveStorage(ctx, reservation, bytesTotal, pending); err != nil {
 		return store.OfflinePack{}, err
 	}
 
@@ -806,8 +856,14 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 			_ = reader.Close()
 			return store.OfflinePack{}, err
 		}
+		s.startWrite(reservation, path, packFileSize(source.size))
 		encodeErr := s.encryptItem(file, cek, manifestDigestRaw, uint32(i), source.size, digest, reader)
-		closeFileErr := file.Close()
+		// Durable before the catalog row names it.
+		var syncErr error
+		if encodeErr == nil {
+			syncErr = file.Sync()
+		}
+		closeFileErr := errors.Join(syncErr, file.Close())
 		closeReaderErr := reader.Close()
 		if closeReaderErr != nil {
 			return store.OfflinePack{}, closeReaderErr
@@ -821,8 +877,15 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		if err := s.reauthorizeBuildSources(ctx, scope, source); err != nil {
 			return store.OfflinePack{}, err
 		}
+		s.finishWrite(reservation)
 		items[i].CiphertextPath = path
+		// Sealed: this item's transcode is no longer needed, so the build's
+		// peak disk use is one staged item beyond the sealed ones.
+		releaseTranscode(&sources[i])
 		progress.step()
+	}
+	if err := errors.Join(syncDir(packDir), syncDir(s.packRoot)); err != nil {
+		return store.OfflinePack{}, err
 	}
 	scopeTemplate := GrantClaims{
 		V: 1, Iss: s.authority.Issuer(), Aud: OfflinePackAudience,
@@ -882,41 +945,44 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 			encryptedLibraries = append(encryptedLibraries, string(id))
 		}
 	}
-	if len(encryptedLibraries) != 0 {
-		if s.commitUnsealed == nil {
-			return store.OfflinePack{}, encryptedBuildRevoked()
-		}
-		publication := store.OfflinePackPublication{
-			SessionID: scope.SessionID,
-			Now:       s.now,
-			Guard: func(commit func() error) error {
-				return s.commitUnsealed(encryptedLibraries, commit)
-			},
-		}
-		created, err = s.store.CreateAuthorizedOfflinePack(ctx, pack, items, now, publication, func() (string, time.Time, error) {
-			var revealUntil time.Time
-			for _, source := range sources {
-				revealExpiry, err := s.authorizeBuildSource(ctx, scope, source.mediaID, source.libraryID)
-				if err != nil {
-					return "", time.Time{}, fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
-				}
-				if !revealExpiry.IsZero() && (revealUntil.IsZero() || revealExpiry.Before(revealUntil)) {
-					revealUntil = revealExpiry
-				}
+	err = s.publishStorage(reservation, func() (err error) {
+		if len(encryptedLibraries) != 0 {
+			if s.commitUnsealed == nil {
+				return encryptedBuildRevoked()
 			}
-			manifest, err := s.authority.SignManifest(manifestClaims)
-			return manifest, revealUntil, err
-		})
-		if errors.Is(err, store.ErrOfflinePackAuthorizationChanged) {
-			err = fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+			publication := store.OfflinePackPublication{
+				SessionID: scope.SessionID,
+				Now:       s.now,
+				Guard: func(commit func() error) error {
+					return s.commitUnsealed(encryptedLibraries, commit)
+				},
+			}
+			created, err = s.store.CreateAuthorizedOfflinePack(ctx, pack, items, now, publication, func() (string, time.Time, error) {
+				var revealUntil time.Time
+				for _, source := range sources {
+					revealExpiry, err := s.authorizeBuildSource(ctx, scope, source.mediaID, source.libraryID)
+					if err != nil {
+						return "", time.Time{}, fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+					}
+					if !revealExpiry.IsZero() && (revealUntil.IsZero() || revealExpiry.Before(revealUntil)) {
+						revealUntil = revealExpiry
+					}
+				}
+				manifest, err := s.authority.SignManifest(manifestClaims)
+				return manifest, revealUntil, err
+			})
+			if errors.Is(err, store.ErrOfflinePackAuthorizationChanged) {
+				err = fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+			}
+		} else {
+			pack.Manifest, err = s.authority.SignManifest(manifestClaims)
+			if err != nil {
+				return err
+			}
+			created, err = s.store.CreateOfflinePack(ctx, pack, items, now)
 		}
-	} else {
-		pack.Manifest, err = s.authority.SignManifest(manifestClaims)
-		if err != nil {
-			return store.OfflinePack{}, err
-		}
-		created, err = s.store.CreateOfflinePack(ctx, pack, items, now)
-	}
+		return err
+	})
 	if err != nil {
 		return store.OfflinePack{}, err
 	}

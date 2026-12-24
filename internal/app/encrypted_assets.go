@@ -180,6 +180,7 @@ func (g encryptedAssetGenerator) capture(ctx context.Context, src genassets.Encr
 		Open:     open,
 		Size:     size,
 		MaxBytes: maxBytes,
+		TTL:      encderiv.AssetTTL,
 		Revoked:  src.Revoked,
 		Transcode: func(ctx context.Context, in encderiv.Input, stdout io.Writer) error {
 			return run(ctx, ffmpeg.PipeInput{URL: in.URL, Secret: in.Secret}, stdout)

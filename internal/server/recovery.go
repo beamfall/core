@@ -75,6 +75,7 @@ var tokenRoutePrefixes = []string{
 	"/api/pack/content/",
 	"/api/pack/key/",
 	"/api/pack/status/",
+	"/api/pack/transfer/",
 }
 
 const redactedTokenSegment = "[redacted]"

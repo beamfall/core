@@ -22,7 +22,8 @@ type Capture struct {
 	// writes more is cancelled, which kills it, and the capture fails with
 	// ErrTooLarge.
 	MaxBytes int64
-	// TTL, IdleTimeout and PollInterval default to the package defaults.
+	// TTL, IdleTimeout and PollInterval default to the package defaults; a
+	// caller should set TTL to its kind's (SubtitleTTL, AssetTTL).
 	TTL          time.Duration
 	IdleTimeout  time.Duration
 	PollInterval time.Duration
