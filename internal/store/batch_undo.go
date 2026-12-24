@@ -23,6 +23,7 @@ const (
 	undoNoMediaReason     = "its item is no longer in the Library"
 	undoTagsChangedReason = "its tags changed after this edit, so they stay as they are"
 	undoCoreReason        = "this batch did not record which of the title, year and summary it changed, so they stay as they are"
+	undoHeldReason        = "these fields were locked or changed after this batch, so they stay as they are: "
 	undoTagsReason        = "the earlier text of these tags is damaged, so they stay as written: "
 )
 
@@ -642,7 +643,23 @@ func (u *batchUndo) undoCoreMetadataTx(ctx context.Context, item opBatchPathItem
 		}
 		return err
 	}
+	now, err := coreMetadataTx(ctx, u.tx, state.MediaID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	kept, err := undoFieldMarksTx(ctx, u.tx, state.MediaID, state.Marks, now.valueMark)
+	if err != nil {
+		return err
+	}
+	if len(kept) > 0 {
+		u.report(item.SourcePath, undoHeldReason+strings.Join(kept, ", "))
+	}
 	for _, field := range state.Changed {
+		if slices.Contains(kept, field) {
+			continue
+		}
 		var err error
 		switch field {
 		case "title":
@@ -656,7 +673,7 @@ func (u *batchUndo) undoCoreMetadataTx(ctx context.Context, item opBatchPathItem
 			return err
 		}
 	}
-	if len(state.Changed) > 0 {
+	if len(state.Changed)+len(state.Marks) > len(kept) {
 		u.updated = append(u.updated, state.MediaID)
 	}
 	return nil

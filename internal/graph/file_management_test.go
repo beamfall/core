@@ -579,11 +579,21 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 		if undone := undo(bulkEdit("New Artist").BatchID); undone.Affected != 1 || len(undone.NotRestored) != 0 || !slices.Equal(title(), before) {
 			t.Fatalf("undo = %+v, TITLE = %v, want %v", undone, title(), before)
 		}
-		// A later write keeps its tags without blocking the catalog undo.
+		// A later edit keeps its value and its tags, and the undo names both.
 		first := bulkEdit("First")
 		bulkEdit("Second")
-		if undone := undo(first.BatchID); len(undone.NotRestored) != 1 || !slices.Equal(title(), []string{"Second"}) {
-			t.Fatalf("out of order undo = %+v, TITLE = %v", undone, title())
+		undone := undo(first.BatchID)
+		if fields, err = st.MediaFields(ctx, current.ID, store.LibraryFilter{AllLibraries: true}); err != nil {
+			t.Fatal(err)
+		}
+		second := store.MediaField{Name: "title", Type: store.EntityFieldText, Text: "Second"}
+		if len(undone.NotRestored) != 2 || !slices.Contains(fields, second) || !slices.Equal(title(), []string{"Second"}) {
+			t.Fatalf("out of order undo = %+v, fields = %+v, TITLE = %v", undone, fields, title())
+		}
+
+		// The edited field would hide the title a filename gives.
+		if err := st.SetMediaFields(ctx, current.ID, slices.DeleteFunc(fields, func(f store.MediaField) bool { return f == second })); err != nil {
+			t.Fatal(err)
 		}
 
 		// 10. So does undoing titles taken from filenames.

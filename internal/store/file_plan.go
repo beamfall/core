@@ -554,7 +554,7 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 			if dir == cleanRoot {
 				continue
 			}
-			if dirEntriesCount[dir] == 0 {
+			if dirEntriesCount[dir] == 0 && !tree.folder(dir) {
 				report.Findings = append(report.Findings, DiskHygieneFinding{
 					Category:    HygieneEmptyDirs,
 					Path:        dir,
@@ -987,7 +987,7 @@ func (s *Store) buildFilePlanLocked(
 		if destLib == "" {
 			destLib = req.LibraryID
 		}
-		mp, internal, err := s.buildManagedMediaMovePlanLocked(ctx, req.LibraryID, req.Paths, destLib, req.DestinationFolder, filter, spec)
+		mp, internal, err := s.buildManagedMediaMovePlanLocked(ctx, req.LibraryID, req.Paths, destLib, req.DestinationFolder, filter, spec, policies...)
 		if err != nil {
 			return FilePlan{}, err
 		}
@@ -1069,8 +1069,8 @@ func (s *Store) buildFilePlanLocked(
 			if req.Organize == nil {
 				opts.PruneEmptyDirs = pol.PruneEmptyDirs
 			}
-			if opts.TargetRoot == "" {
-				opts.TargetRoot = pol.TargetRoot
+			if opts.TargetRoot == "" && !opts.KeepCurrentRoot {
+				opts.TargetRoot, opts.KeepCurrentRoot = pol.TargetRoot, pol.KeepCurrentRoot
 			}
 		}
 		plan.pruneEmptyDirs = opts.PruneEmptyDirs
@@ -1849,6 +1849,12 @@ func (s *Store) FilePlanApply(
 					trashedActions = append(trashedActions, trashedAction{
 						trashID: trID, originalPath: existing, trashPath: trPath, trashDir: trDir, move: trMV,
 					})
+					gone, mErr := managedMediaIDsTx(ctx, tx, places.spellings(displaced), "file", s.managedPathFoldsCase(existing))
+					if mErr != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, mErr
+					}
+					updatedMedia = append(updatedMedia, gone...)
 					for _, path := range places.spellings(displaced) {
 						if mErr := markManagedMediaMissingTx(ctx, tx, path, "file", s.managedPathFoldsCase(existing), now); mErr != nil {
 							rollbackAll()
@@ -2151,6 +2157,12 @@ func (s *Store) FilePlanApply(
 			}
 			trashedActions = append(trashedActions, ta)
 			foldCase := s.managedPathFoldsCase(act.SourcePath)
+			gone, err := managedMediaIDsTx(ctx, tx, places.spellings(src), kind, foldCase)
+			if err != nil {
+				rollbackAll()
+				return BulkOpBatch{}, nil, err
+			}
+			updatedMedia = append(updatedMedia, gone...)
 			for _, path := range places.spellings(src) {
 				if err := markManagedMediaMissingTx(ctx, tx, path, kind, foldCase, now); err != nil {
 					rollbackAll()
@@ -2409,13 +2421,21 @@ func (s *Store) FilePlanApply(
 					extraNames = append(extraNames, k)
 				}
 			}
+			coreWritten := slices.Clone(written)
+			owners, oErr := fieldMarksTx(ctx, tx, []MediaID{act.MediaID}, slices.Concat(written, extraNames))
+			if oErr != nil {
+				rollbackAll()
+				return BulkOpBatch{}, nil, oErr
+			}
 			if len(extraFields) > 0 {
 				priorFields, fErr := mediaFieldsBatchByNamesTx(ctx, tx, []MediaID{act.MediaID}, extraNames)
 				if fErr != nil {
 					rollbackAll()
 					return BulkOpBatch{}, nil, fErr
 				}
-				beState, _ := json.Marshal(bulkEditItemState{Edited: extraNames, Fields: priorFields[act.MediaID]})
+				wrote := fieldValueMarks(extraFields)
+				marks := journalMarks(owners[act.MediaID], extraNames, MutationSourceScan, func(name string) string { return wrote[name] })
+				beState, _ := json.Marshal(bulkEditItemState{Edited: extraNames, Fields: priorFields[act.MediaID], Marks: marks})
 				if err := appendBatchItemTx(ctx, tx, batchID, mediaSeq, act.MediaID, beState); err != nil {
 					rollbackAll()
 					return BulkOpBatch{}, nil, err
@@ -2444,6 +2464,7 @@ func (s *Store) FilePlanApply(
 				return BulkOpBatch{}, nil, sErr
 			}
 			core.LibraryID, core.Changed = req.LibraryID, after.changedFrom(core)
+			core.Marks = journalMarks(owners[act.MediaID], coreWritten, MutationSourceScan, after.valueMark)
 			prior, _ := json.Marshal(core)
 			if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "media-core", act.SourcePath, "", prior); err != nil {
 				rollbackAll()
@@ -2578,6 +2599,8 @@ type pathItemCoreMetadataState struct {
 	// Changed names those of the three the batch changed. It is nil in an older
 	// journal, and empty where the batch changed none.
 	Changed []string `json:"changed"`
+	// Marks says who owned the ones it wrote. An older journal has none.
+	Marks []fieldMark `json:"marks,omitempty"`
 }
 
 // coreMetadataTx reads the title, year and summary of a Media.

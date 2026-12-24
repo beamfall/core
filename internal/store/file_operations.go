@@ -38,7 +38,7 @@ const (
 type OrganizeOptions struct {
 	Template        string
 	TargetRoot      string
-	KeepCurrentRoot bool
+	KeepCurrentRoot bool // wins over TargetRoot
 	CollisionPolicy OrganizeCollisionPolicy
 	PruneEmptyDirs  bool
 	MediaIDs        []MediaID
@@ -714,7 +714,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 		return nil, nil, err
 	}
 	targetRoot := -1
-	if opts.TargetRoot != "" {
+	if opts.TargetRoot != "" && !opts.KeepCurrentRoot {
 		if targetRoot = places.savedRoot(libraryID, opts.TargetRoot); targetRoot < 0 {
 			return nil, nil, ValidationError("organize target root is not a visible root of this library")
 		}

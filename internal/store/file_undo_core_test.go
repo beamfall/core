@@ -126,3 +126,72 @@ func TestUndoTrashAnnouncesTheMedia(t *testing.T) {
 		}
 	}
 }
+
+// Clients learn of a file change the same way whether it is made directly or
+// planned, and once for each item.
+func TestFileChangesAnnounceTheMedia(t *testing.T) {
+	run := func(req FilePlanRequest) func(*testing.T, *Store, string) {
+		return func(t *testing.T, st *Store, root string) {
+			req.LibraryID = undoScopeLibrary
+			req.Paths = nil
+			switch req.Kind {
+			case FilePlanRename:
+				req.Renames = []ManagedPathRename{{Path: filepath.Join(root, "Folder", "one.mp4"), Name: "two.mp4"}}
+			default:
+				req.Paths = []string{filepath.Join(root, "Folder", "one.mp4")}
+				req.DestinationFolder = map[bool]string{true: filepath.Join(root, "Dest")}[req.Kind == FilePlanMove]
+			}
+			_, err := applyPlan(st, req, nil, previewPlan(t, st, req, nil))
+			writeScopeOK(t, err)
+		}
+	}
+	for name, change := range map[string]func(*testing.T, *Store, string){
+		"rename plan": run(FilePlanRequest{Kind: FilePlanRename}),
+		"move plan":   run(FilePlanRequest{Kind: FilePlanMove}),
+		"trash plan":  run(FilePlanRequest{Kind: FilePlanTrash}),
+		"rename": func(t *testing.T, st *Store, root string) {
+			_, err := st.RenameManagedPath(t.Context(), undoScopeLibrary, filepath.Join(root, "Folder", "one.mp4"), "two.mp4", everyLibrary)
+			writeScopeOK(t, err)
+		},
+		"rename folder": func(t *testing.T, st *Store, root string) {
+			_, err := st.RenameManagedPath(t.Context(), undoScopeLibrary, filepath.Join(root, "Folder"), "Renamed", everyLibrary)
+			writeScopeOK(t, err)
+		},
+		"move": func(t *testing.T, st *Store, root string) {
+			_, err := st.MoveManagedPath(t.Context(), undoScopeLibrary, filepath.Join(root, "Folder", "one.mp4"), filepath.Join(root, "Dest"), everyLibrary)
+			writeScopeOK(t, err)
+		},
+		"delete": func(t *testing.T, st *Store, root string) {
+			_, err := st.DeleteManagedPath(t.Context(), undoScopeLibrary, filepath.Join(root, "Folder", "one.mp4"), everyLibrary, time.Now())
+			writeScopeOK(t, err)
+		},
+		"delete folder": func(t *testing.T, st *Store, root string) {
+			_, err := st.DeleteManagedPath(t.Context(), undoScopeLibrary, filepath.Join(root, "Folder"), everyLibrary, time.Now())
+			writeScopeOK(t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, root := namingLibrary(t)
+			writeAt(t, filepath.Join(root, "Dest", "notes.txt"), "notes")
+			id := importFileOnDisk(t, st, undoScopeLibrary, filepath.Join(root, "Folder", "one.mp4"), "One", "")
+			before := updatedEvents(t, st, id)
+			change(t, st, root)
+			if got := updatedEvents(t, st, id); got != before+1 {
+				t.Errorf("sent %d events, want 1", got-before)
+			}
+		})
+	}
+	t.Run("restore", func(t *testing.T) {
+		st, root := namingLibrary(t)
+		path := filepath.Join(root, "one.mp4")
+		id := importFileOnDisk(t, st, undoScopeLibrary, path, "One", "")
+		trash, err := st.DeleteManagedPath(t.Context(), undoScopeLibrary, path, everyLibrary, time.Now())
+		writeScopeOK(t, err)
+		before := updatedEvents(t, st, id)
+		_, err = st.RestoreManagedPath(t.Context(), undoScopeLibrary, trash.TrashID, everyLibrary, time.Now())
+		writeScopeOK(t, err)
+		if got := updatedEvents(t, st, id); got != before+1 {
+			t.Errorf("sent %d events, want 1", got-before)
+		}
+	})
+}
