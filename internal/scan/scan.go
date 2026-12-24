@@ -375,6 +375,9 @@ type jobCheckpoint struct {
 	// Versions are spread across directories and passes (CORE-2194).
 	VersionMedia     []string `json:"version_media,omitempty"`
 	SplitVersionDirs []string `json:"split_version_dirs,omitempty"`
+	// UnparsedDirs lists the folders of catalogued files whose parse failed,
+	// so a resumed scan still does not regroup parts without them.
+	UnparsedDirs []string `json:"unparsed_dirs,omitempty"`
 	// CountedVersionMedia lists the Version Media a finished walk already
 	// counted, kept by the complete checkpoint: a job reclaimed after a crash
 	// before it completed resumes from there and may walk a new Version of

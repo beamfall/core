@@ -155,7 +155,7 @@ func WriteMP4(data []byte, updates map[string][]string, cover *CoverArt, opts Wr
 	newMoovBox := buildMP4Box("moov", newMoovPayload)
 	delta := int64(len(newMoovBox)) - int64(oldMoov.size)
 
-	// If moov grew or shrank, shift any stco/co64 chunk offsets pointing at/after oldMoovEnd.
+	// If moov grew or shrank, shift every absolute offset pointing at/after oldMoovEnd.
 	if delta != 0 {
 		patchedPayload, err := shiftMP4ChunkOffsets(newMoovPayload, int64(oldMoovEnd), delta)
 		if err != nil {
@@ -168,11 +168,117 @@ func WriteMP4(data []byte, updates map[string][]string, cover *CoverArt, opts Wr
 	for i, b := range top {
 		if i == moovIdx {
 			out.Write(newMoovBox)
-		} else {
-			out.Write(data[b.off : b.off+b.size])
+			continue
+		}
+		start := out.Len()
+		out.Write(data[b.off : b.off+b.size])
+		if delta != 0 {
+			box := out.Bytes()[start:]
+			if err := shiftMP4FragmentOffsets(b, box[b.hdrSize:], int64(oldMoovEnd), delta); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out.Bytes(), nil
+}
+
+// shiftMP4FragmentOffsets shifts the absolute offsets of a fragmented file in
+// place: the base data offset of a track fragment and the fragment positions
+// of the random access index. payload is the payload of the top-level box b.
+func shiftMP4FragmentOffsets(b mp4Box, payload []byte, threshold, delta int64) error {
+	switch b.typ {
+	case "sidx":
+		if int64(b.off) < threshold {
+			return fmt.Errorf("%w: the MP4 segment index is before the moov atom", ErrMutationRefused)
+		}
+	case "moof":
+		trafs, err := parseMP4Boxes(payload)
+		if err != nil {
+			return err
+		}
+		for _, traf := range trafs {
+			if traf.typ != "traf" {
+				continue
+			}
+			boxes, err := parseMP4Boxes(traf.payload)
+			if err != nil {
+				return err
+			}
+			for _, tfhd := range boxes {
+				// Flag 1 says a base data offset follows the track ID.
+				if tfhd.typ != "tfhd" || len(tfhd.payload) < 4 || tfhd.payload[3]&1 == 0 {
+					continue
+				}
+				if len(tfhd.payload) < 16 {
+					return fmt.Errorf("%w: truncated tfhd atom", ErrInvalidContainer)
+				}
+				if err := shiftMP4Offset(tfhd.payload[8:16], threshold, delta); err != nil {
+					return err
+				}
+			}
+		}
+	case "mfra":
+		boxes, err := parseMP4Boxes(payload)
+		if err != nil {
+			return err
+		}
+		for _, tfra := range boxes {
+			if tfra.typ != "tfra" {
+				continue
+			}
+			p := tfra.payload
+			if len(p) < 16 {
+				return fmt.Errorf("%w: truncated tfra atom", ErrInvalidContainer)
+			}
+			width := 4
+			if p[0] == 1 {
+				width = 8
+			}
+			// Each entry is a time, the moof offset and three numbers of 1 to 4 bytes.
+			sizes := p[11]
+			entry := 2*width + int(sizes>>4&3) + int(sizes>>2&3) + int(sizes&3) + 3
+			count := int(binary.BigEndian.Uint32(p[12:16]))
+			if count > (len(p)-16)/entry {
+				return fmt.Errorf("%w: tfra entry count exceeds atom size", ErrInvalidContainer)
+			}
+			for i := range count {
+				at := 16 + i*entry + width
+				if err := shiftMP4Offset(p[at:at+width], threshold, delta); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// shiftMP4Offset moves the 32-bit or 64-bit file offset in field by delta when
+// it is at or after threshold.
+func shiftMP4Offset(field []byte, threshold, delta int64) error {
+	limit := uint64(math.MaxInt64)
+	var cur uint64
+	if len(field) == 4 {
+		limit = math.MaxUint32
+		cur = uint64(binary.BigEndian.Uint32(field))
+	} else {
+		cur = binary.BigEndian.Uint64(field)
+	}
+	if cur > math.MaxInt64 {
+		return fmt.Errorf("%w: MP4 fragment offset out of range", ErrInvalidContainer)
+	}
+	if int64(cur) < threshold {
+		return nil
+	}
+	next := int64(cur) + delta
+	if next < 0 || uint64(next) > limit {
+		return fmt.Errorf("%w: MP4 fragment offset overflow after moov resize", ErrInvalidContainer)
+	}
+	if len(field) == 4 {
+		binary.BigEndian.PutUint32(field, uint32(next)) //nolint:gosec // G115: bounds-checked above.
+	} else {
+		binary.BigEndian.PutUint64(field, uint64(next)) //nolint:gosec // G115: bounds-checked above.
+	}
+	return nil
 }
 
 func rewriteMP4MoovPayload(moovPayload []byte, updates map[string][]string, cover *CoverArt, opts WriteOptions) ([]byte, error) {
@@ -346,7 +452,7 @@ func decodeMP4IlstItem(it mp4Box) (string, []string) {
 				}
 			case "data":
 				if len(s.payload) >= 8 {
-					vals = append(vals, string(s.payload[8:]))
+					vals = append(vals, mp4Text(binary.BigEndian.Uint32(s.payload[0:4]), s.payload[8:]))
 				}
 			}
 		}
@@ -387,11 +493,22 @@ func decodeMP4IlstItem(it mp4Box) (string, []string) {
 			}
 		default:
 			if len(raw) > 0 {
-				vals = append(vals, string(raw))
+				vals = append(vals, mp4Text(dt, raw))
 			}
 		}
 	}
 	return normalizeMP4Key(it.typ), vals
+}
+
+// mp4Text decodes the text of a data atom of the given type.
+func mp4Text(dataType uint32, raw []byte) string {
+	if dataType != 2 && dataType != 5 { // UTF-16 and its sort form
+		return string(raw)
+	}
+	if bytes.HasPrefix(raw, []byte{0xFF, 0xFE}) {
+		return decodeUTF16(raw[2:], true)
+	}
+	return decodeUTF16(bytes.TrimPrefix(raw, []byte{0xFE, 0xFF}), false)
 }
 
 func updateMP4Ilst(existing []byte, updates map[string][]string, cover *CoverArt, opts WriteOptions) ([]byte, error) {

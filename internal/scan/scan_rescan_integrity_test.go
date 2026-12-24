@@ -371,3 +371,71 @@ func TestScanSkipsFileWhoseParseFails(t *testing.T) {
 		})
 	}
 }
+
+// A scan that yields after a skipped part must still know about it when it
+// resumes, or the remaining parts import as a group without it.
+func TestScanResumeRemembersPartWhoseParseFailed(t *testing.T) {
+	// feature:scan-pipeline
+	ctx := context.Background()
+	root := t.TempDir()
+	for _, name := range []string{"1", "2", "3"} {
+		writeScanFile(t, root, "Book/"+name+".mp3", []byte(name))
+	}
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Guest", false, "guest", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parser := &guestParser{grouped: true}
+	parsers := map[string]FilenameParser{"guest": parser}
+	req := Request{LibraryID: lib.ID, Root: root}
+	if _, err := Scan(ctx, st, nil, nil, parsers, nil, nil, req); err != nil {
+		t.Fatal(err)
+	}
+	before, err := st.MediaFilesForLibrary(ctx, lib.ID)
+	if err != nil || len(before) != 3 {
+		t.Fatalf("imported files = %d, %v", len(before), err)
+	}
+
+	// The first part now fails, a standalone file follows it (index 0 is no
+	// part), and a new part makes the group worth importing again.
+	parser.bad = map[string]bool{"1.mp3": true}
+	standalone := writeScanFile(t, root, "Book/1a0.mp3", []byte("standalone"))
+	writeScanFile(t, root, "Book/4.mp3", []byte("four"))
+	time.Sleep(2 * time.Millisecond)
+	started := time.Now().UTC()
+	var saved []byte
+	_, err = scanFromCheckpoint(ctx, st, nil, nil, parsers, nil, nil, nil, nil, fixedGovernor(1), nil, req, jobCheckpoint{}, started, func(checkpoint jobCheckpoint, _ store.JobProgress) error {
+		if err := checkpoint.flushSeen(); err != nil {
+			return err
+		}
+		if saved, err = marshalScanCheckpoint(checkpoint); err != nil {
+			return err
+		}
+		return jobs.ErrYielded
+	})
+	if !errors.Is(err, jobs.ErrYielded) {
+		t.Fatalf("first pass = %v, want the yield", err)
+	}
+	checkpoint, err := checkpointFromJob(saved)
+	if err != nil || checkpoint.LastPath != standalone {
+		t.Fatalf("checkpoint = %+v, %v; want it past the failed part", checkpoint, err)
+	}
+	if _, err := scanFromCheckpoint(ctx, st, nil, nil, parsers, nil, nil, nil, nil, fixedGovernor(1), nil, req, checkpoint, started, nil); err != nil {
+		t.Fatal(err)
+	}
+	after, err := st.MediaFilesForLibrary(ctx, lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]store.MediaFile{}
+	for _, file := range after {
+		kept[file.Path] = file
+	}
+	for _, want := range before {
+		got, ok := kept[want.Path]
+		if !ok || got.MediaID != want.MediaID || got.PartOrdinal != want.PartOrdinal {
+			t.Errorf("%s = %+v (listed %v), want %+v", filepath.Base(want.Path), got, ok, want)
+		}
+	}
+}

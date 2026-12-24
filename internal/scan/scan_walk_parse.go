@@ -350,12 +350,15 @@ func (e *parseError) Unwrap() error { return e.err }
 // under their group folder. Importing the rest would regroup without it.
 func (s *scanWalkState) holdsUnparsed(parts []parsedPartImport) bool {
 	group := filepath.Clean(parts[0].parsed.PartGroup)
-	return slices.ContainsFunc(s.unparsed, func(path string) bool {
-		return (filepath.IsAbs(group) && strings.HasPrefix(path, rootPrefix(group))) ||
+	for dir := range s.unparsedDirs {
+		if filepath.IsAbs(group) && strings.HasPrefix(rootPrefix(dir), rootPrefix(group)) ||
 			slices.ContainsFunc(parts, func(part parsedPartImport) bool {
-				return filepath.Dir(part.imported.Path) == filepath.Dir(path)
-			})
-	})
+				return filepath.Dir(part.imported.Path) == dir
+			}) {
+			return true
+		}
+	}
+	return false
 }
 
 // parseFilename parses path with probe and fills the result's named search

@@ -60,6 +60,16 @@ func readRawTags(root *os.Root, relPath string) (map[string][]string, string, er
 	if !info.Mode().IsRegular() {
 		return nil, format, fmt.Errorf("%w: target %q is not a regular file", ErrMutationRefused, clean)
 	}
+	switch format {
+	case "mkv", "mka", "mks", "webm":
+		f, err := root.Open(clean)
+		if err != nil {
+			return nil, format, err
+		}
+		defer f.Close()
+		tags, err := readMKVTags(f)
+		return tags, format, err
+	}
 	if info.Size() > maxTagWriteFileBytes {
 		return nil, format, fmt.Errorf("%w: file size %d exceeds max %d bytes", ErrMutationRefused, info.Size(), maxTagWriteFileBytes)
 	}

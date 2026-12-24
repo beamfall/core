@@ -3,6 +3,7 @@ package photometa
 import (
 	"bufio"
 	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ const (
 	jpegXMPPrefix = "http://ns.adobe.com/xap/1.0/\x00"
 	pngXMPKeyword = "XML:com.adobe.xmp"
 	maxJPEGXMP    = 65533 - len(jpegXMPPrefix)
+	// maxInflatedXMP bounds a compressed PNG packet.
+	maxInflatedXMP = 16 << 20
 )
 
 // ErrUnsupportedFormat is returned when EmbedXMP or ExtractXMP is called on a
@@ -261,32 +264,43 @@ func buildPNGXMPChunk(xmpPacket []byte) ([]byte, error) {
 	return pngChunk("iTXt", payload), nil
 }
 
-func isPNGXMPChunk(data []byte) ([]byte, bool) {
-	prefix := []byte(pngXMPKeyword + "\x00")
-	if !bytes.HasPrefix(data, prefix) {
-		return nil, false
-	}
-	rest := data[len(prefix):]
-	if len(rest) < 4 {
-		return nil, true
+func isPNGXMPChunk(data []byte) bool {
+	return bytes.HasPrefix(data, []byte(pngXMPKeyword+"\x00"))
+}
+
+// pngXMPPacket returns the packet of an XMP iTXt chunk, inflating a compressed
+// one. A packet it cannot read is an error, never an empty packet: a caller
+// that rewrites the image would drop every field in it.
+func pngXMPPacket(data []byte) ([]byte, error) {
+	rest := data[len(pngXMPKeyword)+1:]
+	if len(rest) < 2 {
+		return nil, malformed("png XMP chunk too short")
 	}
 	// compression flag (1) + compression method (1) + lang\0 + translated\0
-	compFlag := rest[0]
-	rest = rest[2:]
-	idx := bytes.IndexByte(rest, 0)
-	if idx < 0 {
-		return nil, true
+	compressed, method := rest[0], rest[1]
+	fields := bytes.SplitN(rest[2:], []byte{0}, 3)
+	if len(fields) != 3 {
+		return nil, malformed("png XMP chunk header")
 	}
-	rest = rest[idx+1:]
-	idx = bytes.IndexByte(rest, 0)
-	if idx < 0 {
-		return nil, true
+	text := fields[2]
+	if compressed == 0 {
+		return bytes.Clone(text), nil
 	}
-	rest = rest[idx+1:]
-	if compFlag != 0 {
-		return nil, true
+	if compressed != 1 || method != 0 {
+		return nil, malformed("png XMP compression %d method %d", compressed, method)
 	}
-	return append([]byte(nil), rest...), true
+	zr, err := zlib.NewReader(bytes.NewReader(text))
+	if err != nil {
+		return nil, malformed("png XMP compressed text: %v", err)
+	}
+	packet, err := io.ReadAll(io.LimitReader(zr, maxInflatedXMP+1))
+	if err != nil {
+		return nil, malformed("png XMP compressed text: %v", err)
+	}
+	if len(packet) > maxInflatedXMP {
+		return nil, ErrXMPTooLarge
+	}
+	return packet, nil
 }
 
 func embedXMPPNG(src io.ReaderAt, size int64, xmpPacket []byte) ([]byte, error) {
@@ -321,7 +335,7 @@ func embedXMPPNG(src io.ReaderAt, size int64, xmpPacket []byte) ([]byte, error) 
 			if err != nil {
 				return nil, err
 			}
-			if _, isXMP := isPNGXMPChunk(data); isXMP {
+			if isPNGXMPChunk(data) {
 				if !inserted {
 					p.literal(xmpChunk)
 					inserted = true
@@ -361,8 +375,8 @@ func extractXMPPNG(src io.ReaderAt, size int64) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			if xmp, ok := isPNGXMPChunk(data); ok {
-				return xmp, nil
+			if isPNGXMPChunk(data) {
+				return pngXMPPacket(data)
 			}
 		}
 		if typ == "IEND" {
@@ -386,32 +400,32 @@ func buildWebPXMPChunk(xmpPacket []byte) ([]byte, error) {
 	return b, nil
 }
 
-// webpSimpleDimensions extracts (width, height) from a simple VP8 or VP8L bitstream chunk
+// webpSimpleHeader extracts (width, height, alpha) from a simple VP8 or VP8L bitstream chunk
 // so a simple WebP can be safely promoted to VP8X when embedding XMP.
-func webpSimpleDimensions(fourcc string, payload []byte) (int, int, error) {
+func webpSimpleHeader(fourcc string, payload []byte) (int, int, bool, error) {
 	switch fourcc {
 	case "VP8 ":
 		// Keyframe header: 3-byte frame tag + 3-byte start code 9d 01 2a + 2-byte width + 2-byte height.
 		if len(payload) < 10 || payload[3] != 0x9D || payload[4] != 0x01 || payload[5] != 0x2A {
-			return 0, 0, malformed("webp VP8 keyframe header")
+			return 0, 0, false, malformed("webp VP8 keyframe header")
 		}
 		w := int(binary.LittleEndian.Uint16(payload[6:8])) & 0x3FFF
 		h := int(binary.LittleEndian.Uint16(payload[8:10])) & 0x3FFF
 		if w == 0 || h == 0 {
-			return 0, 0, malformed("webp VP8 zero dimension")
+			return 0, 0, false, malformed("webp VP8 zero dimension")
 		}
-		return w, h, nil
+		return w, h, false, nil
 	case "VP8L":
-		// Signature byte 0x2F followed by 28 bits: 14-bit (width-1), 14-bit (height-1).
+		// Signature byte 0x2F, then 14-bit (width-1), 14-bit (height-1) and the alpha_is_used bit.
 		if len(payload) < 5 || payload[0] != 0x2F {
-			return 0, 0, malformed("webp VP8L header")
+			return 0, 0, false, malformed("webp VP8L header")
 		}
 		bits := binary.LittleEndian.Uint32(payload[1:5])
 		w := int(bits&0x3FFF) + 1
 		h := int((bits>>14)&0x3FFF) + 1
-		return w, h, nil
+		return w, h, bits>>28&1 == 1, nil
 	default:
-		return 0, 0, malformed("webp unexpected first chunk %q", fourcc)
+		return 0, 0, false, malformed("webp unexpected first chunk %q", fourcc)
 	}
 }
 
@@ -451,7 +465,7 @@ func embedXMPWebP(src io.ReaderAt, size int64, xmpPacket []byte) ([]byte, error)
 			if err != nil {
 				return nil, err
 			}
-			w, ht, err := webpSimpleDimensions(fourcc, payload)
+			w, ht, alpha, err := webpSimpleHeader(fourcc, payload)
 			if err != nil {
 				return nil, err
 			}
@@ -459,8 +473,11 @@ func embedXMPWebP(src io.ReaderAt, size int64, xmpPacket []byte) ([]byte, error)
 			copy(vp8x[0:4], "VP8X")
 			binary.LittleEndian.PutUint32(vp8x[4:8], 10)
 			vp8x[8] = webpFlagXMP
-			wm1 := uint32(w - 1)  //nolint:gosec // G115: w >= 1 verified in webpSimpleDimensions.
-			hm1 := uint32(ht - 1) //nolint:gosec // G115: ht >= 1 verified in webpSimpleDimensions.
+			if alpha {
+				vp8x[8] |= webpFlagAlpha
+			}
+			wm1 := uint32(w - 1)  //nolint:gosec // G115: w >= 1 verified in webpSimpleHeader.
+			hm1 := uint32(ht - 1) //nolint:gosec // G115: ht >= 1 verified in webpSimpleHeader.
 			var dim [4]byte
 			binary.LittleEndian.PutUint32(dim[:], wm1)
 			copy(vp8x[12:15], dim[:3])

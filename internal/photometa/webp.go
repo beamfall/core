@@ -8,8 +8,9 @@ import (
 )
 
 const (
-	webpFlagXMP  = 0x04
-	webpFlagEXIF = 0x08
+	webpFlagXMP   = 0x04
+	webpFlagEXIF  = 0x08
+	webpFlagAlpha = 0x10
 )
 
 // stripWebP drops XMP and EXIF chunks from an extended (VP8X) WebP. Simple

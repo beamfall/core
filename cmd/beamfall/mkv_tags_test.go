@@ -131,3 +131,100 @@ func TestWriteMKVTagsWithRealFFmpeg(t *testing.T) {
 		}
 	}
 }
+
+// TestMKVPartNumberRoundTrip writes the part number of a real file, reads it
+// back and undoes the write as the store does: from the prior tags, under the
+// key the caller wrote.
+func TestMKVPartNumberRoundTrip(t *testing.T) {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if out, err := exec.Command(ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "sine=d=0.5", "-c:a", "flac", // #nosec G204 -- test fixture
+		"-metadata", "title=Old Title", "-metadata", "PART_NUMBER=3", "-metadata", "director=Bo",
+		filepath.Join(dir, "a.mkv")).CombinedOutput(); err != nil {
+		t.Fatalf("encode: %v: %s", err, out)
+	}
+	check := func(want map[string]string) {
+		t.Helper()
+		tags, _, err := tagwrite.ReadTags(root, "a.mkv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, value := range want {
+			if got := strings.Join(tags[key], "|"); got != value {
+				t.Errorf("%s = %q, want %q (all: %v)", key, got, value, tags)
+			}
+		}
+	}
+	old := map[string]string{"TITLE": "Old Title", "PART_NUMBER": "3", "DIRECTOR": "Bo"}
+	check(old)
+	write := func(tags map[string][]string, opts tagwrite.WriteOptions) *tagwrite.TagWriteResult {
+		t.Helper()
+		// io:ffmpeg-remux-metadata
+		res, err := tagwrite.WriteTags(context.Background(), tagwrite.TagWriteRequest{Root: root, RelPath: "a.mkv", Tags: tags, Options: opts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	updates := map[string][]string{"PART_NUMBER": {"4"}, "DIRECTOR": {"Cy"}, "TITLE": {"New"}}
+	res := write(updates, tagwrite.WriteOptions{})
+	check(map[string]string{"TITLE": "New", "PART_NUMBER": "4", "DIRECTOR": "Cy"})
+	restore := map[string][]string{}
+	for key := range updates {
+		restore[key] = nil
+		for prior, vals := range res.Prior.Tags {
+			if strings.EqualFold(prior, key) {
+				restore[key] = vals
+			}
+		}
+	}
+	write(restore, tagwrite.WriteOptions{AllowClear: true})
+	check(old)
+}
+
+// TestWriteMP4TagsKeepsFragmentsPlayable grows the moov atom of a fragmented
+// file whose fragments and random access index hold absolute file offsets.
+func TestWriteMP4TagsKeepsFragmentsPlayable(t *testing.T) {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.mp4")
+	if out, err := exec.Command(ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:d=2:r=10", "-f", "lavfi", "-i", "sine=d=2", // #nosec G204 -- test fixture
+		"-c:v", "mpeg4", "-g", "5", "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov", file).CombinedOutput(); err != nil {
+		t.Fatalf("encode: %v: %s", err, out)
+	}
+	decode := func(args ...string) string {
+		t.Helper()
+		args = append(append([]string{"-v", "error", "-xerror"}, args...), "-i", file, "-map", "0", "-f", "framemd5", "-")
+		out, err := exec.Command(ffmpegPath, args...).CombinedOutput() // #nosec G204 -- test fixture
+		if err != nil {
+			t.Fatalf("decode: %v: %s", err, out)
+		}
+		return string(out)
+	}
+	before, seekedBefore := decode(), decode("-ss", "1")
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := tagwrite.WriteTags(context.Background(), tagwrite.TagWriteRequest{Root: root, RelPath: "a.mp4", Tags: map[string][]string{"\xa9nam": {strings.Repeat("A longer title ", 20)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if after := decode(); after != before {
+		t.Errorf("decoded frames changed:\n%.600s\nwant:\n%.600s", after, before)
+	}
+	if after := decode("-ss", "1"); after != seekedBefore {
+		t.Errorf("frames after a seek changed")
+	}
+}
