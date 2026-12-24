@@ -2,7 +2,7 @@ package store
 
 import "context"
 
-// dropLegacyOIDCPartyScreens finishes migration 0200 in the events database,
+// dropLegacyOIDCPartyScreens finishes migration 0201 in the events database,
 // which a catalog migration cannot reach. It only touches Devices that are
 // already revoked, so running it on every open changes nothing further.
 func (s *Store) dropLegacyOIDCPartyScreens(ctx context.Context) error {
