@@ -579,6 +579,9 @@ func resyncEntityFTSRowTx(ctx context.Context, tx *sql.Tx, s *Store, id EntityID
 	if _, err := tx.ExecContext(ctx, `DELETE FROM entity_fts WHERE entity_id = ?`, id); err != nil {
 		return err
 	}
+	if !s.entityKindFullTextSearchableLocked(entity.Kind) {
+		return nil
+	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO entity_fts(entity_id, title, fields) VALUES (?, ?, ?)
 	`, id, entity.Title, s.entitySearchTextLocked(entity))

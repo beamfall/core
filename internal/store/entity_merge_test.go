@@ -334,6 +334,39 @@ func snapshotRelations(t *testing.T, st *Store) string {
 	return out
 }
 
+// TestMergeEntitiesUndoKeepsSearchOptOut: undoing a merge brings the loser back
+// to search only when its Kind opted in, as every other write does.
+func TestMergeEntitiesUndoKeepsSearchOptOut(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	filter := LibraryFilter{AllLibraries: true}
+	if err := st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{{Kind: "gizmo", FullTextSearchable: true}}); err != nil {
+		t.Fatal(err)
+	}
+	for kind, want := range map[string]int{"gizmo": 1, "gadget": 0} {
+		winner, loser := EntityID(kind+"-winner"), EntityID(kind+"-loser")
+		for id, title := range map[EntityID]string{winner: "Harbor", loser: "Beacon " + kind} {
+			if err := st.UpsertEntity(ctx, Entity{ID: id, LibraryID: "library-local", Kind: kind, Title: title}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		batch, err := st.MergeEntities(ctx, winner, loser, filter, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.UndoBatch(ctx, batch.ID, filter, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		items, err := st.SearchEntities(ctx, filter, "Beacon "+kind, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != want {
+			t.Errorf("search for the restored %s = %#v, want %d", kind, items, want)
+		}
+	}
+}
+
 // TestTrashEntityHidesAndRestoreBrings covers the standalone trash/restore
 // store methods: TrashEntity hides an Entity from the read path without
 // hard-deleting it, and RestoreEntity (which sees past the read-path trash
