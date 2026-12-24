@@ -206,21 +206,21 @@ func TestStreamingCeilingVetoUsesKnownBitrate(t *testing.T) {
 	if canDirectPlay(media, file, streams, main10_1080p, nil, under) {
 		t.Fatal("a 5 Mbit/s ceiling direct played a 6 Mbit/s source")
 	}
-	if !bitrateCeilingForced(media, file, streams, main10_1080p, nil, under) {
+	if !bitrateCeilingForced(media, file, streams, main10_1080p, nil, under, false) {
 		t.Fatal("bitrateCeilingForced = false, want true: the ceiling alone refused direct play")
 	}
-	if got := directPlayRefusalCause(media, file, streams, main10_1080p, nil, under); got != PlayReasonBitrate {
+	if got := directPlayRefusalCause(media, file, streams, main10_1080p, nil, under, false); got != PlayReasonBitrate {
 		t.Fatalf("refusal cause = %q, want %q", got, PlayReasonBitrate)
 	}
 	policy := quirkOverlay{}.withPolicyCeiling(5_000_000)
-	if got := directPlayRefusalCause(media, file, streams, main10_1080p, nil, policy); got != PlayReasonPolicyBitrate {
+	if got := directPlayRefusalCause(media, file, streams, main10_1080p, nil, policy, false); got != PlayReasonPolicyBitrate {
 		t.Fatalf("refusal cause under the remote cap = %q, want %q (CORE-1854)", got, PlayReasonPolicyBitrate)
 	}
 	quirked := quirkOverlay{DenyVideoCodecs: []string{"hevc"}}.withClientCeiling(5_000_000)
-	if bitrateCeilingForced(media, file, streams, main10_1080p, nil, quirked) {
+	if bitrateCeilingForced(media, file, streams, main10_1080p, nil, quirked, false) {
 		t.Fatal("bitrateCeilingForced = true while a quirk also refuses the source")
 	}
-	if got := directPlayRefusalCause(media, file, streams, main10_1080p, nil, quirked); got != PlayReasonDeviceQuirk {
+	if got := directPlayRefusalCause(media, file, streams, main10_1080p, nil, quirked, false); got != PlayReasonDeviceQuirk {
 		t.Fatalf("refusal cause = %q, want %q", got, PlayReasonDeviceQuirk)
 	}
 }
@@ -320,6 +320,7 @@ func TestStreamingCeilingNamesItselfForDolbyVisionP7(t *testing.T) {
 	mediaID := importProbedMediaSized(t, st, "fp-ceiling-p7", "mkv", "hevc", 1920, 1080, ceilingSourceBytes, []store.MediaFileStream{
 		p7,
 		audioStream(1, "eac3", 6),
+		audioStream(2, "aac", 2),
 	})
 	resp, err := service.Info(context.Background(), scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: withCeiling(main10_1080p, 5_000_000)})
 	if err != nil {
@@ -331,5 +332,24 @@ func TestStreamingCeilingNamesItselfForDolbyVisionP7(t *testing.T) {
 	obs, ok := service.PlayObservation(scope.SessionID, mediaID)
 	if !ok || obs.Reason != PlayReasonBitrate {
 		t.Fatalf("observation = %+v (%v), want reason %s", obs, ok, PlayReasonBitrate)
+	}
+
+	// The base-layer route serves untouched bytes. Selecting another track
+	// rules it out even without a ceiling, and P7 cannot take video copy.
+	picked := 2
+	for _, profile := range []CapabilityProfile{main10_1080p, withCeiling(main10_1080p, 5_000_000)} {
+		resp, err := service.Info(t.Context(), scope, InfoRequest{
+			MediaID: string(mediaID), CapabilityProfile: profile, SelectedAudioIndex: &picked,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.Decision != "transcode" || resp.Reason != "requires-transcode" {
+			t.Errorf("selected P7 audio: got %s/%s, want transcode/requires-transcode", resp.Decision, resp.Reason)
+		}
+		obs, ok := service.PlayObservation(scope.SessionID, mediaID)
+		if !ok || obs.Method != PlayMethodTranscode || obs.Reason != PlayReasonHDR {
+			t.Errorf("selected P7 audio: observation = %+v (%v), want transcode/%s", obs, ok, PlayReasonHDR)
+		}
 	}
 }

@@ -119,7 +119,7 @@ type CapabilityProfile struct {
 	AudioCodecs []AudioCodecCap `json:"audioCodecs,omitempty"`
 	// HDRFormats lists the HDR transfer formats the engine renders correctly
 	// ("hdr10", "hdr10plus", "dolby-vision-p5", "dolby-vision-p8", "hlg" — the
-	// closed per-profile Dolby Vision vocabulary of ADR-0017 §4). When non-empty,
+	// closed per-profile Dolby Vision vocabulary of ADR-0017 §4). When supplied,
 	// an HDR video stream whose format is absent forces transcode (tone-map). SDR
 	// content is unaffected. The server also emits two DV tokens that no profile
 	// ever advertises: "dolby-vision-p7" (its enhancement layer is undecodable on
@@ -127,8 +127,9 @@ type CapabilityProfile struct {
 	// dolbyVisionP7BaseLayerReason) and the generic "dolby-vision" sentinel for DV
 	// shapes without an HDR10-compatible base (they take the transcode path).
 	// HDRFormatSDR ("sdr") declares an SDR-only display: a list holding only
-	// "sdr" turns the gate on, so every HDR stream transcodes (tone-maps) and SDR
-	// content direct-plays. An empty or unset list stays ungated.
+	// "sdr" (or an explicit non-nil empty list) turns the gate on, so every HDR
+	// stream transcodes (tone-maps) and SDR content direct-plays. An absent
+	// (nil) list stays ungated for legacy callers.
 	HDRFormats []string `json:"hdrFormats,omitempty"`
 	// SubtitleFormats lists the subtitle formats the engine renders without a
 	// burn-in transcode ("srt", "webvtt", "ass", "pgs"). When non-empty it
@@ -1579,12 +1580,6 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			dec.versions = versions
 		}
 	}()
-	// The operator's live-session dashboard reads the main item's decision.
-	if suffix == mainSuffix {
-		batch.observe = func(dec decision) {
-			s.observe(scope.SessionID, dec, file, streams, profile, selectedSubtitleIndex, ov)
-		}
-	}
 	loudness, loudnessOK := s.loudnessMeasurement(media, file)
 
 	// Loudness state (ADR-0098 area 3): once the chosen Version's file is known,
@@ -1654,6 +1649,14 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// play and the untouched precomputed rendition below, which carry the
 	// default track only.
 	audio := resolveAudioTrack(streams, selectedAudioIndex, policy.AudioLanguages)
+	trackOverride := audio.overridesDefault()
+	chosenStreams := audio.chosenStreams(streams)
+	// The operator's live-session dashboard reads the main item's decision.
+	if suffix == mainSuffix {
+		batch.observe = func(dec decision) {
+			s.observe(scope.SessionID, dec, file, chosenStreams, profile, selectedSubtitleIndex, ov, trackOverride)
+		}
+	}
 	if len(audio.tracks) > 1 {
 		grant.AudioStreamIndex = audio.chosen + 1
 	}
@@ -1677,13 +1680,13 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// Passthrough and the encoder target are judged on the track the stream
 	// maps (CORE-1874, CORE-1627), not on whichever of the file's tracks a
 	// client could take as is.
-	hlsAudio := hlsAudioProfile(profile, audio.chosenStreams(streams), audio.chosen, loudness, loudnessOK, ov)
+	hlsAudio := hlsAudioProfile(profile, chosenStreams, audio.chosen, loudness, loudnessOK, ov)
 	if ov.ceilingBindsAudio(media, file, streams) {
 		hlsAudio = ceilingBoundAudio(hlsAudio)
 	}
 	// The audio-only rung advertises the peak of the audio it carries
 	// (CORE-1849): the chosen track, or the first one as 0:a:0 maps it.
-	audioSource := AudioSourceStream(audio.chosenStreams(streams), nil)
+	audioSource := AudioSourceStream(chosenStreams, nil)
 	audioOnlyPeak := audioOnlyBandwidth(hlsAudio, audioSource, false)
 	// An audio-only stream whose peak exceeds the admin's cap drops to stereo
 	// AAC, which fits any sane cap; policyTranscodeRefusal refuses one that
@@ -1745,7 +1748,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// neither stream carries the source's arithmetic.
 	defer func() {
 		if err == nil && dec.reason != "composed-picture" && dec.adjustment.IsZero() {
-			stampGapless(dec.streams, audio.chosenStreams(streams), hlsAudio)
+			stampGapless(dec.streams, chosenStreams, hlsAudio)
 		}
 	}()
 	// Audio quality (CORE-1627), one deferred stamp for every path below:
@@ -1793,7 +1796,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// of direct play, which would lose the picture. A Ready precomputed
 	// rendition is served as is; otherwise the picture is composed live when
 	// the transcode policy and capacity admit it.
-	if composed, live, ok, err := s.composedChoice(ctx, scope, grant, suffix, media, file, profile, hlsAudio, expiresAt, ov, transcodeRefusal, audio.overridesDefault()); err != nil {
+	if composed, live, ok, err := s.composedChoice(ctx, scope, grant, suffix, media, file, profile, hlsAudio, expiresAt, ov, transcodeRefusal, trackOverride); err != nil {
 		return decision{}, err
 	} else if ok {
 		s.cacheStats.RecordLookup(!live)
@@ -1838,9 +1841,8 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			adjustment:     adjust,
 		}, nil
 	}
-	chosenStreams := audio.chosenStreams(streams)
-	directPlay := !barred && !audio.overridesDefault() && canDirectPlay(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
-	p7BaseLayer := !barred && !directPlay && !audio.overridesDefault() &&
+	directPlay := !barred && !trackOverride && canDirectPlay(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
+	p7BaseLayer := !barred && !directPlay && !trackOverride &&
 		dolbyVisionP7BaseLayer(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
 	if directPlay || p7BaseLayer {
 		grant.Target = streamtoken.TargetMediaDirect
@@ -1903,7 +1905,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		}, nil
 	}
 
-	if !origin && grant.BurnSubtitleIndex == 0 && !audio.overridesDefault() {
+	if !origin && grant.BurnSubtitleIndex == 0 && !trackOverride {
 		if cached, ok, err := s.cachedRenditionChoice(ctx, scope, grant, suffix, hlsMedia, file.ContentFingerprint, profile, sourceVideo, sourceHasAudio, hlsAudio, expiresAt, ov); err != nil {
 			return decision{}, err
 		} else if s.cacheStats.RecordLookup(ok); ok {
@@ -1911,7 +1913,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			// The cache is consulted before the video-copy rung, so only a
 			// direct play the ceiling refused would have beaten it.
 			// An unknown-height bar refuses that rung whatever the ceiling.
-			if !barred && bitrateCeilingRefusedDirectPlay(media, file, streams, profile, selectedSubtitleIndex, ov) {
+			if !barred && bitrateCeilingRefusedDirectPlay(media, file, chosenStreams, profile, selectedSubtitleIndex, ov) {
 				reason = ov.ceilingReason(media)
 			}
 			streams := []StreamChoice{cached}
@@ -1938,6 +1940,9 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		}
 	}
 
+	// A silent source still has a default HLS encoder profile, but there
+	// is no audio to encode when the video is copied.
+	encodeAudio := sourceHasAudio && hlsAudio.Codec != "copy"
 	if transcodeRefusal != "" {
 		// Capacity degrade (ADR-0010 §6 "drop to this quality"; PANEL-16): a real
 		// Watch-Party member blocked only by the server's concurrent-transcode cap
@@ -1968,12 +1973,15 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 				}, nil
 			}
 			copyGrant, copyEvidence := grant, false
-			if !barred && audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov) {
+			if !barred && audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov, trackOverride) {
 				copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
 			}
+			verdict := Decision("transcode")
 			if copyEvidence {
-				// Video direct-plays; only audio needs transcode — copy the video and
-				// transcode only the audio, lighter than a re-encode.
+				// Keep the capacity signal even when both tracks can be copied.
+				if !encodeAudio {
+					verdict = "direct-stream"
+				}
 				hls, err = s.degradedAudioCopyChoice(ctx, copyGrant, suffix, hlsAudio, expiresAt)
 			} else {
 				if reason := cmp.Or(sourceVideo.fullTranscodeRefusal(ctx), policyRefusal); reason != "" {
@@ -1986,7 +1994,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			}
 			return decision{
 				media:          media,
-				verdict:        "transcode",
+				verdict:        verdict,
 				reason:         "capacity-degraded",
 				streams:        []StreamChoice{hls},
 				timeline:       timeline,
@@ -2006,10 +2014,9 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// re-encode. Resolved as an HLS choice carrying the single audio-copy
 	// rendition.
 	// A non-default audio track the client could otherwise play as-is takes
-	// the same rung: the video is copied and only the picked track re-encoded.
-	audioTrackCopy := audio.overridesDefault() && videoCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov)
+	// the same rung: HLS maps the picked track and copies it when possible.
 	copyGrant, copyEvidence := grant, false
-	if !barred && (audioTrackCopy || audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov)) {
+	if !barred && audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov, trackOverride) {
 		copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
 	}
 	if copyEvidence {
@@ -2017,8 +2024,8 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		if err != nil {
 			return decision{}, err
 		}
-		reason := audioCopyReason(streams, profile, ov)
-		if audioTrackCopy && reason == "container-remux" {
+		reason := "container-remux"
+		if encodeAudio {
 			reason = "audio-transcode-only"
 		}
 		return decision{
@@ -2045,7 +2052,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	}
 	reason := "requires-transcode"
 	// Under an unknown-height bar no passthrough rung was open to the ceiling.
-	if !barred && bitrateCeilingForced(media, file, streams, profile, selectedSubtitleIndex, ov) {
+	if !barred && bitrateCeilingForced(media, file, chosenStreams, profile, selectedSubtitleIndex, ov, trackOverride) {
 		reason = ov.ceilingReason(media)
 	}
 	return decision{
@@ -2697,11 +2704,8 @@ func (s *Service) degradedHLSChoice(ctx context.Context, grant streamtoken.Grant
 	}, nil
 }
 
-// degradedAudioCopyChoice is the capacity-degraded form of the audio-only
-// transcode: the video is copied through and only
-// the audio is transcoded — already the cheapest single-rung encode — admitted
-// over the cap for a party member via grant.Degraded. It is audioCopyChoice with
-// the degrade flag set.
+// degradedAudioCopyChoice admits the video-copy rung over the cap for a party
+// member via grant.Degraded. The selected audio can be copied or encoded.
 func (s *Service) degradedAudioCopyChoice(ctx context.Context, grant streamtoken.Grant, suffix string, audio ffmpeg.AudioProfile, expiresAt time.Time) (StreamChoice, error) {
 	grant.Target = streamtoken.TargetMediaHLS
 	grant.AudioCopy = true
@@ -3451,24 +3455,12 @@ func audioOnlyCodecDeclared(media store.Media, streams []store.MediaFileStream, 
 // HDR-preservation rule applies to that swap, so a source without a recorded video stream, or
 // with HDR10+/Dolby Vision metadata, still falls through to the full transcode.
 //
-// An audio-class item never takes this rung: its only picture stream is
-// embedded art, which is not video to copy through. Its transcode is the
-// audio-only rendition (advertisedRungs).
-func audioCopyEligible(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) bool {
-	if media.Class == store.MediaClassAudio {
+// A non-default track requires remapping even if the audio is playable.
+// It cannot supply video to copy: any picture in audio Media is cover art.
+func audioCopyEligible(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay, trackOverride bool) bool {
+	if audioOnlyMedia(media) {
 		return false
 	}
-	containerDeclared := containerMatches(profile.Containers, media.Container)
-	return videoCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov) &&
-		(!containerDeclared || audioNeedsRework(streams, profile, ov))
-}
-
-// videoCopyEligible reports whether the audio-copy rung may copy this source's
-// video: the container is declared or the remux preserves HDR, no overlay
-// vetoes video passthrough, the video direct-plays, and the selected subtitle
-// needs no burn-in. audioCopyEligible adds that the rung has audio work to do;
-// a non-default audio track pick supplies that work on its own.
-func videoCopyEligible(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) bool {
 	containerDeclared := containerMatches(profile.Containers, media.Container)
 	if !containerDeclared && !remuxPreservesHDR(streams) {
 		return false
@@ -3476,7 +3468,8 @@ func videoCopyEligible(media store.Media, file store.MediaFile, streams []store.
 	if ov.vetoesVideoPassthrough(media, file, streams) {
 		return false
 	}
-	return videoDirectPlayable(media, file, streams, profile) &&
+	return (trackOverride || !containerDeclared || audioNeedsRework(streams, profile, ov)) &&
+		videoDirectPlayable(media, file, streams, profile) &&
 		subtitleFormatsCompatible(streams, profile, selectedSubtitleIndex, ov)
 }
 
@@ -3503,9 +3496,10 @@ func audioNeedsRework(streams []store.MediaFileStream, profile CapabilityProfile
 // without the ceiling the source would direct play, play its Dolby Vision
 // base layer, or take the video-copy rung. It is only asked once the ceilinged
 // overlay has already refused those rungs.
-func bitrateCeilingForced(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) bool {
-	return bitrateCeilingRefusedDirectPlay(media, file, streams, profile, selectedSubtitleIndex, ov) ||
-		(ov.streamCeiling() > 0 && audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov.withoutClientCeiling()))
+func bitrateCeilingForced(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay, trackOverride bool) bool {
+	// Only the video-copy rung can remap a non-default audio track.
+	return (!trackOverride && bitrateCeilingRefusedDirectPlay(media, file, streams, profile, selectedSubtitleIndex, ov)) ||
+		(ov.streamCeiling() > 0 && audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov.withoutClientCeiling(), trackOverride))
 }
 
 // bitrateCeilingRefusedDirectPlay reports whether, without the viewer's
@@ -3515,22 +3509,16 @@ func bitrateCeilingRefusedDirectPlay(media store.Media, file store.MediaFile, st
 	if ov.streamCeiling() <= 0 {
 		return false
 	}
-	base := ov.withoutClientCeiling()
-	return canDirectPlay(media, file, streams, profile, selectedSubtitleIndex, base) ||
-		dolbyVisionP7BaseLayer(media, file, streams, profile, selectedSubtitleIndex, base)
+	return directPlayEligible(media, file, streams, profile, selectedSubtitleIndex, ov.withoutClientCeiling())
 }
 
-// audioCopyReason names the audio-copy rung honestly. When the rung was
-// selected SOLELY by forceRemux the audio was fine — and may even be passed
-// through as copy — so reporting "audio-transcode-only" would claim an audio
-// transcode that is not happening. This is the chunk's one reason-vocabulary
-// addition, and it is emitted only on a path that cannot exist without a quirk
-// entry.
-func audioCopyReason(streams []store.MediaFileStream, profile CapabilityProfile, ov quirkOverlay) string {
-	if audioDirectPlayable(streams, profile) && !ov.vetoesAudioPassthrough(streams) {
-		return "container-remux"
+// Flat codec declarations have no per-codec limits. Both forms still honor
+// the profile's independent HDR declaration.
+func declaredVideoCodec(profile CapabilityProfile, codec string) (VideoCodecCap, bool) {
+	if len(profile.VideoCodecs) == 0 {
+		return VideoCodecCap{}, slices.Contains(profile.DirectCodecs, codec)
 	}
-	return "audio-transcode-only"
+	return videoCodecCap(profile.VideoCodecs, codec)
 }
 
 // videoDirectPlayable judges the source video codec against the profile. With a
@@ -3557,11 +3545,7 @@ func videoPlayable(media store.Media, file store.MediaFile, streams []store.Medi
 	if media.Class == store.MediaClassAudio && len(profile.VideoCodecs) > 0 {
 		return true
 	}
-	if len(profile.VideoCodecs) == 0 {
-		return slices.Contains(profile.DirectCodecs, media.Codec)
-	}
-	video, ok := primaryVideoStream(streams)
-	codecCap, capOK := videoCodecCap(profile.VideoCodecs, media.Codec)
+	codecCap, capOK := declaredVideoCodec(profile, media.Codec)
 	if !capOK {
 		return false
 	}
@@ -3575,7 +3559,7 @@ func videoPlayable(media store.Media, file store.MediaFile, streams []store.Medi
 	// stream recorded) cannot be checked against them, so it passes those
 	// sub-gates on the codec+resolution evidence alone (the legacy behaviour for
 	// files scanned before PLAY-1 captured streams).
-	if ok {
+	if video, ok := primaryVideoStream(streams); ok {
 		if len(codecCap.Profiles) > 0 && video.Profile != "" &&
 			!containsFold(codecCap.Profiles, video.Profile) {
 			return false
@@ -3583,7 +3567,7 @@ func videoPlayable(media store.Media, file store.MediaFile, streams []store.Medi
 		if codecCap.MaxLevel > 0 && video.Level > 0 && video.Level > codecCap.MaxLevel {
 			return false
 		}
-		if format := hdrFormat(video); len(profile.HDRFormats) > 0 && format != "" &&
+		if format := hdrFormat(video); profile.HDRFormats != nil && format != "" &&
 			(!asBaseLayer || !isDolbyVisionFormat(format)) &&
 			!slices.Contains(profile.HDRFormats, format) {
 			return false
@@ -3612,7 +3596,7 @@ func directPlayEligible(media store.Media, file store.MediaFile, streams []store
 // P7 stream's HDR10 base layer: either it declares no HDR envelope (legacy: HDR is
 // not gated) or it advertises "hdr10".
 func hdr10BaseLayerRenderable(profile CapabilityProfile) bool {
-	return len(profile.HDRFormats) == 0 || slices.Contains(profile.HDRFormats, "hdr10")
+	return profile.HDRFormats == nil || slices.Contains(profile.HDRFormats, "hdr10")
 }
 
 // dolbyVisionP7BaseLayer reports whether a Dolby Vision P7 file (HDR10-compatible
