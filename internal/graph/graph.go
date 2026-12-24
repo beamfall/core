@@ -1972,10 +1972,17 @@ func requestedMutationFields(plan operationPlan) []string {
 	return names
 }
 
+// privilegedAudit reports whether a field leaves an audit record: every Console
+// field, and setRevealPin, which needs an Admin Session too but is published at
+// session tier, so adding it to adminFields would break the wire contract.
+func privilegedAudit(field string) bool {
+	return adminFields[field] || field == "setrevealpin"
+}
+
 func requestedPrivilegedOperationFields(plan operationPlan) []string {
 	var names []string
 	for _, occurrence := range plan.occurrences {
-		if adminFields[occurrence.canonical] {
+		if privilegedAudit(occurrence.canonical) {
 			names = append(names, occurrence.canonical)
 		}
 	}
@@ -1985,7 +1992,7 @@ func requestedPrivilegedOperationFields(plan operationPlan) []string {
 func requestedPrivilegedMutationFields(plan operationPlan) []string {
 	var names []string
 	for _, occurrence := range plan.occurrences {
-		if adminFields[occurrence.canonical] && mutationFields[occurrence.canonical] {
+		if privilegedAudit(occurrence.canonical) && mutationFields[occurrence.canonical] {
 			names = append(names, occurrence.canonical)
 		}
 	}
@@ -2027,7 +2034,7 @@ func (h *Handler) recordPrivilegedAuditFailure(ctx context.Context, names []stri
 func (h *Handler) recordPrivilegedResults(ctx context.Context, plan operationPlan, actor observability.AuditActor, resp response) error {
 	var errs []error
 	for _, occurrence := range plan.occurrences {
-		if !adminFields[occurrence.canonical] {
+		if !privilegedAudit(occurrence.canonical) {
 			continue
 		}
 		outcome := privilegedOperationOutcome(occurrence.responseKey, resp)
@@ -2139,7 +2146,7 @@ func (h *Handler) execute(ctx context.Context, scope auth.Scope, req request, pl
 	actors := map[string]observability.AuditActor{}
 	finish := func(resp response) response {
 		for _, occurrence := range plan.occurrences {
-			if _, ok := actors[occurrence.responseKey]; !ok && adminFields[occurrence.canonical] {
+			if _, ok := actors[occurrence.responseKey]; !ok && privilegedAudit(occurrence.canonical) {
 				actors[occurrence.responseKey] = privilegedAuditActor(scope)
 			}
 		}
@@ -2256,7 +2263,7 @@ type occurrenceResult struct {
 
 func (h *Handler) executeOccurrence(ctx context.Context, scope auth.Scope, req request, occurrence operationOccurrence) occurrenceResult {
 	var res occurrenceResult
-	if adminFields[occurrence.canonical] {
+	if privilegedAudit(occurrence.canonical) {
 		res.hasActor = true
 		res.actor = privilegedAuditActor(scope)
 	}
@@ -2334,7 +2341,7 @@ func completePrivilegedOutcomes(resp response, plan operationPlan, outcomes map[
 		fallback = observability.AuditRefused
 	}
 	for _, occurrence := range plan.occurrences {
-		if !adminFields[occurrence.canonical] {
+		if !privilegedAudit(occurrence.canonical) {
 			continue
 		}
 		if _, ok := outcomes[occurrence.responseKey]; !ok {
@@ -3453,6 +3460,9 @@ func (h *Handler) updateProfile(ctx context.Context, scope auth.Scope, req reque
 	id := store.ProfileID(profileID)
 	if hasEntryPIN {
 		if err := h.store.SetProfileEntryPIN(ctx, id, strings.TrimSpace(entryPIN)); err != nil {
+			return ProfileInfo{}, err
+		}
+		if err := h.logActivity(ctx, scope, store.ActivityProfileEntryPIN, "profile", profileID, ""); err != nil {
 			return ProfileInfo{}, err
 		}
 		profile, err := h.store.Profile(ctx, id)
@@ -5462,6 +5472,9 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 			if errors.Is(err, store.ErrNoRevealPath) {
 				return nil, clientError(err.Error())
 			}
+			return nil, err
+		}
+		if err := h.logActivity(ctx, scope, store.ActivityProfileRevealPIN, "profile", string(scope.ProfileID), ""); err != nil {
 			return nil, err
 		}
 		data["setrevealpin"] = RevealState{Revealed: scope.Revealed, RevealPinSet: true}

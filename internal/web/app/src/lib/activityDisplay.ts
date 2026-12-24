@@ -110,6 +110,18 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
     "activityNounProfile",
     "profile",
   ),
+  "profile.entry_pin": label(
+    "access",
+    "activityEventProfileEntryPin",
+    "activityNounProfile",
+    "profile",
+  ),
+  "profile.reveal_pin": label(
+    "access",
+    "activityEventProfileRevealPin",
+    "activityNounProfile",
+    "profile",
+  ),
   "profile.access_schedule": label(
     "access",
     "activityEventProfileAccessSchedule",

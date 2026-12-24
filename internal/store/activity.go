@@ -87,6 +87,11 @@ const (
 	// retention sweep. Both carry the Library id in TargetID.
 	ActivityLibraryRestore = "library.restore"
 	ActivityLibraryPurge   = "library.purge"
+	// ActivityProfileEntryPIN and ActivityProfileRevealPIN audit setting or
+	// clearing one of a Profile's PINs. They carry the Profile id in TargetID
+	// only — never the PIN or its grid.
+	ActivityProfileEntryPIN  = "profile.entry_pin"
+	ActivityProfileRevealPIN = "profile.reveal_pin"
 	// ActivityAccessSchedule audits a managed Profile's access-schedule write.
 	// It carries the Profile id in TargetID only —
 	// never the window contents.

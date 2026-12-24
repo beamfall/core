@@ -3,11 +3,15 @@ package graph
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/observability"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -289,5 +293,44 @@ func TestSetRevealPinRequiresAdminSession(t *testing.T) {
 	_, errs := post(t, h, `{"query":"mutation SetPin($pin: String!) { setRevealPin(pin: $pin) { revealed } }","variables":{"pin":"739152"}}`, authorizeManager)
 	if len(errs) != 1 || errs[0].Extensions.Code != ErrorCodeForbidden || errs[0].Message != "admin session required" {
 		t.Fatalf("non-admin manager setRevealPin errors = %#v, want FORBIDDEN admin session required", errs)
+	}
+}
+
+// Setting either PIN is a privileged change: it leaves an audit record and an
+// activity entry naming the target Profile, and neither holds the PIN.
+func TestPINChangesAreAudited(t *testing.T) {
+	st := storetest.Open(t)
+	h := newTestHandlerWithStore(st)
+	audit := &recordingAudit{}
+	h.audit = audit
+	openManagerAdminSession(t, st)
+	const pin = "Ab42x7"
+	for _, tc := range []struct{ operation, mutation, action string }{
+		{"graphql:setrevealpin", `setRevealPin(pin: $pin) { revealed }`, store.ActivityProfileRevealPIN},
+		{"graphql:updateprofile", `updateProfile(profileID: "profile-default", entryPIN: $pin) { id }`, store.ActivityProfileEntryPIN},
+	} {
+		body, err := json.Marshal(map[string]any{
+			"query": "mutation P($pin: String!) { " + tc.mutation + " }", "variables": map[string]string{"pin": pin},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, errs := post(t, h, string(body), authorizeManager); len(errs) != 0 {
+			t.Fatalf("%s errors = %#v", tc.operation, errs)
+		}
+		if !slices.ContainsFunc(audit.records, func(record observability.AuditRecord) bool {
+			return record.Operation == tc.operation && record.Outcome == observability.AuditSuccess
+		}) {
+			t.Errorf("no audit record for %s: %+v", tc.operation, audit.records)
+		}
+		entries := allActivity(t, st)
+		if !slices.ContainsFunc(entries, func(entry store.ActivityEntry) bool {
+			return entry.Action == tc.action && entry.TargetType == "profile" && entry.TargetID == "profile-default"
+		}) {
+			t.Errorf("no %s activity: %+v", tc.action, entries)
+		}
+	}
+	if logged := fmt.Sprintf("%+v %+v", audit.records, allActivity(t, st)); strings.Contains(logged, pin) {
+		t.Fatalf("a PIN was logged: %s", logged)
 	}
 }

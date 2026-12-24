@@ -110,7 +110,7 @@ func setField[T any](dispatch *fieldDispatchContext, field string, result T) {
 }
 
 func recordPrivilegedOutcome(dispatch *fieldDispatchContext, field string, outcome observability.AuditOutcome) {
-	if adminFields[field] {
+	if privilegedAudit(field) {
 		key := field
 		if field == dispatch.canonical && dispatch.responseKey != "" {
 			key = dispatch.responseKey
