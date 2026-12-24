@@ -922,6 +922,12 @@ func WriteJSONSidecar(existing []byte, updates map[string][]string, isABS bool, 
 	for _, m := range members {
 		stored[m.key] = shapeOfJSON(existing[m.value:m.end])
 	}
+	if entries := stored[jsonSeries].texts; numbersSeries(isABS, entries, updates) {
+		_, ownMember := stored[jsonSeriesNumber]
+		if updates, _, err = numberedSeriesUpdates(entries, ownMember, updates); err != nil {
+			return nil, err
+		}
+	}
 	replaced, added := map[string]bool{}, map[string][]byte{}
 	for k, vals := range updates {
 		old := stored[k]
@@ -1305,6 +1311,9 @@ func opfValues(data []byte, updates map[string][]string) (xmlLayout, error) {
 					layout.root, layout.body = start, body
 				}
 				continue
+			}
+			if name := strings.ToLower(t.Name.Local); name == "dc-metadata" || name == "x-metadata" || name != t.Name.Local && strings.HasPrefix(opfKey(t), "dc:") {
+				return layout, fmt.Errorf("%w: the opf file keeps its metadata in the old form, below <%s>", ErrMutationRefused, t.Name.Local)
 			}
 			f, err := parseNFOField(dec, t)
 			if err != nil {

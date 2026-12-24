@@ -142,6 +142,7 @@ type batchUndo struct {
 	stays map[string]bool
 	// embeddedKept is set when tags inside a media file stay as written.
 	embeddedKept bool
+	lists        undoLists
 }
 
 type putBackResult int
@@ -259,9 +260,11 @@ func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, librar
 	if result == putBackRefused || result == putBackUnknown {
 		for _, c := range state.Companions {
 			u.report(c.OldPath, undoFollowsReason)
+			u.lists.at[c.NewPath] = c.NewPath
 		}
 		return nil // The rows still name the path the file had.
 	}
+	u.lists.back[state.NewPath] = true
 	restored := map[string]bool{}
 	var renamedRels [][2]string
 	for _, c := range state.Companions {
@@ -270,13 +273,14 @@ func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, librar
 			return err
 		}
 		restored[c.OldPath] = companion == putBackDone
+		u.lists.at[c.NewPath] = map[putBackResult]string{putBackDone: c.OldPath, putBackFound: c.OldPath, putBackRefused: c.NewPath}[companion]
 		if companion != putBackRefused && companion != putBackUnknown && c.OldRel != c.NewRel && c.OldRel != "" && c.NewRel != "" {
 			renamedRels = append(renamedRels, [2]string{c.NewRel, c.OldRel})
 		}
 	}
 	for _, rw := range state.CompanionRewrites {
-		if len(rw.OrigBytes) == 0 || !restored[rw.OldPath] {
-			continue
+		if len(rw.OrigBytes) == 0 || !restored[rw.OldPath] || rw.NewPath != "" {
+			continue // restoreLists sees to lists once every file is back.
 		}
 		if err := u.restoreText(rw); err != nil {
 			u.report(rw.OldPath, "it is back, but its text still names the moved file: "+err.Error())
@@ -495,6 +499,9 @@ func (u *batchUndo) undoPathMoveTx(ctx context.Context, item opBatchPathItem) er
 		target = state.LibraryID
 	}
 	result, err := u.putBack(state.LibraryID, item.TargetPath, item.SourcePath, state.Stamp)
+	if err == nil && result != putBackRefused && result != putBackUnknown && u.lists.back != nil {
+		u.lists.back[item.TargetPath] = true
+	}
 	if err != nil || (result != putBackDone && result != putBackFound) || !state.IsDir {
 		return err
 	}

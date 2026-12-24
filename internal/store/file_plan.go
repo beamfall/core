@@ -781,6 +781,9 @@ type FilePlan struct {
 	PlanHash       string           `json:"planHash"`
 	Actions        []FilePlanAction `json:"actions"`
 	HasConflicts   bool             `json:"hasConflicts"`
+
+	lists     []planList
+	foldsCase map[string]bool // by the folder a file leaves
 }
 
 // FileActionResult reports the per-action outcome of FilePlanApply.
@@ -831,6 +834,11 @@ func computeFilePlanHash(plan FilePlan) (string, error) {
 		}
 		if act.TrashExisting {
 			payload.Files = append(payload.Files, fileStamp(act.displaced.path, act.displaced.info))
+		}
+	}
+	for _, list := range plan.lists {
+		if list.shown {
+			payload.Files = append(payload.Files, fileStamp(list.path, list.info))
 		}
 	}
 	raw, err := json.Marshal(payload)
@@ -1384,6 +1392,9 @@ func (s *Store) buildFilePlanLocked(
 			}
 		}
 	}
+	if err := s.planListsLocked(ctx, q, folders, hidden, &plan); err != nil {
+		return FilePlan{}, err
+	}
 	hash, err := computeFilePlanHash(plan)
 	if err != nil {
 		return FilePlan{}, err
@@ -1776,6 +1787,8 @@ func (s *Store) FilePlanApply(
 		return state
 	}
 	var changed []string // keys of what the steps before this one worked on
+	moved := newMovedFiles()
+	var movedItems []fileMoveItem // journaled once the lists follow them
 
 	for _, act := range plan.Actions {
 		var src, dst ownedPath
@@ -1932,17 +1945,15 @@ func (s *Store) FilePlanApply(
 					if c.oldRel != c.newRel && c.oldRel != "" && c.newRel != "" {
 						renamedRels = append(renamedRels, [2]string{c.oldRel, c.newRel})
 					}
-					if c.rewrite {
+					if c.rewrite && strings.EqualFold(filepath.Ext(c.oldPath), ".zip") {
 						cwRoot, oErr := openTagParent(ctx, tx, destLib, c.newPath)
 						if oErr != nil {
 							rollbackAll()
 							return BulkOpBatch{}, nil, oErr
 						}
-						origBytes, changed, rwErr := tagwrite.RewriteCompanionPaths(ctx, cwRoot, filepath.Base(c.newPath), tagwrite.MediaMove{
-							OldMedia: om.oldPath, NewMedia: om.newPath,
-							OldCompanion: c.oldPath, NewCompanion: c.newPath,
-							FoldsCase: s.managedPathFoldsCase(om.oldPath),
-						}, tagwrite.WriteOptions{PreserveTimestamps: true, Journal: &journal})
+						newBase := filepath.Base(om.newPath)
+						origBytes, changed, rwErr := tagwrite.RewriteZipStem(cwRoot, filepath.Base(c.newPath), strings.TrimSuffix(newBase, filepath.Ext(newBase)),
+							tagwrite.WriteOptions{PreserveTimestamps: true, Journal: &journal})
 						_ = cwRoot.Close()
 						if rwErr != nil {
 							rollbackAll()
@@ -1955,6 +1966,7 @@ func (s *Store) FilePlanApply(
 						}
 					}
 				}
+				moved.add(om.oldPath, om.newPath, plan.foldsCase[filepath.Dir(om.oldPath)], om.companions)
 				if err := repointMediaFileTx(ctx, tx, om.mediaID, om.oldPath, om.newPath); err != nil {
 					rollbackAll()
 					return BulkOpBatch{}, nil, err
@@ -1979,10 +1991,7 @@ func (s *Store) FilePlanApply(
 					rollbackAll()
 					return BulkOpBatch{}, nil, err
 				}
-				for i := range compStates {
-					compStates[i].Stamp = movedStamp(compStates[i].NewPath)
-				}
-				state, mErr := json.Marshal(fileMoveItemState{
+				movedItems = append(movedItems, fileMoveItem{seq: mediaSeq, id: om.mediaID, state: fileMoveItemState{
 					movedFileState:    movedNow(om.oldPath, om.newPath),
 					OldPath:           om.oldPath,
 					NewPath:           om.newPath,
@@ -1990,15 +1999,7 @@ func (s *Store) FilePlanApply(
 					CompanionRewrites: compRewrites,
 					SourceLibraryID:   req.LibraryID,
 					TargetLibraryID:   req.DestinationLibrary,
-				})
-				if mErr != nil {
-					rollbackAll()
-					return BulkOpBatch{}, nil, mErr
-				}
-				if err := appendBatchItemTx(ctx, tx, batchID, mediaSeq, om.mediaID, state); err != nil {
-					rollbackAll()
-					return BulkOpBatch{}, nil, err
-				}
+				}})
 				mediaSeq++
 				updatedMedia = append(updatedMedia, om.mediaID)
 			} else {
@@ -2022,6 +2023,11 @@ func (s *Store) FilePlanApply(
 					newPath string
 					move    managedMove
 				}{oldPath: act.SourcePath, newPath: act.TargetPath, move: mv})
+				if isDir {
+					moved.dirs = append(moved.dirs, [2]string{act.SourcePath, act.TargetPath})
+				} else {
+					moved.add(act.SourcePath, act.TargetPath, plan.foldsCase[filepath.Dir(act.SourcePath)], nil)
+				}
 				if isDir {
 					foldCase := s.managedPathFoldsCase(act.SourcePath)
 					movedPaths, uErr := places.repointManagedMedia(ctx, tx, src, dst, "folder", foldCase)
@@ -2490,6 +2496,19 @@ func (s *Store) FilePlanApply(
 			results = append(results, FileActionResult{
 				Op: "read-tags", MediaID: act.MediaID, SourcePath: act.SourcePath, Applied: true,
 			})
+		}
+	}
+
+	if len(movedItems) > 0 {
+		rewrites, left, err := rewriteListsLocked(ctx, tx, plan, destLib, moved, &journal)
+		if err == nil {
+			movedItems[0].state.CompanionRewrites = append(movedItems[0].state.CompanionRewrites, rewrites...)
+			results = append(results, left...)
+			err = appendFileMoveItemsTx(ctx, tx, batchID, movedItems)
+		}
+		if err != nil {
+			rollbackAll()
+			return BulkOpBatch{}, nil, err
 		}
 	}
 

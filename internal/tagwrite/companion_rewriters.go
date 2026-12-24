@@ -3,87 +3,14 @@ package tagwrite
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
-
-	"golang.org/x/text/unicode/norm"
 )
-
-// MediaMove is the move of a media file that a companion names. Paths are
-// absolute. The companion may have moved too, so its relative references start
-// at OldCompanion's folder until they are rewritten.
-type MediaMove struct {
-	OldMedia, NewMedia         string
-	OldCompanion, NewCompanion string
-	// FoldsCase reports that names differing in case alone are one file.
-	FoldsCase bool
-}
-
-// follow returns what replaces ref, a reference to the moved file. It reports
-// false for a reference to anything else, which must stay as it is.
-func (m MediaMove) follow(ref string, escapes bool) (string, bool) {
-	if strings.Contains(ref, "://") || strings.HasPrefix(ref, "//") || strings.HasPrefix(ref, `\\`) {
-		return "", false
-	}
-	plain := func(name string) string { return name }
-	if next, ok := m.followPath(ref, ref, "/", plain); ok {
-		return next, true
-	}
-	if strings.Contains(ref, `\`) && !strings.Contains(path.Base(filepath.ToSlash(m.NewMedia)), `\`) {
-		return m.followPath(ref, strings.ReplaceAll(ref, `\`, "/"), `/\`, func(name string) string { return strings.ReplaceAll(name, "/", `\`) })
-	}
-	if escapes && strings.Contains(ref, "%") && !strings.Contains(strings.ToUpper(ref), "%2F") {
-		if text, err := url.PathUnescape(ref); err == nil {
-			return m.followPath(ref, text, "/", func(name string) string { return (&url.URL{Path: name}).EscapedPath() })
-		}
-	}
-	return "", false
-}
-
-// followPath is follow for one reading of ref: name is the path it stands for,
-// seps are its separators, and spell writes a path in the same form.
-func (m MediaMove) followPath(ref, name, seps string, spell func(string) string) (string, bool) {
-	oldMedia, newMedia := filepath.ToSlash(m.OldMedia), filepath.ToSlash(m.NewMedia)
-	absolute := path.IsAbs(name) || filepath.IsAbs(filepath.FromSlash(name))
-	in := func(companion, name string) string {
-		if absolute {
-			return path.Clean(name)
-		}
-		return path.Join(path.Dir(filepath.ToSlash(companion)), name)
-	}
-	folder, last := path.Split(name)
-	if last == "" || last == "." || last == ".." || !m.same(in(m.OldCompanion, name), oldMedia) {
-		return "", false
-	}
-	base := path.Base(newMedia)
-	if m.same(in(m.NewCompanion, folder), path.Dir(newMedia)) {
-		kept := ref[:strings.LastIndexAny(ref, seps)+1] // the folder as it was written
-		return kept + spell(base), true
-	}
-	if absolute {
-		return spell(newMedia), true
-	}
-	rel, err := filepath.Rel(filepath.Dir(m.NewCompanion), m.NewMedia)
-	if err != nil {
-		return "", false
-	}
-	return spell(filepath.ToSlash(rel)), true
-}
-
-// same reports whether two paths name one file. Unicode forms of a name count
-// as one, as they do when a companion is matched to its file.
-func (m MediaMove) same(a, b string) bool {
-	a, b = norm.NFC.String(a), norm.NFC.String(b)
-	return a == b || m.FoldsCase && strings.EqualFold(a, b)
-}
 
 // mapLines edits the lines of a text. Every line keeps its own ending, and the
 // text its byte order mark.
@@ -368,61 +295,36 @@ func SyncMP3GZip(root *os.Root, zipRel string, opts WriteOptions) (bool, error) 
 	return true, nil
 }
 
-// RewriteCompanionPaths rewrites the references to a moved media file inside a
-// companion (.cue, .m3u/.m3u8, UltraStar .txt), and the names inside an MP3+G
-// .zip. compRel is where the companion is now, within root. Every reference to
-// another file stays as it is. It returns the text that it replaced.
-func RewriteCompanionPaths(_ context.Context, root *os.Root, compRel string, move MediaMove, opts WriteOptions) ([]byte, bool, error) {
-	if root == nil {
-		return nil, false, errors.New("tagwrite: nil os.Root")
-	}
-	clean := path.Clean(strings.ReplaceAll(compRel, "\\", "/"))
-	id, err := StatIdentity(root, clean)
+// RewriteZipStem renames the entries of an MP3+G .zip within root to stem. It
+// returns the bytes that it replaced.
+func RewriteZipStem(root *os.Root, zipRel, stem string, opts WriteOptions) ([]byte, bool, error) {
+	clean, raw, id, err := readCompanion(root, zipRel)
 	if err != nil {
 		return nil, false, err
 	}
-	if id.Size > maxTagWriteFileBytes {
-		return nil, false, fmt.Errorf("%w: companion size %d exceeds max %d bytes", ErrMutationRefused, id.Size, maxTagWriteFileBytes)
-	}
-	raw, err := root.ReadFile(clean)
-	if err != nil {
+	updated, changed, err := SyncMP3GZipBytes(raw, stem)
+	if err != nil || !changed {
 		return nil, false, err
-	}
-	legacyText := !utf8.Valid(raw)
-	follow := func(escapes bool) func(string) string {
-		return func(ref string) string {
-			next, ok := move.follow(ref, escapes)
-			if !ok || legacyText && isASCII(ref) && !isASCII(next) {
-				return ref // The text is in an encoding that nothing here names.
-			}
-			return next
-		}
-	}
-	var updated []byte
-	var changed bool
-	switch strings.ToLower(path.Ext(clean)) {
-	case ".cue":
-		updated, changed = RewriteCueFilePaths(raw, follow(false))
-	case ".m3u", ".m3u8":
-		updated, changed = RewriteM3UPaths(raw, follow(true))
-	case ".txt":
-		updated, changed = RewriteUltraStarPaths(raw, follow(false))
-	case ".zip":
-		newBase := filepath.Base(move.NewMedia)
-		updated, changed, err = SyncMP3GZipBytes(raw, strings.TrimSuffix(newBase, filepath.Ext(newBase)))
-		if err != nil {
-			return nil, false, err
-		}
-	default:
-		return nil, false, nil
-	}
-	if !changed {
-		return nil, false, nil
 	}
 	if _, err := AtomicWriteFile(root, clean, updated, &id, opts); err != nil {
 		return nil, false, err
 	}
 	return raw, true, nil
+}
+
+func readCompanion(root *os.Root, rel string) (clean string, raw []byte, id FileIdentity, err error) {
+	if root == nil {
+		return "", nil, id, errors.New("tagwrite: nil os.Root")
+	}
+	clean = path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+	if id, err = StatIdentity(root, clean); err != nil {
+		return "", nil, id, err
+	}
+	if id.Size > maxTagWriteFileBytes {
+		return "", nil, id, fmt.Errorf("%w: companion size %d exceeds max %d bytes", ErrMutationRefused, id.Size, maxTagWriteFileBytes)
+	}
+	raw, err = root.ReadFile(clean)
+	return clean, raw, id, err
 }
 
 func isASCII(s string) bool {

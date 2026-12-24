@@ -401,6 +401,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	// undo before a file move or a resurrection runs.
 	eligible := items[:0]
 	movesFiles := kind == opKindMove || kind == opKindFileRename || kind == opKindOrganize
+	allItems := slices.Clone(items) // eligible reuses items.
 	for _, item := range items {
 		if movesFiles {
 			var state fileMoveItemState
@@ -439,6 +440,9 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	var moved []opBatchItem
 	if movesFiles {
 		moved = eligible
+		if err := undo.collectLists(allItems, pathItems); err != nil {
+			return BulkOpBatch{}, err
+		}
 	}
 	if err := undo.checkDrives(moved, pathItems); err != nil {
 		return BulkOpBatch{}, err
@@ -551,6 +555,9 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	// Replay the rest (renames, moves, trashed files) after media moves have
 	// vacated any colliding targets.
 	if err := undoPaths(-1); err != nil {
+		return fail(err)
+	}
+	if err := undo.restoreLists(); err != nil {
 		return fail(err)
 	}
 	if undo.embeddedKept && reverted == 0 && kind == opKindFileWriteTags {
