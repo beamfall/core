@@ -243,6 +243,7 @@ func TestLiveWriteScopeCurationAndAITags(t *testing.T) {
 				ID: "live-scope-tag", MediaID: archive.ID, TagKind: "mood", Value: "noir", ProposedBy: "ai",
 			}))
 			rule, err := fx.st.CreateRetentionRule(ctx, RetentionRule{
+				Enabled:         true,
 				TargetLibraryID: archive.LibraryID, GraceDays: 2, RevealedAtAuthoring: true,
 			}, now)
 			writeScopeOK(t, err)
