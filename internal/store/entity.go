@@ -658,6 +658,26 @@ func (s *Store) replaceMediaRelations(ctx context.Context, mediaID MediaID, rela
 	return tx.Commit()
 }
 
+// deleteWrittenMediaRelationSQL deletes one Media's rows of one relation and
+// writer from source Entities of one Kind. EXISTS starts from the Media's own
+// rows; an IN over the Kind would read every Entity of it for each Media.
+const deleteWrittenMediaRelationSQL = `
+	DELETE FROM entity_relation
+	WHERE to_media_id = ? AND relation = ? AND writer = ?
+	  AND EXISTS (SELECT 1 FROM entity WHERE entity.id = entity_relation.from_entity_id AND entity.kind = ?)`
+
+// The renumbering of one ordered row, by the target it has. Each names its
+// target column with "=", which the partial unique indexes need; "IS ?" on
+// both columns reads the whole table.
+const (
+	renumberEntityRelationSQL = `
+	UPDATE entity_relation SET sort_order = ?
+	WHERE from_entity_id = ? AND relation = ? AND to_entity_id = ?`
+	renumberMediaRelationSQL = `
+	UPDATE entity_relation SET sort_order = ?
+	WHERE from_entity_id = ? AND relation = ? AND to_media_id = ?`
+)
+
 // RemoveWrittenMediaRelations deletes one Media's Media-target rows that
 // writer owns, under each relation from a source Entity of that relation's
 // Kind, in one transaction. Rows an operator or another writer owns, other
@@ -692,11 +712,7 @@ func (s *Store) RemoveWrittenMediaRelations(ctx context.Context, mediaID MediaID
 	}
 	defer tx.Rollback()
 	for _, relation := range relations {
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM entity_relation
-			WHERE to_media_id = ? AND relation = ? AND writer = ?
-			  AND from_entity_id IN (SELECT id FROM entity WHERE kind = ?)
-		`, mediaID, relation.Name, writer, relation.Kind); err != nil {
+		if _, err := tx.ExecContext(ctx, deleteWrittenMediaRelationSQL, mediaID, relation.Name, writer, relation.Kind); err != nil {
 			return err
 		}
 	}
@@ -2283,11 +2299,11 @@ func (s *Store) PlaceEntityRelation(ctx context.Context, relation EntityRelation
 		if row.sortOrder.Valid && row.sortOrder.Int64 == slots[i] {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE entity_relation SET sort_order = ?
-			WHERE from_entity_id = ? AND relation = ?
-			  AND to_entity_id IS ? AND to_media_id IS ?
-		`, slots[i], relation.FromEntityID, relation.Name, row.toEntity, row.toMedia); err != nil {
+		renumberSQL, targetID := renumberMediaRelationSQL, row.toMedia
+		if row.toEntity.Valid {
+			renumberSQL, targetID = renumberEntityRelationSQL, row.toEntity
+		}
+		if _, err := tx.ExecContext(ctx, renumberSQL, slots[i], relation.FromEntityID, relation.Name, targetID); err != nil {
 			return err
 		}
 	}
