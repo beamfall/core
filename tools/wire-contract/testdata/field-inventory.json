@@ -536,7 +536,10 @@
       "effect": "write",
       "tier": "admin",
       "children": [
-        "affected"
+        "affected",
+        "applied",
+        "queued",
+        "skipped"
       ]
     },
     {
@@ -544,7 +547,10 @@
       "effect": "write",
       "tier": "admin",
       "children": [
-        "affected"
+        "affected",
+        "applied",
+        "queued",
+        "skipped"
       ]
     },
     {
@@ -552,7 +558,10 @@
       "effect": "write",
       "tier": "admin",
       "children": [
-        "affected"
+        "affected",
+        "applied",
+        "queued",
+        "skipped"
       ]
     },
     {
@@ -560,7 +569,10 @@
       "effect": "write",
       "tier": "admin",
       "children": [
-        "affected"
+        "affected",
+        "applied",
+        "queued",
+        "skipped"
       ]
     },
     {
@@ -568,7 +580,10 @@
       "effect": "write",
       "tier": "admin",
       "children": [
-        "affected"
+        "affected",
+        "applied",
+        "queued",
+        "skipped"
       ]
     },
     {
@@ -576,7 +591,10 @@
       "effect": "write",
       "tier": "admin",
       "children": [
-        "affected"
+        "affected",
+        "applied",
+        "queued",
+        "skipped"
       ]
     },
     {
@@ -584,7 +602,10 @@
       "effect": "write",
       "tier": "admin",
       "children": [
-        "affected"
+        "affected",
+        "applied",
+        "queued",
+        "skipped"
       ]
     },
     {
@@ -592,7 +613,10 @@
       "effect": "write",
       "tier": "admin",
       "children": [
-        "affected"
+        "affected",
+        "applied",
+        "queued",
+        "skipped"
       ]
     },
     {
@@ -600,7 +624,10 @@
       "effect": "write",
       "tier": "admin",
       "children": [
-        "affected"
+        "affected",
+        "applied",
+        "queued",
+        "skipped"
       ]
     },
     {
@@ -608,7 +635,10 @@
       "effect": "write",
       "tier": "admin",
       "children": [
-        "affected"
+        "affected",
+        "applied",
+        "queued",
+        "skipped"
       ]
     },
     {
@@ -4036,7 +4066,10 @@
       "effect": "write",
       "tier": "admin",
       "children": [
-        "affected"
+        "affected",
+        "applied",
+        "queued",
+        "skipped"
       ]
     },
     {
