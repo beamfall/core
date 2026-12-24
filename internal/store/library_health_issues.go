@@ -55,12 +55,13 @@ const issueRefusals = `FROM unmatched_record
 // recorded file (including missing history) across every Version, and require
 // that file to be available and at ordinal zero. Group in SQL by Library,
 // exact directory and case-insensitive stem. Reject gaps and repeated numbers.
-const issueSplit = `WITH numbered AS (
+func issueSplit(certClause string) string {
+	return `WITH numbered AS (
 	SELECT m.id, m.library_id, m.title, replace(f.path, ?, '/') AS path,
 		rtrim(trim(m.title), '0123456789') AS prefix
 	FROM media m
 	JOIN media_file f ON f.media_id = m.id
-	WHERE ` + issueLiveMedia + `
+	WHERE ` + issueLiveMedia + certClause + `
 	AND lower(trim(m.title)) GLOB '* part *[0-9]'
 	AND f.missing_at_ms IS NULL AND f.part_ordinal = 0
 	AND NOT EXISTS (SELECT 1 FROM media_file other WHERE other.media_id = m.id AND other.id <> f.id)
@@ -83,6 +84,7 @@ const issueSplit = `WITH numbered AS (
 )
 SELECT c.id, c.library_id, c.title
 FROM sequences s JOIN candidates c USING (library_id, folder, stem)`
+}
 
 // LibraryHealthIssues reads the current catalog snapshot. Encrypted Libraries
 // are deliberately excluded because the remediation tools differ on that plane.
@@ -129,20 +131,21 @@ func (s *Store) LibraryHealthIssues(ctx context.Context, filter LibraryFilter, p
 	}
 	scope := string(encodedIDs)
 	if healthDimensionApplies(profile, HealthMissingArtwork) {
-		if err := s.readMissingCovers(ctx, tx, scope, profile, kind == IssueMissingCover, limit, offset, &page); err != nil {
+		if err := s.readMissingCovers(ctx, tx, scope, profile, kind == IssueMissingCover, limit, offset, filter, &page); err != nil {
 			return page, err
 		}
 	}
 
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 	unmatched, args := dimensionPredicate(profile, HealthUnmatched)
 	for _, query := range []struct {
 		kind LibraryIssueKind
 		sql  string
 		args []any
 	}{
-		{IssueUnmatched, `SELECT m.id, m.library_id, m.title FROM media m WHERE ` + issueLiveMedia + ` AND (` + unmatched + `)`, append([]any{scope}, args...)},
+		{IssueUnmatched, `SELECT m.id, m.library_id, m.title FROM media m WHERE ` + issueLiveMedia + certClause + ` AND (` + unmatched + `)`, append(append([]any{scope}, certArgs...), args...)},
 		{IssueScanRefusal, `SELECT id, library_id, candidate_title, source_handle, failure_reason ` + issueRefusals, []any{scope}},
-		{IssueSuspectedSplit, issueSplit, []any{string(filepath.Separator), scope}},
+		{IssueSuspectedSplit, issueSplit(certClause), append([]any{string(filepath.Separator), scope}, certArgs...)},
 	} {
 		if query.kind == IssueUnmatched && !profile.Searchable {
 			continue
@@ -172,7 +175,7 @@ func (s *Store) LibraryHealthIssues(ctx context.Context, filter LibraryFilter, p
 // supplies for its archetype has an applied candidate or stored artwork the
 // probe accepts (sidecar and embedded covers need no candidate row). Only the
 // requested page is retained in Go.
-func (s *Store) readMissingCovers(ctx context.Context, tx *sql.Tx, scope string, profile LibraryHealthProfile, selected bool, limit, offset int, page *LibraryIssuePage) error {
+func (s *Store) readMissingCovers(ctx context.Context, tx *sql.Tx, scope string, profile LibraryHealthProfile, selected bool, limit, offset int, filter LibraryFilter, page *LibraryIssuePage) error {
 	archetype := `m.media_class`
 	args := []any{}
 	if profile.ClassField != "" {
@@ -181,13 +184,15 @@ func (s *Store) readMissingCovers(ctx context.Context, tx *sql.Tx, scope string,
 		), m.media_class)`
 		args = append(args, profile.ClassField)
 	}
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	//nolint:gosec // G202: the clauses are closed SQL; every value is bound as an argument.
 	rows, err := tx.QueryContext(ctx, `SELECT m.id, m.library_id, m.title, `+archetype+`, (
 			SELECT group_concat(a.slot, ',') FROM artwork_candidate a
 			WHERE a.media_id = m.id AND a.applied = 1
 		)
 		FROM media m
-		WHERE `+issueLiveMedia+`
-		ORDER BY m.library_id, m.title COLLATE NOCASE, m.id`, append(args, scope)...)
+		WHERE `+issueLiveMedia+certClause+`
+		ORDER BY m.library_id, m.title COLLATE NOCASE, m.id`, append(append(args, scope), certArgs...)...)
 	if err != nil {
 		return err
 	}

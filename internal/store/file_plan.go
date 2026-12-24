@@ -312,6 +312,24 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 		Counts:    map[string]int{},
 	}
 
+	// What the caller may not see is left out here, not refused later: a finding
+	// names a path and an item.
+	library, visible, err := s.healthLibraryLocked(ctx, libraryID, filter)
+	if err != nil {
+		return DiskHygieneReport{}, err
+	}
+	if !visible {
+		return DiskHygieneReport{}, ValidationError("unknown library")
+	}
+	tree, err := s.hiddenTreeLocked(ctx, library, filter)
+	if err != nil {
+		return DiskHygieneReport{}, err
+	}
+	hidden, err := s.hiddenMediaLocked(ctx, q, libraryID, []LibraryFilter{filter})
+	if err != nil {
+		return DiskHygieneReport{}, err
+	}
+
 	// Build cataloged media path map and check duplicates & tag-drift.
 	normKey := s.newPlanPaths().lexicalKey
 	folders := s.newUnitFolders(s.catalogR, libraryID, spec, interactive, true)
@@ -346,6 +364,9 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 		}
 		// The walk below goes by the resolved root, the catalog by the saved one.
 		catalogedPaths[normKey(filepath.Join(folders.realDir(filepath.Dir(p)), filepath.Base(p)))] = mediaID
+		if hidden.ids[mediaID] {
+			continue
+		}
 		if oshash != "" {
 			oshashMedia[oshash] = append(oshashMedia[oshash], struct {
 				mediaID MediaID
@@ -505,6 +526,9 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 				return nil
 			}
 			if matchesAnyJunkGlob(name, junkGlobs) {
+				if tree.file(path) || hidden.refuse(ctx, path) != nil {
+					return nil
+				}
 				var sz int64
 				if info, iErr := d.Info(); iErr == nil {
 					sz = info.Size()
@@ -573,7 +597,7 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 						continue
 					}
 					ext := strings.ToLower(filepath.Ext(f))
-					if knownSidecarExts[ext] {
+					if knownSidecarExts[ext] && !tree.file(f) && hidden.refuse(ctx, f) == nil {
 						var sz int64
 						if info, iErr := os.Lstat(f); iErr == nil {
 							sz = info.Size()
@@ -600,7 +624,7 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 			KeepCurrentRoot: policy.KeepCurrentRoot,
 			CollisionPolicy: policy.CollisionPolicy,
 			Spec:            spec,
-		})
+		}, filter)
 		if pErr == nil {
 			for _, m := range plan {
 				if m.refused != "" {
@@ -2338,9 +2362,8 @@ func (s *Store) FilePlanApply(
 			}
 			_ = lRows.Close()
 
-			var origTitle, origSummary string
-			var origYear int
-			if sErr := tx.QueryRowContext(ctx, `SELECT COALESCE(title, ''), COALESCE(year, 0), COALESCE(summary, '') FROM media WHERE id = ?`, act.MediaID).Scan(&origTitle, &origYear, &origSummary); sErr != nil {
+			core, sErr := coreMetadataTx(ctx, tx, act.MediaID)
+			if sErr != nil {
 				rollbackAll()
 				return BulkOpBatch{}, nil, sErr
 			}
@@ -2415,13 +2438,13 @@ func (s *Store) FilePlanApply(
 				}
 				updatedMedia = append(updatedMedia, act.MediaID)
 			}
-			prior, _ := json.Marshal(pathItemCoreMetadataState{
-				LibraryID: req.LibraryID,
-				MediaID:   act.MediaID,
-				Title:     origTitle,
-				Year:      origYear,
-				Summary:   origSummary,
-			})
+			after, sErr := coreMetadataTx(ctx, tx, act.MediaID)
+			if sErr != nil {
+				rollbackAll()
+				return BulkOpBatch{}, nil, sErr
+			}
+			core.LibraryID, core.Changed = req.LibraryID, after.changedFrom(core)
+			prior, _ := json.Marshal(core)
 			if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "media-core", act.SourcePath, "", prior); err != nil {
 				rollbackAll()
 				return BulkOpBatch{}, nil, err
@@ -2552,6 +2575,32 @@ type pathItemCoreMetadataState struct {
 	Title     string    `json:"title"`
 	Year      int       `json:"year"`
 	Summary   string    `json:"summary"`
+	// Changed names those of the three the batch changed. It is nil in an older
+	// journal, and empty where the batch changed none.
+	Changed []string `json:"changed"`
+}
+
+// coreMetadataTx reads the title, year and summary of a Media.
+func coreMetadataTx(ctx context.Context, tx *sql.Tx, id MediaID) (pathItemCoreMetadataState, error) {
+	state := pathItemCoreMetadataState{MediaID: id}
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(title, ''), COALESCE(year, 0), COALESCE(summary, '') FROM media WHERE id = ?`, id).
+		Scan(&state.Title, &state.Year, &state.Summary)
+	return state, err
+}
+
+// changedFrom names the fields that differ from before.
+func (now pathItemCoreMetadataState) changedFrom(before pathItemCoreMetadataState) []string {
+	changed := []string{}
+	if now.Title != before.Title {
+		changed = append(changed, "title")
+	}
+	if now.Year != before.Year {
+		changed = append(changed, "year")
+	}
+	if now.Summary != before.Summary {
+		changed = append(changed, "summary")
+	}
+	return changed
 }
 
 type pathItemWriteTagsState struct {
