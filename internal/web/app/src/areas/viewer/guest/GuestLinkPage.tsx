@@ -22,6 +22,7 @@ import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import { formatClockTime } from "../lib/transport";
 import { GuestPlayer } from "./GuestPlayer";
 import {
@@ -163,6 +164,7 @@ function OpenedLink({ token, onEnded }: { token: string; onEnded: () => void }) 
   const [view, setView] = useState<GuestView | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const showSkeleton = useDelayedLoading(!view && !failed);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -188,7 +190,7 @@ function OpenedLink({ token, onEnded }: { token: string; onEnded: () => void }) 
           </div>
         ) : (
           <div role="status" aria-label={t("loading")}>
-            <Skeleton className="h-40 w-full" />
+            {showSkeleton && <Skeleton className="h-40 w-full" />}
           </div>
         )}
       </GlassCard>

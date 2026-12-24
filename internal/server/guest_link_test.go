@@ -689,6 +689,10 @@ func TestWatchingGuestStaysOnTheLiveDashboard(t *testing.T) {
 		beat("true")
 	}
 	active(1, "while watching")
+	live, err := f.st.ActiveSessions(t.Context(), f.clock(), store.LibraryFilter{Revealed: true})
+	if err != nil || len(live) != 1 || live[0].ProfileName != "Guest link" || live[0].DeviceName != "Guest link" {
+		t.Fatalf("live playback = %+v, %v; want one named as a guest link", live, err)
+	}
 	beat("false")
 	active(0, "after closing the player")
 }

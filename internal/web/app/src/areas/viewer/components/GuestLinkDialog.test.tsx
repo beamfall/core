@@ -128,7 +128,9 @@ describe("GuestLinkDialog", () => {
     ["too many active guest links; stop one first", /too many active/],
     ["this item cannot be shared with a guest link", /^This item cannot be shared/],
   ])("explains a refusal: %s", async (reason, shown) => {
-    vi.mocked(postJSON).mockRejectedValue(new ApiError(reason, 400));
+    vi.mocked(postJSON).mockRejectedValue(
+      new ApiError("POST /api/guest-links failed", 400, { error: reason }),
+    );
     renderDialog();
     await create();
     expect(await screen.findByRole("alert")).toHaveTextContent(shown);

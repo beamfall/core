@@ -177,9 +177,6 @@ func (s *Store) ledgerSessions(ctx context.Context, now time.Time, filter Librar
 				entry.LibraryID = media.LibraryID
 				entry.DurationSeconds = media.DurationSeconds
 			}
-			if strings.HasPrefix(string(r.sessionID), GuestSessionIDPrefix) {
-				entry.DeviceName, entry.ProfileName = guestDisplayName, guestDisplayName
-			}
 			collapsed[k] = entry
 			order = append(order, k)
 		}
@@ -197,6 +194,9 @@ func (s *Store) ledgerSessions(ctx context.Context, now time.Time, filter Librar
 			entry.ProfileTied = false
 		case r.lastActive.Equal(entry.LastActiveAt) && r.profileID != entry.ProfileID:
 			entry.ProfileTied = true
+		}
+		if strings.HasPrefix(string(r.sessionID), GuestSessionIDPrefix) {
+			entry.DeviceName, entry.ProfileName = guestDisplayName, guestDisplayName
 		}
 	}
 

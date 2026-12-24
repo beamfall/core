@@ -314,6 +314,19 @@ func scanGuestLink(scan func(...any) error, more ...any) (GuestLink, error) {
 	return link, nil
 }
 
+// guestVisibleLibraries names the Libraries whose link titles filter may see.
+func guestVisibleLibraries(ctx context.Context, q rowsQueryer, filter LibraryFilter) (map[LibraryID]bool, error) {
+	libraries, err := loadLibraries(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	visible := make(map[LibraryID]bool, len(libraries))
+	for _, library := range libraries {
+		visible[library.ID] = libraryVisible(library, filter)
+	}
+	return visible, nil
+}
+
 // GuestLinks lists links newest first. A link into a Library outside filter
 // keeps its row, so it can still be stopped, but loses its title.
 func (s *Store) GuestLinks(ctx context.Context, filter LibraryFilter, now time.Time) ([]GuestLink, error) {
@@ -322,13 +335,9 @@ func (s *Store) GuestLinks(ctx context.Context, filter LibraryFilter, now time.T
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	libraries, err := loadLibraries(ctx, s.catalogR)
+	visible, err := guestVisibleLibraries(ctx, s.catalogR, filter)
 	if err != nil {
 		return nil, err
-	}
-	visible := map[LibraryID]bool{}
-	for _, library := range libraries {
-		visible[library.ID] = libraryVisible(library, filter)
 	}
 	rows, err := s.catalogR.QueryContext(ctx, `SELECT `+guestLinkColumns+` FROM guest_link k ORDER BY k.created_at_ms DESC, k.id`, timeToMillis(now))
 	if err != nil {
@@ -351,7 +360,7 @@ func (s *Store) GuestLinks(ctx context.Context, filter LibraryFilter, now time.T
 
 // StopGuestLink ends a link for good and returns its guest sessions, whose
 // streams the caller must cut. Stopping twice is not an error.
-func (s *Store) StopGuestLink(ctx context.Context, id string, now time.Time) (GuestLink, []SessionID, error) {
+func (s *Store) StopGuestLink(ctx context.Context, id string, filter LibraryFilter, now time.Time) (GuestLink, []SessionID, error) {
 	var link GuestLink
 	var sessions []SessionID
 	err := s.guestWrite(ctx, func(tx *sql.Tx) error {
@@ -369,6 +378,13 @@ func (s *Store) StopGuestLink(ctx context.Context, id string, now time.Time) (Gu
 		}
 		if err != nil {
 			return err
+		}
+		visible, err := guestVisibleLibraries(ctx, tx, filter)
+		if err != nil {
+			return err
+		}
+		if !visible[link.LibraryID] {
+			link.Title = ""
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM guest_session WHERE link_id = ?`, id)
 		if err != nil {
@@ -627,14 +643,15 @@ func (s *Store) guestPlaceHeld(ctx context.Context, id SessionID, until time.Tim
 	return held, err
 }
 
-// ReleaseGuestPlace gives up the session's viewer place at once.
-func (s *Store) ReleaseGuestPlace(ctx context.Context, id SessionID) error {
+// ReleaseGuestPlace gives up the session's viewer place at once, if mediaID still
+// holds it: a late release must not free the place of an item started since.
+func (s *Store) ReleaseGuestPlace(ctx context.Context, id SessionID, mediaID MediaID) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	_, err := s.catalogW.ExecContext(ctx, `UPDATE guest_session SET watching_until_ms = 0 WHERE id = ?`, id)
+	_, err := s.catalogW.ExecContext(ctx, `UPDATE guest_session SET watching_until_ms = 0 WHERE id = ? AND current_media_id = ?`, id, mediaID)
 	return err
 }
 
@@ -811,9 +828,20 @@ func (s *Store) GuestTargetHolds(ctx context.Context, target ItemTarget, mediaID
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	media, err := s.itemTargetMediaLocked(ctx, target, filter)
-	if err != nil || !slices.ContainsFunc(media, func(item itemMedia) bool { return item.id == mediaID }) {
-		return false, err
+	if target.MediaID != "" {
+		if _, err := s.visibleMediaSQL(ctx, mediaID, filter); err != nil {
+			return false, err
+		}
+	} else {
+		// This runs on every byte request, so it asks about the one Media.
+		reader, tree, args, err := s.entityTreeQueryLocked(ctx, target.EntityID, target.ParentRelations, target.ContainerNests, filter)
+		if err != nil || reader == nil {
+			return false, err
+		}
+		var holds bool
+		if err := reader.QueryRowContext(ctx, tree.holds(), append(args, mediaID)...).Scan(&holds); err != nil || !holds {
+			return false, err
+		}
 	}
 	stored, err := s.guestStoredMediaLocked(ctx, []MediaID{mediaID})
 	return stored[mediaID], err

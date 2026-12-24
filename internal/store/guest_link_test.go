@@ -132,7 +132,8 @@ func TestGuestLinkClosesWhenItsLibraryBecomesRestricted(t *testing.T) {
 	st := openSeeded(t)
 	storeAlphaFile(t, st)
 	ctx, now := context.Background(), time.Now().UTC()
-	if _, err := st.CreateGuestLink(ctx, GuestLinkInput{MediaID: "media-alpha", TokenHash: "hash", Password: guestStorePassword, CreatedBy: "profile-default", Filter: itemOpenFilter}, now); err != nil {
+	created, err := st.CreateGuestLink(ctx, GuestLinkInput{MediaID: "media-alpha", TokenHash: "hash", Password: guestStorePassword, CreatedBy: "profile-default", Filter: itemOpenFilter}, now)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := st.OpenGuestLink(ctx, "hash", guestStorePassword, "secret", now); err != nil {
@@ -146,6 +147,10 @@ func TestGuestLinkClosesWhenItsLibraryBecomesRestricted(t *testing.T) {
 	}
 	if _, _, err := st.OpenGuestLink(ctx, "hash", guestStorePassword, "other", now); !errors.Is(err, ErrGuestLinkRefused) {
 		t.Fatalf("open into a restricted library: %v", err)
+	}
+	stopped, _, err := st.StopGuestLink(ctx, created.ID, itemOpenFilter, now)
+	if err != nil || stopped.StoppedAt.IsZero() || stopped.Title != "" {
+		t.Fatalf("stop into a restricted library = %+v, %v; want it stopped without its title", stopped, err)
 	}
 }
 
@@ -194,6 +199,18 @@ func TestLateRequestCannotTakeBackAGuestPlace(t *testing.T) {
 	}
 	if session, err = st.GuestSessionByID(ctx, session.ID, now); err != nil || session.CurrentMedia != "media-next" {
 		t.Fatalf("current Media = %q, %v", session.CurrentMedia, err)
+	}
+	// A late release of the earlier item leaves the place held as well.
+	for _, step := range []struct {
+		release MediaID
+		held    bool
+	}{{"media-alpha", true}, {"media-next", false}} {
+		if err := st.ReleaseGuestPlace(ctx, session.ID, step.release); err != nil {
+			t.Fatal(err)
+		}
+		if held, err := st.guestPlaceHeld(ctx, session.ID, now); err != nil || held != step.held {
+			t.Fatalf("held after releasing %s = %v, %v; want %v", step.release, held, err, step.held)
+		}
 	}
 }
 

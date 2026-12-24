@@ -10,6 +10,7 @@ import {
   stopGuestLink,
 } from "@/lib/guestLinks";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import type { StringKey } from "@/strings";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
@@ -84,6 +85,7 @@ function GuestLinkRow({ link, onChanged }: { link: GuestLink; onChanged: () => v
 export function GuestLinks() {
   const t = useT();
   const { data, loading, failed, refresh } = useAsync((signal) => fetchGuestLinks(signal), []);
+  const showSkeleton = useDelayedLoading(loading && !data);
 
   useEffect(() => {
     const timer = window.setInterval(() => void refresh(), REFRESH_MS);
@@ -101,7 +103,7 @@ export function GuestLinks() {
       }
     >
       {loading && !data ? (
-        <Skeleton className="h-40 w-full" />
+        showSkeleton && <Skeleton className="h-40 w-full" />
       ) : failed && !data ? (
         <ErrorState message="guestLinksUnavailable" onRetry={() => void refresh()} />
       ) : !data?.length ? (

@@ -254,15 +254,23 @@ func entityTreeMediaSQL(nestLibraryRows, nestRows, relationIn, libIn, certClause
 
 // entityTreeSelect is the tree query split around its column list, so another
 // read of the same tree keeps one definition of what the tree holds.
-type entityTreeSelect struct{ with, from string }
+type entityTreeSelect struct{ with, from, where string }
 
 func (q entityTreeSelect) media() string {
-	return q.with + ` SELECT m.id, MAX(m.duration_seconds) ` + q.from + ` GROUP BY m.id ORDER BY m.id`
+	return q.with + ` SELECT m.id, MAX(m.duration_seconds) ` + q.from + q.where + ` GROUP BY m.id ORDER BY m.id`
 }
 
 // links lists every tree Entity that holds each Media, with the Media's place.
 func (q entityTreeSelect) links() string {
-	return q.with + ` SELECT m.id, subtree.id, r.sort_order ` + q.from + ` ORDER BY m.id, subtree.id`
+	return q.with + ` SELECT m.id, subtree.id, r.sort_order ` + q.from + q.where + ` ORDER BY m.id, subtree.id`
+}
+
+// holds reports whether one Media, bound after the other arguments, is in the
+// tree. It starts from that Media, so the rest of the tree's Media is not read.
+func (q entityTreeSelect) holds() string {
+	return q.with + ` SELECT EXISTS (SELECT 1 FROM media m
+		CROSS JOIN entity_relation r ON r.to_media_id = m.id
+		CROSS JOIN subtree ON subtree.id = r.from_entity_id` + q.where + ` AND m.id = ?)`
 }
 
 func entityTreeSQL(nestLibraryRows, nestRows, relationIn, libIn, certClause string) entityTreeSelect {
@@ -292,7 +300,7 @@ func entityTreeSQL(nestLibraryRows, nestRows, relationIn, libIn, certClause stri
 		)`, from: `
 		FROM subtree
 		CROSS JOIN entity_relation r ON r.from_entity_id = subtree.id
-		CROSS JOIN media m ON m.id = r.to_media_id
+		CROSS JOIN media m ON m.id = r.to_media_id`, where: `
 		WHERE m.trashed_at_ms IS NULL AND m.extra = 0
 			AND m.library_id IN (` + libIn + `)` + certClause}
 }

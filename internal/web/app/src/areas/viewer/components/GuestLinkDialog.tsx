@@ -253,8 +253,10 @@ export function GuestLinkDialog({
 function createError(failure: unknown): StringKey {
   if (!(failure instanceof ApiError)) return "guestLinkCreateFailed";
   if (failure.status !== 400 && failure.status !== 404) return "guestLinkCreateFailed";
-  if (/encrypted/i.test(failure.message)) return "guestLinkCreateEncrypted";
-  if (/too many/i.test(failure.message)) return "guestLinkCreateTooMany";
+  const payload = failure.payload as { error?: unknown } | null | undefined;
+  const reason = typeof payload?.error === "string" ? payload.error : "";
+  if (/encrypted/i.test(reason)) return "guestLinkCreateEncrypted";
+  if (/too many/i.test(reason)) return "guestLinkCreateTooMany";
   return "guestLinkCreateRefused";
 }
 

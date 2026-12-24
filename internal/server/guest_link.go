@@ -45,7 +45,7 @@ var guestUnknownBackoff = store.AuthBackoff{
 type GuestLinkStore interface {
 	CreateGuestLink(ctx context.Context, input store.GuestLinkInput, now time.Time) (store.GuestLink, error)
 	GuestLinks(ctx context.Context, filter store.LibraryFilter, now time.Time) ([]store.GuestLink, error)
-	StopGuestLink(ctx context.Context, id string, now time.Time) (store.GuestLink, []store.SessionID, error)
+	StopGuestLink(ctx context.Context, id string, filter store.LibraryFilter, now time.Time) (store.GuestLink, []store.SessionID, error)
 	GuestLinkAdmits(ctx context.Context, tokenHash string, now time.Time) (bool, error)
 	GuestCredentialIssued(ctx context.Context, secretHash string) (bool, error)
 	GuestLinkIssued(ctx context.Context, tokenHash string) (bool, error)
@@ -55,7 +55,7 @@ type GuestLinkStore interface {
 	GuestTargetHolds(ctx context.Context, target store.ItemTarget, mediaID store.MediaID, filter store.LibraryFilter) (bool, error)
 	ClaimGuestPlace(ctx context.Context, session store.GuestSession, mediaID store.MediaID, now time.Time) error
 	TouchGuestPlace(ctx context.Context, id store.SessionID, mediaID store.MediaID, now time.Time) (store.GuestSession, error)
-	ReleaseGuestPlace(ctx context.Context, id store.SessionID) error
+	ReleaseGuestPlace(ctx context.Context, id store.SessionID, mediaID store.MediaID) error
 	TouchStreamTokenActivity(ctx context.Context, sessionID store.SessionID, profileID store.ProfileID, mediaID store.MediaID, now time.Time) error
 	EndPlayback(ctx context.Context, sessionID store.SessionID, mediaID store.MediaID) error
 	ReserveAuthAttempt(ctx context.Context, action string, keys []string, now time.Time, policy store.AuthBackoff) (store.AuthAttemptReservation, time.Time, error)
@@ -264,7 +264,7 @@ func (s *Server) guestLinkStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.guestLinks.Now().UTC()
-	link, sessions, err := s.guestLinks.Store.StopGuestLink(r.Context(), req.ID, now)
+	link, sessions, err := s.guestLinks.Store.StopGuestLink(r.Context(), req.ID, scope.LibraryFilter(), now)
 	if errors.Is(err, store.ErrGuestLinkNotFound) {
 		writeError(w, r, http.StatusNotFound, store.ErrGuestLinkNotFound.Error())
 		return
@@ -461,7 +461,7 @@ func (s *Server) guestPlaybackInfo(w http.ResponseWriter, r *http.Request) {
 	resp, err := s.playback.Info(r.Context(), scope, req)
 	if err != nil {
 		if session.CurrentMedia != mediaID {
-			_ = s.guestLinks.Store.ReleaseGuestPlace(r.Context(), session.ID)
+			_ = s.guestLinks.Store.ReleaseGuestPlace(r.Context(), session.ID, mediaID)
 		}
 		writePlaybackError(w, r, "guest playback info unavailable", err)
 		return
@@ -498,7 +498,7 @@ func (s *Server) guestHeartbeat(w http.ResponseWriter, r *http.Request) {
 			err = store.ErrGuestLinkInUse
 		}
 	} else if req.MediaID == session.CurrentMedia {
-		err = s.guestLinks.Store.ReleaseGuestPlace(r.Context(), session.ID)
+		err = s.guestLinks.Store.ReleaseGuestPlace(r.Context(), session.ID, req.MediaID)
 	}
 	if err != nil {
 		writeGuestError(w, r, err)
