@@ -178,6 +178,22 @@ preview and again right before each step of the apply.
 - **WHEN** a Library root was saved as a link to its folder
 - **THEN** its files are planned within that root, and correctly named files stay
 
+### Requirement: A move to another Library takes a whole item
+
+A move to another Library SHALL be refused, in the preview and the apply alike, when a file of a
+moved item would stay behind. The reason SHALL NOT name that file. An undo that would split an item
+in this way SHALL change nothing, and the batch SHALL stay available.
+
+#### Scenario: One Part of two
+
+- **WHEN** a move to another Library names one Part of an item, or leaves the other out of the plan
+- **THEN** the item and both of its files stay where they are
+
+#### Scenario: A file that cannot go back
+
+- **WHEN** the undo of such a move cannot put back one file of the item
+- **THEN** nothing is undone, and the undo can be repeated later
+
 ### Requirement: The apply refuses a file that changed
 
 The plan SHALL identify each file it moves or trashes by more than its path,

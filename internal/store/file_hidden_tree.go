@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 )
 
 // libraryCertificationSQL is the certification clause for Media m of library, on
@@ -26,13 +29,19 @@ func libraryCertificationSQL(library Library, encrypted bool, filter LibraryFilt
 type hiddenTree struct {
 	// known has every folder at or above a file of the catalog.
 	known map[string]treeHolds
-	// files are the paths of hidden Media.
-	files map[string]bool
+	// files has the files of hidden Media by fileKey, with those the caller may
+	// see that have the same key.
+	files map[string]*treeNames
 	// roots end the search for a known folder above one the catalog does not know.
 	roots map[string]bool
 	// keys has the folders spelled so far.
 	keys map[string]string
+	// spellings has the keys that differ at most in letter case or Unicode form,
+	// by what they have in common.
+	spellings map[string][]string
 }
+
+type treeNames struct{ hidden, shown []string }
 
 // treeHolds is what a folder holds. The highest wins.
 type treeHolds uint8
@@ -82,7 +91,10 @@ func (s *Store) hiddenTreeLocked(ctx context.Context, library Library, policies 
 		return hiddenTree{}, err
 	}
 	defer rows.Close()
-	tree := hiddenTree{known: map[string]treeHolds{}, files: map[string]bool{}, roots: map[string]bool{}, keys: map[string]string{}}
+	tree := hiddenTree{
+		known: map[string]treeHolds{}, files: map[string]*treeNames{}, roots: map[string]bool{},
+		keys: map[string]string{}, spellings: map[string][]string{},
+	}
 	for _, root := range roots {
 		tree.roots[tree.key(root)] = true
 	}
@@ -100,13 +112,17 @@ func (s *Store) hiddenTreeLocked(ctx context.Context, library Library, policies 
 		switch {
 		case !visible:
 			holds = treeHoldsHidden
-			tree.files[tree.fileKey(path)] = true
+			key, spelled := tree.fileKey(path)
+			if tree.files[key] == nil {
+				tree.files[key] = &treeNames{}
+			}
+			tree.files[key].hidden = append(tree.files[key].hidden, spelled)
 		case missing:
 			holds = treeHoldsGone
 		default:
 			shown = append(shown, path)
 		}
-		for dir := tree.key(filepath.Dir(path)); tree.known[dir] < holds; dir = filepath.Dir(dir) {
+		for dir := tree.key(filepath.Dir(path)); tree.known[dir] < holds; dir = tree.spell(filepath.Dir(dir)) {
 			tree.known[dir] = holds
 		}
 	}
@@ -118,12 +134,16 @@ func (s *Store) hiddenTreeLocked(ctx context.Context, library Library, policies 
 	}
 	// A visible file may lie where a hidden one was.
 	for _, path := range shown {
-		delete(tree.files, tree.fileKey(path))
+		key, spelled := tree.fileKey(path)
+		if files := tree.files[key]; files != nil {
+			files.shown = append(files.shown, spelled)
+		}
 	}
 	return tree, nil
 }
 
-// key spells a folder without its links and letter case, also one that is gone.
+// key names the folder dir, also one that is gone, the same however it is
+// reached.
 func (t hiddenTree) key(dir string) string {
 	key, ok := t.keys[dir]
 	if !ok {
@@ -131,20 +151,86 @@ func (t hiddenTree) key(dir string) string {
 		if existing, rest, err := resolveFolder(real); err == nil {
 			real = filepath.Join(existing, rest)
 		}
-		key = nameKey(real, true, true)
+		key = t.spell(real)
 		t.keys[dir] = key
 	}
 	return key
 }
 
-func (t hiddenTree) fileKey(path string) string {
-	return filepath.Join(t.key(filepath.Dir(path)), nameKey(filepath.Base(path), true, true))
+// spell is key for a path without links. It is the first spelling seen of the
+// folder. Two spellings that may or may not be one folder keep a key each.
+func (t hiddenTree) spell(real string) string {
+	if key, ok := t.keys[real]; ok {
+		return key
+	}
+	common := nameKey(real, true, true)
+	key := real
+	for _, other := range t.spellings[common] {
+		if same, _ := sameFolder(real, other); same {
+			key = other
+			break
+		}
+	}
+	if key == real {
+		t.spellings[common] = append(t.spellings[common], real)
+	}
+	t.keys[real] = key
+	return key
+}
+
+// sameFolder asks the disk whether two spellings reach one folder. It is
+// certain unless neither is there or one cannot be read.
+func sameFolder(a, b string) (same, certain bool) {
+	if a == b {
+		return true, true
+	}
+	first, firstErr := os.Lstat(a)   //nolint:gosec // a folder of a Library, only looked at.
+	second, secondErr := os.Lstat(b) //nolint:gosec // a folder of a Library, only looked at.
+	if firstErr == nil && secondErr == nil {
+		return os.SameFile(first, second), true
+	}
+	return false, firstErr == nil && errors.Is(secondErr, os.ErrNotExist) ||
+		secondErr == nil && errors.Is(firstErr, os.ErrNotExist)
+}
+
+// sameEntry is sameFolder for files, which may have two names in one folder.
+func sameEntry(a, b string) (same, certain bool) {
+	same, certain = sameFolder(a, b)
+	if !same || a == b {
+		return same, certain
+	}
+	names := map[string]bool{}
+	entries, err := os.ReadDir(filepath.Dir(a))
+	for _, entry := range entries {
+		names[entry.Name()] = true
+	}
+	return !names[filepath.Base(a)] || !names[filepath.Base(b)], err == nil
+}
+
+// fileKey is what every spelling of a file has in common, and spelled is this
+// one, in a folder named by its key.
+func (t hiddenTree) fileKey(path string) (key, spelled string) {
+	dir, base := t.key(filepath.Dir(path)), filepath.Base(path)
+	return filepath.Join(dir, nameKey(base, true, true)), filepath.Join(dir, base)
 }
 
 // file reports whether path is a file of a hidden Media, or lies in a hidden
-// folder.
+// folder. A name that may be that of a hidden file is taken for it.
 func (t hiddenTree) file(path string) bool {
-	return len(t.files) > 0 && (t.files[t.fileKey(path)] || t.folder(filepath.Dir(path)))
+	if len(t.files) == 0 {
+		return false
+	}
+	key, spelled := t.fileKey(path)
+	if files := t.files[key]; files != nil && !slices.ContainsFunc(files.shown, func(shown string) bool {
+		same, certain := sameEntry(shown, spelled)
+		return same && certain
+	}) && slices.ContainsFunc(files.hidden, func(hidden string) bool {
+		same, certain := sameEntry(hidden, spelled)
+		return same || !certain
+	}) {
+		return true
+	}
+	return t.folder(filepath.Dir(path))
 }
 
 // folder reports whether path is a hidden folder. One the catalog does not know
@@ -153,12 +239,24 @@ func (t hiddenTree) folder(path string) bool {
 	if len(t.files) == 0 {
 		return false
 	}
-	for dir := t.key(path); ; dir = filepath.Dir(dir) {
-		if holds := t.known[dir]; holds != treeHoldsNothing {
-			return holds == treeHoldsHidden
+	for dir := t.key(path); ; dir = t.spell(filepath.Dir(dir)) {
+		holds := t.known[dir]
+		if holds == treeHoldsHidden || holds != treeHoldsShown && t.maybeHidden(dir) {
+			return true
 		}
-		if t.roots[dir] || dir == filepath.Dir(dir) {
+		if holds != treeHoldsNothing || t.roots[dir] || dir == filepath.Dir(dir) {
 			return false
 		}
 	}
+}
+
+// maybeHidden reports whether dir may be another spelling of a hidden folder.
+func (t hiddenTree) maybeHidden(dir string) bool {
+	return slices.ContainsFunc(t.spellings[nameKey(dir, true, true)], func(other string) bool {
+		if other == dir || t.known[other] != treeHoldsHidden {
+			return false
+		}
+		same, certain := sameFolder(dir, other)
+		return same || !certain
+	})
 }

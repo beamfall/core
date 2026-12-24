@@ -1661,6 +1661,12 @@ func (s *Store) FilePlanApply(
 			}
 		}
 	}
+	// Leaving out an action may leave a file of a Media behind.
+	if req.DestinationLibrary != "" && req.DestinationLibrary != req.LibraryID {
+		if err := s.refuseSplitMoves(ctx, tx, req.LibraryID, req.DestinationLibrary, plan.Actions); err != nil {
+			return BulkOpBatch{}, nil, err
+		}
+	}
 	hasRemainingConflicts := false
 	for _, act := range plan.Actions {
 		if act.Conflict {
