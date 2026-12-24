@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/beamfall/core/internal/tagwrite"
 	sdk "github.com/beamfall/plugin-sdk"
 	"github.com/beamfall/plugin-sdk/filetemplate"
 )
@@ -130,7 +129,7 @@ func (s *Store) OrganizePreviewWithOptions(ctx context.Context, libraryID Librar
 	if len(roots) == 0 {
 		return []FileChange{}, nil
 	}
-	plan, _, err := s.organizePlanWithOptionsLocked(ctx, s.catalogR, libraryID, opts, roots)
+	plan, _, err := s.organizePlanWithOptionsLocked(ctx, s.catalogR, libraryID, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +176,7 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 	if len(roots) == 0 {
 		return BulkOpBatch{}, ValidationError("library has no roots")
 	}
-	plan, _, err := s.organizePlanWithOptionsLocked(ctx, tx, libraryID, opts, roots)
+	plan, _, err := s.organizePlanWithOptionsLocked(ctx, tx, libraryID, opts)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
@@ -190,12 +189,26 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 		return BulkOpBatch{ID: "", Kind: opKindOrganize, Affected: 0}, nil
 	}
 
+	places, err := s.newLibraryPlaces(ctx, tx)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	targets := make([]ownedPath, len(plan))
+	for i, m := range plan {
+		if _, targets[i], err = places.checkAction(libraryID, libraryID, FilePlanAction{
+			Op: "move", SourcePath: m.oldPath, TargetPath: m.newPath, destRoot: m.destRoot,
+		}); err != nil {
+			return BulkOpBatch{}, err
+		}
+	}
+
 	// Trash existing targets first when policy == trash-existing.
 	type trashedExisting struct {
 		trashID      string
 		originalPath string
 		trashPath    string
 		trashDir     string
+		root         string
 		move         managedMove
 	}
 	var trashedList []trashedExisting
@@ -208,21 +221,23 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 		}
 	}
 
-	for _, m := range plan {
+	for i, m := range plan {
 		if !m.trashExisting {
 			continue
 		}
-		existing := m.target.path
-		if err := checkPlannedFile("the file to replace", existing, m.target.info); err != nil {
+		if err := checkPlannedFile("the file to replace", m.target.path, m.target.info); err != nil {
 			rollbackTrashed()
 			return BulkOpBatch{}, err
 		}
+		// The trash knows files by where they really are.
+		existing := filepath.Join(filepath.Dir(targets[i].real), filepath.Base(m.target.path))
+		realRoot := places.roots[targets[i].root].real
 		trID, trErr := newManagedTrashID()
 		if trErr != nil {
 			rollbackTrashed()
 			return BulkOpBatch{}, trErr
 		}
-		trRoot := managedTrashRoot(m.destRoot)
+		trRoot := managedTrashRoot(realRoot)
 		if err := refuseManagedTrashAncestorSymlinks(trRoot); err != nil {
 			rollbackTrashed()
 			return BulkOpBatch{}, err
@@ -260,6 +275,7 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 			originalPath: existing,
 			trashPath:    trPath,
 			trashDir:     trDir,
+			root:         realRoot,
 			move:         mv,
 		})
 	}
@@ -282,7 +298,7 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 
 	pathSeq := 0
 	for _, tr := range trashedList {
-		prior, mErr := json.Marshal(pathItemTrashState{TrashID: tr.trashID, Root: filepath.Dir(filepath.Dir(filepath.Dir(tr.trashDir)))})
+		prior, mErr := json.Marshal(pathItemTrashState{TrashID: tr.trashID, LibraryID: libraryID, Root: tr.root})
 		if mErr != nil {
 			rollbackTrashed()
 			return BulkOpBatch{}, mErr
@@ -460,81 +476,6 @@ func (s *Store) MergeApply(ctx context.Context, libraryID LibraryID, keepID Medi
 
 // ---- undo item handlers (called from UndoBatch) ----
 
-// undoFileMoveItemTx moves one file (and any journaled companions) back to its
-// prior path on disk and repoints the media_file.path and sidecar caption rows.
-func (s *Store) undoFileMoveItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) (organizeMove, bool, error) {
-	var state fileMoveItemState
-	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
-		return organizeMove{}, false, err
-	}
-	move := organizeMove{mediaID: item.MediaID, oldPath: state.NewPath, newPath: state.OldPath}
-	for _, c := range state.Companions {
-		move.companions = append(move.companions, companionMovePlan{
-			oldPath: c.NewPath,
-			newPath: c.OldPath,
-			oldRel:  c.NewRel,
-			newRel:  c.OldRel,
-		})
-	}
-	prepared, err := s.prepareFileMoves([]organizeMove{move})
-	moved := false
-	if err == nil {
-		move = prepared[0]
-		err = executeManagedMove(move.move, state.NewPath, state.OldPath)
-		moved = err == nil
-	}
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return organizeMove{}, false, err
-		}
-		moved = false
-	}
-	var renamedRels [][2]string
-	for i := range move.companions {
-		c := move.companions[i]
-		if cErr := executeManagedMove(c.move, c.oldPath, c.newPath); cErr != nil && !errors.Is(cErr, os.ErrNotExist) {
-			return move, moved, cErr
-		}
-		if c.oldRel != c.newRel && c.oldRel != "" && c.newRel != "" {
-			renamedRels = append(renamedRels, [2]string{c.oldRel, c.newRel})
-		}
-	}
-	for _, rw := range state.CompanionRewrites {
-		if len(rw.OrigBytes) == 0 || rw.OldPath == "" {
-			continue
-		}
-		if cwRoot, oErr := openManagedDir(filepath.Dir(rw.OldPath)); oErr == nil {
-			base := filepath.Base(rw.OldPath)
-			if id, idErr := tagwrite.StatIdentity(cwRoot, base); idErr == nil {
-				_, _ = tagwrite.AtomicWriteFile(cwRoot, base, rw.OrigBytes, &id, tagwrite.WriteOptions{PreserveTimestamps: true})
-			}
-			_ = cwRoot.Close()
-		}
-	}
-	_, err = tx.ExecContext(ctx,
-		`UPDATE media_file SET path = ?, mtime_ms = 0 WHERE media_id = ? AND path = ?`,
-		state.OldPath, item.MediaID, state.NewPath)
-	if err != nil {
-		return move, moved, err
-	}
-	if state.SourceLibraryID != "" && state.TargetLibraryID != "" && state.SourceLibraryID != state.TargetLibraryID {
-		if _, lErr := tx.ExecContext(ctx,
-			`UPDATE media SET library_id = ? WHERE id = ?`,
-			state.SourceLibraryID, item.MediaID); lErr != nil {
-			return move, moved, lErr
-		}
-	}
-	if len(renamedRels) > 0 {
-		if err := updateSidecarCaptionRelPathsTx(ctx, tx, state.OldPath, renamedRels); err != nil {
-			return move, moved, err
-		}
-	}
-	_, err = tx.ExecContext(ctx,
-		`UPDATE subscription_seen_entry SET path = ? WHERE path = ?`,
-		state.OldPath, state.NewPath)
-	return move, moved, err
-}
-
 const errUndoMergedVersionText = "an item in this batch was later merged into another item as a Version; undo that merge first"
 
 func undoMergeItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem, now time.Time) (bool, error) {
@@ -573,6 +514,8 @@ type organizeMove struct {
 	current  plannedEntry
 	target   plannedEntry
 	respells bool
+	// refused says why the wanted name is no place for this file.
+	refused string
 }
 
 func normalizeOrganizeOptions(opts OrganizeOptions) (OrganizeOptions, error) {
@@ -724,7 +667,6 @@ func (s *Store) organizePlanWithOptionsLocked(
 	q catalogQueryer,
 	libraryID LibraryID,
 	opts OrganizeOptions,
-	roots []string,
 ) (plan, skipped []organizeMove, err error) {
 	owner, familyScope, err := s.libraryFileManagementLocked(ctx, q, libraryID)
 	if err != nil {
@@ -746,18 +688,13 @@ func (s *Store) organizePlanWithOptionsLocked(
 		return nil, nil, err
 	}
 
-	targetRoot := ""
+	places, err := s.newLibraryPlaces(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	targetRoot := -1
 	if opts.TargetRoot != "" {
-		cleanTarget := filepath.Clean(opts.TargetRoot)
-		found := false
-		for _, r := range roots {
-			if filepath.Clean(r) == cleanTarget {
-				targetRoot = r
-				found = true
-				break
-			}
-		}
-		if !found {
+		if targetRoot = places.savedRoot(libraryID, opts.TargetRoot); targetRoot < 0 {
 			return nil, nil, ValidationError("organize target root is not a visible root of this library")
 		}
 	}
@@ -938,10 +875,17 @@ func (s *Store) organizePlanWithOptionsLocked(
 			continue
 		}
 
-		owningRoot := owningRootForPath(roots, r.oldPath)
+		own, ownErr := places.owner(libraryID, r.oldPath)
+		if ownErr != nil {
+			keep.conflictMsg = ownErr.Error()
+			hold(r.oldPath, r.id)
+			skipped = append(skipped, keep)
+			continue
+		}
+		owningRoot := own.spelled
 		destRoot := owningRoot
-		if targetRoot != "" {
-			destRoot = targetRoot
+		if targetRoot >= 0 && !places.sameRoot(targetRoot, own.root) {
+			destRoot = places.roots[targetRoot].saved
 		}
 		relSlash := rel
 		if ext != "" && !strings.HasSuffix(strings.ToLower(relSlash), strings.ToLower(ext)) {
@@ -952,8 +896,11 @@ func (s *Store) organizePlanWithOptionsLocked(
 			destRoot = owningRoot
 			newPath = filepath.Join(filepath.Dir(r.oldPath), filepath.Base(newPath))
 		}
-		if err := assertUnderRoot(destRoot, newPath); err != nil {
-			return nil, nil, err
+		if _, refusal := places.inRoot(libraryID, destRoot, newPath); refusal != nil {
+			hold(r.oldPath, r.id)
+			keep.newPath, keep.refused = newPath, refusal.Error()
+			moves = append(moves, keep)
+			continue
 		}
 		newPath = paths.spell(destRoot, newPath)
 		current, err := paths.onDisk(owningRoot, r.oldPath)
@@ -1003,8 +950,12 @@ func (s *Store) organizePlanWithOptionsLocked(
 
 	moving := make(map[string]bool, len(moves))
 	units := make([]FileUnit, len(moves))
+	folders := s.newUnitFolders(q, libraryID, opts.Spec, owner.InteractiveSidecars, true)
 	for i, m := range moves {
-		units[i], err = s.resolveFileUnitLocked(ctx, q, libraryID, m.oldPath, opts.Spec, owner.InteractiveSidecars)
+		if m.refused != "" {
+			continue
+		}
+		units[i], err = folders.resolve(ctx, m.oldPath)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1015,6 +966,15 @@ func (s *Store) organizePlanWithOptionsLocked(
 	}
 	plan = make([]organizeMove, 0, len(moves))
 	for i, m := range moves {
+		if m.refused != "" {
+			if opts.CollisionPolicy == OrganizeCollisionSkip {
+				skipped = append(skipped, m.keptInPlace(m.refused))
+			} else {
+				m.conflict, m.conflictMsg = true, m.refused
+				plan = append(plan, m)
+			}
+			continue
+		}
 		// Collision detection: intra-batch (including intra-media multi-version/part)
 		// and existing on-disk targets.
 		key := paths.key(m.newPath)
@@ -1037,7 +997,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 					hold(m.oldPath, m.mediaID)
 					continue
 				}
-				suffixed, ok := findFreeSuffixedPath(m.newPath, m.destRoot, paths.key, plannedTargets)
+				suffixed, ok := findFreeSuffixedPath(m.newPath, paths.key, plannedTargets)
 				if !ok {
 					conflictMsg = "could not allocate unique suffixed path for " + m.newPath
 				} else {
@@ -1105,28 +1065,13 @@ func (m organizeMove) keptInPlace(reason string) organizeMove {
 	return organizeMove{mediaID: m.mediaID, title: m.title, oldPath: m.oldPath, newPath: m.oldPath, conflictMsg: reason}
 }
 
-func owningRootForPath(roots []string, path string) string {
-	for _, r := range roots {
-		if pathWithinRoot(r, path) {
-			return r
-		}
-	}
-	if len(roots) > 0 {
-		return roots[0]
-	}
-	return ""
-}
-
-func findFreeSuffixedPath(target, destRoot string, key func(string) string, planned map[string]MediaID) (string, bool) {
+func findFreeSuffixedPath(target string, key func(string) string, planned map[string]MediaID) (string, bool) {
 	dir := filepath.Dir(target)
 	base := filepath.Base(target)
 	ext := filepath.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
 	for i := 2; i <= 1000; i++ {
 		cand := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
-		if err := assertUnderRoot(destRoot, cand); err != nil {
-			return "", false
-		}
 		if _, exists := planned[key(cand)]; exists {
 			continue
 		}
@@ -1539,12 +1484,4 @@ func templateHasTraversal(template string) bool {
 		}
 	}
 	return false
-}
-
-func assertUnderRoot(root, target string) error {
-	rel, err := filepath.Rel(root, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return ValidationError("organize target escapes the library root: " + target)
-	}
-	return nil
 }

@@ -136,3 +136,60 @@ the preview and the apply SHALL come from the same plan.
 
 - **WHEN** a user renames files in place with a preset's file name
 - **THEN** the files applied are the files previewed, each in its own folder
+
+### Requirement: The preview names every file it trashes
+
+Each row of a preview SHALL list every file and folder it moves to the trash:
+the one it trashes with its companions, or the one it replaces. A companion that
+several rows share SHALL be listed once, and SHALL stay in place while a
+cataloged file that uses it stays.
+
+#### Scenario: A name is taken under the trash-existing policy
+
+- **WHEN** the policy is trash-existing and an uncataloged file has the new name
+- **THEN** the row names that file as going to the trash, in the API and the dialog
+
+#### Scenario: One part of a two-part item
+
+- **WHEN** a user trashes one part of an item whose parts share a companion
+- **THEN** the companion stays with the other part
+
+### Requirement: A file stays in its own Library root
+
+Organize, rename, move, trash and undo SHALL resolve each path, and SHALL refuse
+one that lies outside the Library root it belongs to, in a Library nested below
+that root, in the trash, or behind a link that leads out. Roots SHALL be told
+apart by the folder they resolve to, not by spelling. The check SHALL run for the
+preview and again right before each step of the apply.
+
+#### Scenario: A title equal to a nested Library's folder
+
+- **WHEN** a template would place a file in a folder that is the root of another Library
+- **THEN** the row is a conflict that says so, and nothing moves there
+
+#### Scenario: A root saved through a link
+
+- **WHEN** a Library root was saved as a link to its folder
+- **THEN** its files are planned within that root, and correctly named files stay
+
+### Requirement: The apply refuses a file that changed
+
+The plan SHALL identify each file it moves or trashes by more than its path. A
+file replaced after the preview SHALL make the apply stop before it is moved.
+
+#### Scenario: The file is replaced after the preview
+
+- **WHEN** another file takes the path of a planned file before the apply
+- **THEN** the apply reports that the preview is stale, and nothing moves
+
+### Requirement: Undo restores what it can
+
+An undo SHALL put back every file that still exists and SHALL report each one it
+could not put back, with the reason: it is gone, another file has its place, its
+old place is no longer in its Library, or its text could not be restored. While a
+Library root is unavailable, the undo SHALL fail and stay available.
+
+#### Scenario: One file is missing
+
+- **WHEN** one file of a batch was deleted after the apply
+- **THEN** the undo restores the others and names the missing one

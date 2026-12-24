@@ -819,6 +819,10 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 		return BulkOpBatch{}, err
 	}
 	defer release()
+	places, err := s.newLibraryPlaces(ctx, tx)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
 	plan := make([]organizeMove, 0, len(renames))
 	for _, rename := range renames {
 		source, root, err := s.managedExistingPathLocked(ctx, libraryID, rename.Path, live)
@@ -838,10 +842,21 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 		if source.Path == target {
 			continue
 		}
-		mediaID, title, err := s.mediaForManagedFilePath(ctx, libraryID, source.Path)
+		own, _, err := places.checkAction(libraryID, libraryID, FilePlanAction{
+			Op: "rename", SourcePath: source.Path, TargetPath: target, destRoot: root,
+		})
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
+		own, mediaID, title, err := s.catalogedAs(ctx, places, own)
+		if err != nil {
+			return BulkOpBatch{}, err
+		}
+		if mediaID == "" {
+			return BulkOpBatch{}, ValidationError("managed path is not cataloged media")
+		}
+		source.Path, root = own.path, own.spelled
+		target = filepath.Join(filepath.Dir(source.Path), rename.Name)
 		unit, err := s.resolveFileUnitLocked(ctx, tx, libraryID, source.Path, nil, nil)
 		if err != nil {
 			return BulkOpBatch{}, err
@@ -954,6 +969,9 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	} else if !info.Mode().IsRegular() && !info.IsDir() {
 		return ManagedTrash{}, ValidationError("only files and folders can be deleted")
 	}
+	if err := s.checkManagedAction(ctx, tx, libraryID, libraryID, FilePlanAction{Op: "trash", SourcePath: source.Path}); err != nil {
+		return ManagedTrash{}, err
+	}
 	aliases, err := s.managedRootAliasesLocked(ctx, libraryID, root)
 	if err != nil {
 		return ManagedTrash{}, err
@@ -977,11 +995,19 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	}
 	var companionMoves []trashedCompanionMove
 	if source.Kind == "file" {
-		unit, unitErr := s.resolveFileUnitLocked(ctx, tx, libraryID, source.Path, nil, nil)
+		folders := s.newUnitFolders(tx, libraryID, nil, nil, false)
+		unit, unitErr := folders.resolve(ctx, source.Path)
 		if unitErr != nil {
 			return ManagedTrash{}, unitErr
 		}
+		needed, neededErr := folders.neededBy(ctx, []string{source.Path})
+		if neededErr != nil {
+			return ManagedTrash{}, neededErr
+		}
 		for i, c := range unit.Companions {
+			if needed[c.Path] {
+				continue // Another file still uses it.
+			}
 			trashName := fmt.Sprintf("%03d-%s", i, filepath.Base(c.Path))
 			cTrashPath := filepath.Join(trashDir, "companions", trashName)
 			cMove, prepErr := s.prepareManagedMove(c.Path, cTrashPath)
@@ -1701,6 +1727,11 @@ func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live Li
 	if err := validateManagedTarget(root, target); err != nil {
 		return ManagedPath{}, err
 	}
+	if err := s.checkManagedAction(ctx, tx, libraryID, libraryID, FilePlanAction{
+		Op: "rename", SourcePath: source.Path, TargetPath: target, destRoot: root,
+	}); err != nil {
+		return ManagedPath{}, err
+	}
 	aliases, err := s.managedRootAliasesLocked(ctx, libraryID, root)
 	if err != nil {
 		return ManagedPath{}, err
@@ -1812,23 +1843,28 @@ func (s *Store) managedExistingPathLocked(ctx context.Context, libraryID Library
 	if !rootOK {
 		return ManagedPath{}, "", ValidationError("path is outside the library roots")
 	}
-	for _, root := range roots {
-		if pathWithinRoot(root, selected) {
-			if isManagedTrashInternal(root, selected) {
-				return ManagedPath{}, "", ValidationError("managed trash internals cannot be mutated")
-			}
-			info, err := os.Lstat(selected)
-			if err != nil {
-				return ManagedPath{}, "", err
-			}
-			kind := "file"
-			if info.IsDir() {
-				kind = "folder"
-			}
-			return ManagedPath{Path: selected, Kind: kind}, root, nil
+	// One root may lie below another: the innermost holds the path.
+	root := ""
+	for _, candidate := range roots {
+		if pathWithinRoot(candidate, selected) && len(candidate) > len(root) {
+			root = candidate
 		}
 	}
-	return ManagedPath{}, "", ValidationError("path is outside the library roots")
+	if root == "" {
+		return ManagedPath{}, "", ValidationError("path is outside the library roots")
+	}
+	if isManagedTrashInternal(root, selected) {
+		return ManagedPath{}, "", ValidationError("managed trash internals cannot be mutated")
+	}
+	info, err := os.Lstat(selected)
+	if err != nil {
+		return ManagedPath{}, "", err
+	}
+	kind := "file"
+	if info.IsDir() {
+		kind = "folder"
+	}
+	return ManagedPath{Path: selected, Kind: kind}, root, nil
 }
 
 func (s *Store) mediaForManagedFilePath(ctx context.Context, libraryID LibraryID, path string) (MediaID, string, error) {

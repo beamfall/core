@@ -27,11 +27,11 @@ func TestBuildTagRestoreMapLimitsToWrittenKeys(t *testing.T) {
 
 func TestLongerStemOwnsItsSidecars(t *testing.T) {
 	rules := buildMergedCompanionRules(nil, nil)
-	longer := []string{"movie.part.ii.mp4"}
-	if !ownedByLongerStem("Movie.Part.II.srt", longer, rules) {
+	folder := unitFolder{stems: map[string][]string{"movie": {"movie.mp4"}, "movie.part.ii": {"movie.part.ii.mp4"}}}
+	if !folder.belongsToLongerStem("Movie.Part.II.srt", "movie", rules) {
 		t.Error("a sidecar of the longer title was claimed")
 	}
-	if ownedByLongerStem("Movie.en.srt", longer, rules) {
+	if folder.belongsToLongerStem("Movie.en.srt", "movie", rules) {
 		t.Error("the shorter title lost its own sidecar")
 	}
 }

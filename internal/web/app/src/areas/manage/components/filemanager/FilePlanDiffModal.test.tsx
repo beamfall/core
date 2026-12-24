@@ -1,7 +1,9 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render as renderBare, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { FilePlanPreviewInfo } from "@/lib/graphql";
+import { I18nProvider } from "@/lib/i18n";
 import { FilePlanDiffModal } from "./FilePlanDiffModal";
 
 const PLAN_WITH_CONFLICT: FilePlanPreviewInfo = {
@@ -42,7 +44,45 @@ const PLAN_WITH_CONFLICT: FilePlanPreviewInfo = {
   ],
 };
 
+const render = (ui: ReactElement) => renderBare(ui, { wrapper: I18nProvider });
+
 describe("FilePlanDiffModal", () => {
+  it("names every file a row sends to the trash", () => {
+    const [move] = PLAN_WITH_CONFLICT.actions;
+    render(
+      <FilePlanDiffModal
+        open
+        onOpenChange={vi.fn()}
+        plan={{
+          ...PLAN_WITH_CONFLICT,
+          hasConflicts: false,
+          actions: [
+            { ...move, trashedPaths: [move.newPath] },
+            { ...move, id: "act-2", sidecarCount: 0 },
+            {
+              id: "act-3",
+              kind: "trash",
+              oldPath: "/media/Old.mkv",
+              newPath: "",
+              sidecars: ["/media/Old.srt"],
+              trashedPaths: ["/media/Old.mkv", "/media/Old.srt"],
+              conflict: false,
+            },
+          ],
+        }}
+        collisionPolicy="trash-existing"
+        onApply={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("plan-action-act-1")).toHaveTextContent(
+      `Goes to the trash: ${move.newPath}`,
+    );
+    expect(screen.getByTestId("plan-action-act-2")).not.toHaveTextContent("trash");
+    expect(screen.getByTestId("plan-action-act-3")).toHaveTextContent(
+      "Goes to the trash: /media/Old.mkvGoes to the trash: /media/Old.srt",
+    );
+  });
+
   it("blocks a move with a plan-level companion conflict", () => {
     render(
       <FilePlanDiffModal

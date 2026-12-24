@@ -1278,9 +1278,11 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 	if destFolder.Kind != "folder" {
 		return ManagedMovePlan{}, movePlanInternal{}, ValidationError("destination path is not a folder")
 	}
-	if err := s.rejectNestedLibraryRootLocked(ctx, destinationLibraryID, destRoot, destFolder.Path); err != nil {
+	places, err := s.newLibraryPlaces(ctx, s.catalogR)
+	if err != nil {
 		return ManagedMovePlan{}, movePlanInternal{}, err
 	}
+	folders := s.newUnitFolders(s.catalogR, sourceLibraryID, spec, nil, len(paths) > 1)
 
 	plan := ManagedMovePlan{
 		SourceLibraryID:      sourceLibraryID,
@@ -1301,11 +1303,13 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 		}
 		seenSources[srcPath] = true
 		target := filepath.Join(destFolder.Path, filepath.Base(srcPath))
-		if err := validateManagedTarget(destRoot, target); err != nil {
-			return err
-		}
 		if srcPath == target {
 			return nil
+		}
+		if _, _, err := places.checkAction(sourceLibraryID, destinationLibraryID, FilePlanAction{
+			Op: "move", SourcePath: srcPath, TargetPath: target, destRoot: destRoot,
+		}); err != nil {
+			return err
 		}
 		conflict := false
 		conflictReason := ""
@@ -1351,19 +1355,20 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 		var mediaID MediaID
 		var unit FileUnit
 		if src.Kind == "file" {
-			if id, _, mediaErr := s.mediaForManagedFilePath(ctx, sourceLibraryID, src.Path); mediaErr == nil {
-				mediaID = id
+			own, ownErr := places.owner(sourceLibraryID, src.Path)
+			if ownErr != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, ownErr
 			}
-			unit, err = s.resolveFileUnitLocked(ctx, s.catalogR, sourceLibraryID, src.Path, spec, nil)
+			if _, mediaID, _, err = s.catalogedAs(ctx, places, own); err != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, err
+			}
+			unit, err = folders.resolve(ctx, src.Path)
 			if err != nil {
 				return ManagedMovePlan{}, movePlanInternal{}, err
 			}
 			if mediaID != "" && unit.movableDirectory(srcRoot) {
 				if pathWithinRoot(unit.FolderUnitDir, destFolder.Path) {
 					return ManagedMovePlan{}, movePlanInternal{}, ValidationError("folder cannot be moved into itself")
-				}
-				if err := s.rejectNestedLibraryRootLocked(ctx, sourceLibraryID, srcRoot, unit.FolderUnitDir); err != nil {
-					return ManagedMovePlan{}, movePlanInternal{}, err
 				}
 				if err := addPlanned(unit.FolderUnitDir, srcRoot, "folder", ""); err != nil {
 					return ManagedMovePlan{}, movePlanInternal{}, err

@@ -1955,7 +1955,7 @@ export async function organizeApply(libraryID: string, template: string): Promis
 }
 
 const UNDO_BATCH_MUTATION =
-  "mutation UndoBatch($batchID: String!) { undoBatch(batchID: $batchID) { batchID kind affected } }";
+  "mutation UndoBatch($batchID: String!) { undoBatch(batchID: $batchID) { batchID kind affected notRestored { path reason } } }";
 
 /** UndoBatch — roll back a previously applied bulk-edit/organize batch. */
 export async function undoBatch(batchID: string): Promise<BatchResultInfo> {

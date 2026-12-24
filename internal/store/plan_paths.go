@@ -312,6 +312,19 @@ func checkPlannedFile(what, path string, planned os.FileInfo) error {
 	return nil
 }
 
+// checkPlannedSource refuses a source that is not the one the plan listed. A
+// folder is known by its identity alone: what is in it may change.
+func checkPlannedSource(act FilePlanAction) error {
+	if act.info == nil || !act.info.IsDir() {
+		return checkPlannedFile("the file", act.SourcePath, act.info)
+	}
+	now, err := os.Lstat(act.SourcePath)
+	if err == nil && !os.SameFile(act.info, now) {
+		err = ValidationError("the folder changed since the plan was made: " + act.SourcePath)
+	}
+	return err
+}
+
 // removeRespelledFolder removes an empty folder that answers to name but is
 // listed under another spelling, as a later plan may leave one, so that name
 // can be created as it was. A folder with anything in it stays.

@@ -20,6 +20,8 @@ export interface FilePlanActionInfo {
   newPath: string;
   sidecars?: string[];
   sidecarCount?: number;
+  /** Files and folders this step moves to the trash. */
+  trashedPaths?: string[];
   tagDiffs?: FilePlanTagDiffInfo[];
   conflict: boolean;
   conflictReason?: string;
@@ -157,7 +159,7 @@ const FILE_PLAN_PREVIEW_QUERY = `query FilePlanPreview(
     planHash kind libraryID collisionPolicy hasConflicts
     summary { totalActions moveCount renameCount tagWriteCount sidecarCount conflictCount }
     actions {
-      id mediaID kind oldPath newPath sidecars sidecarCount conflict conflictReason
+      id mediaID kind oldPath newPath sidecars sidecarCount trashedPaths conflict conflictReason
       tagDiffs { field oldValue newValue source }
     }
   }

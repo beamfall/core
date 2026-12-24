@@ -1720,6 +1720,8 @@ export interface BatchResultInfo {
   batchID: string;
   kind: string;
   affected: number;
+  /** What an undo could not put back. */
+  notRestored?: { path: string; reason: string }[];
 }
 
 /** A typed Media field value (graph.BulkEditFieldInfo). */

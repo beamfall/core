@@ -71,6 +71,8 @@ export const mediaManagerStrings = {
     mediaManagerUnmatchedBadge: "Unmatched",
     mediaManagerMissingArtBadge: "No artwork",
     mediaManagerDropArtwork: "Drop artwork image here or choose file",
+    filePlanGoesToTrash: "Goes to the trash: {path}",
+    undoNotRestored: "Undone, but these files could not be put back:",
   },
   fr: {
     mediaManagerTitle: "Gestionnaire de médias",
@@ -143,6 +145,8 @@ export const mediaManagerStrings = {
     mediaManagerUnmatchedBadge: "Non associé",
     mediaManagerMissingArtBadge: "Sans image",
     mediaManagerDropArtwork: "Déposez une image ici ou choisissez un fichier",
+    filePlanGoesToTrash: "Ira dans la corbeille : {path}",
+    undoNotRestored: "Annulé, mais ces fichiers n’ont pas pu être remis en place :",
   },
   de: {
     mediaManagerTitle: "Medienmanager",
@@ -217,6 +221,8 @@ export const mediaManagerStrings = {
     mediaManagerUnmatchedBadge: "Nicht zugeordnet",
     mediaManagerMissingArtBadge: "Kein Bild",
     mediaManagerDropArtwork: "Bild hier ablegen oder Datei wählen",
+    filePlanGoesToTrash: "Kommt in den Papierkorb: {path}",
+    undoNotRestored: "Rückgängig gemacht, aber diese Dateien konnten nicht zurückgelegt werden:",
   },
   es: {
     mediaManagerTitle: "Gestor de medios",
@@ -289,6 +295,8 @@ export const mediaManagerStrings = {
     mediaManagerUnmatchedBadge: "Sin coincidencia",
     mediaManagerMissingArtBadge: "Sin imagen",
     mediaManagerDropArtwork: "Suelta una imagen aquí o elige archivo",
+    filePlanGoesToTrash: "Irá a la papelera: {path}",
+    undoNotRestored: "Se deshizo, pero estos archivos no se pudieron devolver a su lugar:",
   },
   pt: {
     mediaManagerTitle: "Gerenciador de mídia",
@@ -361,5 +369,7 @@ export const mediaManagerStrings = {
     mediaManagerUnmatchedBadge: "Sem correspondência",
     mediaManagerMissingArtBadge: "Sem imagem",
     mediaManagerDropArtwork: "Solte uma imagem aqui ou escolha um arquivo",
+    filePlanGoesToTrash: "Irá para a lixeira: {path}",
+    undoNotRestored: "Desfeito, mas estes arquivos não puderam voltar ao lugar:",
   },
 } as const;

@@ -133,6 +133,7 @@ import {
   type UploadPlacementKind,
   type UploadPlacementMode,
 } from "../lib/smartUploadPlanner";
+import { undoProblems } from "../lib/undoProblems";
 
 type InspectorTarget =
   | { kind: "item"; mediaID: string }
@@ -687,6 +688,7 @@ export function MediaManagerPage() {
       const res = await undoBatch(batchID);
       setNotice(`Undid ${res.kind} (${res.affected} affected).`);
       await refreshWorkspace();
+      setError(undoProblems(res, t));
     } catch {
       setError("Could not undo batch.");
     } finally {

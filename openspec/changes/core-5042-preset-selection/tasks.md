@@ -10,6 +10,10 @@
 - [x] 1.8 Tell files apart as their own volume does, and never collide with itself
 - [x] 1.9 Move exactly the companions the preview lists, and show taken names
 - [x] 1.10 Leave files that describe a show or season where they are
+- [x] 1.11 Name every file a row trashes, in the API and the web dialog
+- [x] 1.12 Keep every path in its own Library root, with one check for plan, apply and undo
+- [x] 1.13 Undo what is left of a batch and report the rest
+- [x] 1.14 Stop an apply when a planned file changed, and list each folder once per plan
 
 ## 2. Releases
 

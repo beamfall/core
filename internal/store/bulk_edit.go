@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/beamfall/core/internal/tagwrite"
 )
 
 // Bulk metadata edit with the shared dry-run / batch-undo envelope (ADR-0009
@@ -58,6 +56,15 @@ type BulkOpBatch struct {
 	ID       string
 	Kind     string
 	Affected int
+	// NotRestored lists what an undo could not put back. The rest of the batch
+	// is undone.
+	NotRestored []UndoProblem
+}
+
+// UndoProblem names a file an undo could not put back, and why.
+type UndoProblem struct {
+	Path   string
+	Reason string
 }
 
 // bulkEditItemState is the per-item journal snapshot for a bulk edit. Edited
@@ -396,33 +403,26 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	}
 
 	var createdUndoDirs []string
-	var pathUndoMoves []pathUndoMove
-	var diskMoves []organizeMove
-	var journal tagwrite.Journal
+	undo, err := s.newBatchUndo(ctx, tx, now)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
 	fail := func(err error) (BulkOpBatch, error) {
-		if rollbackErr := journal.Finish(false); rollbackErr != nil {
-			err = errors.Join(err, rollbackErr)
-		}
-		for i := len(pathUndoMoves) - 1; i >= 0; i-- {
-			pm := pathUndoMoves[i]
-			err = errors.Join(err, executeManagedMove(pm.move, pm.dst, pm.src))
-		}
-		compErr := compensateFileMoves(err, diskMoves)
+		err = undo.rollback(err)
 		for i := len(createdUndoDirs) - 1; i >= 0; i-- {
 			if pRoot, oErr := openManagedDir(filepath.Dir(createdUndoDirs[i])); oErr == nil {
 				_ = pRoot.Remove(filepath.Base(createdUndoDirs[i]))
 				_ = pRoot.Close()
 			}
 		}
-		return BulkOpBatch{}, compErr
+		return BulkOpBatch{}, err
 	}
 
 	reverted := 0
 	// Recreate any pruned empty directories before moving files back.
 	if len(pathItems) > 0 {
-		n, dirs, mvComp, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, true, now, &journal)
-		createdUndoDirs = append(createdUndoDirs, dirs...)
-		pathUndoMoves = append(pathUndoMoves, mvComp...)
+		n, dirs, err := undo.undoPathItemsTx(ctx, pathItems, true)
+		createdUndoDirs = dirs
 		if err != nil {
 			return fail(err)
 		}
@@ -455,11 +455,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
 		case opKindOrganize, opKindMove, opKindFileRename:
-			move, moved, err := s.undoFileMoveItemTx(ctx, tx, item)
-			if moved {
-				diskMoves = append(diskMoves, move)
-			}
-			if err != nil {
+			if err := undo.undoFileMoveTx(ctx, item, libraryID); err != nil {
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
@@ -494,8 +490,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	// moves have vacated any colliding targets.
 	var trashDirsToRemove []string
 	if len(pathItems) > 0 {
-		n, dirs, mvComp, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, false, now, &journal)
-		pathUndoMoves = append(pathUndoMoves, mvComp...)
+		n, dirs, err := undo.undoPathItemsTx(ctx, pathItems, false)
 		if err != nil {
 			return fail(err)
 		}
@@ -505,7 +500,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return fail(err)
 	}
-	if err := journal.Finish(true); err != nil {
+	if err := undo.journal.Finish(true); err != nil {
 		slog.Error("clean up committed tag undo", "batch", batchID, "error", err)
 	}
 	for _, td := range trashDirsToRemove {
@@ -520,7 +515,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 			slog.Warn("media outbox event append failed", "kind", ev.kind, "media", ev.id, "error", eventErr)
 		}
 	}
-	return BulkOpBatch{ID: batchID, Kind: kind, Affected: reverted}, nil
+	return BulkOpBatch{ID: batchID, Kind: kind, Affected: reverted, NotRestored: undo.problems}, nil
 }
 
 // undoBulkEditItemTx restores one bulk-edit item's prior field values. Every

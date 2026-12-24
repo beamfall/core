@@ -52,6 +52,14 @@ type BatchResultInfo struct {
 	BatchID  string `json:"batchID"`
 	Kind     string `json:"kind"`
 	Affected int    `json:"affected"`
+	// NotRestored lists what an undo could not put back.
+	NotRestored []UndoProblemInfo `json:"notRestored,omitempty"`
+}
+
+// UndoProblemInfo names a file an undo could not put back, and why.
+type UndoProblemInfo struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
 }
 
 func bulkEditFieldInfo(field store.MediaField) BulkEditFieldInfo {
@@ -71,7 +79,11 @@ func bulkEditFieldInfos(fields []store.MediaField) []BulkEditFieldInfo {
 }
 
 func batchResultInfo(batch store.BulkOpBatch) BatchResultInfo {
-	return BatchResultInfo{BatchID: batch.ID, Kind: batch.Kind, Affected: batch.Affected}
+	info := BatchResultInfo{BatchID: batch.ID, Kind: batch.Kind, Affected: batch.Affected}
+	for _, problem := range batch.NotRestored {
+		info.NotRestored = append(info.NotRestored, UndoProblemInfo(problem))
+	}
+	return info
 }
 
 // bulkEditPreview resolves the dry-run change-set a bulk edit WOULD produce.

@@ -56,6 +56,7 @@ import {
   type RenameSource,
   validatePatternRegex,
 } from "../lib/renamePattern";
+import { undoProblems } from "../lib/undoProblems";
 
 // Number widths for the sequence number (CORE-2445): a few named choices
 // instead of a free 0–6 field. 0 is no padding; the default stays 2.
@@ -293,6 +294,8 @@ export function RenamePage({ initialFolder = "", autoLoad = false }: RenamePageP
       setNotice(t("renameReverted").replace("{count}", String(result.affected)));
       setLastBatchID(null);
       if (loadedFrom) await onReloadAfterChange(loadedFrom, generation);
+      const problems = undoProblems(result, t);
+      if (problems) setError(problems);
     } catch {
       setError(t("renameUndoFailed"));
     } finally {

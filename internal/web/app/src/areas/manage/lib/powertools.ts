@@ -61,7 +61,7 @@ export async function batchRenameManagedPaths(
 }
 
 const UNDO_BATCH_MUTATION =
-  "mutation UndoBatch($batchID: String!) { undoBatch(batchID: $batchID) { batchID kind affected } }";
+  "mutation UndoBatch($batchID: String!) { undoBatch(batchID: $batchID) { batchID kind affected notRestored { path reason } } }";
 
 /** UndoBatch — roll back a journaled batch (rename) by its batch id. */
 export async function undoBatchRename(batchID: string): Promise<BatchResultInfo> {

@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { CollisionPolicy, FilePlanPreviewInfo } from "@/lib/graphql";
+import { useT } from "@/lib/i18n";
 
 export interface FilePlanDiffModalProps {
   open: boolean;
@@ -53,6 +54,7 @@ export function FilePlanDiffModal({
   busy = false,
   onApply,
 }: FilePlanDiffModalProps) {
+  const t = useT();
   const [excludedIDs, setExcludedIDs] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
@@ -173,6 +175,7 @@ export function FilePlanDiffModal({
                 const skipped = action.kind === "skip";
                 const included = !skipped && !excludedIDs.has(action.id);
                 const sidecarCount = action.sidecarCount ?? action.sidecars?.length ?? 0;
+                const trashed = action.trashedPaths ?? [];
                 return (
                   <div
                     key={action.id}
@@ -215,13 +218,24 @@ export function FilePlanDiffModal({
 
                         {(action.oldPath || action.newPath) && (
                           <div className="space-y-0.5 font-mono">
-                            <div className="break-all text-muted-foreground">{action.oldPath}</div>
+                            {!trashed.includes(action.oldPath) && (
+                              <div className="break-all text-muted-foreground">
+                                {action.oldPath}
+                              </div>
+                            )}
                             {action.newPath && !skipped && (
                               <div className="break-all font-medium">→ {action.newPath}</div>
                             )}
-                            {action.sidecars?.map((path) => (
-                              <div key={path} className="break-all">
-                                + {path}
+                            {action.sidecars
+                              ?.filter((path) => !trashed.includes(path))
+                              .map((path) => (
+                                <div key={path} className="break-all">
+                                  + {path}
+                                </div>
+                              ))}
+                            {trashed.map((path) => (
+                              <div key={path} className="break-all font-medium">
+                                {t("filePlanGoesToTrash", { path })}
                               </div>
                             ))}
                           </div>

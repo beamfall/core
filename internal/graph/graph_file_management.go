@@ -80,13 +80,16 @@ type FilePlanTagDiffInfo struct {
 
 // FilePlanActionInfo is one planned step in a FilePlanPreviewInfo.
 type FilePlanActionInfo struct {
-	ID             string                `json:"id"`
-	MediaID        string                `json:"mediaID,omitempty"`
-	Kind           string                `json:"kind"`
-	OldPath        string                `json:"oldPath"`
-	NewPath        string                `json:"newPath"`
-	Sidecars       []string              `json:"sidecars,omitempty"`
-	SidecarCount   int                   `json:"sidecarCount,omitempty"`
+	ID           string   `json:"id"`
+	MediaID      string   `json:"mediaID,omitempty"`
+	Kind         string   `json:"kind"`
+	OldPath      string   `json:"oldPath"`
+	NewPath      string   `json:"newPath"`
+	Sidecars     []string `json:"sidecars,omitempty"`
+	SidecarCount int      `json:"sidecarCount,omitempty"`
+	// TrashedPaths lists the files and folders this step moves to the trash:
+	// what it removes, or the file it replaces.
+	TrashedPaths   []string              `json:"trashedPaths,omitempty"`
 	TagDiffs       []FilePlanTagDiffInfo `json:"tagDiffs,omitempty"`
 	Conflict       bool                  `json:"conflict"`
 	ConflictReason string                `json:"conflictReason,omitempty"`
@@ -512,6 +515,7 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 			NewPath:        act.TargetPath,
 			Sidecars:       sidecars,
 			SidecarCount:   len(sidecars),
+			TrashedPaths:   act.TrashedPaths(),
 			TagDiffs:       diffs,
 			Conflict:       act.Conflict,
 			ConflictReason: act.ConflictMsg,

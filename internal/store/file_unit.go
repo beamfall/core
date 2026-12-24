@@ -7,9 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
-	"sync"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -148,139 +146,7 @@ func (s *Store) resolveFileUnitLocked(
 	spec *sdk.FileManagementSpec,
 	interactiveSidecars []string,
 ) (FileUnit, error) {
-	cleanPath := filepath.Clean(strings.TrimSpace(mediaPath))
-	if cleanPath == "" || cleanPath == "." {
-		return FileUnit{}, ValidationError("media path is required")
-	}
-	dir := filepath.Dir(cleanPath)
-	base := filepath.Base(cleanPath)
-	ext := filepath.Ext(base)
-	stem := strings.TrimSuffix(base, ext)
-
-	spec, interactiveSidecars, err := s.resolveLibraryFileSpecLocked(ctx, q, libraryID, spec, interactiveSidecars)
-	if err != nil {
-		return FileUnit{}, err
-	}
-
-	foldCase := s.managedPathFoldsCase(dir)
-	catalogedInDir, distinctMediaCount, err := catalogedMediaInDirSQL(ctx, q, libraryID, dir, foldCase)
-	if err != nil {
-		return FileUnit{}, err
-	}
-
-	requestedMode := "none"
-	if spec != nil && strings.TrimSpace(spec.FolderUnitMode) != "" {
-		requestedMode = strings.TrimSpace(spec.FolderUnitMode)
-	}
-	unit := FileUnit{
-		PrimaryPath:    cleanPath,
-		Dir:            dir,
-		FolderUnitMode: requestedMode,
-		Companions:     []FileUnitCompanion{},
-	}
-	switch requestedMode {
-	case "dedicated-media-dir":
-		if distinctMediaCount > 1 {
-			unit.FolderUnitMode = "none"
-			unit.FolderUnitDegraded = true
-		} else {
-			unit.FolderUnitDir = dir
-		}
-	case "container-dir":
-		unit.FolderUnitMode = "container-dir"
-	default:
-		unit.FolderUnitMode = "none"
-	}
-
-	if stem == "" {
-		return unit, nil
-	}
-
-	root, err := openManagedDir(dir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return unit, nil
-		}
-		return FileUnit{}, err
-	}
-	defer root.Close()
-
-	dirFile, err := root.Open(".")
-	if err != nil {
-		return FileUnit{}, err
-	}
-	entries, err := dirFile.ReadDir(-1)
-	_ = dirFile.Close()
-	if err != nil {
-		return FileUnit{}, err
-	}
-
-	rules := buildMergedCompanionRules(spec, interactiveSidecars)
-	lowerBase := strings.ToLower(norm.NFC.String(base))
-	lowerStem := strings.ToLower(norm.NFC.String(stem))
-	stemRunes := len([]rune(norm.NFC.String(stem)))
-	allowFolderFixed := distinctMediaCount <= 1
-	var longerMedia []string
-	for path := range catalogedInDir {
-		name := strings.ToLower(norm.NFC.String(filepath.Base(path)))
-		if len(strings.TrimSuffix(name, filepath.Ext(name))) > len(lowerStem) {
-			longerMedia = append(longerMedia, name)
-		}
-	}
-
-	// Looked up once, and only for a folder that holds a fixed-name file.
-	ownsFolder := sync.OnceValues(func() (bool, error) {
-		return s.ownsFolderFilesLocked(ctx, q, libraryID, cleanPath, catalogedInDir[nameKey(cleanPath, foldCase, true)])
-	})
-
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == managedFileTrashDir || strings.EqualFold(norm.NFC.String(name), norm.NFC.String(base)) || entry.IsDir() {
-			continue
-		}
-		info, lstatErr := root.Lstat(name)
-		if lstatErr != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		fullPath := filepath.Join(dir, name)
-		if catalogedInDir[nameKey(fullPath, foldCase, true)] != "" {
-			continue
-		}
-
-		matched, ok := matchCompanionEntry(name, lowerBase, lowerStem, stemRunes, rules, true)
-		if ok && matched.MatchMode == "folder-fixed" {
-			owns, err := ownsFolder()
-			if err != nil {
-				return FileUnit{}, err
-			}
-			if !owns || !allowFolderFixed {
-				matched, ok = matchCompanionEntry(name, lowerBase, lowerStem, stemRunes, rules, false)
-			}
-			if !owns && !ok {
-				unit.folderFiles = append(unit.folderFiles, fullPath)
-			}
-		}
-		if !ok || ownedByLongerStem(name, longerMedia, rules) {
-			continue
-		}
-		matched.Path = fullPath
-		matched.RelPath = name
-		matched.SizeBytes = info.Size()
-		unit.Companions = append(unit.Companions, matched)
-	}
-
-	slices.Sort(unit.folderFiles)
-	sort.Slice(unit.Companions, func(i, j int) bool {
-		return unit.Companions[i].RelPath < unit.Companions[j].RelPath
-	})
-	// Implicit directory operations must account for every entry. Even one
-	// unclassified file, subfolder, symlink or other version stays in place.
-	if unit.FolderUnitDir != "" && (distinctMediaCount != 1 || len(entries) != 1+len(unit.Companions)) {
-		unit.FolderUnitDir = ""
-		unit.FolderUnitMode = "none"
-		unit.FolderUnitDegraded = true
-	}
-	return unit, nil
+	return s.newUnitFolders(q, libraryID, spec, interactiveSidecars, false).resolve(ctx, mediaPath)
 }
 
 // ownsFolderFilesLocked asks the Library's plugin whether the item at path is
@@ -471,18 +337,6 @@ func matchCompanionEntry(
 	return FileUnitCompanion{}, false
 }
 
-// ownedByLongerStem reports whether a sidecar belongs to other media with a
-// more specific name, as Title.Part.II.srt does beside Title.mp4.
-func ownedByLongerStem(name string, longerMedia []string, rules []companionRule) bool {
-	for _, base := range longerMedia {
-		stem := strings.TrimSuffix(base, filepath.Ext(base))
-		if _, ok := matchCompanionEntry(name, base, stem, len([]rune(stem)), rules, false); ok {
-			return true
-		}
-	}
-	return false
-}
-
 // matchesFixedName accepts an exact name, or a glob such as "*.opf" for files
 // whose names a plugin cannot list.
 func matchesFixedName(fixed []string, lowerName string) bool {
@@ -504,66 +358,6 @@ func companionStemSuffix(name string, stemRunes int, renameWithMedia bool) strin
 		return ""
 	}
 	return string(runes[stemRunes:])
-}
-
-// catalogedMediaInDirSQL returns the Media of each available cataloged
-// media_file path directly inside dir (not subdirectories) and the number of
-// distinct Media rows owning them.
-func catalogedMediaInDirSQL(ctx context.Context, q rowsQueryer, libraryID LibraryID, dir string, foldCase bool) (map[string]MediaID, int, error) {
-	prefix := dir
-	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
-		prefix += string(filepath.Separator)
-	}
-	likeArg := escapeSQLLike(prefix) + "%"
-	var rows *sql.Rows
-	var err error
-	if libraryID != "" {
-		rows, err = q.QueryContext(ctx, `
-			SELECT f.media_id, f.path
-			FROM media_file f
-			JOIN media m ON m.id = f.media_id
-			WHERE m.library_id = ? AND m.trashed_at_ms IS NULL AND f.missing_at_ms IS NULL
-			  AND f.path LIKE ? ESCAPE '\'
-		`, libraryID, likeArg)
-	} else {
-		rows, err = q.QueryContext(ctx, `
-			SELECT f.media_id, f.path
-			FROM media_file f
-			JOIN media m ON m.id = f.media_id
-			WHERE m.trashed_at_ms IS NULL AND f.missing_at_ms IS NULL
-			  AND f.path LIKE ? ESCAPE '\'
-		`, likeArg)
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-
-	paths := map[string]MediaID{}
-	mediaIDs := map[MediaID]bool{}
-	cleanDir := filepath.Clean(dir)
-	for rows.Next() {
-		var mediaID MediaID
-		var p string
-		if err := rows.Scan(&mediaID, &p); err != nil {
-			return nil, 0, err
-		}
-		cleanP := filepath.Clean(p)
-		parent := filepath.Dir(cleanP)
-		sameDir := parent == cleanDir
-		if foldCase {
-			sameDir = strings.EqualFold(parent, cleanDir)
-		}
-		if !sameDir {
-			continue
-		}
-		paths[nameKey(cleanP, foldCase, true)] = mediaID
-		mediaIDs[mediaID] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, err
-	}
-	return paths, len(mediaIDs), nil
 }
 
 // targetPathForCompanion computes the destination path for a companion when its
