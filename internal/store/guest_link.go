@@ -583,6 +583,9 @@ func (s *Store) TouchGuestPlace(ctx context.Context, id SessionID, mediaID Media
 	if mediaID == "" || mediaID != session.CurrentMedia || !session.Admits(mediaID, now) {
 		return GuestSession{}, ErrGuestMediaRefused
 	}
+	if err := s.guestTargetStands(ctx, session); err != nil {
+		return GuestSession{}, err
+	}
 	if idle := now.Sub(session.LastActive); idle >= 0 && idle < guestViewerLease-guestLeaseRenewAt && session.Link.Watching > 0 {
 		held, err := s.guestPlaceHeld(ctx, id, now.Add(guestLeaseRenewAt))
 		if err != nil || held {
@@ -590,6 +593,22 @@ func (s *Store) TouchGuestPlace(ctx context.Context, id SessionID, mediaID Media
 		}
 	}
 	return session, s.takeGuestPlace(ctx, session, mediaID, now, true)
+}
+
+// guestTargetStands reports not found once a shared Entity is trashed or deleted, which
+// leaves its Media rows as they were. Whether the Entity still holds the Media
+// is checked when a stream address is issued.
+func (s *Store) guestTargetStands(ctx context.Context, session GuestSession) error {
+	if session.Link.EntityID == "" {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	_, err := s.visibleEntitySQLFrom(ctx, s.catalogR, session.Link.EntityID, session.Filter())
+	return err
 }
 
 func (s *Store) guestPlaceHeld(ctx context.Context, id SessionID, until time.Time) (held bool, err error) {

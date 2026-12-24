@@ -668,3 +668,23 @@ func TestGuestLinkPathKeepsTheBasePath(t *testing.T) {
 		t.Fatalf("path = %q", created.Path)
 	}
 }
+
+func TestTrashingASharedEntityEndsItsPlayback(t *testing.T) {
+	f := newGuestFixture(t)
+	_, address := f.shareWhole()
+	token := f.open(address)
+	stream := f.stream(token, f.first)
+	if code := f.bytes(stream); code != http.StatusOK {
+		t.Fatalf("stream = %d", code)
+	}
+	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}
+	if err := f.st.TrashEntity(t.Context(), f.entity, filter, f.clock()); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.bytes(stream); code < 400 {
+		t.Fatalf("stream of a trashed item = %d", code)
+	}
+	beat := f.guest(http.MethodPost, "/api/guest/heartbeat", `{"mediaID":"`+string(f.first)+`","watching":true}`, token)
+	f.want(beat, http.StatusNotFound, "heartbeat of a trashed item")
+	f.want(f.play(token, f.first), http.StatusNotFound, "play a trashed item")
+}

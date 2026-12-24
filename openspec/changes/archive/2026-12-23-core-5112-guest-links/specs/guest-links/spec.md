@@ -94,6 +94,10 @@ route SHALL refuse it, including browsing, search, Profiles, downloads and admin
 - **WHEN** a guest asks to play `Media` outside the link
 - **THEN** the server answers as if that `Media` does not exist
 
+#### Scenario: Shared item trashed during playback
+- **WHEN** an admin trashes the shared `Entity` while a guest is watching
+- **THEN** the server ends streams in progress and refuses later requests for them
+
 #### Scenario: Media without a file on the server
 - **WHEN** the shared `Entity` holds `Media` that plays only from another origin, such as a live source
 - **THEN** the guest does not see it, and a link to that `Media` alone cannot be created
