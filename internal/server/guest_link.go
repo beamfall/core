@@ -34,8 +34,8 @@ var guestOpenBackoff = store.AuthBackoff{
 	Window: 10 * time.Minute, FreeAttempts: 10, BaseDelay: 2 * time.Second, MaxDelay: 10 * time.Minute,
 }
 
-// Attempts on addresses that match no usable link share one looser lane, so a
-// flood of made-up addresses cannot keep the password hash slots busy.
+// Attempts on addresses that match no usable link also share this looser lane,
+// so a flood of made-up addresses cannot keep the password hash slots busy.
 var guestUnknownBackoff = store.AuthBackoff{
 	Window: time.Minute, FreeAttempts: 60, BaseDelay: time.Second, MaxDelay: 30 * time.Second,
 }
@@ -300,13 +300,22 @@ func (s *Server) guestOpen(w http.ResponseWriter, r *http.Request) {
 		writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
 		return
 	}
-	key, policy := "guest-link:"+hash, guestOpenBackoff
 	if !known {
-		key, policy = "guest-link:unknown", guestUnknownBackoff
+		_, floodedUntil, err := links.ReserveAuthAttempt(r.Context(), guestOpenAttemptAction, []string{"guest-link:unknown"}, now, guestUnknownBackoff)
+		if err != nil {
+			writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
+			return
+		}
+		if !floodedUntil.IsZero() {
+			writeError(w, r, http.StatusUnauthorized, store.ErrGuestLinkRefused.Error())
+			return
+		}
 	}
-	// The attempt counts before the password is checked, so parallel guesses
-	// cannot outrun the limit.
-	_, lockedUntil, err := links.ReserveAuthAttempt(r.Context(), guestOpenAttemptAction, []string{key}, now, policy)
+	// Every address locks alike, so the wait does not tell a live link from an
+	// ended one. The attempt counts before the password is checked, so parallel
+	// guesses cannot outrun the limit.
+	key := "guest-link:" + hash
+	_, lockedUntil, err := links.ReserveAuthAttempt(r.Context(), guestOpenAttemptAction, []string{key}, now, guestOpenBackoff)
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
 		return
@@ -447,6 +456,8 @@ func (s *Server) guestPlaybackInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.NextMediaID = ""
+	// Foreground playback may displace other viewers' conversions.
+	req.Foreground = false
 	req.RemoteClient = !requestIsLAN(r)
 	scope := auth.GuestScope(session)
 	resp, err := s.playback.Info(r.Context(), scope, req)

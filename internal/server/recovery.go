@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 )
@@ -77,6 +78,10 @@ var tokenRoutePrefixes = []string{
 	"/api/pack/status/",
 }
 
+// secretRoutePrefixes are the prefixes whose next segment no log may carry: the
+// token routes, and the guest page, whose address holds the guest link secret.
+var secretRoutePrefixes = append(slices.Clone(tokenRoutePrefixes), guestLinkPagePath)
+
 const redactedTokenSegment = "[redacted]"
 
 // redactTokenPath is the loggable form of u's path: normalized, with every
@@ -89,7 +94,7 @@ const redactedTokenSegment = "[redacted]"
 func redactTokenPath(u *url.URL) string {
 	clean := normalizeLogPath(u.Path)
 	if strings.Contains(strings.ToLower(u.RawPath), "%2f") {
-		if i, prefix := firstTokenPrefix(clean); i >= 0 {
+		if i, prefix := firstSecretPrefix(clean, secretRoutePrefixes); i >= 0 {
 			return clean[:i+len(prefix)] + redactedTokenSegment
 		}
 		return clean
@@ -100,7 +105,7 @@ func redactTokenPath(u *url.URL) string {
 // redactTokenSegments replaces the segment after each token prefix in a
 // normalized path, keeping the non-secret segments as diagnostics.
 func redactTokenSegments(clean string) string {
-	i, prefix := firstTokenPrefix(clean)
+	i, prefix := firstSecretPrefix(clean, secretRoutePrefixes)
 	if i < 0 {
 		return clean
 	}
@@ -128,11 +133,11 @@ func redactTokenSegments(clean string) string {
 // Part request, /api/media/direct/{token}/parts/{selector}.
 const directPartSegment = "/parts/"
 
-// firstTokenPrefix reports the earliest token prefix in a normalized path and
+// firstSecretPrefix reports the earliest of prefixes in a normalized path and
 // its index, or -1.
-func firstTokenPrefix(clean string) (int, string) {
+func firstSecretPrefix(clean string, prefixes []string) (int, string) {
 	first, match := -1, ""
-	for _, prefix := range tokenRoutePrefixes {
+	for _, prefix := range prefixes {
 		if i := strings.Index(clean, prefix); i >= 0 && (first < 0 || i < first) {
 			first, match = i, prefix
 		}
@@ -142,7 +147,7 @@ func firstTokenPrefix(clean string) (int, string) {
 
 // isTokenRoutePath reports whether a request path carries a Stream Token.
 func isTokenRoutePath(u *url.URL) bool {
-	i, _ := firstTokenPrefix(normalizeLogPath(u.Path))
+	i, _ := firstSecretPrefix(normalizeLogPath(u.Path), tokenRoutePrefixes)
 	return i >= 0
 }
 

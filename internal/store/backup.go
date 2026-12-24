@@ -1809,15 +1809,19 @@ func clearRestoredTemporaryAccess(ctx context.Context, path string) (err error) 
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	var exists bool
-	if err := db.QueryRowContext(ctx, `
-		SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'offline_pack_download_grant')
-	`).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		if _, err := db.ExecContext(ctx, `DELETE FROM offline_pack_download_grant`); err != nil {
+	// The snapshot cannot know which guest links were stopped after it was
+	// made, so it keeps none of them.
+	for _, table := range []string{"offline_pack_download_grant", "guest_session", "guest_link"} {
+		var exists bool
+		if err := db.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?)
+		`, table).Scan(&exists); err != nil {
 			return err
+		}
+		if exists {
+			if _, err := db.ExecContext(ctx, "DELETE FROM "+table); err != nil { // #nosec G202 -- fixed table names
+				return err
+			}
 		}
 	}
 	// Restore runs before migrations. Only apply assignments supported by

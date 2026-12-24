@@ -209,20 +209,22 @@ function GuestItems({
   const locale = useDisplayLocale();
   const [playing, setPlaying] = useState<GuestItem | null>(null);
   // A place is held once the server has answered playback info.
-  const [placed, setPlaced] = useState(false);
+  const [placedID, setPlacedID] = useState<string | null>(null);
   const [inUse, setInUse] = useState(false);
   const positionRef = useRef<GuestPosition | null>(null);
   const castingRef = useRef(false);
   const keepCastRef = useRef(false);
 
   const onInUse = useCallback(() => {
-    setPlaced(false);
+    setPlacedID(null);
     setInUse(true);
   }, []);
-  const onReady = useCallback(() => setPlaced(true), []);
+  const playingID = playing?.mediaID ?? null;
+  const onReady = useCallback(() => setPlacedID(playingID), [playingID]);
   const { check } = useGuestPlace({
     token,
-    mediaID: playing && placed ? playing.mediaID : null,
+    mediaID: placedID,
+    moving: placedID !== playingID,
     castingRef,
     onEnded,
     onInUse,
@@ -235,7 +237,7 @@ function GuestItems({
   const first = view.items[0];
   const close = () => {
     setPlaying(null);
-    setPlaced(false);
+    setPlacedID(null);
     setInUse(false);
   };
 

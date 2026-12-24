@@ -6,30 +6,34 @@ export const GUEST_HEARTBEAT_MS = 5_000;
 
 /**
  * Holds the guest's viewer place while a player is open, paused or casting
- * included, and gives it up when the player closes. `mediaID` is null while no
- * player holds a place. Moving to another item keeps the place.
+ * included, and gives it up when the player closes. `mediaID` is the item the
+ * server last gave the place for, or null without one. While `moving` to another
+ * item the place is kept but not renewed: the server may already hold it for the
+ * new item, and would answer that the old one lost it.
  */
 export function useGuestPlace({
   token,
   mediaID,
+  moving,
   castingRef,
   onEnded,
   onInUse,
 }: {
   token: string;
   mediaID: string | null;
+  moving: boolean;
   castingRef: RefObject<boolean>;
   onEnded: () => void;
   onInUse: () => void;
 }): { check: () => Promise<boolean> } {
-  const current = useRef({ mediaID, onEnded, onInUse });
-  current.current = { mediaID, onEnded, onInUse };
+  const current = useRef({ mediaID, moving, onEnded, onInUse });
+  current.current = { mediaID, moving, onEnded, onInUse };
   const lost = useRef(false);
 
   /** One beat; false when the place or the link is gone. An unreachable server is not that. */
   const beat = useCallback(async (): Promise<boolean> => {
     const id = current.current.mediaID;
-    if (!id) return true;
+    if (!id || current.current.moving) return true;
     try {
       await sendGuestHeartbeat(token, id, true);
     } catch (error) {
@@ -37,6 +41,8 @@ export function useGuestPlace({
       if (kind !== "refused" && kind !== "in-use") return true;
       // A late answer for a player that has closed changes nothing.
       if (!current.current.mediaID) return false;
+      const moved = current.current.moving || current.current.mediaID !== id;
+      if (kind === "in-use" && moved) return true;
       lost.current = true;
       if (kind === "refused") current.current.onEnded();
       else current.current.onInUse();

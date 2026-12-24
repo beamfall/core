@@ -78,6 +78,7 @@ func TestGuestItemsFollowNestedContainersInOrder(t *testing.T) {
 
 func TestGuestSecretsAreStoredOnlyAsHashes(t *testing.T) {
 	st := openSeeded(t)
+	storeAlphaFile(t, st)
 	ctx, now := context.Background(), time.Now().UTC()
 	address, addressHash, err := NewGuestSecret("g")
 	if err != nil {
@@ -111,6 +112,7 @@ func TestGuestSecretsAreStoredOnlyAsHashes(t *testing.T) {
 
 func TestGuestLinkClosesWhenItsLibraryBecomesRestricted(t *testing.T) {
 	st := openSeeded(t)
+	storeAlphaFile(t, st)
 	ctx, now := context.Background(), time.Now().UTC()
 	if _, err := st.CreateGuestLink(ctx, GuestLinkInput{MediaID: "media-alpha", TokenHash: "hash", Password: guestStorePassword, CreatedBy: "profile-default", Filter: itemOpenFilter}, now); err != nil {
 		t.Fatal(err)
@@ -126,5 +128,99 @@ func TestGuestLinkClosesWhenItsLibraryBecomesRestricted(t *testing.T) {
 	}
 	if _, _, err := st.OpenGuestLink(ctx, "hash", guestStorePassword, "other", now); !errors.Is(err, ErrGuestLinkRefused) {
 		t.Fatalf("open into a restricted library: %v", err)
+	}
+}
+
+func TestGuestLinkNeedsAStoredFile(t *testing.T) {
+	st := openSeeded(t)
+	storeAlphaFile(t, st)
+	ctx, now := context.Background(), time.Now().UTC()
+	input := GuestLinkInput{MediaID: "media-alpha", TokenHash: "hash", Password: guestStorePassword, CreatedBy: "profile-default", Filter: itemOpenFilter}
+	target := ItemTarget{MediaID: "media-alpha"}
+	if holds, err := st.GuestTargetHolds(ctx, target, "media-alpha", itemOpenFilter); err != nil || !holds {
+		t.Fatalf("stored Media: %v, %v", holds, err)
+	}
+	for _, statement := range []string{
+		`UPDATE media_file SET content_fingerprint = 'provisional:' || content_fingerprint WHERE media_id = 'media-alpha'`,
+		`DELETE FROM media_file WHERE media_id = 'media-alpha'`,
+	} {
+		if _, err := st.catalogW.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+		var validation ValidationError
+		if _, err := st.CreateGuestLink(ctx, input, now); !errors.As(err, &validation) {
+			t.Fatalf("create after %q = %v", statement, err)
+		}
+		if holds, err := st.GuestTargetHolds(ctx, target, "media-alpha", itemOpenFilter); err != nil || holds {
+			t.Fatalf("holds after %q = %v, %v", statement, holds, err)
+		}
+	}
+}
+
+func TestLateRequestCannotTakeBackAGuestPlace(t *testing.T) {
+	st := openSeeded(t)
+	storeAlphaFile(t, st)
+	ctx, now := context.Background(), time.Now().UTC()
+	if _, err := st.CreateGuestLink(ctx, GuestLinkInput{MediaID: "media-alpha", TokenHash: "hash", Password: guestStorePassword, CreatedBy: "profile-default", Filter: itemOpenFilter}, now); err != nil {
+		t.Fatal(err)
+	}
+	_, session, err := st.OpenGuestLink(ctx, "hash", guestStorePassword, "secret", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClaimGuestPlace(ctx, session, "media-next", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.takeGuestPlace(ctx, session, "media-alpha", now, true); !errors.Is(err, ErrGuestLinkInUse) {
+		t.Fatalf("late renewal = %v", err)
+	}
+	if session, err = st.GuestSessionByID(ctx, session.ID, now); err != nil || session.CurrentMedia != "media-next" {
+		t.Fatalf("current Media = %q, %v", session.CurrentMedia, err)
+	}
+}
+
+func TestRestoreRemovesGuestLinks(t *testing.T) {
+	ctx, now, dest := t.Context(), time.Now().UTC(), t.TempDir()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, AllowedRoots: []string{dest}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	storeAlphaFile(t, st)
+	if _, err := st.CreateGuestLink(ctx, GuestLinkInput{MediaID: "media-alpha", TokenHash: "hash", Password: guestStorePassword, CreatedBy: "profile-default", Filter: itemOpenFilter}, now); err != nil {
+		t.Fatal(err)
+	}
+	set, err := st.backupPlaintextForTest(ctx, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := RestoreBackup(ctx, set.Manifest, root); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(ctx, root, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	if _, err := restored.VerifyRestoredAgainstBackup(ctx, set.Manifest); err != nil {
+		t.Fatalf("restore drill with a guest link: %v", err)
+	}
+	for name, want := range map[string]struct {
+		st   *Store
+		live bool
+	}{"live source": {st, true}, "restored copy": {restored, false}} {
+		if open, err := want.st.GuestLinkOpenable(ctx, "hash", now); err != nil || open != want.live {
+			t.Errorf("%s: openable = %v, %v", name, open, err)
+		}
+	}
+}
+
+// storeAlphaFile gives the seeded Media a file, which a guest link needs.
+func storeAlphaFile(t *testing.T, st *Store) {
+	t.Helper()
+	if _, err := st.catalogW.ExecContext(t.Context(), `INSERT INTO media_file(id, content_fingerprint, media_id, path)
+		VALUES ('file-alpha', 'sha256:alpha', 'media-alpha', '/library/alpha.mp4')`); err != nil {
+		t.Fatal(err)
 	}
 }

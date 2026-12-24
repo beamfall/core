@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -216,6 +217,13 @@ func (s *Store) CreateGuestLink(ctx context.Context, input GuestLinkInput, now t
 		}
 		if media.Class != MediaClassVideo && media.Class != MediaClassAudio {
 			return GuestLink{}, ValidationError("this item cannot be shared with a guest link")
+		}
+		stored, err := s.guestStoredMedia(ctx, []MediaID{media.ID})
+		if err != nil {
+			return GuestLink{}, err
+		}
+		if !stored[media.ID] {
+			return GuestLink{}, ValidationError("this item has no file on the server, so it cannot be shared with a guest link")
 		}
 		link.LibraryID, link.Title = media.LibraryID, media.Title
 	} else {
@@ -521,6 +529,13 @@ func (g GuestSession) Admits(mediaID MediaID, now time.Time) bool {
 // which becomes the only Media its streams may serve. The caller must first
 // have checked that mediaID belongs to the link.
 func (s *Store) ClaimGuestPlace(ctx context.Context, session GuestSession, mediaID MediaID, now time.Time) error {
+	return s.takeGuestPlace(ctx, session, mediaID, now, false)
+}
+
+// takeGuestPlace claims a place, or with renew keeps one only while mediaID is
+// still the Media claimed, so a late request for the previous item cannot take
+// the place back from the next.
+func (s *Store) takeGuestPlace(ctx context.Context, session GuestSession, mediaID MediaID, now time.Time, renew bool) error {
 	if !session.Admits(mediaID, now) {
 		return ErrGuestMediaRefused
 	}
@@ -534,11 +549,11 @@ func (s *Store) ClaimGuestPlace(ctx context.Context, session GuestSession, media
 	// take the last place.
 	result, err := s.catalogW.ExecContext(ctx, `
 		UPDATE guest_session SET current_media_id = ?, last_active_ms = ?, watching_until_ms = ?
-		WHERE id = ? AND EXISTS (SELECT 1 FROM guest_link k WHERE k.id = guest_session.link_id
+		WHERE id = ? AND (NOT ? OR current_media_id = ?) AND EXISTS (SELECT 1 FROM guest_link k WHERE k.id = guest_session.link_id
 			AND k.stopped_at_ms IS NULL
 			AND k.max_viewers > (SELECT COUNT(*) FROM guest_session o
 				WHERE o.link_id = k.id AND o.id <> guest_session.id AND o.watching_until_ms > ?))`,
-		mediaID, nowMS, untilMS, session.ID, nowMS)
+		mediaID, nowMS, untilMS, session.ID, renew, mediaID, nowMS)
 	if err != nil {
 		return err
 	}
@@ -572,7 +587,7 @@ func (s *Store) TouchGuestPlace(ctx context.Context, id SessionID, mediaID Media
 			return session, err
 		}
 	}
-	return session, s.ClaimGuestPlace(ctx, session, mediaID, now)
+	return session, s.takeGuestPlace(ctx, session, mediaID, now, true)
 }
 
 func (s *Store) guestPlaceHeld(ctx context.Context, id SessionID, until time.Time) (held bool, err error) {
@@ -647,9 +662,13 @@ func (s *Store) GuestItems(ctx context.Context, target ItemTarget, filter Librar
 	if err != nil {
 		return nil, err
 	}
+	stored, err := s.guestStoredMediaLocked(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]GuestItem, 0, len(ids))
 	for _, id := range ids {
-		if item, ok := media[id]; ok {
+		if item, ok := media[id]; ok && stored[id] {
 			place := places[id]
 			items = append(items, GuestItem{Media: item, Group: place.title, Ordinal: place.order.Int64, HasOrdinal: place.order.Valid})
 		}
@@ -766,10 +785,45 @@ func (s *Store) GuestTargetHolds(ctx context.Context, target ItemTarget, mediaID
 		return false, err
 	}
 	media, err := s.itemTargetMediaLocked(ctx, target, filter)
-	if err != nil {
+	if err != nil || !slices.ContainsFunc(media, func(item itemMedia) bool { return item.id == mediaID }) {
 		return false, err
 	}
-	return slices.ContainsFunc(media, func(item itemMedia) bool { return item.id == mediaID }), nil
+	stored, err := s.guestStoredMediaLocked(ctx, []MediaID{mediaID})
+	return stored[mediaID], err
+}
+
+// guestStoredMedia reports which of ids have a file of their own. A live source
+// or an entry never downloaded plays through the server's connection to its
+// origin, which guests may not use.
+func (s *Store) guestStoredMedia(ctx context.Context, ids []MediaID) (map[MediaID]bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	return s.guestStoredMediaLocked(ctx, ids)
+}
+
+func (s *Store) guestStoredMediaLocked(ctx context.Context, ids []MediaID) (map[MediaID]bool, error) {
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.catalogR.QueryContext(ctx, `SELECT DISTINCT media_id FROM media_file
+		WHERE media_id IN (SELECT value FROM json_each(?)) AND content_fingerprint NOT LIKE 'provisional:%'`, string(list))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	stored := make(map[MediaID]bool, len(ids))
+	for rows.Next() {
+		var id MediaID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		stored[id] = true
+	}
+	return stored, rows.Err()
 }
 
 // GuestLinkAdmits reports whether an address names a link that still serves

@@ -368,6 +368,55 @@ func TestGuestLinkWrongPasswordAndThrottling(t *testing.T) {
 	f.open(address)
 }
 
+func TestGuestLinkLocksAlikeWhetherLiveOrNot(t *testing.T) {
+	f := newGuestFixture(t)
+	_, live := f.shareWhole()
+	id, stopped := f.share(`"mediaID":"` + string(f.first) + `"`)
+	f.want(f.do(http.MethodPost, "/api/guest-links/stop", `{"id":"`+id+`"}`, authorizeManager), http.StatusOK, "stop")
+	for i := range guestOpenBackoff.FreeAttempts + 3 {
+		want := f.tryOpen(live, "wrong password")
+		for name, address := range map[string]string{"stopped": stopped, "unknown": "g" + strings.Repeat("0", 64)} {
+			got := f.tryOpen(address, "wrong password")
+			if got.Code != want.Code || got.Header().Get("Retry-After") != want.Header().Get("Retry-After") {
+				t.Fatalf("attempt %d: %s link = %d, live link = %d", i+1, name, got.Code, want.Code)
+			}
+		}
+	}
+	// A flood of made-up addresses looks like a wrong password too.
+	for i := range guestUnknownBackoff.FreeAttempts + 5 {
+		f.want(f.tryOpen(fmt.Sprintf("g%064d", i+1), guestTestPassword), http.StatusUnauthorized, "made-up address")
+	}
+}
+
+func TestGuestLinkPageAddressIsNotLogged(t *testing.T) {
+	const secret = "g0123456789abcdef"
+	for _, path := range []string{guestLinkPagePath + secret, "/base//web/guest/" + secret + "/x"} {
+		if got := redactTokenPath(&url.URL{Path: path}); strings.Contains(got, secret) {
+			t.Errorf("logged path = %q", got)
+		}
+	}
+	if isTokenRoutePath(&url.URL{Path: guestLinkPagePath + secret}) {
+		t.Error("the guest page counts as a signed media address")
+	}
+}
+
+func TestStoppingAGuestLinkEndsTheFinishingWindow(t *testing.T) {
+	f := newGuestFixture(t)
+	id, address := f.share(`"entityID":"` + string(f.entity) + `","expiresInHours":1`)
+	token := f.open(address)
+	f.advance(59 * time.Minute)
+	stream := f.stream(token, f.first)
+	f.advance(2 * time.Minute)
+	if code := f.bytes(stream); code != http.StatusOK {
+		t.Fatalf("stream while finishing = %d", code)
+	}
+	f.want(f.do(http.MethodPost, "/api/guest-links/stop", `{"id":"`+id+`"}`, authorizeManager), http.StatusOK, "stop")
+	if code := f.bytes(stream); code < 400 {
+		t.Fatalf("stream after stop = %d", code)
+	}
+	f.want(f.play(token, f.first), http.StatusUnauthorized, "play after stop")
+}
+
 func TestGuestLinkViewerLimit(t *testing.T) {
 	f := newGuestFixture(t)
 	_, address := f.shareWhole()

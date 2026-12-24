@@ -182,6 +182,8 @@ func checkRestoredSessions(ctx context.Context, snapshot, restored *sql.DB) erro
 // snapshot can predate a grant's redemption or revocation.
 var restoreClearedTables = map[string]bool{
 	"offline_pack_download_grant": true,
+	"guest_session":               true,
+	"guest_link":                  true,
 }
 
 // restoreRewrittenProjections checksum a table a restore rewrites in place by

@@ -36,7 +36,7 @@ create a Profile or depend on the remote enrollment setting.
 
 #### Scenario: Repeated wrong passwords
 - **WHEN** wrong passwords for one link repeat from different addresses
-- **THEN** further attempts are refused until a waiting period ends, even with the right password
+- **THEN** further attempts are refused until a waiting period ends, even with the right password, and an address that opens nothing is refused in the same way
 
 #### Scenario: Remote enrollment is off
 - **WHEN** a guest opens a link through the relay while remote enrollment is off
@@ -86,6 +86,10 @@ route SHALL refuse it, including browsing, search, Profiles, downloads and admin
 - **WHEN** a guest asks to play `Media` outside the link
 - **THEN** the server answers as if that `Media` does not exist
 
+#### Scenario: Media without a file on the server
+- **WHEN** the shared `Entity` holds `Media` that plays only from another origin, such as a live source
+- **THEN** the guest does not see it, and a link to that `Media` alone cannot be created
+
 #### Scenario: Another route
 - **WHEN** a guest credential is presented to any route outside the guest surface
 - **THEN** the server refuses it
@@ -128,6 +132,10 @@ later request for it and end playback in progress, including on a receiver and a
 #### Scenario: Stopped during playback
 - **WHEN** an admin stops a link while a guest is watching
 - **THEN** the server ends streams in progress and refuses later requests for them
+
+#### Scenario: Backup restored
+- **WHEN** an administrator restores a backup that holds guest links
+- **THEN** none of those links or their guests are restored
 
 ### Requirement: Cast from the guest page
 

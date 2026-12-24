@@ -864,7 +864,7 @@ func durableFixtureTables(ctx context.Context, db *sql.DB) ([]string, error) {
 		WHERE schema = 'main'
 		  AND type = 'table'
 		  AND name NOT LIKE 'sqlite_%'
-		  AND name <> 'offline_pack_download_grant'
+		  AND name NOT IN ('offline_pack_download_grant', 'guest_session', 'guest_link')
 		ORDER BY name`)
 	if err != nil {
 		return nil, err
