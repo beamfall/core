@@ -93,9 +93,10 @@ func TestXMPKeepsLanguageAlternatives(t *testing.T) {
 	if !bytes.Contains(out, []byte("Coucher")) || !slices.Equal(tags["dc:title"], []string{"Sunset"}) {
 		t.Errorf("undo: tags %v in %s", tags, out)
 	}
-	// Clearing would drop the other language, which an undo could not restore.
-	if _, err := BuildXMPPacket(existing, map[string][]string{"dc:title": nil}, WriteOptions{AllowClear: true}); !errors.Is(err, ErrMutationRefused) {
-		t.Errorf("clear = %v, want a refusal", err)
+	// Clearing keeps the other language and reads as no title.
+	out, tags = buildXMP(t, existing, map[string][]string{"dc:title": nil}, WriteOptions{AllowClear: true})
+	if !bytes.Contains(out, []byte("Coucher")) || len(tags["dc:title"]) != 0 {
+		t.Errorf("clear: tags %v in %s", tags, out)
 	}
 	// Without a default entry the first language is shown and kept.
 	out, tags = buildXMP(t, xmpFixture("", strings.Replace(title, "x-default", "en", 1)), map[string][]string{"dc:title": {"Sunrise"}}, WriteOptions{})

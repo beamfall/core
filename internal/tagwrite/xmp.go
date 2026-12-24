@@ -177,7 +177,7 @@ func readXMPProperty(dec *xml.Decoder, start xml.StartElement) (xmpProp, error) 
 	}
 	visit(start)
 	stack := []xml.Name{start.Name}
-	text := []strings.Builder{{}}
+	text := []*strings.Builder{{}}
 	var own strings.Builder
 	for len(stack) > 0 {
 		tok, err := dec.Token()
@@ -199,7 +199,7 @@ func readXMPProperty(dec *xml.Decoder, start xml.StartElement) (xmpProp, error) 
 				prop.complex = true
 			}
 			stack = append(stack, t.Name)
-			text = append(text, strings.Builder{})
+			text = append(text, &strings.Builder{})
 		case xml.CharData:
 			_, _ = text[len(text)-1].Write(t) // A strings.Builder never fails.
 		case xml.EndElement:
@@ -276,13 +276,14 @@ func ParseXMPPacket(data []byte) (map[string][]string, error) {
 func BuildXMPPacket(existing []byte, updates map[string][]string, opts WriteOptions) ([]byte, error) {
 	var packet xmpPacket
 	var err error
-	if len(bytes.TrimSpace(existing)) > 0 {
+	blank := len(bytes.TrimSpace(existing)) == 0
+	if !blank {
 		if packet, err = readXMPPacket(existing); err != nil {
 			return nil, err
 		}
 	}
 	if len(packet.descs) == 0 {
-		if packet.nodes {
+		if packet.nodes || !blank && !packet.hasRDF {
 			return nil, fmt.Errorf("%w: the xmp packet has no rdf:Description", ErrMutationRefused)
 		}
 		existing = []byte(emptyXMPPacket)
@@ -322,10 +323,17 @@ func BuildXMPPacket(existing []byte, updates map[string][]string, opts WriteOpti
 	}
 
 	patch := xmlPatch{data: existing}
+	rest := packet.props // in document order
 	for i, desc := range packet.descs {
+		n := 0
+		for n < len(rest) && rest[n].desc == i {
+			n++
+		}
+		props := rest[:n]
+		rest = rest[n:]
 		attrs := map[int]bool{}
-		for _, prop := range packet.props {
-			if prop.desc == i && prop.attr >= 0 && replaced[prop.key] {
+		for _, prop := range props {
+			if prop.attr >= 0 && replaced[prop.key] {
 				attrs[prop.attr] = true
 			}
 		}
@@ -336,8 +344,8 @@ func BuildXMPPacket(existing []byte, updates map[string][]string, opts WriteOpti
 			}
 			patch.replace(desc.start, desc.body, tag)
 		}
-		for _, prop := range packet.props {
-			if prop.desc == i && prop.attr < 0 && replaced[prop.key] {
+		for _, prop := range props {
+			if prop.attr < 0 && replaced[prop.key] {
 				patch.cut(prop.start, prop.end)
 			}
 		}
@@ -345,7 +353,26 @@ func BuildXMPPacket(existing []byte, updates map[string][]string, opts WriteOpti
 			patch.insert(desc.start, desc.body, desc.closing, "\n      ", added)
 		}
 	}
-	return patch.bytes(), nil
+	out := patch.bytes()
+	if err := verifyXMP(existing, out, packet, replaced, values); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// otherLanguages returns the entries of a language alternative that an update
+// leaves alone.
+func otherLanguages(props []xmpProp) []xmpItem {
+	var others []xmpItem
+	for _, prop := range props {
+		byDefault := prop.defaultItem()
+		for i, item := range prop.items {
+			if i != byDefault {
+				others = append(others, item)
+			}
+		}
+	}
+	return others
 }
 
 // xmpElement renders the property that replaces old, or "" to remove it. It
@@ -386,23 +413,18 @@ func xmpElement(key string, old []xmpProp, updates map[string][]string) (string,
 		}
 		return xmpWrap(key, prefix, `<rdf:Bag><rdf:li rdf:parseType="Resource">`+body.String()+"</rdf:li></rdf:Bag>"), nil
 	case "dc:title", "dc:description":
-		var others []xmpItem
 		for _, prop := range old {
 			if prop.complex {
 				return "", fmt.Errorf("%w: the xmp packet's %s holds more than text", ErrMutationRefused, key)
 			}
-			byDefault := prop.defaultItem()
-			for i, other := range prop.items {
-				if i != byDefault {
-					others = append(others, other)
-				}
-			}
 		}
+		others := otherLanguages(old)
 		if len(vals) == 0 {
-			if len(others) > 0 && len(old[0].items) > 1 {
-				return "", fmt.Errorf("%w: the xmp packet's %s has text in other languages", ErrMutationRefused, key)
+			if len(others) == 0 {
+				return "", nil
 			}
-			return "", nil
+			// An empty default keeps the text in other languages and reads as none.
+			vals = []string{""}
 		}
 		item(`<rdf:li xml:lang="x-default">`, vals[0], "</rdf:li>")
 		for _, other := range others {

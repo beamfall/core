@@ -5,9 +5,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -15,6 +15,7 @@ const (
 	flacBlockVorbisComment  = 4
 	flacBlockPicture        = 6
 	flacMaxBlockPayloadSize = (1 << 24) - 1
+	flacOwnVendor           = "Beamfall"
 )
 
 type flacBlock struct {
@@ -37,8 +38,10 @@ func ReadFLAC(data []byte) (map[string][]string, *CoverArt, error) {
 			if err != nil {
 				return nil, nil, err
 			}
-			for _, kv := range comments {
-				tags[kv.textKey()] = append(tags[kv.textKey()], kv.val)
+			for _, comment := range comments {
+				if key := comment.key(); key != "" {
+					tags[key] = append(tags[key], comment.value())
+				}
 			}
 		case flacBlockPicture:
 			pic, err := parseFLACPicture(b.data)
@@ -59,21 +62,23 @@ func WriteFLAC(data []byte, updates map[string][]string, cover *CoverArt, opts W
 		return nil, err
 	}
 
-	vendor := "Beamfall"
-	var existingComments []vorbisKV
+	vendor := flacOwnVendor
+	var existing []vorbisComment
 	foundVC := false
 	for _, b := range blocks {
-		if b.blockType == flacBlockVorbisComment {
-			v, c, err := parseVorbisComment(b.data)
-			if err != nil {
-				return nil, err
-			}
-			if v != "" {
-				vendor = v
-			}
-			existingComments = c
-			foundVC = true
-			break
+		if b.blockType != flacBlockVorbisComment {
+			continue
+		}
+		if foundVC {
+			return nil, fmt.Errorf("%w: the FLAC file has more than one comment block", ErrMutationRefused)
+		}
+		foundVC = true
+		vendor, existing, err = parseVorbisComment(b.data)
+		if err != nil {
+			return nil, err
+		}
+		if raw, err := serializeVorbisComment(vendor, existing); err != nil || !bytes.Equal(raw, b.data) {
+			return nil, fmt.Errorf("%w: unexpected data after the FLAC comments", ErrMutationRefused)
 		}
 	}
 
@@ -85,13 +90,12 @@ func WriteFLAC(data []byte, updates map[string][]string, cover *CoverArt, opts W
 		normUpdates[strings.ToUpper(strings.TrimSpace(k))] = vals
 	}
 
-	var merged []vorbisKV
-	for _, kv := range existingComments {
-		if _, replaced := normUpdates[kv.textKey()]; replaced || holdsTag(opts.Restore, kv.textKey()) {
-			continue
-		}
-		merged = append(merged, kv)
+	replaces := func(comment vorbisComment) bool {
+		key := comment.key()
+		_, replaced := normUpdates[key]
+		return key != "" && (replaced || holdsTag(opts.Restore, key))
 	}
+	merged := slices.DeleteFunc(slices.Clone(existing), replaces)
 	sortedKeys := make([]string, 0, len(normUpdates))
 	for k := range normUpdates {
 		sortedKeys = append(sortedKeys, k)
@@ -105,13 +109,14 @@ func WriteFLAC(data []byte, updates map[string][]string, cover *CoverArt, opts W
 			return nil, err
 		}
 		for _, v := range normUpdates[k] {
-			merged = append(merged, vorbisKV{key: k, val: v})
+			merged = append(merged, vorbisComment(k+"="+v))
 		}
 	}
-	for _, tag := range opts.Restore {
-		key, val, _ := strings.Cut(string(tag.Data), "=")
-		merged = append(merged, vorbisKV{key: key, val: val})
+	restored := make([]vorbisComment, len(opts.Restore))
+	for i, tag := range opts.Restore {
+		restored[i] = vorbisComment(tag.Data)
 	}
+	merged = placeRestored(merged, restored, opts.Restore)
 
 	vcBytes, err := serializeVorbisComment(vendor, merged)
 	if err != nil {
@@ -126,31 +131,34 @@ func WriteFLAC(data []byte, updates map[string][]string, cover *CoverArt, opts W
 		}
 	}
 
+	replacesPicture := func(b flacBlock) bool {
+		if picBytes == nil || b.blockType != flacBlockPicture {
+			return false
+		}
+		old, err := parseFLACPicture(b.data)
+		return err != nil || old.PictureType == 3
+	}
+	// An undo leaves no trace of a block that a write added.
+	dropVC := len(merged) == 0 && vendor == flacOwnVendor
+
 	var outBlocks []flacBlock
-	vcWritten := false
 	picWritten := false
 	for _, b := range blocks {
 		switch b.blockType {
 		case flacBlockVorbisComment:
-			if !vcWritten {
+			if !dropVC {
 				outBlocks = append(outBlocks, flacBlock{blockType: flacBlockVorbisComment, data: vcBytes})
-				vcWritten = true
-			}
-		case flacBlockPicture:
-			if picBytes != nil {
-				// Replace front cover (or first picture) with new cover.
-				if !picWritten {
-					outBlocks = append(outBlocks, flacBlock{blockType: flacBlockPicture, data: picBytes})
-					picWritten = true
-				}
-			} else {
-				outBlocks = append(outBlocks, b)
 			}
 		default:
-			outBlocks = append(outBlocks, b)
+			if !replacesPicture(b) {
+				outBlocks = append(outBlocks, b)
+			} else if !picWritten {
+				outBlocks = append(outBlocks, flacBlock{blockType: flacBlockPicture, data: picBytes})
+				picWritten = true
+			}
 		}
 	}
-	if !foundVC && !vcWritten {
+	if !foundVC && !dropVC {
 		outBlocks = append(outBlocks, flacBlock{blockType: flacBlockVorbisComment, data: vcBytes})
 	}
 	if picBytes != nil && !picWritten {
@@ -174,6 +182,9 @@ func WriteFLAC(data []byte, updates map[string][]string, cover *CoverArt, opts W
 		out.Write(b.data)
 	}
 	out.Write(data[audioOffset:])
+	if err := verifyFLAC(data, out.Bytes(), replaces, replacesPicture); err != nil {
+		return nil, err
+	}
 	return out.Bytes(), nil
 }
 
@@ -196,7 +207,7 @@ func parseFLACMetadata(data []byte) ([]flacBlock, int, error) {
 		}
 		blocks = append(blocks, flacBlock{
 			blockType: blockType,
-			data:      append([]byte(nil), data[pos:pos+sz]...),
+			data:      data[pos : pos+sz : pos+sz],
 		})
 		pos += sz
 		if isLast {
@@ -206,15 +217,24 @@ func parseFLACMetadata(data []byte) ([]flacBlock, int, error) {
 	return blocks, pos, nil
 }
 
-type vorbisKV struct {
-	key string
-	val string
+// vorbisComment is a comment as the block stores it, usually KEY=value.
+type vorbisComment string
+
+// key returns the key as readers know it, or "" for a comment without one.
+func (c vorbisComment) key() string {
+	key, _, ok := strings.Cut(string(c), "=")
+	if !ok {
+		return ""
+	}
+	return strings.ToUpper(legacyText(key))
 }
 
-// textKey is the key as readers know it.
-func (kv vorbisKV) textKey() string { return strings.ToUpper(legacyText(kv.key)) }
+func (c vorbisComment) value() string {
+	_, value, _ := strings.Cut(string(c), "=")
+	return value
+}
 
-func parseVorbisComment(data []byte) (string, []vorbisKV, error) {
+func parseVorbisComment(data []byte) (string, []vorbisComment, error) {
 	if len(data) < 8 {
 		return "", nil, fmt.Errorf("%w: truncated VORBIS_COMMENT", ErrInvalidContainer)
 	}
@@ -229,7 +249,7 @@ func parseVorbisComment(data []byte) (string, []vorbisKV, error) {
 	if count < 0 || count > (len(data)-pos)/4 {
 		return "", nil, fmt.Errorf("%w: VORBIS_COMMENT count %d exceeds remaining payload", ErrInvalidContainer, count)
 	}
-	comments := make([]vorbisKV, 0, count)
+	comments := make([]vorbisComment, 0, count)
 	for range count {
 		if pos+4 > len(data) {
 			return "", nil, fmt.Errorf("%w: truncated VORBIS_COMMENT entry header", ErrInvalidContainer)
@@ -239,20 +259,13 @@ func parseVorbisComment(data []byte) (string, []vorbisKV, error) {
 		if pos+clen > len(data) {
 			return "", nil, fmt.Errorf("%w: truncated VORBIS_COMMENT entry", ErrInvalidContainer)
 		}
-		entry := string(data[pos : pos+clen])
+		comments = append(comments, vorbisComment(data[pos:pos+clen]))
 		pos += clen
-		if eq := strings.IndexByte(entry, '='); eq > 0 {
-			key := entry[:eq]
-			if utf8.ValidString(key) { // ToUpper replaces other bytes
-				key = strings.ToUpper(key)
-			}
-			comments = append(comments, vorbisKV{key: key, val: entry[eq+1:]})
-		}
 	}
 	return vendor, comments, nil
 }
 
-func serializeVorbisComment(vendor string, comments []vorbisKV) ([]byte, error) {
+func serializeVorbisComment(vendor string, comments []vorbisComment) ([]byte, error) {
 	var buf bytes.Buffer
 	var u32 [4]byte
 	if uint64(len(vendor)) > math.MaxUint32 || uint64(len(comments)) > math.MaxUint32 {
@@ -263,14 +276,13 @@ func serializeVorbisComment(vendor string, comments []vorbisKV) ([]byte, error) 
 	buf.WriteString(vendor)
 	binary.LittleEndian.PutUint32(u32[:], uint32(len(comments))) //nolint:gosec // G115: checked above.
 	buf.Write(u32[:])
-	for _, kv := range comments {
-		entry := kv.key + "=" + kv.val
+	for _, entry := range comments {
 		if uint64(len(entry)) > math.MaxUint32 {
 			return nil, fmt.Errorf("%w: VORBIS_COMMENT entry too large", ErrInvalidContainer)
 		}
 		binary.LittleEndian.PutUint32(u32[:], uint32(len(entry))) //nolint:gosec // G115: checked above.
 		buf.Write(u32[:])
-		buf.WriteString(entry)
+		buf.WriteString(string(entry))
 	}
 	return buf.Bytes(), nil
 }

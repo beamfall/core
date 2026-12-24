@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,10 +16,24 @@ import (
 // ErrInvalidContainer is returned when an audio/media container cannot be parsed safely.
 var ErrInvalidContainer = errors.New("tagwrite: invalid container format")
 
+// id3Frame is a frame as the tag stores it: the flags say how to read data.
 type id3Frame struct {
 	id    string
 	flags [2]byte
 	data  []byte
+	// tagUnsync is set for a frame of an ID3v2.4 tag whose header says that
+	// every frame is unsynchronised.
+	tagUnsync bool
+}
+
+// id3Tag is a parsed ID3v2 tag. problem says why it cannot be written again
+// without losing part of it; its frames are what could be read.
+type id3Tag struct {
+	ver, flags byte
+	extended   []byte // extended header
+	frames     []id3Frame
+	padding    int
+	problem    error
 }
 
 func decodeSynchsafe(b []byte) uint32 {
@@ -64,14 +79,17 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 		return nil, err
 	}
 
-	var existingFrames []id3Frame
-	var existingVer byte = 4
+	existing := id3Tag{ver: 4}
 	if len(existingTag) > 0 {
-		existingVer, existingFrames, err = parseID3Tag(existingTag)
+		existing, err = scanID3Tag(existingTag)
+		if err == nil {
+			err = existing.problem
+		}
 		if err != nil {
 			return nil, err
 		}
 	}
+	existingVer := existing.ver
 
 	// A v2.3 tag stays v2.3: converting it would rewrite frames nobody edited
 	// and lose comment and lyrics descriptions.
@@ -133,33 +151,43 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 		normUpdates["TDAT"] = nil
 	}
 
+	// The header flags say how the kept frames are stored, so they stay too. The
+	// frames of a v2.3 tag were read without their unsynchronisation.
+	tag := id3Tag{ver: targetVer, padding: existing.padding}
+	if targetVer == existingVer {
+		tag.flags, tag.extended = existing.flags, existing.extended
+		if targetVer == 3 {
+			tag.flags &^= id3Unsync
+		}
+	}
+	replaces := func(ver byte, fr id3Frame) bool {
+		switch key := id3FrameKey(ver, fr); key {
+		case "":
+			return false
+		case "APIC":
+			picture, _ := fr.plain(ver)
+			old := decodeAPICFrame(picture.data)
+			return cover != nil && (old == nil || old.PictureType == 3)
+		default:
+			_, replaced := normUpdates[key]
+			return replaced || replacesUserText(normUpdates, key) || holdsTag(opts.Restore, key)
+		}
+	}
+
 	// Keep untouched frames, re-encoding known text frames if switching versions.
 	var outFrames []id3Frame
-	for _, fr := range existingFrames {
-		key := id3FrameKey(existingVer, fr)
-		if key == "" {
-			// Unknown/binary frame: keep as-is.
-			outFrames = append(outFrames, fr)
+	for _, fr := range existing.frames {
+		if replaces(existingVer, fr) {
 			continue
 		}
-		if key == "APIC" && cover != nil {
-			continue
-		}
-		if _, replaced := normUpdates[key]; replaced || replacesUserText(normUpdates, key) || holdsTag(opts.Restore, key) {
-			continue
-		}
-		// Re-encode text/known frames if converting between v2.3 and v2.4.
 		if existingVer != targetVer {
-			if decoded := decodeSingleID3Frame(existingVer, fr); decoded != nil {
-				// A frame whose text cannot be converted stays as it is.
-				if reencoded, ok, err := encodeID3Frame(targetVer, key, legacyTexts(decoded)); err == nil && ok {
-					outFrames = append(outFrames, reencoded)
-					continue
-				}
+			if fr, err = fr.convert(existingVer, targetVer); err != nil {
+				return nil, err
 			}
 		}
 		outFrames = append(outFrames, fr)
 	}
+	kept := slices.Clone(outFrames)
 
 	// Append updated frames in deterministic sorted key order.
 	sortedKeys := make([]string, 0, len(normUpdates))
@@ -177,26 +205,35 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 			return nil, err
 		}
 		if ok {
-			outFrames = append(outFrames, fr)
+			outFrames = append(outFrames, fr.stored(tag.flags))
 		}
 	}
-	for _, tag := range opts.Restore {
-		fr, err := tag.id3Frame()
-		if err != nil {
+	restored := make([]id3Frame, len(opts.Restore))
+	for i, raw := range opts.Restore {
+		if restored[i], err = raw.id3Frame(); err != nil {
 			return nil, err
 		}
-		outFrames = append(outFrames, fr)
 	}
+	outFrames = placeRestored(outFrames, restored, opts.Restore)
 
 	if cover != nil && len(cover.Data) > 0 {
-		outFrames = append(outFrames, encodeAPICFrame(targetVer, cover))
+		outFrames = append(outFrames, encodeAPICFrame(targetVer, cover).stored(tag.flags))
 	}
 
-	newTag, err := serializeID3Tag(targetVer, outFrames)
+	var newTag []byte
+	if tag.frames = outFrames; len(tag.frames) > 0 || tag.padding > 0 {
+		if newTag, err = tag.serialize(); err != nil {
+			return nil, err
+		}
+	}
+	out, err := replaceID3TagBytes(data, ext, newTag)
 	if err != nil {
 		return nil, err
 	}
-	return replaceID3TagBytes(data, ext, newTag)
+	if err := verifyID3(data, out, ext, kept, replaces); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // replacesUserText matches custom TXXX frames by name ignoring case, as
@@ -250,12 +287,17 @@ func extractID3TagBytes(data []byte, ext string) ([]byte, error) {
 			return nil, fmt.Errorf("%w: truncated ID3v2 header", ErrInvalidContainer)
 		}
 		return data[:total], nil
-	case ".wav":
-		return extractRIFFChunk(data, "WAVE", func(id string) bool {
-			return id == "id3 " || id == "ID3 "
-		})
-	case ".aiff", ".aif":
-		return extractAIFFChunk(data, "ID3 ")
+	case ".wav", ".aiff", ".aif":
+		file, err := parseIFF(data, ext)
+		if err != nil {
+			return nil, err
+		}
+		for _, chunk := range file.chunks {
+			if isID3Chunk(chunk.id) {
+				return chunk.data, nil
+			}
+		}
+		return nil, nil
 	default:
 		return nil, fmt.Errorf("%w: unsupported ID3 container %q", ErrInvalidContainer, ext)
 	}
@@ -279,240 +321,355 @@ func replaceID3TagBytes(data []byte, ext string, newTag []byte) ([]byte, error) 
 		out = append(out, newTag...)
 		out = append(out, data[audioStart:]...)
 		return out, nil
-	case ".wav":
-		return replaceRIFFChunk(data, "WAVE", "id3 ", func(id string) bool {
-			return id == "id3 " || id == "ID3 "
-		}, newTag)
-	case ".aiff", ".aif":
-		return replaceAIFFChunk(data, "ID3 ", newTag)
+	case ".wav", ".aiff", ".aif":
+		file, err := parseIFF(data, ext)
+		if err != nil {
+			return nil, err
+		}
+		return file.replaceID3(newTag)
 	default:
 		return nil, fmt.Errorf("%w: unsupported ID3 container %q", ErrInvalidContainer, ext)
 	}
 }
 
-func extractRIFFChunk(data []byte, formType string, match func(string) bool) ([]byte, error) {
-	if len(data) < 12 || string(data[0:4]) != "RIFF" || string(data[8:12]) != formType {
-		return nil, fmt.Errorf("%w: invalid RIFF/%s header", ErrInvalidContainer, formType)
-	}
-	end := min(8+int(binary.LittleEndian.Uint32(data[4:8])), len(data))
-	for off := 12; off+8 <= end; {
-		id := string(data[off : off+4])
-		sz := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
-		if off+8+sz > len(data) {
-			return nil, fmt.Errorf("%w: RIFF chunk %q out of bounds", ErrInvalidContainer, id)
-		}
-		if match(id) {
-			return data[off+8 : off+8+sz], nil
-		}
-		off += 8 + sz + (sz & 1)
-	}
-	return nil, nil
+// iffFile is a RIFF or IFF container. rest is what follows the last chunk.
+type iffFile struct {
+	order binary.ByteOrder
+	magic string
+	form  string
+	// excess is how much more the header counts than the form and the chunks.
+	excess int64
+	chunks []iffChunk
+	rest   []byte
+	// problem says why the file cannot take a tag safely.
+	problem error
 }
 
-func replaceRIFFChunk(data []byte, formType, chunkID string, match func(string) bool, payload []byte) ([]byte, error) {
-	if len(data) < 12 || string(data[0:4]) != "RIFF" || string(data[8:12]) != formType {
-		return nil, fmt.Errorf("%w: invalid RIFF/%s header", ErrInvalidContainer, formType)
+// iffChunk is a chunk; raw also has its header and padding byte.
+type iffChunk struct {
+	id        string
+	data, raw []byte
+}
+
+func isID3Chunk(id string) bool { return id == "id3 " || id == "ID3 " }
+
+func parseIFF(data []byte, ext string) (iffFile, error) {
+	file := iffFile{order: binary.BigEndian, magic: "FORM"}
+	if ext == ".wav" {
+		file.order, file.magic = binary.LittleEndian, "RIFF"
 	}
-	end := min(8+int(binary.LittleEndian.Uint32(data[4:8])), len(data))
-	var body bytes.Buffer
-	body.WriteString(formType)
-	replaced := false
-	for off := 12; off+8 <= end; {
+	if len(data) < 12 || string(data[:4]) != file.magic {
+		return file, fmt.Errorf("%w: invalid %s header", ErrInvalidContainer, file.magic)
+	}
+	file.form = string(data[8:12])
+	if ext == ".wav" && file.form != "WAVE" || ext != ".wav" && file.form != "AIFF" && file.form != "AIFC" {
+		return file, fmt.Errorf("%w: unexpected %s form %q", ErrInvalidContainer, file.magic, file.form)
+	}
+	declared := 8 + int64(file.order.Uint32(data[4:8]))
+	off, size := int64(12), int64(len(data))
+	tags := 0
+	for off+8 <= min(declared, size) {
 		id := string(data[off : off+4])
-		sz := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
-		if off+8+sz > len(data) {
-			return nil, fmt.Errorf("%w: RIFF chunk %q out of bounds", ErrInvalidContainer, id)
+		if strings.ContainsFunc(id, func(r rune) bool { return r < ' ' || r > '~' }) {
+			file.problem = fmt.Errorf("%w: unexpected data after the %s chunks", ErrMutationRefused, file.magic)
+			break
 		}
-		next := off + 8 + sz + (sz & 1)
-		if next > len(data) {
-			next = len(data)
+		end := off + 8 + int64(file.order.Uint32(data[off+4:off+8]))
+		if end > size {
+			return file, fmt.Errorf("%w: %s chunk %q out of bounds", ErrInvalidContainer, file.magic, id)
 		}
-		if match(id) {
-			if !replaced && len(payload) > 0 {
-				writeRIFFChunk(&body, chunkID, payload)
-				replaced = true
+		next := min(end+(end-off)&1, size)
+		chunk := iffChunk{id, data[off+8 : end], data[off:next]}
+		file.chunks = append(file.chunks, chunk)
+		// A recording that was never finished says it holds no audio, and
+		// players then play the rest of the file. A chunk after it would end that.
+		if len(chunk.data) == 0 && next < size && (id == "data" || id == "SSND") {
+			file.problem = fmt.Errorf("%w: the audio size of the file is not set", ErrMutationRefused)
+		}
+		if isID3Chunk(id) {
+			if tags++; tags > 1 {
+				file.problem = fmt.Errorf("%w: the file has more than one ID3 chunk", ErrMutationRefused)
 			}
-		} else {
-			writeRIFFChunk(&body, id, data[off+8:off+8+sz])
 		}
 		off = next
 	}
-	if !replaced && len(payload) > 0 {
-		writeRIFFChunk(&body, chunkID, payload)
+	file.excess, file.rest = declared-off, data[off:]
+	if len(file.chunks) == 0 && len(file.rest) > 0 {
+		file.problem = fmt.Errorf("%w: the %s size of the file is not set", ErrMutationRefused, file.magic)
 	}
-	if int64(body.Len()) > math.MaxUint32 {
-		return nil, fmt.Errorf("%w: RIFF size overflow", ErrInvalidContainer)
-	}
-	out := make([]byte, 8+body.Len())
-	copy(out[0:4], "RIFF")
-	binary.LittleEndian.PutUint32(out[4:8], uint32(body.Len())) //nolint:gosec // G115: bounds-checked above.
-	copy(out[8:], body.Bytes())
-	return out, nil
+	return file, nil
 }
 
-func writeRIFFChunk(buf *bytes.Buffer, id string, payload []byte) {
-	buf.WriteString(id)
-	var sz [4]byte
-	binary.LittleEndian.PutUint32(sz[:], uint32(len(payload))) //nolint:gosec // G115: bounded by caller.
-	buf.Write(sz[:])
-	buf.Write(payload)
-	if len(payload)&1 == 1 {
-		buf.WriteByte(0)
+// replaceID3 renders the file with its ID3 chunk replaced by tag, or without
+// that chunk for an empty tag.
+func (file iffFile) replaceID3(tag []byte) ([]byte, error) {
+	if file.problem != nil {
+		return nil, file.problem
 	}
-}
-
-func extractAIFFChunk(data []byte, chunkID string) ([]byte, error) {
-	if len(data) < 12 || string(data[0:4]) != "FORM" || (string(data[8:12]) != "AIFF" && string(data[8:12]) != "AIFC") {
-		return nil, fmt.Errorf("%w: invalid FORM/AIFF header", ErrInvalidContainer)
+	total := int64(12 + 8 + len(tag) + 1 + len(file.rest) + 1)
+	for _, chunk := range file.chunks {
+		total += int64(len(chunk.raw))
 	}
-	end := min(8+int(binary.BigEndian.Uint32(data[4:8])), len(data))
-	for off := 12; off+8 <= end; {
-		id := string(data[off : off+4])
-		sz := int(binary.BigEndian.Uint32(data[off+4 : off+8]))
-		if off+8+sz > len(data) {
-			return nil, fmt.Errorf("%w: AIFF chunk %q out of bounds", ErrInvalidContainer, id)
-		}
-		if id == chunkID {
-			return data[off+8 : off+8+sz], nil
-		}
-		off += 8 + sz + (sz & 1)
+	if total > math.MaxUint32 {
+		return nil, fmt.Errorf("%w: %s size overflow", ErrInvalidContainer, file.magic)
 	}
-	return nil, nil
-}
-
-func replaceAIFFChunk(data []byte, chunkID string, payload []byte) ([]byte, error) {
-	if len(data) < 12 || string(data[0:4]) != "FORM" || (string(data[8:12]) != "AIFF" && string(data[8:12]) != "AIFC") {
-		return nil, fmt.Errorf("%w: invalid FORM/AIFF header", ErrInvalidContainer)
+	out := append(make([]byte, 0, total), file.magic...)
+	out = append(append(out, 0, 0, 0, 0), file.form...)
+	written := len(tag) == 0
+	addTag := func(id string) {
+		if written {
+			return
+		}
+		written = true
+		if len(out)&1 == 1 {
+			out = append(out, 0)
+		}
+		var size [4]byte
+		file.order.PutUint32(size[:], uint32(len(tag))) //nolint:gosec // G115: total is checked above.
+		out = append(append(append(out, id...), size[:]...), tag...)
+		if len(tag)&1 == 1 {
+			out = append(out, 0)
+		}
 	}
-	formType := string(data[8:12])
-	end := min(8+int(binary.BigEndian.Uint32(data[4:8])), len(data))
-	var body bytes.Buffer
-	body.WriteString(formType)
-	replaced := false
-	for off := 12; off+8 <= end; {
-		id := string(data[off : off+4])
-		sz := int(binary.BigEndian.Uint32(data[off+4 : off+8]))
-		if off+8+sz > len(data) {
-			return nil, fmt.Errorf("%w: AIFF chunk %q out of bounds", ErrInvalidContainer, id)
-		}
-		next := off + 8 + sz + (sz & 1)
-		if next > len(data) {
-			next = len(data)
-		}
-		if id == chunkID {
-			if !replaced && len(payload) > 0 {
-				writeAIFFChunk(&body, chunkID, payload)
-				replaced = true
-			}
+	for _, chunk := range file.chunks {
+		if isID3Chunk(chunk.id) {
+			addTag(chunk.id)
 		} else {
-			writeAIFFChunk(&body, id, data[off+8:off+8+sz])
+			out = append(out, chunk.raw...)
 		}
-		off = next
 	}
-	if !replaced && len(payload) > 0 {
-		writeAIFFChunk(&body, chunkID, payload)
+	if file.magic == "RIFF" {
+		addTag("id3 ")
+	} else {
+		addTag("ID3 ")
 	}
-	if int64(body.Len()) > math.MaxUint32 {
-		return nil, fmt.Errorf("%w: AIFF size overflow", ErrInvalidContainer)
+	size := int64(len(out)) - 8 + file.excess
+	if file.excess+int64(len(out)) >= math.MaxUint32 {
+		size = math.MaxUint32
 	}
-	out := make([]byte, 8+body.Len())
-	copy(out[0:4], "FORM")
-	binary.BigEndian.PutUint32(out[4:8], uint32(body.Len())) //nolint:gosec // G115: bounds-checked above.
-	copy(out[8:], body.Bytes())
-	return out, nil
+	file.order.PutUint32(out[4:8], uint32(size)) //nolint:gosec // G115: at least the form, at most MaxUint32.
+	return append(out, file.rest...), nil
 }
 
-func writeAIFFChunk(buf *bytes.Buffer, id string, payload []byte) {
-	buf.WriteString(id)
-	var sz [4]byte
-	binary.BigEndian.PutUint32(sz[:], uint32(len(payload))) //nolint:gosec // G115: bounded by caller.
-	buf.Write(sz[:])
-	buf.Write(payload)
-	if len(payload)&1 == 1 {
-		buf.WriteByte(0)
+// scanID3Tag parses a tag. Writers disagree about frame sizes and about
+// unsynchronisation, so a tag that does not end where it should is read the
+// other way before it counts as damaged.
+func scanID3Tag(tag []byte) (id3Tag, error) {
+	if len(tag) < 10 || string(tag[0:3]) != "ID3" {
+		return id3Tag{}, fmt.Errorf("%w: missing ID3 magic", ErrInvalidContainer)
 	}
+	out := id3Tag{ver: tag[3], flags: tag[5]}
+	if out.ver != 3 && out.ver != 4 {
+		return id3Tag{}, fmt.Errorf("%w: unsupported ID3v2.%d version", ErrInvalidContainer, out.ver)
+	}
+	tagSize := int(decodeSynchsafe(tag[6:10]))
+	if 10+tagSize > len(tag) {
+		return id3Tag{}, fmt.Errorf("%w: ID3v2 tag truncated", ErrInvalidContainer)
+	}
+	body := tag[10 : 10+tagSize]
+
+	// first is the reading the specification asks for, second the one some
+	// writers need.
+	first, second := out, out
+	preferSecond, certain := false, false
+	if out.ver == 4 {
+		first.walk(body, func(b []byte) uint32 {
+			if (b[0]|b[1]|b[2]|b[3])&0x80 != 0 {
+				return math.MaxUint32
+			}
+			return decodeSynchsafe(b)
+		})
+		second.walk(body, binary.BigEndian.Uint32)
+	} else {
+		first.walk(body, binary.BigEndian.Uint32)
+		second = first
+		if out.flags&id3Unsync != 0 {
+			first = out
+			first.walk(undoUnsync(body), binary.BigEndian.Uint32)
+			encoded, known := isUnsynced(body)
+			preferSecond, certain = !encoded, known
+		}
+	}
+	equal := slices.EqualFunc(first.frames, second.frames, id3Frame.equal)
+	switch {
+	case first.problem != nil && second.problem == nil:
+		return second, nil
+	case first.problem != nil || second.problem != nil || equal || certain && !preferSecond:
+		return first, nil
+	case certain:
+		return second, nil
+	}
+	first.problem = fmt.Errorf("%w: the ID3v2 tag can be read in two ways", ErrMutationRefused)
+	if preferSecond {
+		first.frames = second.frames
+	}
+	return first, nil
+}
+
+// walk reads the frames of body. It reports a problem unless they end at the
+// padding or the end of body.
+func (t *id3Tag) walk(body []byte, frameSize func([]byte) uint32) {
+	refuse := func(format string, args ...any) {
+		t.problem = fmt.Errorf("%w: "+format, append([]any{ErrMutationRefused}, args...)...)
+	}
+	pos := 0
+	if t.flags&id3Extended != 0 {
+		size := int64(math.MaxInt64)
+		if len(body) >= 6 {
+			if size = int64(decodeSynchsafe(body)); t.ver == 3 {
+				size = 4 + int64(binary.BigEndian.Uint32(body))
+			}
+		}
+		if size < 6 || size > int64(len(body)) {
+			refuse("invalid ID3v2 extended header")
+			return
+		}
+		pos = int(size)
+		t.extended = body[:pos:pos]
+		if t.ver == 3 && body[4]&0x80 != 0 || t.ver == 4 && body[5]&0x20 != 0 {
+			refuse("the ID3v2 tag has a checksum")
+		}
+	}
+	for pos+10 <= len(body) && body[pos] != 0 {
+		id := string(body[pos : pos+4])
+		size := int64(frameSize(body[pos+4 : pos+8]))
+		if !validID3FrameID(id) {
+			break
+		}
+		if size > int64(len(body)-pos-10) {
+			refuse("ID3v2 frame %q truncated", id)
+			return
+		}
+		end := pos + 10 + int(size)
+		t.frames = append(t.frames, id3Frame{
+			id: id, flags: [2]byte(body[pos+8 : pos+10]), data: body[pos+10 : end : end],
+			tagUnsync: t.ver == 4 && t.flags&id3Unsync != 0,
+		})
+		pos = end
+	}
+	t.padding = len(body) - pos
+	if len(bytes.TrimLeft(body[pos:], "\x00")) > 0 {
+		refuse("unexpected data after the ID3v2 frames")
+	}
+}
+
+func (fr id3Frame) equal(other id3Frame) bool {
+	return fr.id == other.id && fr.flags == other.flags && bytes.Equal(fr.data, other.data)
+}
+
+// validID3FrameID also takes the three-letter names that iTunes left in v2.3
+// tags, which end with a space or a zero.
+func validID3FrameID(id string) bool {
+	for i, c := range []byte(id) {
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') && (i != 3 || c != ' ' && c != 0) {
+			return false
+		}
+	}
+	return true
 }
 
 func parseID3Tag(tag []byte) (byte, []id3Frame, error) {
-	if len(tag) < 10 || string(tag[0:3]) != "ID3" {
-		return 0, nil, fmt.Errorf("%w: missing ID3 magic", ErrInvalidContainer)
-	}
-	ver := tag[3]
-	if ver != 3 && ver != 4 {
-		return 0, nil, fmt.Errorf("%w: unsupported ID3v2.%d version", ErrInvalidContainer, ver)
-	}
-	flags := tag[5]
-	tagSize := int(decodeSynchsafe(tag[6:10]))
-	if 10+tagSize > len(tag) {
-		return 0, nil, fmt.Errorf("%w: ID3v2 tag truncated", ErrInvalidContainer)
-	}
-	body := tag[10 : 10+tagSize]
-	unsynced := flags&0x80 != 0
-	if ver == 3 && unsynced {
-		body = undoUnsync(body)
-	}
-	pos := 0
-	// Skip optional extended header.
-	if flags&0x40 != 0 {
-		if len(body) < 4 {
-			return 0, nil, fmt.Errorf("%w: truncated ID3v2 extended header", ErrInvalidContainer)
-		}
-		var extSize int
-		if ver == 4 {
-			extSize = int(decodeSynchsafe(body[0:4]))
-		} else {
-			extSize = 4 + int(binary.BigEndian.Uint32(body[0:4]))
-		}
-		if extSize > len(body) {
-			return 0, nil, fmt.Errorf("%w: invalid ID3v2 extended header size", ErrInvalidContainer)
-		}
-		pos = extSize
-	}
-
-	var frames []id3Frame
-	for pos+10 <= len(body) {
-		// Padding starts with 0x00.
-		if body[pos] == 0 {
-			break
-		}
-		id := string(body[pos : pos+4])
-		var frameSize int
-		if ver == 4 {
-			frameSize = int(decodeSynchsafe(body[pos+4 : pos+8]))
-		} else {
-			frameSize = int(binary.BigEndian.Uint32(body[pos+4 : pos+8]))
-		}
-		var frFlags [2]byte
-		frFlags[0] = body[pos+8]
-		frFlags[1] = body[pos+9]
-		pos += 10
-		if frameSize < 0 || pos+frameSize > len(body) {
-			return 0, nil, fmt.Errorf("%w: ID3v2 frame %q truncated", ErrInvalidContainer, id)
-		}
-		frameData := append([]byte(nil), body[pos:pos+frameSize]...)
-		if ver == 4 {
-			// serializeID3Tag writes plain frames, so the flags go with the encoding.
-			if unsynced || frFlags[1]&id3v24Unsync != 0 {
-				frameData = undoUnsync(frameData)
-				frFlags[1] &^= id3v24Unsync
-			}
-			if frFlags[1]&id3v24FormatMask == id3v24DataLength && len(frameData) >= 4 {
-				frameData = frameData[4:]
-				frFlags[1] &^= id3v24DataLength
-			}
-		}
-		frames = append(frames, id3Frame{id: id, flags: frFlags, data: frameData})
-		pos += frameSize
-	}
-	return ver, frames, nil
+	parsed, err := scanID3Tag(tag)
+	return parsed.ver, parsed.frames, err
 }
 
-// Bits of the second flag byte of an ID3v2.4 frame. The mask covers every one
-// that changes how the data after the frame header is laid out.
+// plain returns the frame with its data as the frame type defines it, and the
+// flags that say otherwise cleared. A compressed or encrypted frame has none.
+// known is false when nothing tells whether the data was unsynchronised.
+func (fr id3Frame) plain(ver byte) (out id3Frame, known bool) {
+	out, known = fr, true
+	out.tagUnsync = false
+	flags := fr.flags[1]
+	out.flags[1] = 0
+	if ver == 3 {
+		if flags&id3v23FormatMask&^id3v23Grouped != 0 {
+			out.data = nil
+		} else if flags&id3v23Grouped != 0 {
+			out.data = out.data[min(1, len(out.data)):]
+		}
+		return out, true
+	}
+	if flags&id3v24Opaque != 0 {
+		out.data = nil
+		return out, true
+	}
+	if flags&id3v24Grouped != 0 {
+		out.data = out.data[min(1, len(out.data)):]
+	}
+	length := -1
+	if flags&id3v24DataLength != 0 && len(out.data) >= 4 {
+		length = int(decodeSynchsafe(out.data))
+		out.data = out.data[4:]
+	}
+	if fr.tagUnsync || flags&id3v24Unsync != 0 {
+		undone := undoUnsync(out.data)
+		encoded, sure := isUnsynced(out.data)
+		if length >= 0 && len(undone) != len(out.data) && (length == len(undone) || length == len(out.data)) {
+			encoded, sure = length == len(undone), true
+		}
+		known = sure
+		if encoded {
+			out.data = undone
+		}
+	}
+	return out, known
+}
+
+// stored returns a new plain frame as a tag with these header flags holds it.
+func (fr id3Frame) stored(tagFlags byte) id3Frame {
+	if tagFlags&id3Unsync == 0 {
+		return fr
+	}
+	data := make([]byte, 0, len(fr.data))
+	for i, b := range fr.data {
+		data = append(data, b)
+		if b == 0xFF && (i+1 == len(fr.data) || fr.data[i+1] == 0 || fr.data[i+1] >= 0xE0) {
+			data = append(data, 0)
+		}
+	}
+	fr.data, fr.tagUnsync = data, true
+	fr.flags[1] |= id3v24Unsync
+	return fr
+}
+
+// convert returns the frame for another tag version.
+func (fr id3Frame) convert(from, to byte) (id3Frame, error) {
+	plain, known := fr.plain(from)
+	if !known || len(fr.data) > 0 && plain.data == nil {
+		return fr, fmt.Errorf("%w: ID3 frame %q cannot be converted", ErrMutationRefused, fr.id)
+	}
+	if key := id3FrameKey(from, plain); key != "" {
+		if decoded := decodeSingleID3Frame(from, plain); decoded != nil {
+			// A frame whose text cannot be converted stays as it is.
+			if encoded, ok, err := encodeID3Frame(to, key, legacyTexts(decoded)); err == nil && ok {
+				return encoded, nil
+			}
+		}
+	}
+	if to == 3 {
+		plain.flags[0] <<= 1
+	} else {
+		plain.flags[0] >>= 1
+	}
+	return plain, nil
+}
+
+// Header flags of a tag.
 const (
+	id3Unsync   = 0x80
+	id3Extended = 0x40
+	id3Footer   = 0x10
+)
+
+// Bits of the second flag byte of a frame that change how the data after the
+// frame header is laid out. An opaque frame is compressed or encrypted.
+const (
+	id3v23FormatMask = 0xE0
+	id3v23Grouped    = 0x20
 	id3v24DataLength = 0x01
 	id3v24Unsync     = 0x02
-	id3v24FormatMask = 0x4F
+	id3v24Opaque     = 0x0C
+	id3v24Grouped    = 0x40
 )
 
 // undoUnsync removes the zero byte ID3 unsynchronisation puts after each 0xFF.
@@ -520,48 +677,62 @@ func undoUnsync(data []byte) []byte {
 	return bytes.ReplaceAll(data, []byte{0xFF, 0x00}, []byte{0xFF})
 }
 
-func serializeID3Tag(ver byte, frames []id3Frame) ([]byte, error) {
-	var body bytes.Buffer
-	for _, fr := range frames {
-		if len(fr.id) != 4 {
+// isUnsynced reports whether data that is flagged as unsynchronised is. Some
+// writers only set the flag. The encoding leaves no 0xFF in front of a byte
+// from 0xE0, and adds its zero byte only in front of those and of a zero.
+// known is false when the data fits both.
+func isUnsynced(data []byte) (encoded, known bool) {
+	inserted, unclear := false, false
+	for i, b := range data {
+		if b != 0xFF || i+1 == len(data) {
 			continue
 		}
-		body.WriteString(fr.id)
-		if ver == 4 {
-			if len(fr.data) > 0x0FFFFFFF {
-				return nil, fmt.Errorf("%w: ID3v2.4 frame too large", ErrInvalidContainer)
-			}
-			sz := encodeSynchsafe(uint32(len(fr.data))) //nolint:gosec // G115: checked above.
-			body.Write(sz[:])
-		} else {
-			if uint64(len(fr.data)) > math.MaxUint32 {
-				return nil, fmt.Errorf("%w: ID3v2.3 frame too large", ErrInvalidContainer)
-			}
-			var sz [4]byte
-			binary.BigEndian.PutUint32(sz[:], uint32(len(fr.data))) //nolint:gosec // G115: checked above.
-			body.Write(sz[:])
+		switch next := data[i+1]; {
+		case next >= 0xE0:
+			return false, true
+		case next == 0 && i+2 < len(data) && data[i+2] >= 0xE0:
+			inserted = true
+		case next == 0:
+			unclear = true
 		}
-		body.Write(fr.flags[:])
-		body.Write(fr.data)
 	}
-	if body.Len() > 0x0FFFFFFF {
+	return true, inserted || !unclear
+}
+
+// serialize renders the tag, with a footer when its flags say so.
+func (t id3Tag) serialize() ([]byte, error) {
+	total := len(t.extended) + t.padding
+	for _, fr := range t.frames {
+		total += 10 + len(fr.data)
+	}
+	if total > 0x0FFFFFFF {
 		return nil, fmt.Errorf("%w: ID3v2 tag exceeds synchsafe limit", ErrInvalidContainer)
 	}
-	header := make([]byte, 10)
-	copy(header[0:3], "ID3")
-	header[3] = ver
-	header[4] = 0
-	header[5] = 0
-	sz := encodeSynchsafe(uint32(body.Len())) //nolint:gosec // G115: checked above.
-	copy(header[6:10], sz[:])
-
-	out := make([]byte, 0, 10+body.Len())
-	out = append(out, header...)
-	out = append(out, body.Bytes()...)
+	size := encodeSynchsafe(uint32(total)) //nolint:gosec // G115: checked above.
+	out := append(make([]byte, 0, 20+total), 'I', 'D', '3', t.ver, 0, t.flags)
+	out = append(append(out, size[:]...), t.extended...)
+	for _, fr := range t.frames {
+		if len(fr.id) != 4 {
+			return nil, fmt.Errorf("%w: ID3 frame id %q", ErrMutationRefused, fr.id)
+		}
+		size := encodeSynchsafe(uint32(len(fr.data))) //nolint:gosec // G115: total is checked above.
+		if t.ver == 3 {
+			binary.BigEndian.PutUint32(size[:], uint32(len(fr.data))) //nolint:gosec // G115: total is checked above.
+		}
+		out = append(append(out, fr.id...), size[:]...)
+		out = append(append(out, fr.flags[:]...), fr.data...)
+	}
+	out = append(out, make([]byte, t.padding)...)
+	if t.ver == 4 && t.flags&id3Footer != 0 {
+		out = append(append(out, '3', 'D', 'I'), out[3:10]...)
+	}
 	return out, nil
 }
 
+// id3FrameKey returns the key an update names the frame by, or "" when no
+// update can replace it.
 func id3FrameKey(ver byte, fr id3Frame) string {
+	fr, _ = fr.plain(ver)
 	switch fr.id {
 	case "TXXX":
 		if len(fr.data) < 2 {
@@ -575,12 +746,19 @@ func id3FrameKey(ver byte, fr id3Frame) string {
 			return ""
 		}
 		return "UFID:" + legacyText(string(fr.data[:idx]))
+	case "COMM":
+		// iTunes keeps its gapless playback data in comments.
+		if len(fr.data) > 4 {
+			if desc, _ := splitEncodedTwoPart(fr.data[0], fr.data[4:]); strings.HasPrefix(desc, "iTun") {
+				return ""
+			}
+		}
+		return fr.id
 	case "TIT2", "TIT3", "TALB", "TPE1", "TPE2", "TSOP", "TSOA", "TSO2", "TRCK", "TPOS",
 		"TDRC", "TYER", "TDAT", "TCON", "TCOM", "TCMP", "USLT", "TBPM", "POPM",
-		"COMM", "TPUB", "TLAN", "PCST", "TDES", "TGID", "WFED", "TDRL", "MVNM", "MVIN", "APIC":
+		"TPUB", "TLAN", "PCST", "TDES", "TGID", "WFED", "TDRL", "MVNM", "MVIN", "APIC":
 		return fr.id
 	default:
-		_ = ver
 		return ""
 	}
 }
@@ -590,7 +768,8 @@ func decodeID3Frames(ver byte, frames []id3Frame) (map[string][]string, *CoverAr
 	var cover *CoverArt
 	for _, fr := range frames {
 		if fr.id == "APIC" {
-			if c := decodeAPICFrame(fr.data); c != nil && (cover == nil || c.PictureType == 3) {
+			picture, _ := fr.plain(ver)
+			if c := decodeAPICFrame(picture.data); c != nil && (cover == nil || c.PictureType == 3) {
 				cover = c
 			}
 			continue
@@ -608,6 +787,7 @@ func decodeID3Frames(ver byte, frames []id3Frame) (map[string][]string, *CoverAr
 }
 
 func decodeSingleID3Frame(ver byte, fr id3Frame) []string {
+	fr, _ = fr.plain(ver)
 	switch fr.id {
 	case "WFED":
 		if len(fr.data) == 0 {

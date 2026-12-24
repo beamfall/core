@@ -83,7 +83,7 @@ func TestJSONSidecarArchiveDateOnlyAndAudiobookshelf(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WriteJSONSidecar archive: %v", err)
 	}
-	if strings.Contains(string(archiveOut), "T12:00:00Z") || !strings.Contains(string(archiveOut), `"date": "2024-05-19"`) {
+	if strings.Contains(string(archiveOut), "T12:00:00Z") || !strings.Contains(string(archiveOut), `"date":"2024-05-19"`) {
 		t.Fatalf("date-only value was corrupted:\n%s", archiveOut)
 	}
 

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -190,12 +192,14 @@ func WriteNFO(existing []byte, defaultRoot string, updates map[string][]string, 
 	if defaultRoot == "" {
 		defaultRoot = "item"
 	}
-	var blocks []NFOBlock
-	if len(bytes.TrimSpace(existing)) > 0 {
-		var err error
-		blocks, err = ReadNFO(existing)
+	blank := len(bytes.TrimSpace(existing)) == 0
+	if !blank {
+		blocks, err := ReadNFO(existing)
 		if err != nil {
 			return nil, err
+		}
+		if len(blocks) == 0 {
+			return nil, fmt.Errorf("%w: the nfo file holds text but no XML", ErrMutationRefused)
 		}
 	}
 	norm := make(map[string][]string, len(updates))
@@ -204,24 +208,82 @@ func WriteNFO(existing []byte, defaultRoot string, updates map[string][]string, 
 			norm[strings.TrimSpace(k)] = vals
 		}
 	}
-	if len(blocks) == 0 {
+	if blank {
 		return SerializeNFO([]NFOBlock{{RootTag: defaultRoot, Fields: nfoFields(norm)}})
 	}
-	return patchNFO(existing, norm)
+	out, err := patchNFO(existing, norm)
+	if err != nil {
+		return nil, err
+	}
+	if !sameXML(existing, out, nfoUpdated(norm)) {
+		return nil, errChanged("other fields of the nfo file")
+	}
+	return out, nil
+}
+
+// xmlValue is an element that holds one value of an update key.
+type xmlValue struct {
+	text string
+	// raw is the element. Its start tag has open bytes, and 0 means that new
+	// text cannot take the place of the old in it.
+	raw  []byte
+	open int
+	// other says what a new element of the same key would lose, or "".
+	other string
+}
+
+// replaceXMLValues returns the elements that hold vals. An element whose value
+// stays is used as it is, with all that it holds besides that value.
+func replaceXMLValues(key string, old []xmlValue, vals []string, render func(string) string) ([]string, error) {
+	byText := map[string][]xmlValue{}
+	for _, v := range old {
+		text := strings.TrimSpace(v.text)
+		byText[text] = append(byText[text], v)
+	}
+	wanted := map[string]int{}
+	for _, val := range vals {
+		wanted[strings.TrimSpace(val)]++
+	}
+	for text, same := range byText {
+		if n := wanted[text]; n > 0 && n < len(same) && slices.ContainsFunc(same, func(v xmlValue) bool { return !bytes.Equal(v.raw, same[0].raw) }) {
+			return nil, fmt.Errorf("%w: several entries of %q are named the same", ErrMutationRefused, key)
+		}
+		if other := same[0].other; wanted[text] == 0 && other != "" {
+			return nil, fmt.Errorf("%w: the %q entry has %s", ErrMutationRefused, key, other)
+		}
+	}
+	var out []string
+	for _, val := range vals {
+		text := strings.TrimSpace(val)
+		switch same := byText[text]; {
+		case len(same) > 0:
+			out = append(out, string(same[0].raw))
+			byText[text] = same[1:]
+		case len(old) == 1 && len(vals) == 1 && old[0].open > 0:
+			raw := old[0].raw
+			var buf bytes.Buffer
+			buf.Write(raw[:old[0].open])
+			_ = xml.EscapeText(&buf, []byte(val))
+			buf.Write(raw[bytes.LastIndex(raw, []byte("</")):])
+			out = append(out, buf.String())
+		default:
+			out = append(out, render(val))
+		}
+	}
+	return out, nil
 }
 
 // patchNFO replaces the fields updates names in the first block of data.
 func patchNFO(data []byte, updates map[string][]string) ([]byte, error) {
-	var added []string
-	for _, f := range nfoFields(updates) {
-		var buf bytes.Buffer
-		writeNFOField(&buf, f)
-		added = append(added, buf.String())
+	type field struct {
+		key        string
+		start, end int64
 	}
-	patch := xmlPatch{data: data}
+	var fields []field
+	old := map[string][]xmlValue{}
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	root, body := int64(-1), int64(0)
-	for {
+	root, body, closing := int64(-1), int64(0), int64(-1)
+	for closing < 0 {
 		start := dec.InputOffset()
 		tok, err := dec.Token()
 		if err != nil {
@@ -233,21 +295,75 @@ func patchNFO(data []byte, updates map[string][]string) ([]byte, error) {
 				root, body = start, dec.InputOffset()
 				continue
 			}
+			open := int(dec.InputOffset() - start)
 			f, err := parseNFOField(dec, t)
 			if err != nil {
 				return nil, err
 			}
-			_, replaced := updates[nfoFieldKey(f)]
-			if f.Name == "actor" && f.RawInner != "" && !replaced {
-				_, replaced = updates["actor/name"]
+			key := nfoFieldKey(f)
+			value := xmlValue{text: f.Value, raw: data[start:dec.InputOffset()], open: open}
+			if f.RawInner != "" {
+				value.open = 0
+				if _, byName := updates["actor/name"]; f.Name == "actor" && byName {
+					key, value.text = "actor/name", extractNFONestedChild(f.RawInner, "name")
+				} else {
+					value.other = "fields of its own"
+				}
+			} else if bytes.HasSuffix(value.raw, []byte("/>")) && open == len(value.raw) {
+				value.open = 0
 			}
-			if replaced {
-				patch.cut(start, dec.InputOffset())
+			if _, replaced := updates[key]; replaced {
+				fields = append(fields, field{key, start, dec.InputOffset()})
+				old[key] = append(old[key], value)
 			}
 		case xml.EndElement:
-			patch.insert(root, body, start, "\n  ", added)
-			return patch.bytes(), nil
+			closing = start
 		}
+	}
+
+	var added []string
+	kept := map[string]bool{}
+	for _, key := range slices.Sorted(maps.Keys(updates)) {
+		vals := updates[key]
+		if len(vals) == len(old[key]) && slices.EqualFunc(vals, old[key], func(val string, v xmlValue) bool {
+			return strings.TrimSpace(val) == strings.TrimSpace(v.text)
+		}) {
+			kept[key] = true
+			continue
+		}
+		elements, err := replaceXMLValues(key, old[key], vals, func(val string) string {
+			var buf bytes.Buffer
+			for _, f := range nfoFields(map[string][]string{key: {val}}) {
+				writeNFOField(&buf, f)
+			}
+			return buf.String()
+		})
+		if err != nil {
+			return nil, err
+		}
+		added = append(added, elements...)
+	}
+	patch := xmlPatch{data: data}
+	for _, f := range fields {
+		if !kept[f.key] {
+			patch.cut(f.start, f.end)
+		}
+	}
+	patch.insert(root, body, closing, "\n  ", added)
+	return patch.bytes(), nil
+}
+
+// nfoUpdated drops the fields that updates names from an nfo file.
+func nfoUpdated(updates map[string][]string) xmlFilter {
+	return func(block int, path []string, t xml.StartElement) (xml.StartElement, bool) {
+		if block != 0 || len(path) != 1 {
+			return t, true
+		}
+		_, replaced := updates[nfoFieldKey(NFOField{Name: t.Name.Local, Attrs: t.Attr})]
+		if _, byName := updates["actor/name"]; byName && t.Name.Local == "actor" {
+			replaced = true
+		}
+		return t, !replaced
 	}
 }
 
@@ -383,7 +499,8 @@ func parseLRCHeaderLine(line string) (key, val string, ok bool) {
 // ReadLRC reads header tags ([ti:], [ar:], [al:], etc.) from an .lrc file.
 func ReadLRC(data []byte) map[string][]string {
 	tags := make(map[string][]string)
-	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
+	text := strings.TrimPrefix(string(data), "\ufeff")
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		if k, v, ok := parseLRCHeaderLine(line); ok {
 			tags[k] = []string{v}
 		}
@@ -394,8 +511,13 @@ func ReadLRC(data []byte) map[string][]string {
 // WriteLRC updates [ti:], [ar:], [al:] (and other standard LRC header tags) while
 // preserving all timestamped lyric lines and formatting verbatim.
 func WriteLRC(existing []byte, updates map[string][]string, opts WriteOptions) ([]byte, error) {
+	const mark = "\ufeff"
+	text := string(existing)
+	if strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\r") || strings.Contains(text, "\x00") {
+		return nil, fmt.Errorf("%w: the lyrics file has lines or text in an unknown form", ErrMutationRefused)
+	}
 	eol := "\n"
-	if bytes.Contains(existing, []byte("\r\n")) {
+	if strings.Contains(text, "\r\n") {
 		eol = "\r\n"
 	}
 	norm := make(map[string]string)
@@ -411,13 +533,16 @@ func WriteLRC(existing []byte, updates map[string][]string, opts WriteOptions) (
 			}
 			continue
 		}
+		if strings.ContainsAny(vals[0], "\r\n") {
+			return nil, fmt.Errorf("%w: lyrics field %q has more than one line", ErrMutationRefused, lk)
+		}
 		norm[lk] = vals[0]
 	}
 
-	raw := strings.ReplaceAll(string(existing), "\r\n", "\n")
-	var lines []string
-	if raw != "" {
-		lines = strings.Split(raw, "\n")
+	text, hasMark := strings.CutPrefix(text, mark)
+	lines := strings.SplitAfter(text, "\n") // each with its own ending
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
 	}
 
 	written := make(map[string]bool)
@@ -429,7 +554,7 @@ func WriteLRC(existing []byte, updates map[string][]string, opts WriteOptions) (
 				continue
 			}
 			if newVal, has := norm[k]; has {
-				outLines = append(outLines, "["+k+":"+newVal+"]")
+				outLines = append(outLines, "["+k+":"+newVal+"]"+line[len(strings.TrimRight(line, "\r\n")):])
 				written[k] = true
 			} else {
 				outLines = append(outLines, line)
@@ -466,9 +591,12 @@ func WriteLRC(existing []byte, updates map[string][]string, opts WriteOptions) (
 	if len(missing) > 0 {
 		newHeaders := make([]string, 0, len(missing))
 		for _, k := range missing {
-			newHeaders = append(newHeaders, "["+k+":"+norm[k]+"]")
+			newHeaders = append(newHeaders, "["+k+":"+norm[k]+"]"+eol)
 		}
 		insertAt := lastHeaderIdx + 1
+		if insertAt > 0 && !strings.HasSuffix(outLines[insertAt-1], "\n") {
+			outLines[insertAt-1] += eol
+		}
 		result := make([]string, 0, len(outLines)+len(newHeaders))
 		result = append(result, outLines[:insertAt]...)
 		result = append(result, newHeaders...)
@@ -476,11 +604,29 @@ func WriteLRC(existing []byte, updates map[string][]string, opts WriteOptions) (
 		outLines = result
 	}
 
-	out := strings.Join(outLines, eol)
-	if len(outLines) > 0 && !strings.HasSuffix(out, eol) {
-		out += eol
+	out := strings.Join(outLines, "")
+	if hasMark {
+		out = mark + out
+	}
+	if !slices.Equal(otherLRCLines(string(existing), norm, clearKeys), otherLRCLines(out, norm, clearKeys)) {
+		return nil, errChanged("other lines of the lyrics file")
 	}
 	return []byte(out), nil
+}
+
+// otherLRCLines returns the lines that an update of the header leaves alone.
+func otherLRCLines(text string, set map[string]string, cleared map[string]bool) []string {
+	var out []string
+	for line := range strings.Lines(strings.TrimPrefix(text, "\ufeff")) {
+		line = strings.TrimRight(line, "\r\n")
+		if k, _, ok := parseLRCHeaderLine(line); ok {
+			if _, updated := set[k]; updated || cleared[k] {
+				continue
+			}
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // --- JSON (Archive <stem>.json & Audiobookshelf metadata.json) ---
@@ -535,52 +681,157 @@ func ReadJSONSidecar(data []byte) (map[string][]string, error) {
 // Date-only strings (e.g. "2024-05-19") are preserved verbatim without fabricating
 // a timestamp suffix such as "T12:00:00Z".
 func WriteJSONSidecar(existing []byte, updates map[string][]string, isABS bool, opts WriteOptions) ([]byte, error) {
-	doc := make(map[string]any)
-	if len(bytes.TrimSpace(existing)) > 0 {
-		if !utf8.Valid(existing) {
-			// The whole document is encoded again, so every string must survive it.
-			if existing = ffmpeg.DecodeLegacyJSON(existing); bytes.ContainsRune(existing, utf8.RuneError) {
-				return nil, fmt.Errorf("%w: the json sidecar holds text in an unknown encoding", ErrMutationRefused)
-			}
-		}
-		dec := json.NewDecoder(bytes.NewReader(existing))
-		dec.UseNumber()
-		if err := dec.Decode(&doc); err != nil {
-			return nil, fmt.Errorf("tagwrite: parse json sidecar: %w", err)
-		}
-		if doc == nil || !json.Valid(existing) {
-			return nil, errors.New("tagwrite: expected a JSON object")
+	if len(bytes.TrimSpace(existing)) == 0 {
+		existing = []byte("{}\n")
+	}
+	if !utf8.Valid(existing) {
+		// The text is stored in UTF-8 from here on, so every string must survive it.
+		if existing = ffmpeg.DecodeLegacyJSON(existing); bytes.ContainsRune(existing, utf8.RuneError) {
+			return nil, fmt.Errorf("%w: the json sidecar holds text in an unknown encoding", ErrMutationRefused)
 		}
 	}
+	members, open, err := jsonMembers(existing)
+	if err != nil {
+		return nil, err
+	}
 
+	replaced, added := map[string]bool{}, map[string][]byte{}
 	for k, vals := range updates {
 		if len(vals) == 0 {
 			if opts.AllowClear {
-				delete(doc, k)
+				replaced[k] = true
 			}
 			continue
 		}
+		var value any = vals[0] // Dates and all other strings stay as they are.
 		if isABS && (k == "explicit" || k == "abridged") {
 			v := strings.ToLower(strings.TrimSpace(vals[0]))
-			doc[k] = (v == "true" || v == "1")
-			continue
+			value = v == "true" || v == "1"
+		} else if jsonArrayFields[k] || len(vals) > 1 {
+			value = vals
 		}
-		if jsonArrayFields[k] || len(vals) > 1 {
-			doc[k] = append([]string(nil), vals...)
-		} else {
-			// Preserve date-only YYYY-MM-DD and all other strings verbatim.
-			doc[k] = vals[0]
+		if added[k], err = encodeJSON(value); err != nil {
+			return nil, err
 		}
+		replaced[k] = true
+	}
+	seen := map[string]bool{}
+	for _, m := range members {
+		if replaced[m.key] && seen[m.key] {
+			return nil, fmt.Errorf("%w: the json sidecar holds %q more than once", ErrMutationRefused, m.key)
+		}
+		seen[m.key] = true
 	}
 
+	// Members keep their bytes and the space around them. A removed member
+	// takes the comma beside it along.
+	var out bytes.Buffer
+	last, sep, wrote := 0, "\n  ", false
+	if len(members) > 0 {
+		sep = string(existing[open:members[0].start])
+	}
+	out.Write(existing[:open])
+	last = open
+	for _, m := range members {
+		value, updated := added[m.key]
+		if replaced[m.key] && !updated {
+			last = m.end
+			continue
+		}
+		if wrote {
+			out.WriteByte(',')
+		}
+		gap := existing[last:m.start]
+		if last != open {
+			gap = gap[bytes.IndexByte(gap, ',')+1:]
+		}
+		if !wrote {
+			gap = []byte(sep)
+		}
+		out.Write(gap)
+		if updated {
+			out.Write(existing[m.start:m.value])
+			out.Write(value)
+			delete(added, m.key)
+		} else {
+			out.Write(existing[m.start:m.end])
+		}
+		last, wrote = m.end, true
+	}
+	for _, k := range slices.Sorted(maps.Keys(added)) {
+		key, err := encodeJSON(k)
+		if err != nil {
+			return nil, err
+		}
+		if wrote {
+			out.WriteByte(',')
+		}
+		out.WriteString(sep)
+		out.Write(key)
+		out.WriteString(": ")
+		out.Write(added[k])
+		wrote = true
+	}
+	tail := existing[last:]
+	if len(members) == 0 && wrote {
+		tail = append([]byte("\n"), bytes.TrimLeft(tail, " \t\r\n")...)
+	}
+	out.Write(tail)
+
+	newMembers, _, err := jsonMembers(out.Bytes())
+	other := func(m jsonMember) bool { return replaced[m.key] }
+	if err != nil || !slices.EqualFunc(slices.DeleteFunc(members, other), slices.DeleteFunc(newMembers, other), func(a, b jsonMember) bool {
+		return bytes.Equal(existing[a.start:a.end], out.Bytes()[b.start:b.end])
+	}) {
+		return nil, errChanged("other fields of the json sidecar")
+	}
+	return out.Bytes(), nil
+}
+
+func encodeJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(doc); err != nil {
+	enc.SetIndent("  ", "  ")
+	if err := enc.Encode(v); err != nil {
 		return nil, fmt.Errorf("tagwrite: encode json sidecar: %w", err)
 	}
-	return buf.Bytes(), nil
+	return bytes.TrimSpace(buf.Bytes()), nil
+}
+
+// jsonMember is a member of an object, by where its key and value are.
+type jsonMember struct {
+	key               string
+	start, value, end int
+}
+
+// jsonMembers returns the members of a JSON object, and where its text starts.
+func jsonMembers(data []byte) (members []jsonMember, open int, err error) {
+	if !json.Valid(data) {
+		return nil, 0, errors.New("tagwrite: parse json sidecar: invalid JSON")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, 0, errors.New("tagwrite: expected a JSON object")
+	}
+	open = int(dec.InputOffset())
+	at := open
+	for dec.More() {
+		m := jsonMember{start: at + bytes.IndexByte(data[at:], '"')}
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, 0, fmt.Errorf("tagwrite: parse json sidecar: %w", err)
+		}
+		m.key, _ = tok.(string)
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, 0, fmt.Errorf("tagwrite: parse json sidecar: %w", err)
+		}
+		at = int(dec.InputOffset())
+		m.value, m.end = at-len(value), at
+		members = append(members, m)
+	}
+	return members, open, nil
 }
 
 // --- OPF (Calibre / Audiobookshelf OPF Metadata) ---
@@ -738,9 +989,19 @@ func opfFields(merged map[string][]string) []byte {
 // patchOPF retains the package, manifest and unrelated metadata byte-for-byte.
 // Only direct metadata children selected by the plugin may be replaced.
 func patchOPF(data []byte, updates map[string][]string, opts WriteOptions) ([]byte, error) {
+	norm := make(map[string][]string, len(updates))
+	for k, vals := range updates {
+		if len(vals) > 0 || opts.AllowClear {
+			norm[k] = vals
+		}
+	}
+	type element struct {
+		key        string
+		start, end int64
+	}
+	var elements []element
+	old := map[string][]xmlValue{}
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	var out bytes.Buffer
-	var last int64
 	inMetadata := false
 	for {
 		start := dec.InputOffset()
@@ -757,25 +1018,30 @@ func patchOPF(data []byte, updates map[string][]string, opts WriteOptions) ([]by
 				inMetadata = t.Name.Local == "metadata"
 				continue
 			}
-			key := "dc:" + t.Name.Local
-			for _, a := range t.Attr {
-				switch {
-				case t.Name.Local == "meta" && a.Name.Local == "name":
-					key = a.Value
-					if key == "abridged" {
-						key = "meta[abridged]"
-					}
-				case t.Name.Local == "creator" && a.Name.Local == "role", t.Name.Local == "identifier" && a.Name.Local == "scheme":
-					key += "[" + a.Value + "]"
-				}
-			}
-			if err := dec.Skip(); err != nil {
+			open := int(dec.InputOffset() - start)
+			key := opfKey(t)
+			f, err := parseNFOField(dec, t)
+			if err != nil {
 				return nil, err
 			}
-			if vals, ok := updates[key]; ok && (len(vals) > 0 || opts.AllowClear) {
-				out.Write(data[last:start])
-				last = dec.InputOffset()
+			if _, replaced := norm[key]; !replaced {
+				continue
 			}
+			end := dec.InputOffset()
+			value := xmlValue{text: f.Value, raw: data[start:end], open: open}
+			if t.Name.Local == "meta" {
+				value.text, value.open = nfoAttrValue(t.Attr, "content"), 0
+				if len(t.Attr) > 2 || strings.TrimSpace(f.Value) != "" {
+					value.other = "other attributes"
+				}
+			} else if bytes.HasSuffix(value.raw, []byte("/>")) && open == len(value.raw) {
+				value.open = 0
+			}
+			if f.RawInner != "" {
+				value.open, value.other = 0, "elements of its own"
+			}
+			elements = append(elements, element{key, start, end})
+			old[key] = append(old[key], value)
 		case xml.EndElement:
 			if !inMetadata || t.Name.Local != "metadata" {
 				continue
@@ -783,10 +1049,54 @@ func patchOPF(data []byte, updates map[string][]string, opts WriteOptions) ([]by
 			if !bytes.HasPrefix(data[start:], []byte("</")) {
 				return nil, errors.New("tagwrite: self-closing OPF metadata")
 			}
-			out.Write(data[last:start])
-			out.Write(opfFields(updates))
-			out.Write(data[start:])
-			return out.Bytes(), nil
+			var added []string
+			for _, key := range slices.Sorted(maps.Keys(norm)) {
+				rendered, err := replaceXMLValues(key, old[key], norm[key], func(val string) string {
+					return strings.TrimSpace(string(opfFields(map[string][]string{key: {val}})))
+				})
+				if err != nil {
+					return nil, err
+				}
+				added = append(added, rendered...)
+			}
+			patch := xmlPatch{data: data}
+			for _, e := range elements {
+				patch.cut(e.start, e.end)
+			}
+			patch.insert(0, start, start, "\n    ", added)
+			out := patch.bytes()
+			if !sameXML(data, out, opfUpdated(norm)) {
+				return nil, errChanged("other metadata of the opf file")
+			}
+			return out, nil
 		}
+	}
+}
+
+// opfKey is the update key that replaces a child of the metadata element.
+func opfKey(t xml.StartElement) string {
+	key := "dc:" + t.Name.Local
+	for _, a := range t.Attr {
+		switch {
+		case t.Name.Local == "meta" && a.Name.Local == "name":
+			key = a.Value
+			if key == "abridged" {
+				key = "meta[abridged]"
+			}
+		case t.Name.Local == "creator" && a.Name.Local == "role", t.Name.Local == "identifier" && a.Name.Local == "scheme":
+			key += "[" + a.Value + "]"
+		}
+	}
+	return key
+}
+
+// opfUpdated drops the elements that updates names from an opf file.
+func opfUpdated(updates map[string][]string) xmlFilter {
+	return func(_ int, path []string, t xml.StartElement) (xml.StartElement, bool) {
+		if len(path) == 0 || path[len(path)-1] != "metadata" {
+			return t, true
+		}
+		_, replaced := updates[opfKey(t)]
+		return t, !replaced
 	}
 }

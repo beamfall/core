@@ -7,14 +7,21 @@ import (
 	"strings"
 )
 
+// rawXMPPartKey names the whole part of an image that holds its XMP packet. It is
+// empty for an image without one.
+const rawXMPPartKey = "xmp part"
+
 // RawTag is one embedded tag as its file holds it: an ID3 frame, a Vorbis
-// comment or an MP4 item. It keeps what the text of a tag does not say, such as
+// comment, an MP4 item or the XMP part of an image. It keeps what the text of a tag does not say, such as
 // its encoding.
 type RawTag struct {
 	Key string
 	// Version is the ID3v2 version whose layout Data has.
 	Version byte `json:",omitempty"`
 	Data    []byte
+	// Pos is the place of the tag among all of the file, from 1. An undo puts
+	// the tag there. It is 0 in journals from before it was kept.
+	Pos int `json:",omitempty"`
 }
 
 // readEmbeddedTags returns the embedded tags of an audio or MP4 file in their order,
@@ -31,9 +38,9 @@ func readEmbeddedTags(data []byte, format string) ([]RawTag, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, fr := range frames {
+		for i, fr := range frames {
 			if key := id3FrameKey(ver, fr); key != "" && key != "APIC" {
-				tags = append(tags, RawTag{Key: key, Version: ver, Data: slices.Concat([]byte(fr.id), fr.flags[:], fr.data)})
+				tags = append(tags, RawTag{Key: key, Version: ver, Data: slices.Concat([]byte(fr.id), fr.flags[:], fr.data), Pos: i + 1})
 			}
 		}
 	case "flac":
@@ -49,8 +56,10 @@ func readEmbeddedTags(data []byte, format string) ([]RawTag, error) {
 			if err != nil {
 				return nil, err
 			}
-			for _, kv := range comments {
-				tags = append(tags, RawTag{Key: kv.textKey(), Data: []byte(kv.key + "=" + kv.val)})
+			for i, comment := range comments {
+				if key := comment.key(); key != "" {
+					tags = append(tags, RawTag{Key: key, Data: []byte(comment), Pos: i + 1})
+				}
 			}
 			break
 		}
@@ -63,9 +72,9 @@ func readEmbeddedTags(data []byte, format string) ([]RawTag, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, it := range items {
+		for i, it := range items {
 			if key, _ := decodeMP4IlstItem(it); key != "" && it.typ != "covr" {
-				tags = append(tags, RawTag{Key: key, Data: bytes.Clone(ilst[it.off : it.off+it.size])})
+				tags = append(tags, RawTag{Key: key, Data: bytes.Clone(ilst[it.off : it.off+it.size]), Pos: i + 1})
 			}
 		}
 	}
@@ -92,12 +101,37 @@ func replacedTags(before, after []RawTag) []RawTag {
 	return out
 }
 
+// placeRestored puts each restored item where its tag was in the file.
+func placeRestored[T any](items, restored []T, tags []RawTag) []T {
+	order := make([]int, len(tags))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return tags[a].Pos - tags[b].Pos })
+	kept := items
+	items = make([]T, 0, len(kept)+len(restored))
+	var last []T
+	for _, i := range order {
+		if tags[i].Pos == 0 {
+			last = append(last, restored[i])
+			continue
+		}
+		for len(items) < tags[i].Pos-1 && len(kept) > 0 {
+			items, kept = append(items, kept[0]), kept[1:]
+		}
+		items = append(items, restored[i])
+	}
+	return append(append(items, kept...), last...)
+}
+
 func holdsTag(tags []RawTag, key string) bool {
 	return slices.ContainsFunc(tags, func(tag RawTag) bool { return strings.EqualFold(tag.Key, key) })
 }
 
 // HoldsRaw reports whether an undo can put the tag back as the file held it.
-func (p *PriorTagSnapshot) HoldsRaw(key string) bool { return holdsTag(p.Raw, key) }
+func (p *PriorTagSnapshot) HoldsRaw(key string) bool {
+	return holdsTag(p.Raw, key) || holdsTag(p.Raw, rawXMPPartKey)
+}
 
 // id3Frame returns the frame that readEmbeddedTags stored.
 func (t RawTag) id3Frame() (id3Frame, error) {

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -50,6 +51,19 @@ func BuildMKVRemuxArgs(srcPath, dstPath string, metadata map[string]string) []st
 
 func defaultMKVRemux(ctx context.Context, srcPath, dstPath string, metadata map[string]string) error {
 	args := BuildMKVRemuxArgs(srcPath, dstPath, metadata)
+	src, err := os.Open(srcPath) // #nosec G304 -- private stage directory
+	if err != nil {
+		return err
+	}
+	flags, err := mkvDispositionArgs(src)
+	if err := errors.Join(err, src.Close()); err != nil {
+		return err
+	}
+	args = slices.Insert(args, len(args)-1, flags...)
+	return runMKVFFmpeg(ctx, srcPath, dstPath, append(args, mkvSummaryArgs(srcPath)...))
+}
+
+func runMKVFFmpeg(ctx context.Context, srcPath, dstPath string, args []string) error {
 	runner := ffmpeg.New()
 	if shim := ffmpeg.DefaultShimPath(); shim != "" {
 		runner.SetHardeningShim(shim)
@@ -186,6 +200,11 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 	absTmp := filepath.Join(stage, "output"+ext)
 	if err := remuxFn(ctx, absSrc, absTmp, flat); err != nil {
 		return nil, err
+	}
+	if adapter.ExecRemux == nil {
+		if err := verifyMKV(ctx, absSrc, absTmp, requested); err != nil {
+			return nil, err
+		}
 	}
 
 	tf, err := os.Open(absTmp) // #nosec G304 -- private stage directory

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 )
 
 const (
@@ -26,37 +27,339 @@ var ErrUnsupportedFormat = errors.New("photometa: unsupported format for XMP emb
 // ErrXMPTooLarge is returned when an XMP packet exceeds the container's single-segment limit.
 var ErrXMPTooLarge = errors.New("photometa: XMP packet too large")
 
+// ErrXMPRefused is returned for an image that cannot take an XMP packet without
+// losing other metadata.
+var ErrXMPRefused = errors.New("photometa: the image cannot take XMP safely")
+
 // EmbedXMP embeds or replaces an XMP metadata packet in a JPEG, PNG, or WebP
 // image while preserving all pixel data and other metadata segments/chunks
-// (such as EXIF and ICC profiles) untouched.
+// (such as EXIF and ICC profiles) untouched. An empty packet removes the one
+// that the image has.
 func EmbedXMP(src io.ReaderAt, size int64, xmpPacket []byte) ([]byte, error) {
 	if size < 0 {
 		return nil, malformed("negative size")
 	}
-	if len(xmpPacket) == 0 {
-		return nil, errors.New("photometa: empty XMP packet")
-	}
-	head := make([]byte, 16)
-	n, err := src.ReadAt(head, 0)
-	if err != nil && !errors.Is(err, io.EOF) {
+	data := make([]byte, size)
+	if n, err := src.ReadAt(data, 0); err != nil && (!errors.Is(err, io.EOF) || int64(n) < size) {
 		return nil, err
 	}
-	head = head[:n]
+	return EmbedXMPBytes(data, xmpPacket)
+}
+
+// EmbedXMPBytes is EmbedXMP for in-memory buffers.
+func EmbedXMPBytes(data, xmpPacket []byte) ([]byte, error) {
+	var part []byte
+	if len(xmpPacket) > 0 {
+		var err error
+		if part, err = buildXMPPart(data, xmpPacket); err != nil {
+			return nil, err
+		}
+	}
+	return ReplaceXMPPart(data, part)
+}
+
+// XMPPart returns the segment or chunk that holds the XMP packet of an image, or
+// nil for an image without one.
+func XMPPart(data []byte) ([]byte, error) {
+	parts, err := splitImage(data)
+	if err != nil {
+		return nil, err
+	}
+	if i := slices.IndexFunc(parts, imagePart.isXMP); i >= 0 {
+		return slices.Clone(parts[i].raw), nil
+	}
+	return nil, nil
+}
+
+// ReplaceXMPPart puts chunk, which XMPPart returned for the same image, in the
+// place of the XMP packet that the image has now.
+func ReplaceXMPPart(data, chunk []byte) ([]byte, error) {
+	parts, err := splitImage(data)
+	if err != nil {
+		return nil, err
+	}
+	old := slices.IndexFunc(parts, imagePart.isXMP)
+	if old >= 0 && slices.ContainsFunc(parts[old+1:], imagePart.isXMP) {
+		return nil, fmt.Errorf("%w: it has more than one XMP packet", ErrXMPRefused)
+	}
+	others := slices.DeleteFunc(slices.Clone(parts), imagePart.isXMP)
+	if isWebP(data) {
+		if others, err = setWebPXMPFlag(others, len(chunk) > 0); err != nil {
+			return nil, err
+		}
+	}
+	at := old
+	if old < 0 {
+		at = xmpInsertAt(others)
+	} else if extra := len(others) - (len(parts) - 1); extra != 0 {
+		at += extra // a VP8X chunk came or went in front of it
+	}
+	at = min(at, len(others))
+	var out []byte
+	for _, part := range others[:at] {
+		out = append(out, part.raw...)
+	}
+	if isWebP(data) && len(chunk) > 0 && len(out)&1 == 1 {
+		return nil, fmt.Errorf("%w: its last chunk lacks a padding byte", ErrXMPRefused)
+	}
+	out = append(out, chunk...)
+	for _, part := range others[at:] {
+		out = append(out, part.raw...)
+	}
+	if isWebP(data) {
+		size := len(out) - 8
+		if last := others[len(others)-1]; last.kind == partRest {
+			size -= len(last.raw)
+		}
+		if uint64(size) > math.MaxUint32 { //nolint:gosec // G115: a length is not negative.
+			return nil, malformed("webp too large")
+		}
+		binary.LittleEndian.PutUint32(out[4:8], uint32(size)) //nolint:gosec // G115: checked above.
+	}
+	if err := verifyOnlyXMPChanged(others, out, chunk); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// verifyOnlyXMPChanged reads a written image again and compares all that is not
+// XMP, so that a mistake is refused instead of losing data.
+func verifyOnlyXMPChanged(others []imagePart, out, chunk []byte) error {
+	parts, err := splitImage(out)
+	if err == nil {
+		var written []byte
+		if i := slices.IndexFunc(parts, imagePart.isXMP); i >= 0 {
+			written = parts[i].raw
+		}
+		if bytes.Equal(written, chunk) && slices.EqualFunc(others, slices.DeleteFunc(parts, imagePart.isXMP), func(a, b imagePart) bool {
+			// The header holds the file size.
+			return a.kind == b.kind && (a.kind == partHeader || bytes.Equal(a.raw, b.raw))
+		}) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: the write would change more than XMP", ErrXMPRefused)
+}
+
+// imagePart is one segment or chunk of an image, or what precedes the first or
+// follows the last. The parts of an image join to its bytes.
+type imagePart struct {
+	kind partKind
+	id   string
+	raw  []byte
+}
+
+type partKind int
+
+const (
+	partHeader partKind = iota
+	partSegment
+	partPNGChunk
+	partWebPChunk
+	partXMP
+	partRest // the image data of a JPEG, and data after the image
+)
+
+func (p imagePart) isXMP() bool { return p.kind == partXMP }
+
+func isWebP(data []byte) bool {
+	return len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP"
+}
+
+func splitImage(data []byte) ([]imagePart, error) {
 	switch {
-	case bytes.HasPrefix(head, []byte{0xFF, 0xD8, 0xFF}):
-		return embedXMPJPEG(src, size, xmpPacket)
-	case bytes.HasPrefix(head, pngSignature):
-		return embedXMPPNG(src, size, xmpPacket)
-	case len(head) >= 12 && string(head[0:4]) == "RIFF" && string(head[8:12]) == "WEBP":
-		return embedXMPWebP(src, size, xmpPacket)
+	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
+		return splitJPEG(data)
+	case bytes.HasPrefix(data, pngSignature):
+		return splitPNG(data)
+	case isWebP(data):
+		return splitWebP(data)
 	default:
 		return nil, ErrUnsupportedFormat
 	}
 }
 
-// EmbedXMPBytes is a convenience wrapper around EmbedXMP for in-memory buffers.
-func EmbedXMPBytes(data, xmpPacket []byte) ([]byte, error) {
-	return EmbedXMP(bytes.NewReader(data), int64(len(data)), xmpPacket)
+func splitJPEG(data []byte) ([]imagePart, error) {
+	parts := []imagePart{{kind: partHeader, raw: data[:2]}}
+	for off := 2; ; {
+		start := off
+		for off < len(data) && data[off] == 0xFF {
+			off++
+		}
+		if off == start {
+			return nil, malformed("jpeg: expected marker")
+		}
+		if off == len(data) {
+			return nil, malformed("jpeg: truncated marker")
+		}
+		m := data[off]
+		off++
+		switch {
+		case m == 0xD8:
+			return nil, malformed("jpeg: nested SOI")
+		case m == 0xD9 || m == 0xDA: // The image data is not split.
+			return append(parts, imagePart{kind: partRest, raw: data[start:]}), nil
+		case m == 0x01 || (m >= 0xD0 && m <= 0xD7):
+			parts = append(parts, imagePart{kind: partSegment, raw: data[start:off]})
+			continue
+		}
+		if len(data)-off < 2 {
+			return nil, malformed("jpeg: truncated length")
+		}
+		length := int(binary.BigEndian.Uint16(data[off:]))
+		if length < 2 {
+			return nil, malformed("jpeg: bad segment length")
+		}
+		if length > len(data)-off {
+			return nil, malformed("jpeg: truncated segment")
+		}
+		part := imagePart{kind: partSegment, raw: data[start : off+length]}
+		switch body := data[off+2 : off+length]; {
+		case m == 0xE0:
+			part.id = "APP0"
+		case m == 0xE1 && bytes.HasPrefix(body, []byte(jpegXMPPrefix)):
+			part.kind = partXMP
+		case m == 0xE1 && bytes.HasPrefix(body, []byte("Exif\x00\x00")):
+			part.id = "Exif"
+		}
+		parts = append(parts, part)
+		off += length
+	}
+}
+
+func splitPNG(data []byte) ([]imagePart, error) {
+	off := len(pngSignature)
+	parts := []imagePart{{kind: partHeader, raw: data[:off]}}
+	for {
+		if len(data)-off < 12 {
+			return nil, malformed("png chunk truncated")
+		}
+		n := int64(binary.BigEndian.Uint32(data[off:]))
+		if n > int64(len(data)-off-12) {
+			return nil, malformed("png chunk out of bounds")
+		}
+		end := off + 12 + int(n)
+		part := imagePart{kind: partPNGChunk, id: string(data[off+4 : off+8]), raw: data[off:end]}
+		if part.id == "iTXt" && isPNGXMPChunk(data[off+8:end-4]) {
+			part.kind = partXMP
+		}
+		parts = append(parts, part)
+		if off = end; part.id == "IEND" {
+			return append(parts, imagePart{kind: partRest, raw: data[off:]}), nil
+		}
+	}
+}
+
+func splitWebP(data []byte) ([]imagePart, error) {
+	end := 8 + int64(binary.LittleEndian.Uint32(data[4:8]))
+	if end > int64(len(data)) {
+		return nil, malformed("webp riff size")
+	}
+	parts := []imagePart{{kind: partHeader, raw: data[:12]}}
+	for off := int64(12); off < end; {
+		if end-off < 8 {
+			return nil, malformed("webp chunk truncated")
+		}
+		n := int64(binary.LittleEndian.Uint32(data[off+4:]))
+		if off+8+n > end {
+			return nil, malformed("webp chunk out of bounds")
+		}
+		next := min(off+8+n+n&1, end)
+		part := imagePart{kind: partWebPChunk, id: string(data[off : off+4]), raw: data[off:next]}
+		if part.id == "XMP " {
+			part.kind = partXMP
+		}
+		parts = append(parts, part)
+		off = next
+	}
+	if len(parts) == 1 {
+		return nil, malformed("webp without chunks")
+	}
+	return append(parts, imagePart{kind: partRest, raw: data[end:]}), nil
+}
+
+// xmpInsertAt returns where a new packet goes: after the Exif segment or the
+// APP0 segments of a JPEG, after the header chunk of a PNG, and at the end of a
+// WebP.
+func xmpInsertAt(parts []imagePart) int {
+	switch parts[1].kind {
+	case partPNGChunk:
+		return 2
+	case partWebPChunk:
+		return len(parts) - 1
+	}
+	if exif := slices.IndexFunc(parts, func(p imagePart) bool { return p.id == "Exif" }); exif >= 0 {
+		return exif + 1
+	}
+	at := 1
+	for parts[at].id == "APP0" {
+		at++
+	}
+	return at
+}
+
+func buildXMPPart(data, xmpPacket []byte) ([]byte, error) {
+	switch {
+	case isWebP(data):
+		return buildWebPXMPChunk(xmpPacket)
+	case bytes.HasPrefix(data, pngSignature):
+		return buildPNGXMPChunk(xmpPacket)
+	}
+	if len(xmpPacket) > maxJPEGXMP {
+		return nil, fmt.Errorf("%w: %d > %d", ErrXMPTooLarge, len(xmpPacket), maxJPEGXMP)
+	}
+	segment := binary.BigEndian.AppendUint16([]byte{0xFF, 0xE1}, uint16(2+len(jpegXMPPrefix)+len(xmpPacket))) //nolint:gosec // G115: checked via maxJPEGXMP.
+	return append(append(segment, jpegXMPPrefix...), xmpPacket...), nil
+}
+
+// setWebPXMPFlag sets the flag that says that a WebP has XMP. Only an extended
+// WebP has flags, so a simple one becomes extended, and simple again without.
+func setWebPXMPFlag(parts []imagePart, xmp bool) ([]imagePart, error) {
+	first := parts[1]
+	if first.kind != partWebPChunk {
+		return nil, malformed("webp without an image")
+	}
+	if first.id != "VP8X" {
+		vp8x, err := webpExtendedHeader(first.raw)
+		if err != nil {
+			return nil, err
+		}
+		if !xmp {
+			return parts, nil
+		}
+		vp8x[8] |= webpFlagXMP
+		return slices.Insert(parts, 1, imagePart{kind: partWebPChunk, id: "VP8X", raw: vp8x}), nil
+	}
+	if len(first.raw) < 18 {
+		return nil, malformed("webp VP8X too short")
+	}
+	raw := slices.Clone(first.raw)
+	if raw[8] |= webpFlagXMP; !xmp {
+		raw[8] &^= webpFlagXMP
+		if len(parts) == 4 { // header, VP8X, one chunk, rest
+			if vp8x, err := webpExtendedHeader(parts[2].raw); err == nil && bytes.Equal(vp8x, raw) {
+				return slices.Delete(parts, 1, 2), nil
+			}
+		}
+	}
+	parts[1].raw = raw
+	return parts, nil
+}
+
+// webpExtendedHeader returns the VP8X chunk that describes a simple WebP.
+func webpExtendedHeader(image []byte) ([]byte, error) {
+	w, h, alpha, err := webpSimpleHeader(string(image[:4]), image[8:])
+	if err != nil {
+		return nil, err
+	}
+	vp8x := make([]byte, 18)
+	copy(vp8x, "VP8X\x0a")
+	if alpha {
+		vp8x[8] = webpFlagAlpha
+	}
+	binary.LittleEndian.PutUint16(vp8x[12:], uint16(w-1)) //nolint:gosec // G115: at most 14 bits.
+	binary.LittleEndian.PutUint16(vp8x[15:], uint16(h-1)) //nolint:gosec // G115: at most 14 bits.
+	return vp8x, nil
 }
 
 // ExtractXMP reads an embedded XMP packet from a JPEG, PNG, or WebP image.
@@ -86,121 +389,6 @@ func ExtractXMP(src io.ReaderAt, size int64) ([]byte, error) {
 // ExtractXMPBytes is a convenience wrapper around ExtractXMP for in-memory buffers.
 func ExtractXMPBytes(data []byte) ([]byte, error) {
 	return ExtractXMP(bytes.NewReader(data), int64(len(data)))
-}
-
-func renderPlan(src io.ReaderAt, p *plan) ([]byte, error) {
-	v := &View{src: src, pieces: p.pieces, size: p.size}
-	out := make([]byte, p.size)
-	if _, err := io.ReadFull(v, out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func embedXMPJPEG(src io.ReaderAt, size int64, xmpPacket []byte) ([]byte, error) {
-	if len(xmpPacket) > maxJPEGXMP {
-		return nil, fmt.Errorf("%w: %d > %d", ErrXMPTooLarge, len(xmpPacket), maxJPEGXMP)
-	}
-	segLen := 2 + len(jpegXMPPrefix) + len(xmpPacket)
-	xmpSeg := make([]byte, 0, 2+segLen)
-	xmpSeg = append(xmpSeg, 0xFF, 0xE1)
-	xmpSeg = binary.BigEndian.AppendUint16(xmpSeg, uint16(segLen)) //nolint:gosec // G115: segLen <= 65535 verified via maxJPEGXMP.
-	xmpSeg = append(xmpSeg, jpegXMPPrefix...)
-	xmpSeg = append(xmpSeg, xmpPacket...)
-
-	c := &cursor{r: bufio.NewReaderSize(io.NewSectionReader(src, 0, size), 64<<10)}
-	if _, err := c.read(2); err != nil {
-		return nil, malformed("jpeg: no SOI")
-	}
-	out := []piece{{off: 0, size: 2}}
-	insertAt := -1
-	inserted := false
-	for {
-		b, err := c.byte()
-		if err != nil || b != 0xFF {
-			return nil, malformed("jpeg: expected marker")
-		}
-		m, err := c.byte()
-		for err == nil && m == 0xFF {
-			m, err = c.byte()
-		}
-		if err != nil {
-			return nil, malformed("jpeg: truncated marker")
-		}
-		segStart := c.pos - 2
-
-		if insertAt < 0 && m != 0xE0 {
-			insertAt = len(out)
-		}
-
-		switch {
-		case m == 0xD9:
-			out = append(out, piece{off: segStart, size: 2})
-			if segStart+2 < size {
-				out = append(out, piece{off: segStart + 2, size: size - (segStart + 2)})
-			}
-			return finishJPEGXMP(src, out, insertAt, inserted, xmpSeg)
-		case m == 0xD8:
-			return nil, malformed("jpeg: nested SOI")
-		case m == 0x01 || (m >= 0xD0 && m <= 0xD7):
-			out = append(out, piece{off: segStart, size: 2})
-			continue
-		case m == 0xDA:
-			// Start of Scan: keep SOS and the remainder of the file intact.
-			out = append(out, piece{off: segStart, size: size - segStart})
-			return finishJPEGXMP(src, out, insertAt, inserted, xmpSeg)
-		}
-
-		lb, err := c.read(2)
-		if err != nil {
-			return nil, malformed("jpeg: truncated length")
-		}
-		length := int(lb[0])<<8 | int(lb[1])
-		if length < 2 {
-			return nil, malformed("jpeg: bad segment length")
-		}
-		if m == 0xE1 {
-			body, err := c.read(length - 2)
-			if err != nil {
-				return nil, malformed("jpeg: truncated APP1 segment")
-			}
-			if bytes.HasPrefix(body, []byte(jpegXMPPrefix)) {
-				if !inserted {
-					out = append(out, piece{lit: xmpSeg, size: int64(len(xmpSeg))})
-					inserted = true
-				}
-				continue
-			}
-			out = append(out, piece{off: segStart, size: int64(2 + length)})
-			// Prefer inserting XMP right after Exif APP1 if no XMP existed yet.
-			if bytes.HasPrefix(body, []byte("Exif\x00\x00")) {
-				insertAt = len(out)
-			}
-			continue
-		}
-		if err := c.skip(length - 2); err != nil {
-			return nil, malformed("jpeg: truncated segment")
-		}
-		out = append(out, piece{off: segStart, size: int64(2 + length)})
-	}
-}
-
-func finishJPEGXMP(src io.ReaderAt, out []piece, insertAt int, inserted bool, xmpSeg []byte) ([]byte, error) {
-	if !inserted {
-		if insertAt < 0 || insertAt > len(out) {
-			insertAt = len(out)
-		}
-		out = append(out[:insertAt], append([]piece{{lit: xmpSeg, size: int64(len(xmpSeg))}}, out[insertAt:]...)...)
-	}
-	p := &plan{}
-	for _, pc := range out {
-		if pc.lit != nil {
-			p.literal(pc.lit)
-		} else {
-			p.copyRange(pc.off, pc.size)
-		}
-	}
-	return renderPlan(src, p)
 }
 
 func extractXMPJPEG(src io.ReaderAt, size int64) ([]byte, error) {
@@ -303,60 +491,6 @@ func pngXMPPacket(data []byte) ([]byte, error) {
 	return packet, nil
 }
 
-func embedXMPPNG(src io.ReaderAt, size int64, xmpPacket []byte) ([]byte, error) {
-	xmpChunk, err := buildPNGXMPChunk(xmpPacket)
-	if err != nil {
-		return nil, err
-	}
-	p := &plan{}
-	p.copyRange(0, int64(len(pngSignature)))
-	off := int64(len(pngSignature))
-	inserted := false
-	for {
-		h, err := readAt(src, off, 8, "png chunk")
-		if err != nil {
-			return nil, err
-		}
-		n := int64(binary.BigEndian.Uint32(h[0:4]))
-		typ := string(h[4:8])
-		end := off + 12 + n
-		if n > 1<<31-1 || end > size {
-			return nil, malformed("png chunk out of bounds")
-		}
-		switch typ {
-		case "IHDR":
-			p.copyRange(off, end-off)
-			if !inserted {
-				p.literal(xmpChunk)
-				inserted = true
-			}
-		case "iTXt":
-			data, err := readAt(src, off+8, n, "png iTXt")
-			if err != nil {
-				return nil, err
-			}
-			if isPNGXMPChunk(data) {
-				if !inserted {
-					p.literal(xmpChunk)
-					inserted = true
-				}
-			} else {
-				p.copyRange(off, end-off)
-			}
-		case "IEND":
-			if !inserted {
-				p.literal(xmpChunk)
-				inserted = true
-			}
-			p.copyRange(off, end-off)
-			return renderPlan(src, p)
-		default:
-			p.copyRange(off, end-off)
-		}
-		off = end
-	}
-}
-
 func extractXMPPNG(src io.ReaderAt, size int64) ([]byte, error) {
 	off := int64(len(pngSignature))
 	for {
@@ -427,98 +561,6 @@ func webpSimpleHeader(fourcc string, payload []byte) (int, int, bool, error) {
 	default:
 		return 0, 0, false, malformed("webp unexpected first chunk %q", fourcc)
 	}
-}
-
-func embedXMPWebP(src io.ReaderAt, size int64, xmpPacket []byte) ([]byte, error) {
-	xmpChunk, err := buildWebPXMPChunk(xmpPacket)
-	if err != nil {
-		return nil, err
-	}
-	h, err := readAt(src, 0, 12, "webp header")
-	if err != nil {
-		return nil, err
-	}
-	end := 8 + int64(binary.LittleEndian.Uint32(h[4:8]))
-	if end > size {
-		return nil, malformed("webp riff size")
-	}
-	body := &plan{}
-	var vp8x []byte
-	replaced := false
-	for off := int64(12); off < end; {
-		ch, err := readAt(src, off, 8, "webp chunk")
-		if err != nil {
-			return nil, err
-		}
-		fourcc := string(ch[0:4])
-		n := int64(binary.LittleEndian.Uint32(ch[4:8]))
-		next := off + 8 + n + n&1
-		if off+8+n > end {
-			return nil, malformed("webp chunk out of bounds")
-		}
-		next = min(next, end)
-		switch {
-		case off == 12 && fourcc != "VP8X":
-			// Promote simple VP8/VP8L to VP8X so XMP chunk is valid per WebP spec.
-			probeLen := min(n, int64(16))
-			payload, err := readAt(src, off+8, probeLen, "webp bitstream header")
-			if err != nil {
-				return nil, err
-			}
-			w, ht, alpha, err := webpSimpleHeader(fourcc, payload)
-			if err != nil {
-				return nil, err
-			}
-			vp8x = make([]byte, 18)
-			copy(vp8x[0:4], "VP8X")
-			binary.LittleEndian.PutUint32(vp8x[4:8], 10)
-			vp8x[8] = webpFlagXMP
-			if alpha {
-				vp8x[8] |= webpFlagAlpha
-			}
-			wm1 := uint32(w - 1)  //nolint:gosec // G115: w >= 1 verified in webpSimpleHeader.
-			hm1 := uint32(ht - 1) //nolint:gosec // G115: ht >= 1 verified in webpSimpleHeader.
-			var dim [4]byte
-			binary.LittleEndian.PutUint32(dim[:], wm1)
-			copy(vp8x[12:15], dim[:3])
-			binary.LittleEndian.PutUint32(dim[:], hm1)
-			copy(vp8x[15:18], dim[:3])
-			body.copyRange(off, next-off)
-		case off == 12:
-			if n < 10 {
-				return nil, malformed("webp VP8X too short")
-			}
-			vp8x, err = readAt(src, off, next-off, "webp VP8X")
-			if err != nil {
-				return nil, err
-			}
-		case fourcc == "XMP ":
-			if !replaced {
-				body.literal(xmpChunk)
-				replaced = true
-			}
-		default:
-			body.copyRange(off, next-off)
-		}
-		off = next
-	}
-	if vp8x == nil {
-		return nil, malformed("webp without chunks")
-	}
-	if !replaced {
-		body.literal(xmpChunk)
-	}
-	vp8x[8] |= webpFlagXMP
-	riffSize := 4 + int64(len(vp8x)) + body.size
-	if riffSize > math.MaxUint32 {
-		return nil, malformed("webp too large")
-	}
-	riff := append([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(riffSize))...) //nolint:gosec // G115: checked above.
-	p := &plan{}
-	p.literal(append(append(riff, "WEBP"...), vp8x...))
-	p.pieces = append(p.pieces, body.pieces...)
-	p.size += body.size
-	return renderPlan(src, p)
 }
 
 func extractXMPWebP(src io.ReaderAt, size int64) ([]byte, error) {
