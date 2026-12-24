@@ -207,7 +207,12 @@ async function bootServer(baseURL: string): Promise<{ pid: number; dataDir: stri
     {
       // BEAMFALL_ADMIN_PASSWORD is applied first-run only (app/secrets.go), so
       // the fresh data dir gets exactly this admin password — the Console lane.
-      env: { ...process.env, BEAMFALL_ADMIN_PASSWORD: ADMIN_PASSWORD },
+      // The default cache budget shrinks with free disk space, and Operations shows it in a golden.
+      env: {
+        ...process.env,
+        BEAMFALL_ADMIN_PASSWORD: ADMIN_PASSWORD,
+        BEAMFALL_PLAYBACK_CACHE_BUDGET_BYTES: String(20 * 1024 ** 3),
+      },
       stdio: "ignore",
       detached: false,
     },
