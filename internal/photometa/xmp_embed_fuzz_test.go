@@ -42,6 +42,11 @@ func FuzzEmbedXMP(f *testing.F) {
 	for _, seed := range embedSeeds() {
 		f.Add(seed)
 	}
+	exif, xmp := jpegSegment(0xE1, "Exif\x00\x00"), jpegSegment(0xE1, jpegXMPPrefix+"<old/>")
+	for _, segments := range [][][]byte{{[]byte("MPF"), exif}, {exif, xmp, []byte("MPF")}, {[]byte("MPF"), xmp}} {
+		data, _ := mpfJPEG(f, binary.BigEndian, segments...)
+		f.Add(data)
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		old, err := XMPPart(data)
 		if err != nil {

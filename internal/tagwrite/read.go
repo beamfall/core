@@ -38,7 +38,7 @@ func readRawTags(root *os.Root, relPath string) (map[string][]string, string, er
 			if err != nil {
 				return nil, "xmp", err
 			}
-			if id.Size > maxTagWriteFileBytes {
+			if id.Size > maxSidecar {
 				return nil, "xmp", ErrMutationRefused
 			}
 			data, err := root.ReadFile(candidate)
@@ -72,6 +72,9 @@ func readRawTags(root *os.Root, relPath string) (map[string][]string, string, er
 	}
 	if info.Size() > maxTagWriteFileBytes {
 		return nil, format, fmt.Errorf("%w: file size %d exceeds max %d bytes", ErrMutationRefused, info.Size(), maxTagWriteFileBytes)
+	}
+	if isCreatableSidecarFormat(format) && info.Size() > maxSidecar {
+		return nil, format, fmt.Errorf("%w: sidecar exceeds %d bytes", ErrMutationRefused, maxSidecar)
 	}
 	data, err := root.ReadFile(clean)
 	if err != nil {

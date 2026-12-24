@@ -190,6 +190,11 @@ func TestMKVPartNumberRoundTrip(t *testing.T) {
 	}
 	write(restore, tagwrite.WriteOptions{AllowClear: true})
 	check(old)
+
+	// Older journals have the names in lower case.
+	write(updates, tagwrite.WriteOptions{})
+	write(map[string][]string{"director": {"Bo"}, "part_number": {"3"}, "title": {"Old Title"}}, tagwrite.WriteOptions{AllowClear: true})
+	check(old)
 }
 
 // TestWriteMKVTagsRefusesWhatFFmpegLoses: a remux keeps the picture metadata of
@@ -209,14 +214,16 @@ func TestWriteMKVTagsRefusesWhatFFmpegLoses(t *testing.T) {
 	if out, err := exec.Command(ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:d=1", "-frames:v", "1", "-update", "1", cover).CombinedOutput(); err != nil { // #nosec G204 -- test fixture
 		t.Fatalf("cover: %v: %s", err, out)
 	}
-	subtitles := filepath.Join(dir, "in.srt")
-	if err := os.WriteFile(subtitles, []byte("1\n00:00:00,000 --> 00:00:00,400\nBonjour\n"), 0o600); err != nil {
+	subtitles, chapters := filepath.Join(dir, "in.srt"), filepath.Join(dir, "in.txt")
+	if err := errors.Join(os.WriteFile(subtitles, []byte("1\n00:00:00,000 --> 00:00:00,400\nBonjour\n"), 0o600),
+		os.WriteFile(chapters, []byte(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=Opening\n"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	sound := []string{"-f", "lavfi", "-i", "sine=d=0.5", "-map", "0", "-map", "1", "-map", "1", "-c:v", "mpeg4", "-c:a", "flac"}
 	for name, tc := range map[string]struct {
 		args    []string
 		edit    func([]byte) []byte
+		kept    []byte
 		refused bool
 	}{
 		"several tracks and tags": {args: append(sound, "-metadata", "artist=A", "-metadata", "comment-fre=B", "-metadata:s:a:0", "title=Dub")},
@@ -226,6 +233,12 @@ func TestWriteMKVTagsRefusesWhatFFmpegLoses(t *testing.T) {
 		"no default sound": {args: append(sound, "-disposition:a:0", "forced", "-disposition:a:1", "0")},
 		"no default subtitles": {args: []string{"-i", subtitles, "-map", "0", "-map", "1", "-map", "1", "-c:v", "mpeg4", "-c:s", "srt",
 			"-disposition:v", "default", "-disposition:s:0", "0", "-disposition:s:1", "0"}},
+		"chapter language": {args: []string{"-i", chapters, "-map", "0", "-c:v", "mpeg4"}, edit: func(b []byte) []byte {
+			return bytes.Replace(b, []byte("\x43\x7c\x83und"), []byte("\x43\x7c\x83fre"), 1)
+		}, kept: []byte("\x43\x7c\x83fre")},
+		"BCP 47 language": {args: []string{"-map", "0", "-c:v", "mpeg4", "-metadata:s:v", "language=fre"}, refused: true, edit: func(b []byte) []byte {
+			return bytes.Replace(b, []byte("\x22\xb5\x9c\x83fre"), []byte("\x22\xb5\x9d\x83fre"), 1)
+		}},
 		"two values of one name": {args: []string{"-map", "0", "-c:v", "mpeg4", "-metadata", "ARTIST1=A", "-metadata", "ARTIST2=B"}, refused: true,
 			edit: func(b []byte) []byte {
 				return bytes.ReplaceAll(bytes.ReplaceAll(b, []byte("ARTIST1"), []byte("ARTISTS")), []byte("ARTIST2"), []byte("ARTISTS"))
@@ -245,7 +258,11 @@ func TestWriteMKVTagsRefusesWhatFFmpegLoses(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.edit != nil {
-				before = tc.edit(before)
+				edited := tc.edit(before)
+				if bytes.Equal(edited, before) {
+					t.Fatal("the fixture has nothing to edit")
+				}
+				before = edited
 				if err := os.WriteFile(file, before, 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -258,6 +275,10 @@ func TestWriteMKVTagsRefusesWhatFFmpegLoses(t *testing.T) {
 			after, readErr := root.ReadFile("a.mkv")
 			if readErr != nil || tc.refused != bytes.Equal(before, after) {
 				t.Errorf("the file is unchanged: %t, read %v", bytes.Equal(before, after), readErr)
+			}
+			uid := before[bytes.Index(before, []byte("\x73\xa4\x90")):][:19]
+			if !bytes.Contains(after, uid) || !bytes.Contains(after, tc.kept) {
+				t.Errorf("the UID %x or %q is gone", uid, tc.kept)
 			}
 		})
 	}
@@ -299,5 +320,66 @@ func TestWriteMP4TagsKeepsFragmentsPlayable(t *testing.T) {
 	}
 	if after := decode("-ss", "1"); after != seekedBefore {
 		t.Errorf("frames after a seek changed")
+	}
+}
+
+// TestOrdinaryMKVFilesTakeTags writes a title into the kinds of file that people
+// have, and puts the old one back.
+func TestOrdinaryMKVFilesTakeTags(t *testing.T) {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	in := func(name string) string { return filepath.Join(dir, name) }
+	for name, text := range map[string]string{
+		"in.srt": "1\n00:00:00,100 --> 00:00:00,900\nBonjour\n\n2\n00:00:01,000 --> 00:00:01,500\nSalut\n",
+		"in.txt": ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=Opening\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=500\nEND=2000\ntitle=Credits\n",
+		"in.ttf": "not much of a font",
+	} {
+		if err := os.WriteFile(in(name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	video := []string{"-f", "lavfi", "-i", "testsrc=s=64x48:d=2:r=24000/1001"}
+	sound := []string{"-f", "lavfi", "-i", "sine=d=2:r=48000"}
+	both := append(append([]string{}, video...), sound...)
+	with := func(first []string, more ...string) []string { return append(append([]string{}, first...), more...) }
+	for name, args := range map[string][]string{
+		"h264 aac srt chapters.mkv": with(both, "-i", in("in.srt"), "-i", in("in.txt"), "-map", "0", "-map", "1", "-map", "2", "-map_chapters", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-c:s", "srt", "-metadata:s:a:0", "language=fre", "-metadata:s:a:0", "title=Dub"),
+		"h264 starting late.mkv":    with(both, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-output_ts_offset", "3"),
+		"h265 opus ass font.mkv":    with(both, "-i", in("in.srt"), "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx265", "-x265-params", "log-level=none", "-c:a", "libopus", "-c:s", "ass", "-attach", in("in.ttf"), "-metadata:s:t", "mimetype=font/ttf", "-metadata:s:t", "filename=a.ttf"),
+		"wide h264 ac3.mkv":         with(both, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-aspect", "16:9", "-c:a", "ac3"),
+		"interlaced mpeg2 mp3.mkv":  with(both, "-c:v", "mpeg2video", "-r", "25", "-flags", "+ildct+ilme", "-c:a", "libmp3lame"),
+		"dts pcm.mkv":               with(both, "-map", "0", "-map", "1", "-map", "1", "-c:v", "mpeg4", "-c:a:0", "dca", "-strict", "-2", "-c:a:1", "pcm_s24le"),
+		"vp9 opus.webm":             with(both, "-c:v", "libvpx-vp9", "-c:a", "libopus"),
+		"vp8 opus vtt.webm":         with(both, "-i", in("in.srt"), "-map", "0", "-map", "1", "-map", "2", "-c:v", "libvpx", "-c:a", "libopus", "-c:s", "webvtt"),
+		"vp9 with alpha.webm":       with(video, "-vf", "format=yuva420p", "-c:v", "libvpx-vp9"),
+		"av1.mkv":                   with(video, "-c:v", "libsvtav1"),
+		"flac.mka":                  with(sound, "-c:a", "flac", "-metadata", "artist=Ada"),
+		"subtitles.mks":             {"-i", in("in.srt"), "-c:s", "srt", "-f", "matroska"},
+		"live.mkv":                  with(both, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-live", "1"),
+		"dated.mkv":                 with(sound, "-c:a", "aac", "-metadata", "creation_time=2020-01-02T03:04:05Z"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if out, err := exec.Command(ffmpegPath, append(append([]string{"-y", "-v", "error"}, args...), "-t", "2", in(name))...).CombinedOutput(); err != nil { // #nosec G204 -- test fixture
+				t.Skipf("encode: %v: %.300s", err, out)
+			}
+			for _, tags := range []map[string][]string{{"title": {"New"}}, {"title": nil}} {
+				// io:ffmpeg-remux-metadata
+				_, err := tagwrite.WriteTags(context.Background(), tagwrite.TagWriteRequest{Root: root, RelPath: name, Tags: tags, Options: tagwrite.WriteOptions{AllowClear: true}})
+				if strings.Contains(name, "mpeg2") && errors.Is(err, tagwrite.ErrMutationRefused) {
+					continue // FFmpeg drops the codec data of the track.
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }

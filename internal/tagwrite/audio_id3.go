@@ -160,7 +160,18 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 			tag.flags &^= id3Unsync
 		}
 	}
+	restored := make([]id3Frame, len(opts.Restore))
+	restoredKeys, restoredData := restoredTags(opts.Restore, strings.ToUpper)
+	for i, raw := range opts.Restore {
+		if restored[i], err = raw.id3Frame(); err != nil {
+			return nil, err
+		}
+	}
 	replaces := func(ver byte, fr id3Frame) bool {
+		// Journals from before some comments lost their key restore those too.
+		if len(restored) > 0 && restoredData[fr.stamp()] > 0 {
+			return true
+		}
 		switch key := id3FrameKey(ver, fr); key {
 		case "":
 			return false
@@ -170,7 +181,7 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 			return cover != nil && (old == nil || old.PictureType == 3)
 		default:
 			_, replaced := normUpdates[key]
-			return replaced || replacesUserText(normUpdates, key) || holdsTag(opts.Restore, key)
+			return replaced || replacesUserText(normUpdates, key) || restoredKeys[strings.ToUpper(key)]
 		}
 	}
 
@@ -208,12 +219,6 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 			outFrames = append(outFrames, fr.stored(tag.flags))
 		}
 	}
-	restored := make([]id3Frame, len(opts.Restore))
-	for i, raw := range opts.Restore {
-		if restored[i], err = raw.id3Frame(); err != nil {
-			return nil, err
-		}
-	}
 	outFrames = placeRestored(outFrames, restored, opts.Restore)
 
 	if cover != nil && len(cover.Data) > 0 {
@@ -230,7 +235,7 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyID3(data, out, ext, kept, replaces); err != nil {
+	if err := verifyID3(data, out, ext, tag, kept, restoredData, replaces); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -379,6 +384,9 @@ func parseIFF(data []byte, ext string) (iffFile, error) {
 			return file, fmt.Errorf("%w: %s chunk %q out of bounds", ErrInvalidContainer, file.magic, id)
 		}
 		next := min(end+(end-off)&1, size)
+		if len(file.chunks) == maxTagItems {
+			return file, fmt.Errorf("%w: more than %d %s chunks", ErrMutationRefused, maxTagItems, file.magic)
+		}
 		chunk := iffChunk{id, data[off+8 : end], data[off:next]}
 		file.chunks = append(file.chunks, chunk)
 		// A recording that was never finished says it holds no audio, and
@@ -530,6 +538,7 @@ func (t *id3Tag) walk(body []byte, frameSize func([]byte) uint32) {
 			refuse("the ID3v2 tag has a checksum")
 		}
 	}
+	text := int64(0)
 	for pos+10 <= len(body) && body[pos] != 0 {
 		id := string(body[pos : pos+4])
 		size := int64(frameSize(body[pos+4 : pos+8]))
@@ -539,6 +548,16 @@ func (t *id3Tag) walk(body []byte, frameSize func([]byte) uint32) {
 		if size > int64(len(body)-pos-10) {
 			refuse("ID3v2 frame %q truncated", id)
 			return
+		}
+		if len(t.frames) == maxTagItems {
+			refuse("the ID3v2 tag has more than %d frames", maxTagItems)
+			return
+		}
+		if id != "APIC" && id3FrameKey(t.ver, id3Frame{id: id}) != "" || id == "TXXX" || id == "UFID" {
+			if text += size; text > maxTagText {
+				refuse("the ID3v2 tag has more than %d bytes of text", maxTagText)
+				return
+			}
 		}
 		end := pos + 10 + int(size)
 		t.frames = append(t.frames, id3Frame{
@@ -552,6 +571,9 @@ func (t *id3Tag) walk(body []byte, frameSize func([]byte) uint32) {
 		refuse("unexpected data after the ID3v2 frames")
 	}
 }
+
+// stamp returns the frame as RawTag.Data holds it.
+func (fr id3Frame) stamp() string { return fr.id + string(fr.flags[:]) + string(fr.data) }
 
 func (fr id3Frame) equal(other id3Frame) bool {
 	return fr.id == other.id && fr.flags == other.flags && bytes.Equal(fr.data, other.data)
@@ -857,7 +879,7 @@ func splitDecodedTextValues(ver byte, enc byte, raw []byte) []string {
 		return nil
 	}
 	if strings.Contains(s, "\x00") {
-		parts := strings.Split(s, "\x00")
+		parts := strings.SplitN(s, "\x00", maxTagItems)
 		var out []string
 		for _, p := range parts {
 			if p != "" {
@@ -867,7 +889,7 @@ func splitDecodedTextValues(ver byte, enc byte, raw []byte) []string {
 		return out
 	}
 	if ver == 3 && strings.Contains(s, "; ") {
-		parts := strings.Split(s, "; ")
+		parts := strings.SplitN(s, "; ", maxTagItems)
 		var out []string
 		for _, p := range parts {
 			if p != "" {

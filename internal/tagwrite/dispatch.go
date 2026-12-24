@@ -66,6 +66,11 @@ func WriteTags(ctx context.Context, req TagWriteRequest) (*TagWriteResult, error
 
 	updatedBytes, prior, newTags, err := updateContent(origBytes, format, targetPath, req)
 	if err != nil {
+		// Nothing is written yet, and the reason is in this file, so other files
+		// of the same batch can go on.
+		if !errors.Is(err, ErrMutationRefused) {
+			err = fmt.Errorf("%w: %w", ErrMutationRefused, err)
+		}
 		return nil, err
 	}
 	diffs := computeTagDiffs(prior.Tags, newTags)
@@ -104,6 +109,9 @@ func updateContent(origBytes []byte, format, targetPath string, req TagWriteRequ
 		CapturedAt: time.Now().UTC(),
 	}
 
+	if isCreatableSidecarFormat(format) && len(origBytes) > maxSidecar {
+		return nil, nil, nil, fmt.Errorf("%w: sidecar exceeds %d bytes", ErrMutationRefused, maxSidecar)
+	}
 	switch format {
 	case "mp3", "wav", "aiff", "aif":
 		oldTags, oldCover, _, err := ReadID3(origBytes, "."+format)
@@ -281,6 +289,15 @@ func updateContent(origBytes []byte, format, targetPath string, req TagWriteRequ
 	}
 	prior.Tags = decodeLegacyTags(prior.Tags)
 	return updatedBytes, prior, decodeLegacyTags(newTags), nil
+}
+
+// refuseInvalid marks a file that cannot be read as refused, so that other files
+// of the same batch can go on.
+func refuseInvalid(err error) error {
+	if errors.Is(err, ErrInvalidContainer) && !errors.Is(err, ErrMutationRefused) {
+		return fmt.Errorf("%w: %w", ErrMutationRefused, err)
+	}
+	return err
 }
 
 func isCreatableSidecarFormat(format string) bool {

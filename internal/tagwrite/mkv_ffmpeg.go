@@ -59,11 +59,9 @@ func defaultMKVRemux(ctx context.Context, srcPath, dstPath string, metadata map[
 	if err := errors.Join(err, src.Close()); err != nil {
 		return err
 	}
+	// The first frame may come after the start of the file.
+	flags = append(flags, "-copyts", "-avoid_negative_ts", "disabled")
 	args = slices.Insert(args, len(args)-1, flags...)
-	return runMKVFFmpeg(ctx, srcPath, dstPath, append(args, mkvSummaryArgs(srcPath)...))
-}
-
-func runMKVFFmpeg(ctx context.Context, srcPath, dstPath string, args []string) error {
 	runner := ffmpeg.New()
 	if shim := ffmpeg.DefaultShimPath(); shim != "" {
 		runner.SetHardeningShim(shim)
@@ -72,6 +70,15 @@ func runMKVFFmpeg(ctx context.Context, srcPath, dstPath string, args []string) e
 		return fmt.Errorf("tagwrite: ffmpeg mkv remux failed: %w", err)
 	}
 	return nil
+}
+
+// refuseRemux marks a file that FFmpeg cannot read as refused, so that other
+// files of the same batch can go on.
+func refuseRemux(ctx context.Context, err error) error {
+	if ctx.Err() != nil || errors.Is(err, exec.ErrNotFound) || errors.Is(err, ErrMutationRefused) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrMutationRefused, err)
 }
 
 func ensureNonSymlinkParents(root *os.Root, clean string) error {
@@ -187,7 +194,7 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 	if len(probeKeys) > 0 && adapter.ExecRemux == nil {
 		probed, pErr := runner.ProbeMetadataTags(ctx, absSrc, probeKeys)
 		if pErr != nil && !errors.Is(pErr, exec.ErrNotFound) {
-			return nil, fmt.Errorf("tagwrite: probe mkv metadata: %w", pErr)
+			return nil, refuseRemux(ctx, fmt.Errorf("tagwrite: probe mkv metadata: %w", pErr))
 		}
 		for k, v := range probed {
 			// An undo looks the value up under the name the caller wrote.
@@ -197,13 +204,17 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 		}
 	}
 
-	absTmp := filepath.Join(stage, "output"+ext)
+	outExt := ext
+	if strings.EqualFold(ext, ".mks") {
+		outExt = ".mkv" // FFmpeg does not know the other name of the format.
+	}
+	absTmp := filepath.Join(stage, "output"+outExt)
 	if err := remuxFn(ctx, absSrc, absTmp, flat); err != nil {
-		return nil, err
+		return nil, refuseRemux(ctx, err)
 	}
 	if adapter.ExecRemux == nil {
 		if err := verifyMKV(ctx, absSrc, absTmp, requested); err != nil {
-			return nil, err
+			return nil, refuseInvalid(err)
 		}
 	}
 

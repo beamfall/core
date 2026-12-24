@@ -48,6 +48,9 @@ func parseMP4Boxes(data []byte) ([]mp4Box, error) {
 			}
 			size = int(sz32)
 		}
+		if len(boxes) == maxMP4Boxes {
+			return nil, fmt.Errorf("%w: more than %d MP4 boxes", ErrMutationRefused, maxMP4Boxes)
+		}
 		boxes = append(boxes, mp4Box{
 			typ:     typ,
 			off:     pos,
@@ -58,6 +61,54 @@ func parseMP4Boxes(data []byte) ([]mp4Box, error) {
 		pos += size
 	}
 	return boxes, nil
+}
+
+// parseMP4Items returns the items of an ilst.
+func parseMP4Items(ilst []byte) ([]mp4Box, error) {
+	items, err := parseMP4Boxes(ilst)
+	if err != nil {
+		return nil, err
+	}
+	text := 0
+	for _, it := range items {
+		if it.typ != "covr" {
+			text += it.size
+		}
+	}
+	if len(items) > maxTagItems || text > maxTagText {
+		return nil, fmt.Errorf("%w: too many MP4 tags", ErrMutationRefused)
+	}
+	return items, nil
+}
+
+// mp4Children returns the boxes in b and how many bytes precede them: a meta box
+// starts with a version and flags.
+func mp4Children(b mp4Box) (boxes []mp4Box, skip int, err error) {
+	if b.typ == "meta" {
+		skip = min(4, len(b.payload))
+	}
+	boxes, err = parseMP4Boxes(b.payload[skip : len(b.payload)-len(mp4BoxEnd(b))])
+	return boxes, skip, err
+}
+
+// mp4BoxEnd returns the zero that may end the user data of a QuickTime file in
+// place of another box.
+func mp4BoxEnd(b mp4Box) []byte {
+	if b.typ != "udta" {
+		return nil
+	}
+	pos := 0
+	for left := len(b.payload); left >= 8; left = len(b.payload) - pos {
+		size := int64(binary.BigEndian.Uint32(b.payload[pos:]))
+		if size < 8 || size > int64(left) {
+			return nil // A large or a damaged box ends the list.
+		}
+		pos += int(size)
+	}
+	if end := b.payload[pos:]; len(end) == 4 && binary.BigEndian.Uint32(end) == 0 {
+		return end
+	}
+	return nil
 }
 
 func buildMP4Box(typ string, payload []byte) []byte {
@@ -123,18 +174,13 @@ func findMP4TagPath(top []mp4Box) ([]mp4Box, error) {
 	find = func(boxes []mp4Box, base, depth int) ([]mp4Box, error) {
 		var best []mp4Box
 		for _, box := range boxes {
-			// Version and flags come before the boxes of a meta box.
-			skip := 0
-			if box.typ == "meta" {
-				skip = 4
-			}
-			if box.typ != mp4TagPath[depth] || len(box.payload) < skip {
+			if box.typ != mp4TagPath[depth] || box.typ == "meta" && len(box.payload) < 4 {
 				continue
 			}
 			box.off += base
 			path := []mp4Box{box}
 			if depth+1 < len(mp4TagPath) {
-				children, err := parseMP4Boxes(box.payload[skip:])
+				children, skip, err := mp4Children(box)
 				if err != nil {
 					return nil, err
 				}
@@ -175,7 +221,8 @@ func WriteMP4(data []byte, updates map[string][]string, cover *CoverArt, opts Wr
 
 	// from and to are the part of the file that box replaces.
 	last := path[len(path)-1]
-	from, to := last.off+last.size, last.off+last.size
+	from := last.off + last.size - len(mp4BoxEnd(last))
+	to := from
 	var existing, box []byte
 	parents := path
 	if last.typ == "ilst" {
@@ -190,7 +237,7 @@ func WriteMP4(data []byte, updates map[string][]string, cover *CoverArt, opts Wr
 	case len(items) == 0:
 		// An undo leaves no trace of the boxes that a write added.
 		meta, udta := path[2], path[1]
-		if bytes.Equal(meta.payload, slices.Concat(make([]byte, 4), defaultMP4Hdlr(), data[last.off:to])) {
+		if bytes.Equal(meta.payload, slices.Concat(make([]byte, 4), defaultMP4Hdlr(), data[last.off:last.off+last.size])) {
 			from, parents = meta.off, path[:2]
 			if len(udta.payload) == meta.size {
 				from, parents = udta.off, path[:1]
@@ -229,7 +276,7 @@ func WriteMP4(data []byte, updates map[string][]string, cover *CoverArt, opts Wr
 			return nil, err
 		}
 	}
-	if err := verifyMP4(data, out, edit.replaces); err != nil {
+	if err := verifyMP4(data, out, edit.restored, edit.replaces); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -319,6 +366,9 @@ func mp4Offsets(top mp4Box, threshold int64) ([]mp4Offset, error) {
 		if count > int64((len(p)-head-4)/entry) {
 			return fmt.Errorf("%w: %s entry count exceeds atom size", ErrInvalidContainer, b.typ)
 		}
+		if int64(len(out))+count > maxMP4Offsets {
+			return fmt.Errorf("%w: more than %d MP4 media offsets", ErrMutationRefused, maxMP4Offsets)
+		}
 		for i := range int(count) {
 			offset.at = start + head + 4 + i*entry + field
 			out = append(out, offset)
@@ -339,8 +389,11 @@ func mp4Offsets(top mp4Box, threshold int64) ([]mp4Offset, error) {
 		return table(b, start, head, width, 0, mp4Offset{width: width, base: base})
 	}
 
-	var walk func(boxes []mp4Box, base int) error
-	walk = func(boxes []mp4Box, base int) error {
+	var walk func(boxes []mp4Box, base, depth int) error
+	walk = func(boxes []mp4Box, base, depth int) error {
+		if depth == maxMP4Depth {
+			return fmt.Errorf("%w: MP4 boxes nested too deeply", ErrMutationRefused)
+		}
 		dataBase, relative := int64(0), true
 		sized := false
 		for _, b := range boxes {
@@ -356,7 +409,7 @@ func mp4Offsets(top mp4Box, threshold int64) ([]mp4Offset, error) {
 				}
 				var children []mp4Box
 				if children, err = parseMP4Boxes(b.payload[skip:]); err == nil {
-					err = walk(children, start+skip)
+					err = walk(children, start+skip, depth+1)
 				}
 			case "stco":
 				err = table(b, start, 4, 4, 0, mp4Offset{width: 4})
@@ -416,7 +469,7 @@ func mp4Offsets(top mp4Box, threshold int64) ([]mp4Offset, error) {
 	if top.typ == "mdat" {
 		return nil, nil
 	}
-	err := walk([]mp4Box{top}, 0)
+	err := walk([]mp4Box{top}, 0, 0)
 	return out, err
 }
 
@@ -429,7 +482,7 @@ func defaultMP4Hdlr() []byte {
 }
 
 func parseMP4Ilst(payload []byte) (map[string][]string, *CoverArt, error) {
-	items, err := parseMP4Boxes(payload)
+	items, err := parseMP4Items(payload)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -550,10 +603,14 @@ type mp4TagEdit struct {
 	updates map[string][]string
 	cover   *CoverArt
 	restore []RawTag
+	// restoredKeys and restored are the keys and the bytes of restore.
+	restoredKeys map[string]bool
+	restored     map[string]int
 }
 
 func newMP4TagEdit(updates map[string][]string, cover *CoverArt, opts WriteOptions) mp4TagEdit {
 	edit := mp4TagEdit{updates: make(map[string][]string, len(updates)), cover: cover, restore: opts.Restore}
+	edit.restoredKeys, edit.restored = restoredTags(opts.Restore, strings.ToLower)
 	for k, vals := range updates {
 		if len(vals) == 0 && !opts.AllowClear {
 			continue
@@ -577,12 +634,12 @@ func (e mp4TagEdit) replaces(it mp4Box) bool {
 	for update := range e.updates {
 		replaced = replaced || strings.EqualFold(update, key)
 	}
-	return replaced || replacesFreeform(e.updates, key) || holdsTag(e.restore, key)
+	return replaced || e.restoredKeys[strings.ToLower(key)]
 }
 
 // apply returns the items of an ilst after the edit.
 func (e mp4TagEdit) apply(existing []byte) ([]byte, error) {
-	boxes, err := parseMP4Boxes(existing)
+	boxes, err := parseMP4Items(existing)
 	if err != nil {
 		return nil, err
 	}
@@ -627,19 +684,6 @@ func (e mp4TagEdit) apply(existing []byte) ([]byte, error) {
 		items = append(items, buildMP4Box("covr", buildMP4DataBox(dt, e.cover.Data)))
 	}
 	return slices.Concat(items...), nil
-}
-
-// replacesFreeform matches freeform atom names ignoring case, as readers do.
-func replacesFreeform(updates map[string][]string, key string) bool {
-	if !strings.HasPrefix(key, "----:") {
-		return false
-	}
-	for update := range updates {
-		if strings.EqualFold(update, key) {
-			return true
-		}
-	}
-	return false
 }
 
 func normalizeMP4Key(k string) string {
