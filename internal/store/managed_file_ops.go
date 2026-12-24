@@ -276,6 +276,42 @@ func (s *Store) newConvertStagingPath(profile string) (string, error) {
 	return filepath.Join(root, name), nil
 }
 
+const errImportFromLibrary = ValidationError("import source is already in the destination library")
+
+// refuseImportFromLibrary refuses a source that lies in a root of library,
+// whether or not it exists.
+func (s *Store) refuseImportFromLibrary(ctx context.Context, libraryID LibraryID, source string, filter LibraryFilter) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	roots, err := s.visibleLibraryRootsLocked(ctx, libraryID, filter)
+	if err != nil {
+		return err
+	}
+	inside := func(dir string) bool {
+		return slices.ContainsFunc(roots, func(root string) bool { return pathWithinRoot(root, dir) })
+	}
+	dir := filepath.Dir(source)
+	real := dir
+	if existing, rest, err := resolveFolder(dir); err == nil {
+		real = filepath.Join(existing, rest)
+	}
+	if inside(real) {
+		return errImportFromLibrary
+	}
+	if !inside(dir) {
+		return nil
+	}
+	// A link leads out of the Library: a hidden folder may hold it.
+	tree, err := s.managedTreeLocked(ctx, libraryID, filter)
+	if err == nil && tree.unknown(source, nil) {
+		err = errImportFromLibrary
+	}
+	return err
+}
+
 // ImportManagedFile stages an out-of-Library source file UNDER a destination
 // Library root, turning it into a cataloged managed Media that the existing
 // convert primitive (ConvertManagedFile/ResolveManagedMediaFile) accepts (apple
@@ -324,6 +360,11 @@ func (s *Store) ImportManagedFile(ctx context.Context, sessionID SessionID, libr
 	if err != nil {
 		return ManagedPath{}, err
 	}
+	// Before the source is opened, so that the answer does not tell whether a
+	// file the caller may not see is there. The check below is the binding one.
+	if err := s.refuseImportFromLibrary(ctx, libraryID, abs, filter); err != nil {
+		return ManagedPath{}, err
+	}
 	parentDir, err := filepath.EvalSymlinks(filepath.Dir(abs))
 	if err != nil {
 		return ManagedPath{}, err
@@ -369,19 +410,20 @@ func (s *Store) ImportManagedFile(ctx context.Context, sessionID SessionID, libr
 	}
 	for _, root := range roots {
 		if pathWithinRoot(root, physical) {
-			return ManagedPath{}, ValidationError("import source is already in the destination library")
+			return ManagedPath{}, errImportFromLibrary
 		}
 	}
 
 	// Resolve the destination parent folder (must exist, be a folder, under a
 	// visible root) and compute the in-root target. validateManagedName +
 	// validateManagedTarget reject `..` escape and trash internals.
-	parent, root, err := s.managedExistingPathLocked(ctx, libraryID, destParentPath, filter)
+	tree, err := s.managedTreeLocked(ctx, libraryID, filter)
 	if err != nil {
 		return ManagedPath{}, err
 	}
-	if parent.Kind != "folder" {
-		return ManagedPath{}, ValidationError("destination path is not a folder")
+	parent, root, err := s.managedVisibleFolderLocked(ctx, tree, libraryID, destParentPath, filter, "destination path is not a folder")
+	if err != nil {
+		return ManagedPath{}, err
 	}
 	base := filepath.Base(physical)
 	if err := validateManagedName(base); err != nil {
@@ -750,12 +792,13 @@ func (s *Store) CreateManagedFolder(ctx context.Context, libraryID LibraryID, pa
 		return ManagedPath{}, err
 	}
 	defer release()
-	parent, root, err := s.managedExistingPathLocked(ctx, libraryID, parentPath, live)
+	tree, err := s.managedTreeLocked(ctx, libraryID, writePolicies(filter, live)...)
 	if err != nil {
 		return ManagedPath{}, err
 	}
-	if parent.Kind != "folder" {
-		return ManagedPath{}, ValidationError("parent path is not a folder")
+	parent, root, err := s.managedVisibleFolderLocked(ctx, tree, libraryID, parentPath, live, "parent path is not a folder")
+	if err != nil {
+		return ManagedPath{}, err
 	}
 	target := filepath.Join(parent.Path, name)
 	if err := validateManagedTarget(root, target); err != nil {
@@ -790,7 +833,11 @@ func (s *Store) RenameManagedPath(ctx context.Context, libraryID LibraryID, path
 		return ManagedPath{}, err
 	}
 	defer release()
-	source, root, err := s.managedExistingPathLocked(ctx, libraryID, path, live)
+	tree, err := s.managedTreeLocked(ctx, libraryID, writePolicies(filter, live)...)
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	source, root, err := s.managedVisiblePathLocked(ctx, tree, libraryID, path, live)
 	if err != nil {
 		return ManagedPath{}, err
 	}
@@ -839,20 +886,24 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
+	tree, err := s.managedTreeLocked(ctx, libraryID, writePolicies(filter, live)...)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
 	plan := make([]organizeMove, 0, len(renames))
 	for _, rename := range renames {
-		source, root, err := s.managedExistingPathLocked(ctx, libraryID, rename.Path, live)
+		source, root, err := s.managedVisiblePathLocked(ctx, tree, libraryID, rename.Path, live)
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
 		if source.Path == root {
 			return BulkOpBatch{}, ValidationError("library root cannot be renamed")
 		}
-		if source.Kind != "file" {
-			return BulkOpBatch{}, ValidationError("batch rename only supports media files")
-		}
 		if err := hidden.refuse(ctx, source.Path); err != nil {
 			return BulkOpBatch{}, err
+		}
+		if source.Kind != "file" {
+			return BulkOpBatch{}, ValidationError("batch rename only supports media files")
 		}
 		target := filepath.Join(filepath.Dir(source.Path), rename.Name)
 		if err := validateManagedTarget(root, target); err != nil {
@@ -938,25 +989,16 @@ func (s *Store) MoveManagedPath(ctx context.Context, libraryID LibraryID, path, 
 		return ManagedPath{}, err
 	}
 	defer release()
-	source, root, err := s.managedExistingPathLocked(ctx, libraryID, path, live)
+	tree, err := s.managedTreeLocked(ctx, libraryID, writePolicies(filter, live)...)
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	source, root, err := s.managedVisiblePathLocked(ctx, tree, libraryID, path, live)
 	if err != nil {
 		return ManagedPath{}, err
 	}
 	if source.Path == root {
 		return ManagedPath{}, ValidationError("library root cannot be moved")
-	}
-	parent, parentRoot, err := s.managedExistingPathLocked(ctx, libraryID, destinationParentPath, live)
-	if err != nil {
-		return ManagedPath{}, err
-	}
-	if parentRoot != root {
-		return ManagedPath{}, ValidationError("destination must be under the same library root")
-	}
-	if parent.Kind != "folder" {
-		return ManagedPath{}, ValidationError("destination path is not a folder")
-	}
-	if source.Kind == "folder" && pathWithinRoot(source.Path, parent.Path) {
-		return ManagedPath{}, ValidationError("folder cannot be moved into itself")
 	}
 	hidden, err := s.hiddenMediaLocked(ctx, tx, libraryID, writePolicies(filter, live))
 	if err != nil {
@@ -964,6 +1006,16 @@ func (s *Store) MoveManagedPath(ctx context.Context, libraryID LibraryID, path, 
 	}
 	if err := hidden.refuse(ctx, source.Path); err != nil {
 		return ManagedPath{}, err
+	}
+	parent, parentRoot, err := s.managedVisibleFolderLocked(ctx, tree, libraryID, destinationParentPath, live, "destination path is not a folder")
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	if parentRoot != root {
+		return ManagedPath{}, ValidationError("destination must be under the same library root")
+	}
+	if source.Kind == "folder" && pathWithinRoot(source.Path, parent.Path) {
+		return ManagedPath{}, ValidationError("folder cannot be moved into itself")
 	}
 	target := filepath.Join(parent.Path, filepath.Base(source.Path))
 	return s.renameManagedPathLocked(ctx, tx, live, hidden, libraryID, source, root, target)
@@ -1003,7 +1055,11 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 		return ManagedTrash{}, err
 	}
 	defer release()
-	source, root, err := s.managedExistingPathLocked(ctx, libraryID, path, live)
+	tree, err := s.managedTreeLocked(ctx, libraryID, writePolicies(filter, live)...)
+	if err != nil {
+		return ManagedTrash{}, err
+	}
+	source, root, err := s.managedVisiblePathLocked(ctx, tree, libraryID, path, live)
 	if err != nil {
 		return ManagedTrash{}, err
 	}
@@ -2589,9 +2645,8 @@ func managedMediaPaths(ctx context.Context, tx *sql.Tx, path, kind string, foldC
 }
 
 type managedMediaRow struct {
-	id    int64
-	path  string
-	media MediaID
+	id   int64
+	path string
 }
 
 // managedMediaRows returns the media_file rows that match path exactly (for any
@@ -2607,7 +2662,7 @@ type managedMediaRow struct {
 // it folds case, /Photos and /photos name one folder, so saved paths under
 // either spelling are descendants (an external case-only rename must not strand
 // them); otherwise the comparison is exact and byte-wise.
-func managedMediaRows(ctx context.Context, tx rowQuerier, path, kind string, foldCase bool, where string, args ...any) ([]managedMediaRow, error) {
+func managedMediaRows(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, where string, args ...any) ([]managedMediaRow, error) {
 	prefix := path + string(filepath.Separator)
 	match := `path = ?`
 	switch {
@@ -2621,7 +2676,7 @@ func managedMediaRows(ctx context.Context, tx rowQuerier, path, kind string, fol
 		args = append(args, path)
 	}
 	//nolint:gosec // G202: where and match are fixed text; every value is bound as an argument.
-	rows, err := tx.QueryContext(ctx, `SELECT rowid, path, media_id FROM media_file WHERE `+where+` AND `+match, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT rowid, path FROM media_file WHERE `+where+` AND `+match, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -2629,7 +2684,7 @@ func managedMediaRows(ctx context.Context, tx rowQuerier, path, kind string, fol
 	var out []managedMediaRow
 	for rows.Next() {
 		var row managedMediaRow
-		if err := rows.Scan(&row.id, &row.path, &row.media); err != nil {
+		if err := rows.Scan(&row.id, &row.path); err != nil {
 			return nil, err
 		}
 		if managedPathWithin(row.path, path, prefix, foldCase) {

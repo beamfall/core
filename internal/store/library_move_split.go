@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // errMoveSplitsMedia refuses a move to another Library that takes only some of
@@ -17,37 +19,122 @@ const errMoveSplitsMedia = ValidationError("this item has other files that would
 
 const errUndoSplitsMedia = ValidationError("an item would come back without all of its files, so nothing was undone; put back or remove the file that cannot be moved, scan the Library, then undo again")
 
-// splitMediaMoves reports which of sources, the files and folders that one move
-// takes from a Library to another, hold a Media with a file that stays behind.
-func (s *Store) splitMediaMoves(ctx context.Context, q rowQuerier, places *libraryPlaces, from, to LibraryID, sources []string) (map[int]bool, error) {
-	moving := map[int64]bool{}
-	sourcesOf := map[MediaID][]int{}
+// movedPaths finds the source of a move that takes the file of a catalog path
+// along, itself or in a folder. A volume that folds case has its paths in folded.
+type movedPaths struct {
+	infos         []os.FileInfo
+	exact, folded map[string]int
+	folders       bool
+}
+
+func (s *Store) newMovedPaths(places *libraryPlaces, from LibraryID, sources []string) (movedPaths, error) {
+	m := movedPaths{infos: make([]os.FileInfo, len(sources)), exact: map[string]int{}, folded: map[string]int{}}
 	for i, source := range sources {
 		own, err := places.owner(from, source)
 		if err != nil {
-			return nil, err
+			return m, err
 		}
-		info, err := os.Lstat(source) //nolint:gosec // checked by owner above.
+		if m.infos[i], err = os.Lstat(source); err != nil { //nolint:gosec // checked by owner above.
+			return m, err
+		}
+		m.folders = m.folders || m.infos[i].IsDir()
+		foldCase := s.managedPathFoldsCase(source)
+		for _, path := range places.spellings(own) {
+			if foldCase {
+				m.folded[asciiLower(path)] = i
+			} else {
+				m.exact[path] = i
+			}
+		}
+	}
+	return m, nil
+}
+
+// find returns the source that is path or holds it.
+func (m movedPaths) find(path string) (int, bool) {
+	lower := path
+	if len(m.folded) > 0 {
+		lower = asciiLower(path) // as long as path
+	}
+	for end := len(path); end > 0; end = strings.LastIndexByte(path[:end], filepath.Separator) {
+		i, ok := m.exact[path[:end]]
+		if !ok {
+			i, ok = m.folded[lower[:end]]
+		}
+		if ok && (end == len(path) || m.infos[i].IsDir()) {
+			return i, true
+		}
+		if !m.folders {
+			break
+		}
+	}
+	return 0, false
+}
+
+// takes reports whether path reaches a file that moves, however it is spelled.
+func (m movedPaths) takes(path string) bool {
+	info, err := os.Lstat(path) //nolint:gosec // a file of the catalog, only looked at.
+	for err == nil {
+		if slices.ContainsFunc(m.infos, func(source os.FileInfo) bool { return os.SameFile(source, info) }) {
+			return true
+		}
+		if !m.folders || path == filepath.Dir(path) {
+			break
+		}
+		path = filepath.Dir(path)
+		info, err = os.Stat(path) //nolint:gosec // a folder above it.
+	}
+	return false
+}
+
+// asciiLower folds as SQLite does.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+// splitMediaMoves reports which of sources, the files and folders that one move
+// takes from a Library to another, hold a Media with a file that stays behind.
+func (s *Store) splitMediaMoves(ctx context.Context, q rowQuerier, places *libraryPlaces, from, to LibraryID, sources []string) (map[int]bool, error) {
+	moved, err := s.newMovedPaths(places, from, sources)
+	if err != nil {
+		return nil, err
+	}
+	// The index serves exact paths. Folders and folded names need one pass over
+	// the Library, whatever the number of sources.
+	query, arg := `SELECT f.rowid, f.media_id, f.path FROM media m JOIN media_file f ON f.media_id = m.id
+		WHERE m.library_id = ? AND f.missing_at_ms IS NULL`, string(from)
+	if !moved.folders && len(moved.folded) == 0 {
+		encoded, err := json.Marshal(slices.Collect(maps.Keys(moved.exact)))
 		if err != nil {
 			return nil, err
 		}
-		kind := "file"
-		if info.IsDir() {
-			kind = "folder"
+		query, arg = `SELECT rowid, media_id, path FROM media_file
+			WHERE missing_at_ms IS NULL AND path IN (SELECT value FROM json_each(?))`, string(encoded)
+	}
+	moving := map[int64]bool{}
+	sourcesOf := map[MediaID][]int{}
+	if err := eachRow(ctx, q, func(rows *sql.Rows) error {
+		var id int64
+		var media MediaID
+		var path string
+		if err := rows.Scan(&id, &media, &path); err != nil {
+			return err
 		}
-		foldCase := s.managedPathFoldsCase(source)
-		for _, path := range places.spellings(own) {
-			rows, err := managedMediaRows(ctx, q, path, kind, foldCase, `missing_at_ms IS NULL`)
-			if err != nil {
-				return nil, err
-			}
-			for _, row := range rows {
-				moving[row.id] = true
-				if of := sourcesOf[row.media]; len(of) == 0 || of[len(of)-1] != i {
-					sourcesOf[row.media] = append(of, i)
-				}
+		if i, ok := moved.find(path); ok {
+			moving[id] = true
+			if !slices.Contains(sourcesOf[media], i) {
+				sourcesOf[media] = append(sourcesOf[media], i)
 			}
 		}
+		return nil
+	}, query, arg); err != nil {
+		return nil, err
 	}
 	if len(sourcesOf) == 0 {
 		return nil, nil
@@ -61,8 +148,8 @@ func (s *Store) splitMediaMoves(ctx context.Context, q rowQuerier, places *libra
 		return nil, err
 	}
 	split := map[int]bool{}
-	// A missing file counts too while something is at its path that is not the
-	// file of a newer row.
+	// A missing file counts too while something is at its path that neither moves
+	// nor is the file of a newer row.
 	err = eachRow(ctx, q, func(rows *sql.Rows) error {
 		var id int64
 		var media MediaID
@@ -71,7 +158,7 @@ func (s *Store) splitMediaMoves(ctx context.Context, q rowQuerier, places *libra
 		if err := rows.Scan(&id, &media, &path, &missing); err != nil {
 			return err
 		}
-		if !moving[id] && places.staysIn(from, to, path, missing) {
+		if !moving[id] && places.staysIn(from, to, path, missing) && (!missing || !moved.takes(path)) {
 			for _, i := range sourcesOf[media] {
 				split[i] = true
 			}

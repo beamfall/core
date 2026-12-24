@@ -313,3 +313,126 @@ func TestHiddenTreeHidesOtherSpellings(t *testing.T) {
 		}
 	}
 }
+
+// Asked for by name, what the caller may not see answers exactly as what does
+// not exist, whatever the call.
+func TestHiddenPathsAnswerAsAbsentOnes(t *testing.T) {
+	f := newHiddenFixture(t, ".mp4", nil)
+	third := importFileOnDisk(t, f.st, undoScopeLibrary, f.path("Seen/three.mp4"), "Three", "")
+	writeScopeOK(t, f.st.SetMediaFields(t.Context(), third, []MediaField{{Name: certificationField, Type: EntityFieldText, Text: "high"}}))
+	writeAt(t, f.path("Seen/three.srt"), "text")
+	writeAt(t, f.path("Kept/Extras/stray.srt"), "text")
+	mkdirAt(t, f.path("Kept/Empty"))
+	mkdirAt(t, f.path("Dest"))
+	writeScopeOK(t, os.Symlink(t.TempDir(), f.path("Kept/link")))
+	other := filepath.Join(t.TempDir(), "import.mp4")
+	writeAt(t, other, "text")
+
+	title := "Name"
+	ctx, now := t.Context(), time.Now()
+	plan := func(req FilePlanRequest) error {
+		req.LibraryID = undoScopeLibrary
+		_, err := f.st.FilePlanPreview(ctx, req, nil, f.filter)
+		return err
+	}
+	calls := map[string]func(path string) error{
+		"folder browser": func(path string) error {
+			_, err := f.st.FolderTree(ctx, undoScopeLibrary, path, 1, f.filter)
+			return err
+		},
+		"manager tree": func(path string) error {
+			_, err := f.st.MediaManagerFolderTree(ctx, undoScopeLibrary, path, 1, f.filter)
+			return err
+		},
+		"manager list": func(path string) error {
+			_, err := f.st.MediaManagerItems(ctx, f.filter, MediaManagerItemQuery{LibraryID: undoScopeLibrary, FolderPath: path})
+			return err
+		},
+		"details": func(path string) error {
+			_, err := f.st.FolderMetadata(ctx, undoScopeLibrary, path, f.filter)
+			return err
+		},
+		"set details": func(path string) error {
+			_, err := f.st.SetFolderMetadata(ctx, undoScopeLibrary, path, FolderMetadataPatch{Title: &title}, f.filter, now)
+			return err
+		},
+		"new folder": func(path string) error {
+			_, err := f.st.CreateManagedFolder(ctx, undoScopeLibrary, path, "New", f.filter)
+			return err
+		},
+		"rename": func(path string) error {
+			_, err := f.st.RenameManagedPath(ctx, undoScopeLibrary, path, "New", f.filter)
+			return err
+		},
+		"batch rename": func(path string) error {
+			_, err := f.st.BatchRenameManagedPaths(ctx, undoScopeLibrary, []ManagedPathRename{{Path: path, Name: "New"}}, f.filter, now)
+			return err
+		},
+		"move path": func(path string) error {
+			_, err := f.st.MoveManagedPath(ctx, undoScopeLibrary, path, f.path("Dest"), f.filter)
+			return err
+		},
+		"move path into": func(path string) error {
+			_, err := f.st.MoveManagedPath(ctx, undoScopeLibrary, f.path("Seen/one.mp4"), path, f.filter)
+			return err
+		},
+		"delete": func(path string) error {
+			_, err := f.st.DeleteManagedPath(ctx, undoScopeLibrary, path, f.filter, now)
+			return err
+		},
+		"import into": func(path string) error {
+			token, err := f.st.RegisterImportSource("session", other)
+			writeScopeOK(t, err)
+			_, err = f.st.ImportManagedFile(ctx, "session", undoScopeLibrary, token, path, "mp4", "h264", MediaClassVideo, f.filter)
+			return err
+		},
+		"import from": func(path string) error {
+			token, err := f.st.RegisterImportSource("session", path)
+			writeScopeOK(t, err)
+			_, err = f.st.ImportManagedFile(ctx, "session", undoScopeLibrary, token, f.path("Dest"), "mp4", "h264", MediaClassVideo, f.filter)
+			return err
+		},
+		"conversion": func(path string) error {
+			_, _, _, err := f.st.ResolveManagedMediaFile(ctx, undoScopeLibrary, path, f.filter)
+			return err
+		},
+		"move preview": func(path string) error {
+			_, err := f.st.PreviewManagedMediaMove(ctx, undoScopeLibrary, []string{path}, "", f.path("Dest"), f.filter)
+			return err
+		},
+		"move preview into": func(path string) error {
+			_, err := f.st.PreviewManagedMediaMove(ctx, undoScopeLibrary, []string{f.path("Seen/one.mp4")}, "", path, f.filter)
+			return err
+		},
+		"rename plan": func(path string) error {
+			return plan(FilePlanRequest{Kind: FilePlanRename, Renames: []ManagedPathRename{{Path: path, Name: filepath.Base(path)}}})
+		},
+		"trash plan": func(path string) error { return plan(FilePlanRequest{Kind: FilePlanTrash, Paths: []string{path}}) },
+		"move plan": func(path string) error {
+			return plan(FilePlanRequest{Kind: FilePlanMove, Paths: []string{path}, DestinationFolder: f.path("Dest")})
+		},
+		"move plan into": func(path string) error {
+			return plan(FilePlanRequest{Kind: FilePlanMove, Paths: []string{f.path("Seen/one.mp4")}, DestinationFolder: path})
+		},
+	}
+	for call, ask := range calls {
+		absent := ask(f.path("Nope"))
+		if absent == nil || strings.Contains(absent.Error(), f.root) {
+			t.Errorf("%s: an absent folder answers %v", call, absent)
+			continue
+		}
+		for _, path := range []string{
+			"Nope/Empty", "Seen/nope.mp4", "Seen/one.mp4/x", "Kept", "Kept/Empty", "Kept/Extras/stray.srt", "Kept/two.mp4",
+			"Kept/two.mp4/x", "Kept/nope", "Kept/link", "Kept/link/x", "Seen/three.mp4", "Seen/three.mp4/x", "Seen/three.srt",
+		} {
+			if err := ask(f.path(path)); err == nil || err.Error() != absent.Error() {
+				t.Errorf("%s: %s answers %v, an absent folder %v", call, path, err, absent)
+			}
+		}
+	}
+	for _, path := range []string{"Seen/one.mp4", "Seen/three.srt", "Kept/Empty", "Kept/Extras/stray.srt"} {
+		if _, err := os.Stat(f.path(path)); err != nil {
+			t.Error(err)
+		}
+	}
+}

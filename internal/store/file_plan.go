@@ -916,12 +916,16 @@ func (s *Store) buildFilePlanLocked(
 		if len(req.Renames) == 0 {
 			return FilePlan{}, ValidationError("at least one rename is required")
 		}
+		tree, err := s.managedTreeLocked(ctx, req.LibraryID, policies...)
+		if err != nil {
+			return FilePlan{}, err
+		}
 		paths, names := s.newPlanPaths(), newPlannedNames()
 		for _, r := range req.Renames {
 			if err := validateManagedName(r.Name); err != nil {
 				return FilePlan{}, err
 			}
-			src, err := s.plannedSourceLocked(ctx, places, req.LibraryID, r.Path, "renamed", filter)
+			src, err := s.plannedSourceLocked(ctx, places, hidden, tree, req.LibraryID, r.Path, "renamed", filter)
 			if err != nil {
 				return FilePlan{}, err
 			}
@@ -1117,7 +1121,11 @@ func (s *Store) buildFilePlanLocked(
 		if len(req.Paths) == 0 {
 			return FilePlan{}, ValidationError("at least one path is required for trash plan")
 		}
-		actions, err := s.trashActionsLocked(ctx, places, folders, req, filter)
+		tree, err := s.managedTreeLocked(ctx, req.LibraryID, policies...)
+		if err != nil {
+			return FilePlan{}, err
+		}
+		actions, err := s.trashActionsLocked(ctx, places, hidden, tree, folders, req, filter)
 		if err != nil {
 			return FilePlan{}, err
 		}
@@ -1402,13 +1410,16 @@ type plannedSource struct {
 // plannedSourceLocked finds what path names in the Library, and refuses a root,
 // a folder that holds one and a path of another Library. A cataloged file is
 // spelled as its row spells it, anything else by its resolved path.
-func (s *Store) plannedSourceLocked(ctx context.Context, places *libraryPlaces, libraryID LibraryID, path, verb string, filter LibraryFilter) (plannedSource, error) {
-	found, root, err := s.managedExistingPathLocked(ctx, libraryID, path, filter)
+func (s *Store) plannedSourceLocked(ctx context.Context, places *libraryPlaces, hidden hiddenMedia, tree hiddenTree, libraryID LibraryID, path, verb string, filter LibraryFilter) (plannedSource, error) {
+	found, root, err := s.managedVisiblePathLocked(ctx, tree, libraryID, path, filter)
 	if err != nil {
 		return plannedSource{}, err
 	}
 	if found.Path == root {
 		return plannedSource{}, ValidationError("library root cannot be " + verb)
+	}
+	if err := hidden.refuse(ctx, found.Path); err != nil {
+		return plannedSource{}, err
 	}
 	own, err := places.owner(libraryID, found.Path)
 	if err != nil {
@@ -1424,13 +1435,13 @@ func (s *Store) plannedSourceLocked(ctx context.Context, places *libraryPlaces, 
 
 // trashActionsLocked plans the files and folders req names. Each one, and each
 // companion, is listed once. A companion stays while a file that uses it does.
-func (s *Store) trashActionsLocked(ctx context.Context, places *libraryPlaces, folders *unitFolders, req FilePlanRequest, filter LibraryFilter) ([]FilePlanAction, error) {
+func (s *Store) trashActionsLocked(ctx context.Context, places *libraryPlaces, hidden hiddenMedia, tree hiddenTree, folders *unitFolders, req FilePlanRequest, filter LibraryFilter) ([]FilePlanAction, error) {
 	paths := s.newPlanPaths()
 	var sources []plannedSource
 	units := map[string]FileUnit{}
 	listed := map[string]bool{}
 	for _, path := range req.Paths {
-		src, err := s.plannedSourceLocked(ctx, places, req.LibraryID, path, "trashed", filter)
+		src, err := s.plannedSourceLocked(ctx, places, hidden, tree, req.LibraryID, path, "trashed", filter)
 		if err != nil {
 			return nil, err
 		}
@@ -1661,8 +1672,11 @@ func (s *Store) FilePlanApply(
 			}
 		}
 	}
+	if slices.ContainsFunc(plan.Actions, func(act FilePlanAction) bool { return act.ConflictMsg == string(errMoveSplitsMedia) }) {
+		return BulkOpBatch{}, nil, errMoveSplitsMedia
+	}
 	// Leaving out an action may leave a file of a Media behind.
-	if req.DestinationLibrary != "" && req.DestinationLibrary != req.LibraryID {
+	if len(req.ExcludedIndices) > 0 && req.DestinationLibrary != "" && req.DestinationLibrary != req.LibraryID {
 		if err := s.refuseSplitMoves(ctx, tx, req.LibraryID, req.DestinationLibrary, plan.Actions); err != nil {
 			return BulkOpBatch{}, nil, err
 		}
