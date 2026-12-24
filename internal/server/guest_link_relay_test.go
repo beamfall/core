@@ -18,7 +18,7 @@ func (f *guestFixture) admits(method, route string, prepare func(*http.Request))
 		prepare(r)
 	}
 	rec := httptest.NewRecorder()
-	return f.srv.AdmitGuestLink(rec, relayed(r), r.URL.Path), rec
+	return f.srv.AdmitGuestLink(rec, throughRelay(r), r.URL.Path), rec
 }
 
 func (f *guestFixture) wantAdmitted(want bool, method, route string, prepare func(*http.Request)) {

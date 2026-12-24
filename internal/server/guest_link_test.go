@@ -119,9 +119,9 @@ func newGuestFixture(t *testing.T) *guestFixture {
 	return f
 }
 
-// relayed makes a request look as it does through the relay: TLS, a relay
+// throughRelay makes a request look as it does through the relay: TLS, a relay
 // marker, and one address for everybody.
-func relayed(r *http.Request) *http.Request {
+func throughRelay(r *http.Request) *http.Request {
 	r = r.WithContext(ContextWithRelayedRequest(r.Context()))
 	r.TLS = &tls.ConnectionState{}
 	return r
@@ -139,7 +139,7 @@ func (f *guestFixture) do(method, path, body string, authorize func(*http.Reques
 		authorize(req)
 	}
 	rec := httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, relayed(req))
+	f.srv.ServeHTTP(rec, throughRelay(req))
 	return rec
 }
 
@@ -455,7 +455,7 @@ func TestStoppingAGuestLinkCutsAStreamInProgress(t *testing.T) {
 	token := f.open(address)
 	stream := f.stream(token, film)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.srv.ServeHTTP(w, relayed(r)) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.srv.ServeHTTP(w, throughRelay(r)) }))
 	defer server.Close()
 	resp, err := http.Get(server.URL + stream)
 	if err != nil {
@@ -543,7 +543,7 @@ func TestGuestCredentialRefusedOffTheGuestRoutes(t *testing.T) {
 			authorize(req)
 		}
 		rec := httptest.NewRecorder()
-		f.srv.ServeHTTP(rec, relayed(req))
+		f.srv.ServeHTTP(rec, throughRelay(req))
 		return rec
 	}
 	positions := map[string]func(*http.Request, string){
