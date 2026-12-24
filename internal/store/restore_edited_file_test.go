@@ -25,11 +25,11 @@ func TestRestoreManagedPathAfterAnEdit(t *testing.T) {
 				t.Fatal(err)
 			}
 			folder := filepath.Join(root, "films")
-			if err := os.Mkdir(folder, 0o755); err != nil {
+			if err := os.Mkdir(folder, 0o750); err != nil {
 				t.Fatal(err)
 			}
 			path, gone := filepath.Join(folder, "harbor.mkv"), filepath.Join(folder, "gone.mkv")
-			if err := os.WriteFile(path, []byte("edited"), 0o644); err != nil {
+			if err := os.WriteFile(path, []byte("edited"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			original := versionImport("library-local", path, "Night Harbor")
