@@ -15,7 +15,7 @@
 // A Revealed session never writes: anything it flags may be restricted media, so its flags
 // live in memory for the page's lifetime and are dropped at the next identity transition.
 
-import { clearCullMarkMemory, clearCullMarks } from "@/lib/cullMarks";
+import { clearCullMarks } from "@/lib/cullMarks";
 
 export type CullFlag = "pick" | "reject";
 
@@ -185,7 +185,7 @@ export function notePhotoCullIdentity(
   if (key === memoryIdentity) return;
   memoryIdentity = key;
   memory.clear();
-  clearCullMarkMemory();
+  clearCullMarks();
 }
 
 function memoryKey(scope: PhotoCullScope): string {

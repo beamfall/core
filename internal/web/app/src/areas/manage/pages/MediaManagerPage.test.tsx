@@ -1245,4 +1245,114 @@ describe("MediaManagerPage", () => {
     await user.click(await screen.findByRole("checkbox", { name: "Select Solaris" }));
     expect(screen.getByPlaceholderText("Add tag to selected items…")).toBeInTheDocument();
   });
+
+  const BATCH = {
+    batchID: "batch-1",
+    libraryID: "lib-1",
+    kind: "tag-readback",
+    affected: 1,
+    createdAt: "2026-12-23T12:00:00Z",
+    reversible: true,
+  };
+  const undoButton = { name: /undo .* batch batch-1/i };
+  const titleField = () => screen.findByLabelText("Display title");
+
+  // Opens the item with an unsaved overview, then lets storage move on to another title.
+  async function editThenChangeStorage(user: ReturnType<typeof userEvent.setup>) {
+    vi.mocked(fetchRecentBatches).mockResolvedValue([BATCH]);
+    renderPage();
+    await user.click(await screen.findByText("Solaris"));
+    fireEvent.change(await screen.findByLabelText("Overview"), { target: { value: "My note" } });
+    const meta = { ...(await fetchMediaMetadata("m-1")), title: "Solyaris" };
+    vi.mocked(fetchMediaMetadata).mockResolvedValue(meta);
+  }
+
+  it("keeps unsaved edits when a reload fails, and blocks Save until one works", async () => {
+    const user = userEvent.setup();
+    await editThenChangeStorage(user);
+    vi.mocked(undoBatch).mockResolvedValue({
+      batchID: "batch-1",
+      kind: "tag-readback",
+      affected: 1,
+    });
+    vi.mocked(fetchMediaMetadata).mockRejectedValueOnce(new Error("offline"));
+    await user.click(await screen.findByRole("button", undoButton));
+    expect(await screen.findByText("Could not load this item.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Overview")).toHaveValue("My note");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(async () => expect(await titleField()).toHaveValue("Solyaris"));
+    expect(screen.getByLabelText("Overview")).toHaveValue("My note");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(screen.queryByText("Could not load this item.")).not.toBeInTheDocument();
+  });
+
+  it("offers a retry when an item cannot be loaded at first", async () => {
+    vi.mocked(fetchMediaMetadata).mockRejectedValueOnce(new Error("offline"));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("Solaris"));
+    expect(await screen.findByText("Could not load this item.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await titleField()).toHaveValue("Solaris");
+  });
+
+  it.each([
+    ["succeeds", () => Promise.resolve({ batchID: "batch-1", kind: "tag-readback", affected: 1 })],
+    ["loses its answer", () => Promise.reject(new Error("offline"))],
+  ])("reloads the inspector when an undo %s", async (_, answer) => {
+    const user = userEvent.setup();
+    await editThenChangeStorage(user);
+    vi.mocked(undoBatch).mockImplementation(answer);
+    await user.click(await screen.findByRole("button", undoButton));
+    await waitFor(async () => expect(await titleField()).toHaveValue("Solyaris"));
+    expect(screen.getByLabelText("Overview")).toHaveValue("My note");
+  });
+
+  it("reloads the inspector when a file plan loses its answer", async () => {
+    const user = userEvent.setup();
+    await editThenChangeStorage(user);
+    vi.mocked(applyFilePlan).mockRejectedValue(new Error("offline"));
+    await user.click(screen.getByRole("button", { name: "Move to trash Solaris" }));
+    await confirmPlan();
+    await waitFor(async () => expect(await titleField()).toHaveValue("Solyaris"));
+  });
+
+  it("reloads the inspector's tags after bulk tagging", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("Solaris"));
+    await titleField();
+    vi.mocked(createTag).mockResolvedValue({ id: "t-1", name: "Space" } as never);
+    vi.mocked(fetchTagAssignments).mockResolvedValue({
+      tags: [{ id: "t-1", name: "Space" }],
+    } as never);
+    await user.click(screen.getByLabelText("Select Solaris"));
+    await user.click(screen.getByRole("button", { name: "Tags" }));
+    await user.type(screen.getByPlaceholderText("Add tag to selected items…"), "Space");
+    await user.click(screen.getByRole("button", { name: "Apply Tag" }));
+    expect(await screen.findByRole("button", { name: "Space ×" })).toBeInTheDocument();
+  });
+
+  it("ignores cull keys until the new library's list has loaded", async () => {
+    twoLibraries();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Solaris");
+    await user.click(screen.getByTestId("cull-mode-toggle"));
+    let answer = () => {};
+    vi.mocked(fetchMediaManagerItems).mockReturnValue(
+      new Promise((resolve) => {
+        answer = () => resolve({ total: 1, items: SAMPLE_ITEMS });
+      }),
+    );
+    await openLibrary(user, "Library B");
+    fireEvent.keyDown(window, { key: "5" });
+    await act(async () => answer());
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+    expect(screen.queryByText("★★★★★")).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "5" });
+    expect(screen.getByText("★★★★★")).toBeInTheDocument();
+  });
 });

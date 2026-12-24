@@ -1,11 +1,9 @@
-// The media manager's cull marks (star rating plus pick/reject). Core stores none of them, so they
-// live in this tab's sessionStorage, scoped to the server, the acting Profile and the Library: they
-// survive leaving the page and reloading it, and go when the tab closes or this device is removed.
-// Records hold only opaque Media IDs and the mark. The viewer's own photo culling flags are a
-// separate, longer-lived record (photoCullStore.ts).
-//
-// A Revealed session never writes, as for photo culling: its marks live in memory and are dropped
-// at the next identity transition. Marks that storage refuses are kept the same way.
+// The media manager's cull marks (star rating plus pick/reject). Core stores none of them, and any
+// of them may name restricted media: Reveal belongs to the server session, so another tab can
+// reveal items this tab still takes for ordinary ones. Marks are therefore never written to browser
+// storage. They live in memory, scoped to the server, Profile, Reveal state and Library: they
+// survive moving around the app, and photoCullStore.ts drops them when the signed-in identity
+// changes or this device is removed. While any exist, a reload or a closing tab warns first.
 
 export type CullMarkFlag = "pick" | "reject" | "unflagged";
 
@@ -23,39 +21,18 @@ export interface CullMarkScope {
   revealed: boolean;
 }
 
-const PREFIX = "beamfall.cullMarks.v1.";
 const memory = new Map<string, CullMarks>();
 
-function recordKey({ server, profileID, libraryID }: CullMarkScope): string {
-  return PREFIX + [server, profileID, libraryID].map(encodeURIComponent).join("|");
+function scopeKey({ server, profileID, libraryID, revealed }: CullMarkScope): string {
+  return JSON.stringify([server, profileID, libraryID, revealed]);
 }
 
-function memoryKey(scope: CullMarkScope): string {
-  return `${scope.revealed ? "revealed" : "plain"}|${recordKey(scope)}`;
-}
-
-function isMark(value: unknown): value is CullMark {
-  if (typeof value !== "object" || value === null) return false;
-  const { rating, flag } = value as Partial<CullMark>;
-  return (
-    Number.isInteger(rating) &&
-    Number(rating) >= 0 &&
-    Number(rating) <= 5 &&
-    (flag === "pick" || flag === "reject" || flag === "unflagged")
-  );
+function onUnload(event: BeforeUnloadEvent): void {
+  event.preventDefault();
 }
 
 export function readCullMarks(scope: CullMarkScope): CullMarks {
-  const held = memory.get(memoryKey(scope));
-  if (held) return held;
-  if (scope.revealed) return {};
-  try {
-    const parsed: unknown = JSON.parse(sessionStorage.getItem(recordKey(scope)) ?? "{}");
-    if (typeof parsed !== "object" || parsed === null) return {};
-    return Object.fromEntries(Object.entries(parsed).filter(([, mark]) => isMark(mark)));
-  } catch {
-    return {};
-  }
+  return memory.get(scopeKey(scope)) ?? {};
 }
 
 /** Changes one item's mark and returns the Library's marks. */
@@ -69,33 +46,15 @@ export function setCullMark(
   const next: CullMark = { ...current, ...change };
   if (next.rating === 0 && next.flag === "unflagged") delete marks[mediaID];
   else marks[mediaID] = next;
-  if (!scope.revealed) {
-    try {
-      if (Object.keys(marks).length === 0) sessionStorage.removeItem(recordKey(scope));
-      else sessionStorage.setItem(recordKey(scope), JSON.stringify(marks));
-      memory.delete(memoryKey(scope));
-      return marks;
-    } catch {
-      // Full or blocked: held in memory below.
-    }
-  }
-  memory.set(memoryKey(scope), marks);
+  if (Object.keys(marks).length > 0) memory.set(scopeKey(scope), marks);
+  else memory.delete(scopeKey(scope));
+  if (memory.size > 0) window.addEventListener("beforeunload", onUnload);
+  else window.removeEventListener("beforeunload", onUnload);
   return marks;
 }
 
-/** Drops the marks held in memory: the signed-in identity changed. */
-export function clearCullMarkMemory(): void {
-  memory.clear();
-}
-
-/** Drops every mark in this tab: this device is being removed. */
+/** Drops every mark: the signed-in identity changed, or this device is being removed. */
 export function clearCullMarks(): void {
   memory.clear();
-  try {
-    for (const key of Object.keys(sessionStorage)) {
-      if (key.startsWith(PREFIX)) sessionStorage.removeItem(key);
-    }
-  } catch {
-    // Blocked storage holds no marks.
-  }
+  window.removeEventListener("beforeunload", onUnload);
 }

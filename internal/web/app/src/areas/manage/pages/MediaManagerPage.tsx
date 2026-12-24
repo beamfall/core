@@ -35,6 +35,7 @@ import { useSearchParams } from "react-router";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   ManageSection,
   ManageTable,
   StatusBadge,
@@ -354,6 +355,9 @@ export function MediaManagerPage() {
   const cullIndex = useRef(0);
   // Bumped when an action may have changed the inspected item's stored values.
   const [inspectorRevision, setInspectorRevision] = useState(0);
+  // Run when such an action settles, failed or not: the server may have done it, or part of it,
+  // and only the answer was lost.
+  const reloadInspector = useCallback(() => setInspectorRevision((n) => n + 1), []);
   const [drawerOpen, setDrawerOpen] = useState(() => initialTool !== null);
   const [drawerTab, setDrawerTab] = useState<TemplateDrawerTab>(() => initialTool ?? "tag-to-file");
   const [parsePreview, setParsePreview] = useState<ParseFilenamesPreviewInfo | null>(null);
@@ -619,7 +623,8 @@ export function MediaManagerPage() {
   }, [inspector, items]);
 
   useEffect(() => {
-    if (!cullMode || items.length === 0) return;
+    // While a list loads, items still holds the previous one, perhaps another library's.
+    if (!cullMode || loadingItems || items.length === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (
@@ -653,7 +658,7 @@ export function MediaManagerPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cullMode, items, cullScope]);
+  }, [cullMode, loadingItems, items, cullScope]);
 
   useEffect(() => {
     // loadItems changes with the folder, filter or search: a new list starts with nothing selected.
@@ -682,8 +687,7 @@ export function MediaManagerPage() {
     setUndoingBatchID(batchID);
     setError("");
     try {
-      const res = await undoBatch(batchID);
-      setInspectorRevision((n) => n + 1);
+      const res = await undoBatch(batchID).finally(reloadInspector);
       setNotice(t("fileWorkUndone", { kind: fileKindLabel(res.kind, t), count: res.affected }));
       await refreshWorkspace();
       setError(undoProblems(res, t));
@@ -811,9 +815,8 @@ export function MediaManagerPage() {
         planHash: opts.planHash,
         excludedActionIDs: opts.excludedActionIDs,
         collisionPolicy: opts.collisionPolicy,
-      });
+      }).finally(reloadInspector);
       if (libraryID !== shownLibrary.current) return;
-      setInspectorRevision((n) => n + 1);
       if (res.appliedCount && activePlan.kind === "rename") {
         const renamed = activePlan.actions.find(
           (a) => a.oldPath === renamingFolderPath && !opts.excludedActionIDs.includes(a.id),
@@ -852,10 +855,13 @@ export function MediaManagerPage() {
         (tag) => tag.name.toLowerCase() === trimmed.toLowerCase(),
       );
       const tag = existing ?? (await createTag(trimmed));
-      for (const item of selectedItems) {
-        await assignTag(tag.id, "media", item.id);
+      try {
+        for (const item of selectedItems) {
+          await assignTag(tag.id, "media", item.id);
+        }
+      } finally {
+        reloadInspector();
       }
-      setInspectorRevision((n) => n + 1);
       setBulkTagInput("");
       setBulkTagOpen(false);
       setNotice(t("fileWorkTagged", { count: selectedItems.length, tag: tag.name }));
@@ -2442,8 +2448,7 @@ export function MediaManagerPage() {
                 mediaIDs: (selectedItems.length > 0 ? selectedItems : items).map((i) => i.id),
                 mask,
                 lockOnApply,
-              });
-              setInspectorRevision((n) => n + 1);
+              }).finally(reloadInspector);
               setDrawerOpen(false);
               setNotice(t("fileWorkParsed", { count: res.updatedCount, locked: res.lockedCount }));
               await refreshWorkspace();
@@ -2506,6 +2511,7 @@ function MediaItemInspector({
   const [error, setError] = useState("");
 
   const [reloading, setReloading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const loadRequest = useRef(0);
   const stored = useRef<MediaMetadataInfo | null>(null);
 
@@ -2513,6 +2519,7 @@ function MediaItemInspector({
     const request = ++loadRequest.current;
     // Nothing can be saved until the stored values are in: a save sends every field.
     setReloading(true);
+    setLoadFailed(false);
     try {
       const [meta, tagRes] = await Promise.all([
         fetchMediaMetadata(mediaID),
@@ -2541,8 +2548,8 @@ function MediaItemInspector({
       if (request === loadRequest.current) setSlotCandidates(Object.fromEntries(artResults));
     } catch {
       if (request !== loadRequest.current) return;
-      stored.current = null;
-      setInfo(null);
+      // What is on screen stays, unsaved edits included, but cannot be saved until a reload works.
+      setLoadFailed(true);
       setReloading(false);
     }
   }, [mediaID]);
@@ -2636,10 +2643,14 @@ function MediaItemInspector({
     }
   };
 
-  if (!info) return <EmptyLine message={t("loading")} />;
+  const loadError = loadFailed && (
+    <ErrorState message="itemMetadataUnavailable" onRetry={() => void load()} />
+  );
+  if (!info) return loadError || <EmptyLine message={t("loading")} />;
 
   return (
     <div className="space-y-4 text-xs">
+      {loadError}
       <div className="flex items-center justify-between">
         <StatusBadge state="neutral">{t("mediaManagerInspectorItemBadge")}</StatusBadge>
         {status && <span className="text-muted-foreground">{status}</span>}
@@ -2661,7 +2672,7 @@ function MediaItemInspector({
         storageBacked={storageBacked}
         fileManagementSpec={fileManagementSpec}
         writebackMode={writebackMode}
-        busy={busy || reloading}
+        busy={busy || reloading || loadFailed}
         onSave={onSave}
         onSyncFromDisk={onSyncFromDisk}
         onSyncToDisk={onSyncToDisk}
