@@ -465,20 +465,23 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 	}
 	if storeKind == store.FilePlanOrganize {
 		// Folder layout is independent of consent to remove empty directories.
-		if !hasPruneEmptyDirs {
+		// The store applies the saved policy only when it also picks the template,
+		// so omitted arguments take the Library's defaults here.
+		if !hasPruneEmptyDirs || collisionPolicy == "" {
 			policy, err := h.store.LibraryFileManagementPolicy(ctx, storeReq.LibraryID, scope.LibraryFilter())
 			if err != nil {
 				return FilePlanPreviewInfo{}, err
 			}
-			pruneEmptyDirs = policy.PruneEmptyDirs
-		}
-		pol := store.OrganizeCollisionPolicy(collisionPolicy)
-		if pol == "" {
-			pol = store.OrganizeCollisionFail
+			if !hasPruneEmptyDirs {
+				pruneEmptyDirs = policy.PruneEmptyDirs
+			}
+			if collisionPolicy == "" {
+				collisionPolicy = string(policy.CollisionPolicy)
+			}
 		}
 		storeReq.Organize = &store.OrganizeOptions{
 			Template:        template,
-			CollisionPolicy: pol,
+			CollisionPolicy: store.OrganizeCollisionPolicy(collisionPolicy),
 			PruneEmptyDirs:  pruneEmptyDirs,
 			InPlace:         kind == "rename",
 		}

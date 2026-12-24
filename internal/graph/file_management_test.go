@@ -125,6 +125,78 @@ func TestFilePlanPreviewPruning(t *testing.T) {
 	}
 }
 
+func TestFilePlanPreviewUsesSavedCollisionPolicy(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	source, taken := filepath.Join(root, "old.flac"), filepath.Join(root, "sorted", "New.flac")
+	if err := os.Mkdir(filepath.Dir(taken), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{source, taken} {
+		if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: "library-local", Path: source, Title: "New", Class: store.MediaClassAudio,
+		Container: "flac", Codec: "flac", ContentFingerprint: store.HashMediaFilePath(source),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openManagerAdminSession(t, st)
+	handler := NewHandler(manifest.NewService(st, nil, nil), auth.NewService(st), st, nil)
+	preview := func(collision string) FilePlanPreviewInfo {
+		t.Helper()
+		vars := map[string]any{
+			"libraryID": "library-local", "mediaIDs": []string{string(media.ID)},
+			"template": "sorted/{title}", "pruneEmptyDirs": false,
+		}
+		if collision != "" {
+			vars["collisionPolicy"] = collision
+		}
+		var plan FilePlanPreviewInfo
+		execGraph(t, handler, authorizeManager,
+			`query($libraryID:String!,$mediaIDs:[String!],$template:String,$collisionPolicy:String,$pruneEmptyDirs:Boolean){
+				filePlanPreview(libraryID:$libraryID,kind:"organize",mediaIDs:$mediaIDs,template:$template,
+					collisionPolicy:$collisionPolicy,pruneEmptyDirs:$pruneEmptyDirs){
+					planHash collisionPolicy hasConflicts actions { oldPath newPath }
+				}
+			}`, vars, "filePlanPreview", &plan)
+		return plan
+	}
+	if plan := preview(""); plan.CollisionPolicy != "fail" || !plan.HasConflicts {
+		t.Fatalf("built-in default: %+v, want a fail conflict", plan)
+	}
+	var policy FileManagementPolicyInfo
+	execGraph(t, handler, authorizeManager,
+		`mutation($libraryID:String!,$defaultCollisionPolicy:String){
+			setFileManagementPolicy(libraryID:$libraryID,defaultCollisionPolicy:$defaultCollisionPolicy){ defaultCollisionPolicy }
+		}`, map[string]any{"libraryID": "library-local", "defaultCollisionPolicy": "suffix"}, "setFileManagementPolicy", &policy)
+	saved := preview("")
+	if saved.CollisionPolicy != "suffix" || saved.HasConflicts || len(saved.Actions) != 1 || saved.Actions[0].NewPath == taken {
+		t.Fatalf("saved default: %+v, want a suffixed target", saved)
+	}
+	if plan := preview("fail"); plan.CollisionPolicy != "fail" || !plan.HasConflicts {
+		t.Fatalf("explicit policy: %+v, want a fail conflict", plan)
+	}
+	var applied FilePlanApplyResultInfo
+	execGraph(t, handler, authorizeManager,
+		`mutation($libraryID:String!,$planHash:String!){
+			filePlanApply(libraryID:$libraryID,planHash:$planHash){ appliedCount }
+		}`, map[string]any{"libraryID": "library-local", "planHash": saved.PlanHash}, "filePlanApply", &applied)
+	if _, err := os.Stat(saved.Actions[0].NewPath); applied.AppliedCount != 1 || err != nil {
+		t.Fatalf("apply = %+v, err = %v", applied, err)
+	}
+}
+
 func TestFileManagementGraphQLIntegration(t *testing.T) {
 	ctx := context.Background()
 	dataDir := storetest.MigratedDataDir(t)
