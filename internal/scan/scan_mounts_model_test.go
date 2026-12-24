@@ -34,10 +34,11 @@ type driveModel struct {
 	listed map[string]bool
 	// drives are those the Library's files are on, with the files seen there.
 	drives map[string]map[string]bool
-	// unplaced are files that a scan stopped at, before it wrote down where they
-	// are. They count for the next drive that is missed when they are gone.
+	// unplaced are new files that a scan stopped at, before it wrote down where
+	// they are.
 	unplaced map[string]bool
 	missed   map[string]bool // drives
+	finished map[string]bool // drives that a scan has reached all files of
 	bare     map[string]bool // files last seen in the bare folder
 	found    map[string]bool // files listed since the drives were last judged
 }
@@ -71,7 +72,7 @@ func (m *driveModel) see(names ...string) {
 func (m *driveModel) drive() map[string]bool {
 	if m.drives[m.mounted] == nil {
 		m.drives[m.mounted] = map[string]bool{}
-		m.missed[m.mounted] = false
+		m.missed[m.mounted], m.finished[m.mounted] = false, false
 		m.share()
 	}
 	return m.drives[m.mounted]
@@ -91,7 +92,9 @@ func (m *driveModel) share() {
 	}
 }
 
-// miss takes note of the drives that are gone, and of the one that is back.
+// miss takes note of the drives that are gone, and of the one that is back. A
+// listed file that is gone was on the drive first missed now, unless that was
+// finished and the file last seen in the bare folder.
 func (m *driveModel) miss() {
 	there := m.holds[m.mounted]
 	known := map[string]bool{}
@@ -99,13 +102,20 @@ func (m *driveModel) miss() {
 		maps.Copy(known, files)
 	}
 	for place, files := range m.drives {
-		for name := range m.unplaced {
+		for name := range m.listed {
 			switch {
 			case there[name]:
 			case place == m.mounted:
-				delete(files, name)
-			case !m.missed[place] && !known[name] && !m.bare[name]:
+				if m.unplaced[name] || m.bare[name] {
+					delete(files, name)
+				}
+			case !m.missed[place] && !known[name] && !(m.bare[name] && m.finished[place]):
 				files[name] = true
+			}
+		}
+		if place != m.mounted && !m.missed[place] {
+			for name := range files {
+				delete(m.found, name) // now known to be on it
 			}
 		}
 		m.missed[place] = place != m.mounted
@@ -147,6 +157,20 @@ func (m *driveModel) settle() bool {
 		clear(m.found)
 	}
 	return len(m.drives) > 0 && m.drives[m.mounted] == nil
+}
+
+// finish takes note of a finished scan on the mounted drive. It can have begun
+// before the drive came, and passed over files there.
+func (m *driveModel) finish() {
+	if m.drives[m.mounted] == nil {
+		return
+	}
+	for name := range m.listed {
+		if m.bare[name] && m.holds[m.mounted][name] {
+			return
+		}
+	}
+	m.finished[m.mounted] = true
 }
 
 // modelScan is what one scan met.
@@ -207,6 +231,7 @@ func (m *driveModel) scan(s modelScan) {
 		}
 		seen = append(seen, then...)
 	}
+	m.finish()
 	var gone []string
 	believed := true
 	for name := range m.listed {
@@ -444,10 +469,12 @@ func (h *driveHistory) check() {
 // numbers, leave, gain and lose files, also change under a scan, the bare folder
 // gets some, the operator edits the rules, and scans finish or stop (CORE-5048).
 func TestScanFollowsDriveModel(t *testing.T) {
-	// Of these histories, 51 fails when a scan misses the second of two changes
-	// of drives, 52 when a path belongs to one drive only, and 55 when files of
-	// the bare folder count for the drive that hides them.
-	const first, histories, steps = 40, 20, 40
+	// Of these histories, 21 fails when files moved from the bare folder to a
+	// drive do not count for it before a scan reaches them, 51 when a scan misses
+	// the second of two changes of drives, 52 when a path belongs to one drive
+	// only, and 55 when files of the bare folder count for the drive that hides
+	// them even after a scan of it has finished.
+	const first, histories, steps = 21, 35, 40
 	f := newDriveFixture(t)
 	top := f.root
 	for seed := uint64(first); seed < first+histories; seed++ {
@@ -467,6 +494,7 @@ func TestScanFollowsDriveModel(t *testing.T) {
 					drives:   map[string]map[string]bool{},
 					unplaced: map[string]bool{},
 					missed:   map[string]bool{},
+					finished: map[string]bool{},
 					bare:     map[string]bool{},
 					found:    map[string]bool{},
 				},

@@ -366,7 +366,7 @@ func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
 	if err := s.settleMounts(func() ([]catalogedFile, error) { return files, nil }); err != nil {
 		return err
 	}
-	if err := s.forgetOldDevices(files); err != nil {
+	if err := s.finishMounts(files); err != nil {
 		return err
 	}
 	plan := planMissing(filepath.Clean(s.req.Root), files, walked, s.mounts.recorded, s.mounts.away, s.ignores.matcher.RulesSkip)

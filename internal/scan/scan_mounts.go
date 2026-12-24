@@ -67,6 +67,9 @@ type scanMounts struct {
 	// walked holds the keys of the files met on the drive at each mount. Some may
 	// still be on their way to the catalog when the drive is lost.
 	walked map[string][]uint64
+	// undecided holds the device number of each mount where the walk could not
+	// tell whether a drive is back. Only the walk goroutine uses it.
+	undecided map[string]int64
 
 	losing sync.Mutex // held while a lost drive's files are written down
 }
@@ -133,7 +136,7 @@ func recordedMounts(ctx context.Context, st *store.Store, libraryID store.Librar
 // on one, and keeps the files of the drives that are away. It needs the image
 // rule, which decides what the catalog holds.
 func (s *scanWalkState) loadMounts() error {
-	s.mounts = &scanMounts{folders: map[string]scanFolder{}, away: map[string]bool{}, walked: map[string][]uint64{}}
+	s.mounts = &scanMounts{folders: map[string]scanFolder{}, away: map[string]bool{}, walked: map[string][]uint64{}, undecided: map[string]int64{}}
 	root := filepath.Clean(s.req.Root)
 	catalog := sync.OnceValues(s.catalogedFiles)
 	recorded, placed, err := recordedMounts(s.ctx, s.st, s.req.LibraryID, catalog, root)
@@ -253,8 +256,9 @@ func (s *scanWalkState) noteMount(path string, device int64) error {
 		}
 		record = store.ScanMount{Filesystem: filesystem, Others: drivesOf(record)}
 		settled, present := settleDrives(folder.mount, record, s.mounts.filesOn(folder.mount, files), s.ignores.matcher.RulesSkip)
-		if !present {
-			return nil // A mount that cannot be listed. The drive may be back or not.
+		if !present { // A mount that cannot be listed. The drive may be back or not.
+			s.mounts.undecided[folder.mount] = device
+			return nil
 		}
 		record = *settled
 	}
@@ -270,8 +274,11 @@ func (s *scanWalkState) noteMount(path string, device int64) error {
 
 // knows reports whether a file on mount with that device number needs no new
 // record: "" is no mount, and what is mounted where a drive is away is another
-// one, even with the same number.
+// one, even with the same number, unless the walk could not decide that before.
 func (m *scanMounts) knows(mount string, device int64) bool {
+	if undecided, ok := m.undecided[mount]; ok && undecided == device {
+		return true
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	record, ok := m.recorded[mount]
@@ -298,6 +305,7 @@ func drivesOf(record store.ScanMount) (drives []store.ScanMount) {
 			continue
 		}
 		drives[i].Devices = withDevices(drives[i].Devices, drive.Devices)
+		drives[i].Scanned = drives[i].Scanned || drive.Scanned
 		drives[i].Held = slices.Concat(drives[i].Held, drive.Held)
 	}
 	return drives
@@ -337,25 +345,39 @@ func withDevices(devices, more []int64) []int64 {
 	return devices
 }
 
-// forgetOldDevices drops the numbers a drive had before a restart, once none of
-// its files carries them.
-func (s *scanWalkState) forgetOldDevices(files []catalogedFile) error {
+// finishMounts takes the numbers that a finished scan left the files with to the
+// recorded drives. It drops the ones a drive had before a restart, once none of
+// its files carries them, and marks the drives with no more files to reach.
+func (s *scanWalkState) finishMounts(files []catalogedFile) error {
+	recorded := s.mounts.recorded
 	carried := map[string][]int64{}
-	for mount, record := range s.mounts.recorded {
+	below := map[string]int64{} // the numbers of the folders below those drives
+	for mount, record := range recorded {
 		if len(record.Devices) > 1 {
 			carried[mount] = nil
 		}
+		if device, err := folderDevice(filepath.Dir(mount)); err == nil && !record.Scanned {
+			below[mount] = device
+		}
 	}
-	if len(carried) == 0 {
+	if len(carried)+len(below) == 0 {
 		return nil
 	}
 	for _, file := range files {
-		if mount := nearestMount(s.mounts.recorded, file.path); mount != "" {
+		if mount := nearestMount(recorded, file.path); mount != "" {
 			carried[mount] = withDevice(carried[mount], file.device)
+			if device, ok := below[mount]; ok && file.device == device && fileExists(file.path) {
+				delete(below, mount)
+			}
 		}
 	}
+	maps.DeleteFunc(below, func(mount string, _ int64) bool { return !mountPresent(mount, recorded[mount].Filesystem) })
 	return s.updateMounts(func(mounts map[string]store.ScanMount) {
 		for mount, record := range mounts {
+			if _, ok := below[mount]; ok && record.Filesystem == recorded[mount].Filesystem {
+				record.Scanned = true
+				mounts[mount] = record
+			}
 			if devices := carried[mount]; len(devices) > 0 && len(record.Devices) > 1 {
 				record.Devices = slices.DeleteFunc(slices.Clone(record.Devices), func(device int64) bool {
 					return !slices.Contains(devices, device)
@@ -482,14 +504,18 @@ func heldBy(mount string, record store.ScanMount, files []catalogedFile) heldFil
 }
 
 // wasOn reports whether a file listed under a mount whose drive is away was on
-// that drive: it carries the drive's number, or is gone and does not carry the
-// one of the folder that the drive was mounted on.
+// that drive: it carries the drive's number, or is gone. One that was last
+// cataloged from the folder below the drive stayed there if a scan has reached
+// all files of the drive.
 func wasOn(mount string, record store.ScanMount, file catalogedFile) bool {
 	if slices.Contains(record.Devices, file.device) {
 		return true
 	}
 	if fileExists(file.path) {
 		return false
+	}
+	if !record.Scanned {
+		return true
 	}
 	below, err := folderDevice(filepath.Dir(mount))
 	return err != nil || file.device != below
@@ -558,7 +584,7 @@ func settleDrives(mount string, record store.ScanMount, files []catalogedFile, i
 	var mounted store.ScanMount
 	there := slices.IndexFunc(drives, func(drive store.ScanMount) bool { return mountPresent(mount, drive.Filesystem) })
 	if there >= 0 {
-		mounted.Filesystem, mounted.Devices = drives[there].Filesystem, drives[there].Devices
+		mounted = store.ScanMount{Filesystem: drives[there].Filesystem, Devices: drives[there].Devices, Scanned: drives[there].Scanned}
 	}
 	var absent []store.ScanMount
 	also := heldFiles{}
