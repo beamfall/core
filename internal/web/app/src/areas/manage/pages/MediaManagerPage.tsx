@@ -24,6 +24,7 @@ import {
 import {
   type DragEvent,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -63,6 +64,13 @@ import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/compon
 import { Textarea } from "@/components/ui/textarea";
 import { uploadMediaArtwork } from "@/lib/api";
 import { isRelativePreviewURL } from "@/lib/artworkCandidate";
+import {
+  type CullMark,
+  type CullMarkScope,
+  type CullMarks,
+  readCullMarks,
+  setCullMark,
+} from "@/lib/cullMarks";
 import {
   applyFilePlan,
   applyParseFilenames,
@@ -110,6 +118,8 @@ import type {
   TagInfo,
 } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { photoCullServerScope } from "@/lib/photoCullStore";
+import { SessionContext } from "@/lib/sessionContext";
 import type { StringKey } from "@/strings";
 import { DualTruthInspector } from "../components/filemanager/DualTruthInspector";
 import { FilePlanDiffModal } from "../components/filemanager/FilePlanDiffModal";
@@ -155,13 +165,6 @@ interface SmartUploadRow {
 }
 
 let uploadClientSeq = 0;
-
-type CullFlag = "pick" | "reject" | "unflagged";
-
-interface CullState {
-  rating: number;
-  flag: CullFlag;
-}
 
 interface FilterTabDef {
   id: MediaManagerFilter;
@@ -228,8 +231,23 @@ function parentPath(path: string) {
   return path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
 }
 
+function CullBadges({ mark }: { mark?: CullMark }) {
+  const t = useT();
+  if (!mark) return null;
+  return (
+    <>
+      {mark.flag === "pick" && <StatusBadge state="green">{t("fileWorkPicked")}</StatusBadge>}
+      {mark.flag === "reject" && <StatusBadge state="red">{t("fileWorkRejected")}</StatusBadge>}
+      {mark.rating > 0 && <StatusBadge state="neutral">{"★".repeat(mark.rating)}</StatusBadge>}
+    </>
+  );
+}
+
 export function MediaManagerPage() {
   const t = useT();
+  const session = useContext(SessionContext)?.session;
+  const profileID = session?.profileID ?? "";
+  const revealed = session?.revealed ?? false;
   const [searchParams] = useSearchParams();
   const initialFilter = ((): MediaManagerFilter => {
     const f = searchParams.get("filter");
@@ -326,8 +344,16 @@ export function MediaManagerPage() {
   const [hygieneAudit, setHygieneAudit] = useState<DiskHygieneAuditInfo | null>(null);
   const [filePolicy, setFilePolicy] = useState<FileManagementPolicyInfo | null>(null);
   const [cullMode, setCullMode] = useState(false);
-  const [cullMap, setCullMap] = useState<Record<string, CullState>>({});
-  const [cullIndex, setCullIndex] = useState(0);
+  const cullScope = useMemo<CullMarkScope>(
+    () => ({ server: photoCullServerScope(), profileID, libraryID, revealed }),
+    [profileID, libraryID, revealed],
+  );
+  const [cullMap, setCullMap] = useState<CullMarks>({});
+  useLayoutEffect(() => setCullMap(readCullMarks(cullScope)), [cullScope]);
+  // Where culling is in the list; it outlives the inspected item, which an action may remove.
+  const cullIndex = useRef(0);
+  // Bumped when an action may have changed the inspected item's stored values.
+  const [inspectorRevision, setInspectorRevision] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(() => initialTool !== null);
   const [drawerTab, setDrawerTab] = useState<TemplateDrawerTab>(() => initialTool ?? "tag-to-file");
   const [parsePreview, setParsePreview] = useState<ParseFilenamesPreviewInfo | null>(null);
@@ -341,7 +367,7 @@ export function MediaManagerPage() {
   const [lastPlanRequest, setLastPlanRequest] = useState<
     Parameters<typeof previewFilePlan>[0] | null
   >(null);
-  const [bulkTagOpen, setBulkTagOpen] = useState(false);
+  const [bulkTagOpen, setBulkTagOpen] = useState(() => searchParams.get("tool") === "tags");
   const [bulkTagInput, setBulkTagInput] = useState("");
   const [bulkTagBusy, setBulkTagBusy] = useState(false);
 
@@ -534,34 +560,22 @@ export function MediaManagerPage() {
       setFilePolicy(null);
       return;
     }
-    if (typeof fetchRecentBatches === "function") {
-      try {
-        const batches = await fetchRecentBatches(libID, 10);
-        if (libID === shownLibrary.current) setRecentBatches(batches ?? []);
-      } catch {
-        if (libID === shownLibrary.current) setRecentBatches([]);
-      }
-    }
-    if (libID !== shownLibrary.current || request !== policyRequest.current) return;
-    if (typeof auditLibraryDiskHygiene === "function") {
-      try {
-        const audit = await auditLibraryDiskHygiene(libID);
-        if (libID === shownLibrary.current) setHygieneAudit(audit ?? null);
-      } catch {
-        if (libID === shownLibrary.current) setHygieneAudit(null);
-      }
-    }
-    if (typeof fetchFileManagementPolicy === "function") {
-      try {
-        const policy = await fetchFileManagementPolicy(libID);
-        if (libID === shownLibrary.current && request === policyRequest.current && policy) {
-          setFilePolicy(policy);
-        }
-      } catch {
-        if (libID === shownLibrary.current && request === policyRequest.current)
-          setFilePolicy(null);
-      }
-    }
+    // Loaded side by side: the audit reads the disk and can take long, and must not hold up the
+    // policy that the writeback settings wait for.
+    const loadBatches = async () => {
+      const batches = await fetchRecentBatches(libID, 10).catch(() => []);
+      if (libID === shownLibrary.current) setRecentBatches(batches ?? []);
+    };
+    const loadAudit = async () => {
+      const audit = await auditLibraryDiskHygiene(libID).catch(() => null);
+      if (libID === shownLibrary.current) setHygieneAudit(audit ?? null);
+    };
+    const loadPolicy = async () => {
+      const policy = await fetchFileManagementPolicy(libID).catch(() => null);
+      if (libID === shownLibrary.current && request === policyRequest.current)
+        setFilePolicy(policy);
+    };
+    await Promise.all([loadBatches(), loadAudit(), loadPolicy()]);
   }, []);
 
   useEffect(() => {
@@ -574,6 +588,9 @@ export function MediaManagerPage() {
     setRenamingFolderPath(null);
     setRenamingItemID(null);
     setFilePolicy(null);
+    // The previous library's undo buttons and counts must not act on or describe this one.
+    setRecentBatches([]);
+    setHygieneAudit(null);
     setSelectedFolder("");
     setSelectedPaths(new Set());
     setInspector(null);
@@ -596,6 +613,12 @@ export function MediaManagerPage() {
   }, [libraryID, isStorageBacked, loadTree, loadWorkbenchMetadata]);
 
   useEffect(() => {
+    if (inspector?.kind !== "item") return;
+    const index = items.findIndex((item) => item.id === inspector.mediaID);
+    if (index >= 0) cullIndex.current = index;
+  }, [inspector, items]);
+
+  useEffect(() => {
     if (!cullMode || items.length === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -609,55 +632,33 @@ export function MediaManagerPage() {
         return;
       }
       const key = event.key.toLowerCase();
-      if (key === "j") {
+      const current = Math.min(cullIndex.current, items.length - 1);
+      if (key === "j" || key === "k") {
         event.preventDefault();
-        setCullIndex((prev) => {
-          const next = Math.min(items.length - 1, prev + 1);
-          const item = items[next];
-          if (item) setInspector({ kind: "item", mediaID: item.id });
-          return next;
-        });
+        const next = Math.max(0, Math.min(items.length - 1, current + (key === "j" ? 1 : -1)));
+        cullIndex.current = next;
+        setInspector({ kind: "item", mediaID: items[next].id });
         return;
       }
-      if (key === "k") {
-        event.preventDefault();
-        setCullIndex((prev) => {
-          const next = Math.max(0, prev - 1);
-          const item = items[next];
-          if (item) setInspector({ kind: "item", mediaID: item.id });
-          return next;
-        });
-        return;
-      }
-      const active =
-        (inspector?.kind === "item" ? items.find((i) => i.id === inspector.mediaID) : null) ??
-        items[cullIndex] ??
-        items[0];
-      if (!active) return;
+      const active = items[current];
 
       if (key >= "0" && key <= "5") {
         event.preventDefault();
-        const rating = Number(key);
-        setCullMap((prev) => ({
-          ...prev,
-          [active.id]: { rating, flag: prev[active.id]?.flag ?? "unflagged" },
-        }));
+        setCullMap(setCullMark(cullScope, active.id, { rating: Number(key) }));
       } else if (key === "p" || key === "x" || key === "u") {
         event.preventDefault();
-        const flag: CullFlag = key === "p" ? "pick" : key === "x" ? "reject" : "unflagged";
-        setCullMap((prev) => ({
-          ...prev,
-          [active.id]: { rating: prev[active.id]?.rating ?? 0, flag },
-        }));
+        const flag = key === "p" ? "pick" : key === "x" ? "reject" : "unflagged";
+        setCullMap(setCullMark(cullScope, active.id, { flag }));
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cullMode, items, cullIndex, inspector]);
+  }, [cullMode, items, cullScope]);
 
   useEffect(() => {
     // loadItems changes with the folder, filter or search: a new list starts with nothing selected.
     setSelectedPaths(new Set());
+    cullIndex.current = 0;
     void loadItems();
   }, [loadItems]);
 
@@ -682,6 +683,7 @@ export function MediaManagerPage() {
     setError("");
     try {
       const res = await undoBatch(batchID);
+      setInspectorRevision((n) => n + 1);
       setNotice(t("fileWorkUndone", { kind: fileKindLabel(res.kind, t), count: res.affected }));
       await refreshWorkspace();
       setError(undoProblems(res, t));
@@ -811,6 +813,7 @@ export function MediaManagerPage() {
         collisionPolicy: opts.collisionPolicy,
       });
       if (libraryID !== shownLibrary.current) return;
+      setInspectorRevision((n) => n + 1);
       if (res.appliedCount && activePlan.kind === "rename") {
         const renamed = activePlan.actions.find(
           (a) => a.oldPath === renamingFolderPath && !opts.excludedActionIDs.includes(a.id),
@@ -852,6 +855,7 @@ export function MediaManagerPage() {
       for (const item of selectedItems) {
         await assignTag(tag.id, "media", item.id);
       }
+      setInspectorRevision((n) => n + 1);
       setBulkTagInput("");
       setBulkTagOpen(false);
       setNotice(t("fileWorkTagged", { count: selectedItems.length, tag: tag.name }));
@@ -1299,6 +1303,31 @@ export function MediaManagerPage() {
       </div>
     );
   };
+
+  // Shared dry-run diff and collision modal. While the drawer is open it nests inside it, so
+  // that working in the modal does not count as leaving the drawer.
+  const drawerShown = isStorageBacked && drawerOpen;
+  const planModal = (
+    <FilePlanDiffModal
+      open={planModalOpen}
+      onOpenChange={(open) => {
+        if (!open) {
+          ++previewRequest.current;
+          setPlanBusy(false);
+        }
+        setPlanModalOpen(open);
+      }}
+      plan={activePlan}
+      collisionPolicy={lastPlanRequest?.collisionPolicy ?? "fail"}
+      onCollisionPolicyChange={
+        lastPlanRequest?.kind === "organize" && lastPlanRequest.template
+          ? (collisionPolicy) => void openFilePlanPreview({ ...lastPlanRequest, collisionPolicy })
+          : undefined
+      }
+      busy={planBusy}
+      onApply={onApplyFilePlan}
+    />
+  );
 
   return (
     <div className="space-y-4">
@@ -1955,7 +1984,6 @@ export function MediaManagerPage() {
                 {items.map((item) => {
                   const checked = Boolean(item.filePath && selectedPaths.has(item.filePath));
                   const inspecting = inspector?.kind === "item" && inspector.mediaID === item.id;
-                  const cull = cullMap[item.id];
                   return (
                     <div
                       key={item.id}
@@ -1984,15 +2012,7 @@ export function MediaManagerPage() {
                           />
                         )}
                         <div className="flex flex-wrap justify-end gap-x-2 gap-y-0.5">
-                          {cull?.flag === "pick" && (
-                            <StatusBadge state="green">{t("fileWorkPicked")}</StatusBadge>
-                          )}
-                          {cull?.flag === "reject" && (
-                            <StatusBadge state="red">{t("fileWorkRejected")}</StatusBadge>
-                          )}
-                          {cull && cull.rating > 0 && (
-                            <StatusBadge state="neutral">{"★".repeat(cull.rating)}</StatusBadge>
-                          )}
+                          <CullBadges mark={cullMap[item.id]} />
                           {item.unmatched && (
                             <StatusBadge state="amber">
                               {t("mediaManagerUnmatchedBadge")}
@@ -2144,7 +2164,8 @@ export function MediaManagerPage() {
                             {item.title}
                             {item.year > 0 ? ` (${item.year})` : ""}
                           </Button>
-                          <div className="flex gap-1 pt-0.5">
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            <CullBadges mark={cullMap[item.id]} />
                             {item.unmatched && (
                               <StatusBadge state="amber">
                                 {t("mediaManagerUnmatchedBadge")}
@@ -2274,6 +2295,7 @@ export function MediaManagerPage() {
               <MediaItemInspector
                 key={inspector.mediaID}
                 mediaID={inspector.mediaID}
+                revision={inspectorRevision}
                 item={inspectedItem}
                 storageBacked={isStorageBacked}
                 fileManagementSpec={fileManagementSpec}
@@ -2421,6 +2443,7 @@ export function MediaManagerPage() {
                 mask,
                 lockOnApply,
               });
+              setInspectorRevision((n) => n + 1);
               setDrawerOpen(false);
               setNotice(t("fileWorkParsed", { count: res.updatedCount, locked: res.lockedCount }));
               await refreshWorkspace();
@@ -2437,35 +2460,19 @@ export function MediaManagerPage() {
               renames,
             })
           }
-        />
+        >
+          {drawerShown && planModal}
+        </TemplateBuilderDrawer>
       )}
 
-      {/* Shared Dry-Run Diff & Collision Modal */}
-      <FilePlanDiffModal
-        open={planModalOpen}
-        onOpenChange={(open) => {
-          if (!open) {
-            ++previewRequest.current;
-            setPlanBusy(false);
-          }
-          setPlanModalOpen(open);
-        }}
-        plan={activePlan}
-        collisionPolicy={lastPlanRequest?.collisionPolicy ?? "fail"}
-        onCollisionPolicyChange={
-          lastPlanRequest?.kind === "organize" && lastPlanRequest.template
-            ? (collisionPolicy) => void openFilePlanPreview({ ...lastPlanRequest, collisionPolicy })
-            : undefined
-        }
-        busy={planBusy}
-        onApply={onApplyFilePlan}
-      />
+      {!drawerShown && planModal}
     </div>
   );
 }
 
 function MediaItemInspector({
   mediaID,
+  revision,
   item,
   storageBacked = false,
   fileManagementSpec,
@@ -2475,6 +2482,8 @@ function MediaItemInspector({
   onChanged,
 }: {
   mediaID: string;
+  /** Changes when the stored values may have changed elsewhere, and reloads them. */
+  revision: number;
   item?: MediaManagerItemInfo | null;
   storageBacked?: boolean;
   fileManagementSpec?: FileManagementSpec | null;
@@ -2496,18 +2505,30 @@ function MediaItemInspector({
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
+  const [reloading, setReloading] = useState(false);
+  const loadRequest = useRef(0);
+  const stored = useRef<MediaMetadataInfo | null>(null);
+
   const load = useCallback(async () => {
+    const request = ++loadRequest.current;
+    // Nothing can be saved until the stored values are in: a save sends every field.
+    setReloading(true);
     try {
       const [meta, tagRes] = await Promise.all([
         fetchMediaMetadata(mediaID),
         fetchTagAssignments("media", mediaID).catch(() => ({ tags: [] as TagInfo[] })),
       ]);
+      if (request !== loadRequest.current) return;
+      // A value that changed in storage replaces the field; an unsaved edit to another one stays.
+      const before = stored.current;
+      stored.current = meta;
       setInfo(meta);
-      setTitle(meta.title);
-      setSortTitle(meta.sortTitle);
-      setSummary(meta.summary);
-      setYear(meta.year > 0 ? String(meta.year) : "");
+      if (before?.title !== meta.title) setTitle(meta.title);
+      if (before?.sortTitle !== meta.sortTitle) setSortTitle(meta.sortTitle);
+      if (before?.summary !== meta.summary) setSummary(meta.summary);
+      if (before?.year !== meta.year) setYear(meta.year > 0 ? String(meta.year) : "");
       setTags(tagRes.tags ?? []);
+      setReloading(false);
       const artResults = await Promise.all(
         ARTWORK_SLOTS.map(
           async ({ slot }) =>
@@ -2517,15 +2538,18 @@ function MediaItemInspector({
             ] as const,
         ),
       );
-      setSlotCandidates(Object.fromEntries(artResults));
+      if (request === loadRequest.current) setSlotCandidates(Object.fromEntries(artResults));
     } catch {
+      if (request !== loadRequest.current) return;
+      stored.current = null;
       setInfo(null);
+      setReloading(false);
     }
   }, [mediaID]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, revision]);
 
   const isLocked = (field: string) =>
     info?.locks.some((l) => l.field === field && l.locked) ?? false;
@@ -2548,6 +2572,7 @@ function MediaItemInspector({
         summary,
         year: Number.isInteger(yr) && yr >= 0 ? yr : 0,
       });
+      stored.current = saved;
       setInfo(saved);
       setStatus(t("itemMetadataSaved"));
       onChanged();
@@ -2636,7 +2661,7 @@ function MediaItemInspector({
         storageBacked={storageBacked}
         fileManagementSpec={fileManagementSpec}
         writebackMode={writebackMode}
-        busy={busy}
+        busy={busy || reloading}
         onSave={onSave}
         onSyncFromDisk={onSyncFromDisk}
         onSyncToDisk={onSyncToDisk}

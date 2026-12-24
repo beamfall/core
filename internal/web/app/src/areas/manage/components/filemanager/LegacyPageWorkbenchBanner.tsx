@@ -5,7 +5,7 @@ import { useT } from "@/lib/i18n";
 export interface LegacyPageWorkbenchBannerProps {
   /** Translated name of what moved into the unified workbench. */
   featureLabel: string;
-  /** Optional query string (e.g. "filter=trash" or "tool=rename") for deep-linking. */
+  /** Optional query string (e.g. "filter=trash" or "tool=find-replace") for deep-linking. */
   query?: string;
 }
 

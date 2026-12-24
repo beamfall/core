@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render as renderBare, screen } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { fireEvent, render as renderBare, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { type ReactElement, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { FileManagementSpec, MediaManagerItemInfo } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
@@ -169,5 +170,86 @@ describe("TemplateBuilderDrawer", () => {
     expect(onPreviewFindReplace).toHaveBeenCalledWith([
       { path: "/media/films/Stalker_raw.mkv", name: "Stalker (1979).mkv" },
     ]);
+  });
+
+  function renderParse(
+    selectedItems = ITEMS,
+    fileManagementSpec: FileManagementSpec | null = SPEC,
+  ) {
+    return render(
+      <TemplateBuilderDrawer
+        open
+        onClose={vi.fn()}
+        initialTab="file-to-tag"
+        selectedItems={selectedItems}
+        fileManagementSpec={fileManagementSpec}
+        onPreviewOrganize={vi.fn()}
+        onApplyParse={vi.fn()}
+        onPreviewFindReplace={vi.fn()}
+      />,
+    );
+  }
+
+  it("previews masks with dotted tokens by the server's rules", () => {
+    renderParse();
+    const mask = screen.getByLabelText("Reverse filename mask");
+    fireEvent.change(mask, { target: { value: "{media.title} ({media.year})" } });
+    const row = screen.getByTestId("parse-row-m-1");
+    expect(row).toHaveAttribute("data-status", "matched");
+    expect(row).toHaveTextContent("media.title: Solaris");
+    expect(row).toHaveTextContent("media.year: 1972");
+
+    // Text around a token stays literal, and a year is four digits.
+    fireEvent.change(mask, { target: { value: "{media.title}.({media.year})" } });
+    expect(row).toHaveAttribute("data-status", "unmatched");
+    fireEvent.change(mask, { target: { value: "Stalker_{media.year}" } });
+    expect(screen.getByTestId("parse-row-m-2")).toHaveAttribute("data-status", "unmatched");
+  });
+
+  it("offers no ignore token, and shows a typed one as the field it would write", () => {
+    const { unmount } = renderParse();
+    expect(screen.queryByRole("button", { name: "{ignore}" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Reverse filename mask"), {
+      target: { value: "{title} ({ignore})" },
+    });
+    expect(screen.getByTestId("parse-row-m-1")).toHaveTextContent("ignore: 1972");
+    unmount();
+    renderParse(ITEMS, null);
+    expect(screen.queryByRole("button", { name: "{ignore}" })).not.toBeInTheDocument();
+  });
+
+  it("takes focus, keeps Tab inside, and gives focus back on Escape", async () => {
+    const user = userEvent.setup();
+    function Host() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Opener
+          </button>
+          <TemplateBuilderDrawer
+            open={open}
+            onClose={() => setOpen(false)}
+            selectedItems={ITEMS}
+            fileManagementSpec={SPEC}
+            onPreviewOrganize={vi.fn()}
+            onApplyParse={vi.fn()}
+            onPreviewFindReplace={vi.fn()}
+          />
+        </>
+      );
+    }
+    render(<Host />);
+    const opener = screen.getByRole("button", { name: "Opener" });
+    await user.click(opener);
+    const drawer = await screen.findByRole("dialog", { name: "Template and batch rename drawer" });
+    await waitFor(() => expect(drawer).toContainElement(document.activeElement as HTMLElement));
+    for (let i = 0; i < 25; i += 1) {
+      await user.tab();
+      expect(opener).not.toHaveFocus();
+    }
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(drawer).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 });
