@@ -85,7 +85,7 @@ func (s *Service) generateWaveform(ctx context.Context, id store.MediaID, finger
 	if err != nil || !ok {
 		return err
 	}
-	return s.flight.Do(ctx, file.ContentFingerprint, WaveformName, func() error {
+	return s.generateFrom(ctx, file.ContentFingerprint, WaveformName, func() error {
 		dst := s.WaveformPath(file.ContentFingerprint)
 		if regularFileExists(dst) {
 			return nil

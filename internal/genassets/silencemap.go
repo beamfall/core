@@ -72,7 +72,7 @@ func (s *Service) GenerateSilenceMap(ctx context.Context, id store.MediaID) erro
 	if err != nil || !ok {
 		return err
 	}
-	return s.flight.Do(ctx, file.ContentFingerprint, SilenceMapName, func() error {
+	return s.generateFrom(ctx, file.ContentFingerprint, SilenceMapName, func() error {
 		dst := s.SilenceMapPath(file.ContentFingerprint)
 		if regularFileExists(dst) {
 			return nil

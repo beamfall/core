@@ -175,6 +175,51 @@ func (s *Store) EnqueueJob(ctx context.Context, job Job) (Job, error) {
 	return s.enqueueJobSQL(ctx, normalized)
 }
 
+// EnqueueJobRerun is EnqueueJob for a caller that needs a run which starts from
+// the beginning after this call, not just an active one. When the job sharing
+// its dedupe key is running or resumes part-way, that job remembers the request
+// and finishing it queues one fresh job under the same key. Any number of
+// requests made during one run share that follow-up. A canceled job queues
+// none.
+func (s *Store) EnqueueJobRerun(ctx context.Context, job Job) (Job, error) {
+	normalized, err := normalizeNewJob(job)
+	if err != nil {
+		return Job{}, err
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return Job{}, err
+	}
+	tx, err := s.eventsW.BeginTx(ctx, nil)
+	if err != nil {
+		return Job{}, err
+	}
+	defer tx.Rollback()
+	active, err := enqueueJobTx(ctx, tx, normalized)
+	if err != nil {
+		return Job{}, err
+	}
+	if active.ID != normalized.ID {
+		// Interruption and refusal leave a job yielded, and a retry queues one
+		// with its old checkpoint, so status alone does not tell whether the
+		// next claim starts over: an empty checkpoint does.
+		if _, err := tx.ExecContext(ctx, `UPDATE job SET payload_json = json_set(payload_json, '`+jobRerunPath+`', json('true'))
+			WHERE id = ? AND json_extract(payload_json, '`+jobRerunPath+`') IS NULL
+			AND (status = 'running' OR EXISTS(
+				SELECT 1 FROM job_checkpoint c WHERE c.job_id = job.id AND c.checkpoint_json NOT IN ('', '{}')))`,
+			active.ID); err != nil {
+			return Job{}, err
+		}
+	}
+	if err := s.commitOutboxTx(tx); err != nil {
+		return Job{}, err
+	}
+	s.notifyJobEnqueued()
+	return active, nil
+}
+
 // verifyLiveJobLease reports whether leaseOwner is still THE live lease for id,
 // under the same predicate every fenced job mutation carries
 // (jobLiveLeaseClause). It is the ownership-succession check that
@@ -762,6 +807,10 @@ func scanJob(scanner interface {
 	return job, nil
 }
 
+// jobRerunPath is the payload key EnqueueJobRerun sets on an active job.
+// Handlers decode their own keys and ignore it.
+const jobRerunPath = "$.store_rerun_requested"
+
 const jobColumns = `
   j.id, j.kind, j.class, j.status, j.priority, j.dedupe_key, j.payload_json,
   COALESCE(c.checkpoint_json, '{}'), COALESCE(c.version, 0),
@@ -1208,7 +1257,46 @@ func (s *Store) finishJobSQL(ctx context.Context, id JobID, leaseOwner string, s
 	if err := appendJobEventSQL(ctx, tx, id, now, string(status), `{"status":"`+string(status)+`"}`); err != nil {
 		return err
 	}
-	return s.commitOutboxTx(tx)
+	rerun := false
+	if status != JobStatusYielded {
+		var followUp Job
+		if followUp, rerun, err = takeRerunRequestTx(ctx, tx, id, now); err != nil {
+			return err
+		}
+		if rerun {
+			if _, err := enqueueJobTx(ctx, tx, followUp); err != nil {
+				return err
+			}
+		}
+	}
+	if err := s.commitOutboxTx(tx); err != nil {
+		return err
+	}
+	if rerun {
+		s.notifyJobEnqueued()
+	}
+	return nil
+}
+
+// takeRerunRequestTx returns the follow-up EnqueueJobRerun asked a job for, if
+// any. It takes the request off the job, so retrying that job does not ask
+// again. The caller enqueues the follow-up once the job is terminal and its
+// dedupe key is free.
+func takeRerunRequestTx(ctx context.Context, tx *sql.Tx, id JobID, now time.Time) (Job, bool, error) {
+	followUp := Job{CreatedAt: now}
+	err := tx.QueryRowContext(ctx, `
+		UPDATE job SET payload_json = json_remove(payload_json, '`+jobRerunPath+`')
+		WHERE id = ? AND json_extract(payload_json, '`+jobRerunPath+`') IS NOT NULL
+		RETURNING kind, class, priority, dedupe_key, payload_json`, id).
+		Scan(&followUp.Kind, &followUp.Class, &followUp.Priority, &followUp.DedupeKey, &followUp.Payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Job{}, false, nil
+	}
+	if err != nil {
+		return Job{}, false, err
+	}
+	followUp, err = normalizeNewJob(followUp)
+	return followUp, err == nil, err
 }
 
 func (s *Store) cancelJobSQL(ctx context.Context, id JobID, now time.Time) (JobStatus, error) {

@@ -108,7 +108,7 @@ func (s *Service) GenerateLoudness(ctx context.Context, id store.MediaID) error 
 	if err != nil || !ok {
 		return err
 	}
-	return s.flight.Do(ctx, file.ContentFingerprint, LoudnessName, func() error {
+	return s.generateFrom(ctx, file.ContentFingerprint, LoudnessName, func() error {
 		dst := s.LoudnessPath(file.ContentFingerprint)
 		if regularFileExists(dst) {
 			return nil

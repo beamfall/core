@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/beamfall/core/internal/store"
 )
 
 func TestEnsureWaveformGeneratesMissingEnvelopeOnce(t *testing.T) {
@@ -90,5 +92,46 @@ func TestNegativeFailureCacheSkipsRepeatedFailures(t *testing.T) {
 	}
 	if gen.waveformCalls != 1 {
 		t.Fatalf("sweep called generator %d times after cached failure, want 1", gen.waveformCalls)
+	}
+}
+
+// A failure on the Version a sweep fell back to says nothing about the primary:
+// once the primary is back on disk the next sweep tries it, while the failed
+// Version itself stays skipped.
+func TestSweepRecordsFailureAgainstTheSourceItUsed(t *testing.T) {
+	gen := &fakeGen{waveformErr: errors.New("corrupt audio")}
+	svc, st, _ := newTestService(t, gen)
+	dir := t.TempDir()
+	primary, alternate := filepath.Join(dir, "primary.bin"), filepath.Join(dir, "alternate.bin")
+	for _, path := range []string{primary, alternate} {
+		if err := os.WriteFile(path, []byte(path), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	media, primaryFP := seedAudioMedia(t, st, primary, "Two Versions")
+	if err := st.AddMediaFileVersion(t.Context(), media.ID, store.MediaFile{
+		Path: alternate, ContentFingerprint: "sha256:alternate", VersionLabel: "alt",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(primary, primary+".away"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if !generateMediaAssets(t.Context(), svc, media.ID) {
+			t.Fatal("sweep over the corrupt alternate reported success")
+		}
+	}
+	if gen.waveformCalls != 1 {
+		t.Fatalf("alternate tried %d times, want 1", gen.waveformCalls)
+	}
+
+	if err := os.Rename(primary+".away", primary); err != nil {
+		t.Fatal(err)
+	}
+	gen.waveformErr, gen.waveformSamples = nil, []float64{0.5, 1}
+	generateMediaAssets(t.Context(), svc, media.ID)
+	if _, ok := svc.WaveformAsset(primaryFP); !ok {
+		t.Fatal("returned primary was skipped for the alternate's failure")
 	}
 }

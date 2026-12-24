@@ -618,7 +618,7 @@ func (s *Service) GenerateTrickplay(ctx context.Context, id store.MediaID) error
 	if media.DurationSeconds < defaultIntervalSeconds || discImageSource(file.Path, media.Container) {
 		return nil
 	}
-	return s.flight.Do(ctx, file.ContentFingerprint, ManifestName, func() error {
+	return s.generateFrom(ctx, file.ContentFingerprint, ManifestName, func() error {
 		return s.generateTrickplay(ctx, id, media, file)
 	})
 }
@@ -791,7 +791,7 @@ func (s *Service) GeneratePreviewClip(ctx context.Context, id store.MediaID) err
 	if !enabled {
 		return nil
 	}
-	return s.flight.Do(ctx, file.ContentFingerprint, PreviewClipName, func() error {
+	return s.generateFrom(ctx, file.ContentFingerprint, PreviewClipName, func() error {
 		dst := s.PreviewClipPath(file.ContentFingerprint)
 		if regularFileExists(dst) {
 			return nil
@@ -828,7 +828,7 @@ func (s *Service) GenerateMarkerThumbs(ctx context.Context, id store.MediaID) er
 	if err != nil || !ok {
 		return err
 	}
-	return s.flight.Do(ctx, file.ContentFingerprint, "marker-thumbs", func() error {
+	return s.generateFrom(ctx, file.ContentFingerprint, "marker-thumbs", func() error {
 		src, target, encrypted := s.encryptedPlane(media, file)
 		markers, err := s.store.MarkersForMedia(ctx, id, serverFilter)
 		if err != nil {
