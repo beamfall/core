@@ -173,7 +173,9 @@ describe("PlayerTransport", () => {
     // Route detail lives in the Info overlay, not under the title (CORE-2011).
     expect(screen.queryByText("Direct play")).not.toBeInTheDocument();
     const seek = screen.getByRole("slider", { name: "Playback position" }).closest(".bf-scrub-row");
-    const row = screen.getByRole("button", { name: "Back 10 seconds" }).closest(".bf-transport-row");
+    const row = screen
+      .getByRole("button", { name: "Back 10 seconds" })
+      .closest(".bf-transport-row");
     const primary = screen
       .getByRole("button", { name: "Back 10 seconds" })
       .closest<HTMLElement>(".bf-primary-controls");
