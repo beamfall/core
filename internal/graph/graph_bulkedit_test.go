@@ -205,3 +205,24 @@ func graphPost(t *testing.T, handler *Handler, authorize func(*http.Request), bo
 	}
 	return rec.Body.Bytes()
 }
+
+// TestParseBulkEditFieldsReadsFlagText: the API returns a flag value as text, and
+// the item editor saves that text back, so "true" must not be stored as false.
+func TestParseBulkEditFieldsReadsFlagText(t *testing.T) {
+	parse := func(value any) ([]store.MediaField, error) {
+		return parseBulkEditFields(request{Variables: map[string]any{
+			"fields": []any{map[string]any{"name": "compilation", "type": "flag", "value": value}},
+		}})
+	}
+	for value, want := range map[any]bool{true: true, false: false, "true": true, "false": false, " True ": true} {
+		fields, err := parse(value)
+		if err != nil || len(fields) != 1 || fields[0].Flag != want {
+			t.Errorf("value %#v = %+v, %v, want flag %v", value, fields, err, want)
+		}
+	}
+	for _, value := range []any{"", "maybe", nil, 2.0} {
+		if fields, err := parse(value); err == nil {
+			t.Errorf("value %#v = %+v, want an error", value, fields)
+		}
+	}
+}
