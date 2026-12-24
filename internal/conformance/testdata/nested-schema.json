@@ -2788,6 +2788,35 @@
       {
         "name": "kind",
         "kind": "scalar"
+      },
+      {
+        "name": "notRestored",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "path",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "path",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          }
+        ]
       }
     ]
   },
@@ -2994,6 +3023,35 @@
       {
         "name": "kind",
         "kind": "scalar"
+      },
+      {
+        "name": "notRestored",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "path",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "path",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          }
+        ]
       }
     ]
   },
@@ -3783,6 +3841,35 @@
       {
         "name": "kind",
         "kind": "scalar"
+      },
+      {
+        "name": "notRestored",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "path",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "path",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          }
+        ]
       }
     ]
   },
@@ -12258,6 +12345,15 @@
                   "optional": true
                 }
               ]
+            },
+            {
+              "name": "trashedPaths",
+              "kind": "list",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
             }
           ]
         },
@@ -12352,6 +12448,15 @@
                 "optional": true
               }
             ]
+          },
+          {
+            "name": "trashedPaths",
+            "kind": "list",
+            "optional": true,
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
           }
         ]
       },
@@ -27034,6 +27139,35 @@
       {
         "name": "kind",
         "kind": "scalar"
+      },
+      {
+        "name": "notRestored",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "path",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "path",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          }
+        ]
       }
     ]
   },
@@ -27052,6 +27186,35 @@
       {
         "name": "kind",
         "kind": "scalar"
+      },
+      {
+        "name": "notRestored",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "path",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "path",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          }
+        ]
       }
     ]
   },
@@ -32741,6 +32904,35 @@
       {
         "name": "kind",
         "kind": "scalar"
+      },
+      {
+        "name": "notRestored",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "path",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "path",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          }
+        ]
       }
     ]
   },
@@ -61928,6 +62120,35 @@
       {
         "name": "kind",
         "kind": "scalar"
+      },
+      {
+        "name": "notRestored",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "path",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "path",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          }
+        ]
       }
     ]
   },
@@ -86296,6 +86517,35 @@
       {
         "name": "kind",
         "kind": "scalar"
+      },
+      {
+        "name": "notRestored",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "path",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "path",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          }
+        ]
       }
     ]
   },
@@ -88180,6 +88430,35 @@
       {
         "name": "kind",
         "kind": "scalar"
+      },
+      {
+        "name": "notRestored",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "path",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "path",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          }
+        ]
       }
     ]
   },

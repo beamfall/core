@@ -489,7 +489,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -530,7 +531,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -770,7 +772,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -2753,7 +2756,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -2763,7 +2767,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -3103,7 +3108,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -4688,7 +4694,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -6821,7 +6828,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
@@ -7268,7 +7276,8 @@
       "children": [
         "affected",
         "batchID",
-        "kind"
+        "kind",
+        "notRestored"
       ]
     },
     {
