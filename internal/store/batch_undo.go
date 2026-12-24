@@ -294,22 +294,19 @@ var mountPointFiles = []string{
 // unreadable or empty. The undo would fill an empty mount point and be used up.
 // A file missing from a place that is there stops nothing.
 func (u *batchUndo) checkDrives(items []opBatchItem, pathItems []opBatchPathItem) error {
-	away := func(place string) error {
-		return ValidationError("the drive of a file to restore is not available: " + place)
-	}
 	mounted := func(point, id string) error {
 		if point == "" {
 			return nil
 		}
 		info, err := os.Stat(point) //nolint:gosec // journaled by the batch.
 		if err != nil {
-			return away(point)
+			return driveAwayError(point)
 		}
 		if _, mount, err := mountProbeLocation(point, info); err != nil || mount != point {
-			return away(point)
+			return driveAwayError(point)
 		}
 		if now := folderBirth(point); id != "" && now != "" && now != id {
-			return away(point)
+			return driveAwayError(point)
 		}
 		return nil
 	}
@@ -321,13 +318,13 @@ func (u *batchUndo) checkDrives(items []opBatchItem, pathItems []opBatchPathItem
 		}
 		entries, err := os.ReadDir(place)
 		if err != nil {
-			return away(place)
+			return driveAwayError(place)
 		}
 		empty := !slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
 			return !slices.Contains(mountPointFiles, entry.Name())
 		})
 		if empty && (stamp == "" || movedStamp(place) != stamp) {
-			return away(place)
+			return driveAwayError(place)
 		}
 		return nil
 	}
@@ -377,6 +374,13 @@ func (u *batchUndo) checkDrives(items []opBatchItem, pathItems []opBatchPathItem
 		}
 	}
 	return nil
+}
+
+// driveAwayError is a function, not a closure in checkDrives: gosec takes a call
+// through a func(string) error value for a call of each function of that type,
+// and then reports the paths of unrelated ones as tainted (G703).
+func driveAwayError(place string) error {
+	return ValidationError("the drive of a file to restore is not available: " + place)
 }
 
 // rootByName returns the innermost root that holds path by name alone, as a
