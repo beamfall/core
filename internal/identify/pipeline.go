@@ -323,15 +323,15 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 		return skipped(SkipPinned), err
 	}
 	if hasBest && decision.AutoApply {
-		clearedInTx, err := s.applyAuto(ctx, mediaID, pluginID, scraper.ID, best.ID)
-		if err != nil {
+		if err := s.apply(ctx, mediaID, pluginID, scraper.ID, best.ID, store.MediaMetadata{}); err != nil {
 			return AutoOutcome{}, err
 		}
-		if !clearedInTx {
-			// A successful auto-apply clears any stale queue row from a prior scan.
-			if _, err := s.queue.ClearUnmatched(ctx, mediaID); err != nil {
-				return AutoOutcome{}, err
-			}
+		// A successful auto-apply clears any stale queue row from a prior scan.
+		// It stays a separate last step: the identify job drops a request that
+		// fails, so clearing with the metadata commit would lose the item when
+		// an entity write after it fails.
+		if _, err := s.queue.ClearUnmatched(ctx, mediaID); err != nil {
+			return AutoOutcome{}, err
 		}
 		return AutoOutcome{Applied: true, ScraperID: scraper.ID, Decision: decision, MatchSource: MatchSourceSearch}, nil
 	}
@@ -447,14 +447,11 @@ func (s *Service) applyHintIDs(ctx context.Context, mediaID store.MediaID, plugi
 				return AutoOutcome{Queued: true, ScraperID: scraper.ID}, true, nil
 			}
 		}
-		clearedInTx, err := s.commitLookedUp(ctx, mediaID, pluginID, scraper.ID, id, store.MediaMetadata{}, nil, lookup, true)
-		if err != nil {
+		if err := s.commitLookedUp(ctx, mediaID, pluginID, scraper.ID, id, store.MediaMetadata{}, lookup); err != nil {
 			return AutoOutcome{}, false, err
 		}
-		if !clearedInTx {
-			if _, err := s.queue.ClearUnmatched(ctx, mediaID); err != nil {
-				return AutoOutcome{}, false, err
-			}
+		if _, err := s.queue.ClearUnmatched(ctx, mediaID); err != nil {
+			return AutoOutcome{}, false, err
 		}
 		return AutoOutcome{Applied: true, ScraperID: scraper.ID, MatchSource: "hint:" + string(parsed.HintSource)}, true, nil
 	}

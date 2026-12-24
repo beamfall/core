@@ -1096,18 +1096,6 @@ func (s *Service) apply(ctx context.Context, mediaID store.MediaID, pluginID, sc
 	return err
 }
 
-type mediaIdentificationCommitter interface {
-	CommitMediaIdentification(ctx context.Context, id store.MediaID, commit store.IdentificationCommit) (store.IdentificationReceipt, error)
-}
-
-func (s *Service) applyAuto(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string) (clearedInTx bool, err error) {
-	lookup, err := s.lookupForApply(ctx, mediaID, pluginID, scraperID, candidateID, store.MediaMetadata{})
-	if err != nil {
-		return false, err
-	}
-	return s.commitLookedUp(ctx, mediaID, pluginID, scraperID, candidateID, store.MediaMetadata{}, nil, lookup, true)
-}
-
 type lookedUpApply struct {
 	bundle   plugin.Bundle
 	spec     plugin.ScraperSpec
@@ -1160,18 +1148,17 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		receipt, err = s.commitLookedUpFix(ctx, mediaID, pluginID, scraperID, candidateID, edit, fix, lookup)
 		return receipt, err
 	}
-	_, err = s.commitLookedUp(ctx, mediaID, pluginID, scraperID, candidateID, edit, nil, lookup, false)
-	return receipt, err
+	return receipt, s.commitLookedUp(ctx, mediaID, pluginID, scraperID, candidateID, edit, lookup)
 }
 
-func (s *Service) commitLookedUp(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata, fix *FixMatchRequest, lookup lookedUpApply, clearUnmatched bool) (bool, error) {
+func (s *Service) commitLookedUp(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata, lookup lookedUpApply) error {
 	if store.ExpectedArtworkOwner(ctx) == "" {
 		if owners, ok := s.store.(interface {
 			MediaLibrary(context.Context, store.MediaID) (store.LibraryID, error)
 		}); ok {
 			owner, err := owners.MediaLibrary(ctx, mediaID)
 			if err != nil {
-				return false, err
+				return err
 			}
 			ctx = store.WithArtworkOwner(ctx, owner)
 		}
@@ -1194,36 +1181,21 @@ func (s *Service) commitLookedUp(ctx context.Context, mediaID store.MediaID, plu
 	metadata.Artwork = s.committedArtwork(result)
 	provenance := store.MediaMetadataProvenance{PluginID: pluginID, ScraperID: scraperID, CandidateID: candidateID}
 	if len(result.Entities) > 0 && s.entities == nil {
-		return false, fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
+		return fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
 	}
 	manual := s.effectiveOperatorOrdinal(ctx, mediaID, edit)
 	fields := withPlacedOrdinal(identifiedMediaFields(bundle, spec, result), placed)
 	if len(fields)+len(result.Entities)+len(metadata.Artwork)+len(edit.ClearLocks) > store.MaxIdentificationChanges {
-		return false, store.ErrIdentificationTooManyChanges
+		return store.ErrIdentificationTooManyChanges
 	}
-	clearedInTx := false
-	if clearUnmatched {
-		if committer, ok := s.store.(mediaIdentificationCommitter); ok {
-			if _, err := committer.CommitMediaIdentification(ctx, mediaID, store.IdentificationCommit{
-				Metadata:       metadata,
-				Provenance:     provenance,
-				Fields:         fields,
-				ClearUnmatched: true,
-			}); err != nil {
-				return false, err
-			}
-			clearedInTx = true
-		} else if err := s.store.ApplyMediaIdentification(ctx, mediaID, metadata, provenance, fields); err != nil {
-			return false, err
-		}
-	} else if err := s.store.ApplyMediaIdentification(ctx, mediaID, metadata, provenance, fields); err != nil {
-		return false, err
+	if err := s.store.ApplyMediaIdentification(ctx, mediaID, metadata, provenance, fields); err != nil {
+		return err
 	}
 	if _, err := s.applyEntities(ctx, mediaID, bundle, spec, result, manual); err != nil {
-		return clearedInTx, err
+		return err
 	}
 	s.applyArtwork(ctx, mediaID, pluginID, scraperID, result)
-	return clearedInTx, nil
+	return nil
 }
 
 func (s *Service) commitLookedUpFix(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata, fix *FixMatchRequest, lookup lookedUpApply) (store.IdentificationReceipt, error) {

@@ -222,11 +222,13 @@ type HostCallResponse struct {
 
 type invocationCtxKey struct{}
 type extensionDepthCtxKey struct{}
+type scheduledTaskCtxKey struct{}
 
 type invocationContext struct {
 	host           *Host
 	pluginID       sdk.ID
 	profileID      string
+	scheduled      bool // run by the host's scheduler, not on behalf of a caller
 	caps           map[string]bool
 	manifest       plugin.BFPManifest
 	extensionDepth int
@@ -263,6 +265,28 @@ func extensionDepthFromContext(ctx context.Context) int {
 	}
 	d, _ := ctx.Value(extensionDepthCtxKey{}).(int)
 	return d
+}
+
+// withScheduledTask marks ctx as a run started by the host's scheduler. Only
+// RunScheduledTask sets it; children the task invokes inherit it.
+func withScheduledTask(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scheduledTaskCtxKey{}, true)
+}
+
+func scheduledTaskFromContext(ctx context.Context) bool {
+	scheduled, _ := ctx.Value(scheduledTaskCtxKey{}).(bool)
+	return scheduled
+}
+
+// requireProfileScope rejects a call that carries no caller Profile. A
+// scheduled task has no caller: its scope is the one the admin approved with
+// the plugin's grant (all Libraries or one bound Profile), which the catalog
+// and playback bridges resolve and enforce on every call.
+func (c *invocationContext) requireProfileScope(op string) error {
+	if strings.TrimSpace(c.profileID) == "" && !c.scheduled {
+		return fmt.Errorf("%s requires profile scope", op)
+	}
+	return nil
 }
 
 func (c *invocationContext) bumpOutbound() error {
@@ -1000,10 +1024,7 @@ func checkCatalogAccess(inv *invocationContext, requiredCap, op string) error {
 	if inv.host.opts.Catalog == nil {
 		return fmt.Errorf("catalog bridge is not configured for %s", op)
 	}
-	if strings.TrimSpace(inv.profileID) == "" {
-		return fmt.Errorf("%s requires profile scope", op)
-	}
-	return nil
+	return inv.requireProfileScope(op)
 }
 
 func handleHostCatalogSearch(ctx context.Context, inv *invocationContext, payload json.RawMessage) (any, error) {
@@ -1324,10 +1345,7 @@ func checkPlaybackAccess(inv *invocationContext, requiredCap, op string) error {
 	if inv.host.opts.Playback == nil {
 		return fmt.Errorf("playback bridge is not configured for %s", op)
 	}
-	if strings.TrimSpace(inv.profileID) == "" {
-		return fmt.Errorf("%s requires profile scope", op)
-	}
-	return nil
+	return inv.requireProfileScope(op)
 }
 
 func handleHostPlaybackReadState(ctx context.Context, inv *invocationContext, payload json.RawMessage) (any, error) {

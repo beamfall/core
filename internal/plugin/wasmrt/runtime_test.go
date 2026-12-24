@@ -1211,9 +1211,14 @@ func TestWASMCapabilitiesWave1AndWave15E2E(t *testing.T) {
 	if tasks := host.ScheduledTasks(); len(tasks) != 1 || tasks[0].Schedule.ID != "sync-task" {
 		t.Fatalf("ScheduledTasks = %+v", tasks)
 	}
+	// The guest reads the catalog and playback state with no caller Profile: a
+	// scheduled task runs under its grants, a call from a user needs a Profile.
 	schedResp, err := host.RunScheduledTask(ctx, "cap-parent", RunScheduledTaskRequest{ScheduleID: "sync-task"})
 	if err != nil || !schedResp.OK || schedResp.ItemsProcessed != 7 || schedResp.Summary != "Completed sync-task" {
 		t.Fatalf("RunScheduledTask = (%+v, %v)", schedResp, err)
+	}
+	if _, err := host.RunAction(ctx, "cap-parent", "catalog-search", map[string]string{"query": "alpha"}); err == nil || !strings.Contains(err.Error(), "requires profile scope") {
+		t.Fatalf("catalog-search action without a Profile = %v, want a profile scope error", err)
 	}
 	if _, err := host.RunScheduledTask(ctx, "cap-parent", RunScheduledTaskRequest{ScheduleID: "undeclared"}); err == nil {
 		t.Fatal("expected error for undeclared schedule")

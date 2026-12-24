@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/beamfall/core/internal/plugin"
@@ -51,6 +52,100 @@ func TestAdmitPerPluginCapDoesNotStarveGlobalCap(t *testing.T) {
 		t.Fatalf("plugin-b slot 2: %v", err)
 	}
 	defer rb2()
+}
+
+// admitTestHost is a Host with only the admission state admit uses.
+func admitTestHost(global, perPlugin int) *Host {
+	return &Host{
+		opts:       HostOptions{MaxConcurrentCalls: global, MaxPerPluginConcurrentCalls: perPlugin},
+		sem:        make(chan struct{}, global),
+		stateUsers: make(map[sdk.ID]chan struct{}),
+		pluginSems: make(map[sdk.ID]chan struct{}),
+	}
+}
+
+// A top-level call of a child waits for a global slot that only running
+// parents can free, and those parents are invoking that same child.
+func TestAdmitNestedChildDoesNotWaitOnQueuedTopLevelCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := admitTestHost(2, 1)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		mustAdmit := func(id sdk.ID, nested bool) func() {
+			t.Helper()
+			release, err := h.admit(ctx, id, false, nested)
+			if err != nil {
+				t.Fatalf("admit(%s, nested=%v): %v", id, nested, err)
+			}
+			return release
+		}
+		queue := func(id sdk.ID) <-chan func() {
+			admitted := make(chan func(), 1)
+			go func() {
+				// A failed admission closes admitted, so receiving gives nil.
+				defer close(admitted)
+				if release, err := h.admit(ctx, id, false, false); err == nil {
+					admitted <- release
+				}
+			}()
+			synctest.Wait()
+			return admitted
+		}
+
+		// A second child call queues behind the running one, then a parent fills
+		// the pool and a second parent queues for a global slot.
+		firstChild := mustAdmit("child", false)
+		secondChild := queue("child")
+		firstParent := mustAdmit("parent-a", false)
+		secondParent := queue("parent-b")
+
+		// The child's plugin slot passes to the queued child call, and the
+		// global slot to the queued parent.
+		firstChild()
+		synctest.Wait()
+		if len(secondParent) != 1 || len(secondChild) != 0 {
+			t.Fatalf("parent admitted = %d, child admitted = %d; want the parent only", len(secondParent), len(secondChild))
+		}
+		otherParent := <-secondParent
+
+		// Both parents now invoke the child from within their own slots.
+		mustAdmit("child", true)()
+		mustAdmit("child", true)()
+		firstParent()
+		otherParent()
+		release := <-secondChild
+		if release == nil {
+			t.Fatal("queued child call was never admitted")
+		}
+		release()
+		if len(h.sem) != 0 || len(h.pluginSem("child")) != 0 || len(h.pluginSem("parent-a")) != 0 || len(h.pluginSem("parent-b")) != 0 {
+			t.Fatal("admission leaked slots")
+		}
+	})
+}
+
+// Two plugins at their per-plugin cap that extend each other must not wait on
+// each other's plugin slots.
+func TestAdmitMutualExtensionsDoNotWaitOnEachOther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := admitTestHost(2, 1)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		for _, id := range []sdk.ID{"plugin-a", "plugin-b"} {
+			release, err := h.admit(ctx, id, false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+		}
+		for _, id := range []sdk.ID{"plugin-a", "plugin-b"} {
+			release, err := h.admit(ctx, id, false, true)
+			if err != nil {
+				t.Fatalf("nested admit(%s): %v", id, err)
+			}
+			release()
+		}
+	})
 }
 
 func TestExtensionCallTimeoutHonorsSlotUpToCeiling(t *testing.T) {
