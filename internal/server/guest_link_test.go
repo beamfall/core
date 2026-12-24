@@ -787,7 +787,7 @@ func TestGuestCannotTakeEveryConversionSlot(t *testing.T) {
 	tokens.SetRecorder(f.st)
 	tokens.SetPlaybackGrantResolver(f.st)
 	sessions := sessiontest.New(t, stubTranscoder{}, t.TempDir(), nil)
-	sessions.SetTranscodeCap(4)
+	sessions.SetTranscodeCap(2)
 	manifests := manifest.NewService(f.st, f.clock, nil)
 	info := playback.NewService(f.st, tokens, f.clock)
 	info.SetSessions(sessions)
@@ -823,6 +823,13 @@ func TestGuestCannotTakeEveryConversionSlot(t *testing.T) {
 		convert(f.first, variant)
 	}
 	wantLoad(2, "after four requests")
+	other := playback.SessionKey{SessionID: "session-other", MediaID: f.first}
+	if !sessions.CanAdmitPriority(other, playback.PriorityNormal) {
+		t.Fatal("a signed-in viewer cannot take a slot from a guest")
+	}
+	if sessions.CanAdmitPriority(other, playback.PriorityGuest) {
+		t.Fatal("one guest can take a slot from another")
+	}
 	convert(f.second, 0)
 	wantLoad(1, "after switching item")
 	f.want(f.guest(http.MethodPost, "/api/guest/heartbeat", `{"mediaID":"`+string(f.second)+`","watching":false}`, guest), http.StatusNoContent, "leave")
@@ -832,29 +839,58 @@ func TestGuestCannotTakeEveryConversionSlot(t *testing.T) {
 func TestGuestCannotFillTheActivityLog(t *testing.T) {
 	f := newGuestFixture(t)
 	_, address := f.shareWhole()
+	extra := 20
+	for range guestLogBackoff.FreeAttempts + extra {
+		f.open(address)
+	}
 	token := f.open(address)
-	paced := false
-	for range guestOpenedBackoff.FreeAttempts {
-		if rec := f.tryOpen(address, guestTestPassword); rec.Code == http.StatusTooManyRequests {
-			paced = rec.Header().Get("Retry-After") != ""
-			break
-		}
-	}
-	if !paced {
-		t.Fatal("repeated opens with the right password are not paced")
-	}
-	for i := range 2 * guestPlayLogBackoff.FreeAttempts {
+	for i := range guestLogBackoff.FreeAttempts + extra {
 		f.want(f.play(token, []store.MediaID{f.first, f.second}[i%2]), http.StatusOK, "play")
 	}
 	entries, err := f.st.ActivityEntries(t.Context(), store.ActivityQuery{Filter: store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}, Limit: 1000})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if limit := guestOpenedBackoff.FreeAttempts + guestPlayLogBackoff.FreeAttempts + 1; len(entries) > limit {
-		t.Fatalf("activity rows = %d, want at most %d", len(entries), limit)
+	counts := map[string]int{}
+	for _, entry := range entries {
+		counts[entry.Action]++
 	}
-	f.advance(guestOpenedBackoff.MaxDelay + time.Second)
-	f.open(address)
+	for _, action := range []string{store.ActivityGuestLinkOpen, store.ActivityGuestLinkPlay} {
+		if counts[action] != guestLogBackoff.FreeAttempts {
+			t.Errorf("activity %s logged %d times, want %d", action, counts[action], guestLogBackoff.FreeAttempts)
+		}
+	}
+}
+
+func TestGuestChecksRunOneAtATimePerAddress(t *testing.T) {
+	var queue guestCheckQueue
+	leave, ok := queue.enter(t.Context(), "one", time.Second)
+	if !ok {
+		t.Fatal("first check did not start")
+	}
+	if _, ok := queue.enter(t.Context(), "one", time.Millisecond); ok {
+		t.Fatal("two checks run for one address")
+	}
+	leaveOther, ok := queue.enter(t.Context(), "two", time.Second)
+	if !ok {
+		t.Fatal("one address holds up another")
+	}
+	leaveOther()
+	next := make(chan bool)
+	go func() {
+		leaveNext, ok := queue.enter(t.Context(), "one", 10*time.Second)
+		if ok {
+			leaveNext()
+		}
+		next <- ok
+	}()
+	leave()
+	if !<-next {
+		t.Fatal("a waiting check never got its turn")
+	}
+	if len(queue.turns) != 0 {
+		t.Fatalf("%d addresses remembered after their checks ended", len(queue.turns))
+	}
 }
 
 func TestSlowGuessingStaysAtTheLongestWait(t *testing.T) {

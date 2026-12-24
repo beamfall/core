@@ -74,6 +74,7 @@ type Server struct {
 	manifest          *manifest.Service
 	playback          *playback.Service
 	guestLinks        GuestLinkConfig
+	guestChecks       guestCheckQueue
 	beam              *beam.Service
 	pairing           *pairing.Service
 	graph             http.Handler

@@ -492,9 +492,12 @@ type Priority int
 const (
 	// PrioritySpeculative ranks a background speculative pre-warm strictly below
 	// any real viewer stream. It is always immediately preemptable by
-	// PriorityNormal or PriorityForeground (bypassing the idle grace window) and
+	// every viewer rank (bypassing the idle grace window) and
 	// never preempts a real session.
-	PrioritySpeculative Priority = -1
+	PrioritySpeculative Priority = -2
+	// PriorityGuest ranks a guest link's stream below every signed-in viewer's,
+	// so guests use spare capacity and give it back when a viewer needs it.
+	PriorityGuest Priority = -1
 	// PriorityNormal is the default rank for an ordinary viewer stream.
 	PriorityNormal Priority = 0
 	// PriorityForeground ranks a stream the server must protect over an
@@ -1297,8 +1300,8 @@ func (s *Sessions) preemptableLocked(key SessionKey, priority Priority, now time
 		}
 		idle := session.lastAccess.Before(cutoff)
 		outranked := session.priority < priority
-		// Any speculative session is immediately preemptable by PriorityNormal or
-		// PriorityForeground without waiting for preemptIdleAfter.
+		// Any speculative session is immediately preemptable by a viewer of any
+		// rank without waiting for preemptIdleAfter.
 		if !idle && !outranked && (!isSpec || priority <= PrioritySpeculative) {
 			continue // active and of equal-or-higher rank: protected
 		}
@@ -1520,7 +1523,7 @@ func (b *LiveBinding) prepare(ctx context.Context, src string, durationSeconds, 
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	if priority >= PriorityNormal {
+	if priority > PrioritySpeculative {
 		now := s.now()
 		s.mu.Lock()
 		if b.session != nil && b.session.state < sessionRevoking {

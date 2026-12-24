@@ -1406,6 +1406,9 @@ func (h *Handler) HLS(w http.ResponseWriter, r *http.Request) {
 	// optional client hint may lower a foreground grant, but cannot raise a
 	// normal grant into an eviction-capable rank.
 	priority := foregroundPriority(grant, r)
+	if scope.GuestLinkID != "" {
+		priority = playback.PriorityGuest
+	}
 	burnSubtitleIndex := grant.BurnSubtitleIndex - 1
 	var audioStreamIndex *int
 	if grant.AudioStreamIndex > 0 {

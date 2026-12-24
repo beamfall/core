@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
@@ -20,8 +21,7 @@ import (
 
 const (
 	guestOpenAttemptAction = "guest_link.open"
-	guestOpenedAction      = "guest_link.opened"
-	guestPlayLogAction     = "guest_link.play_log"
+	guestLogAttemptPrefix  = "guest_link.log:"
 	// guestLinkTokenPrefix starts the address secret, so it can never be
 	// mistaken for the guest credential.
 	guestLinkTokenPrefix = "g"
@@ -45,17 +45,58 @@ var guestUnknownBackoff = store.AuthBackoff{
 	Window: time.Minute, FreeAttempts: 60, BaseDelay: time.Second, MaxDelay: 30 * time.Second,
 }
 
-// Each open with the right password costs a hash and a permanent activity row,
-// so a link's opens are paced as well. The short delay keeps one guest from
-// shutting the others out.
-var guestOpenedBackoff = store.AuthBackoff{
-	Window: 10 * time.Minute, FreeAttempts: 30, BaseDelay: 10 * time.Second, MaxDelay: time.Minute,
+// Activity rows a guest can cause are permanent, so past this many of one kind
+// a link adds only an occasional row. The requests themselves still go through.
+var guestLogBackoff = store.AuthBackoff{
+	Window: time.Hour, FreeAttempts: 120, BaseDelay: time.Minute, MaxDelay: 10 * time.Minute,
 }
 
-// Past this many plays of one link, a guest who keeps switching items adds only
-// an occasional row to the activity log, which nothing can shorten.
-var guestPlayLogBackoff = store.AuthBackoff{
-	Window: time.Hour, FreeAttempts: 120, BaseDelay: time.Minute, MaxDelay: 10 * time.Minute,
+// guestCheckWait is how long an open waits for the checks ahead of it.
+const guestCheckWait = 5 * time.Second
+
+// guestCheckQueue lets each address run one password check at a time, in order
+// of arrival, so opens of one link cannot take every hash slot.
+type guestCheckQueue struct {
+	mu    sync.Mutex
+	turns map[string]*guestCheckTurn
+}
+
+type guestCheckTurn struct {
+	slot  chan struct{}
+	users int
+}
+
+// enter waits for the address's turn. It reports false when none came in time;
+// otherwise the caller must call leave.
+func (q *guestCheckQueue) enter(ctx context.Context, key string, wait time.Duration) (leave func(), ok bool) {
+	q.mu.Lock()
+	if q.turns == nil {
+		q.turns = map[string]*guestCheckTurn{}
+	}
+	turn := q.turns[key]
+	if turn == nil {
+		turn = &guestCheckTurn{slot: make(chan struct{}, 1)}
+		q.turns[key] = turn
+	}
+	turn.users++
+	q.mu.Unlock()
+	forget := func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if turn.users--; turn.users == 0 {
+			delete(q.turns, key)
+		}
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case turn.slot <- struct{}{}:
+		return func() { <-turn.slot; forget() }, true
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	forget()
+	return nil, false
 }
 
 // GuestLinkStore is the store seam of the guest-link routes.
@@ -76,7 +117,6 @@ type GuestLinkStore interface {
 	TouchStreamTokenActivity(ctx context.Context, sessionID store.SessionID, profileID store.ProfileID, mediaID store.MediaID, now time.Time) error
 	EndPlayback(ctx context.Context, sessionID store.SessionID, mediaID store.MediaID) error
 	ReserveAuthAttempt(ctx context.Context, action string, keys []string, now time.Time, policy store.AuthBackoff) (store.AuthAttemptReservation, time.Time, error)
-	AuthBackoffUntil(ctx context.Context, action, key string, now time.Time, policy store.AuthBackoff) (time.Time, error)
 	RecordAuthAttempt(ctx context.Context, attempt store.AuthAttempt) error
 	AppendActivity(ctx context.Context, entry store.ActivityEntry) error
 }
@@ -175,6 +215,17 @@ func (s *Server) logGuestLink(r *http.Request, action string, link store.GuestLi
 		ProfileID: scope.ProfileID, TargetType: kind, TargetID: id, LibraryID: link.LibraryID,
 	}); err != nil {
 		logRequestFailure(r.Context(), r, http.StatusOK, "guest link activity not recorded", err)
+	}
+}
+
+// logGuestAction records what a guest did, within guestLogBackoff.
+func (s *Server) logGuestAction(r *http.Request, action string, link store.GuestLink, mediaID store.MediaID) {
+	_, quietUntil, err := s.guestLinks.Store.ReserveAuthAttempt(r.Context(), guestLogAttemptPrefix+action, []string{"guest-link:" + link.ID}, s.guestLinks.Now().UTC(), guestLogBackoff)
+	if err != nil {
+		logRequestFailure(r.Context(), r, http.StatusOK, "guest link activity not counted", err)
+	}
+	if quietUntil.IsZero() {
+		s.logGuestLink(r, action, link, auth.Scope{}, mediaID)
 	}
 }
 
@@ -337,15 +388,13 @@ func (s *Server) guestOpen(w http.ResponseWriter, r *http.Request) {
 	// ended one. The attempt counts before the password is checked, so parallel
 	// guesses cannot outrun the limit.
 	key := "guest-link:" + hash
-	pacedUntil, err := links.AuthBackoffUntil(r.Context(), guestOpenedAction, key, now, guestOpenedBackoff)
-	if err != nil {
-		writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
+	leave, ok := s.guestChecks.enter(r.Context(), key, guestCheckWait)
+	if !ok {
+		writeError(w, r, http.StatusServiceUnavailable, "server busy, try again")
 		return
 	}
-	if !pacedUntil.IsZero() {
-		writePartyRateLimited(w, r, now, pacedUntil)
-		return
-	}
+	defer leave()
+	now = s.guestLinks.Now().UTC()
 	_, lockedUntil, err := links.ReserveAuthAttempt(r.Context(), guestOpenAttemptAction, []string{key}, now, guestOpenBackoff)
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
@@ -364,7 +413,7 @@ func (s *Server) guestOpen(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrGuestLinkRefused):
 		if link.ID != "" {
-			s.logGuestLink(r, store.ActivityGuestLinkRefuse, link, auth.Scope{}, "")
+			s.logGuestAction(r, store.ActivityGuestLinkRefuse, link, "")
 		}
 		writeError(w, r, http.StatusUnauthorized, store.ErrGuestLinkRefused.Error())
 		return
@@ -378,10 +427,7 @@ func (s *Server) guestOpen(w http.ResponseWriter, r *http.Request) {
 	if err := links.RecordAuthAttempt(r.Context(), store.AuthAttempt{OccurredAt: now, Action: guestOpenAttemptAction, Key: key, Success: true}); err != nil {
 		logRequestFailure(r.Context(), r, http.StatusOK, "guest link success not recorded", err)
 	}
-	if _, _, err := links.ReserveAuthAttempt(r.Context(), guestOpenedAction, []string{key}, now, guestOpenedBackoff); err != nil {
-		logRequestFailure(r.Context(), r, http.StatusOK, "guest link open not counted", err)
-	}
-	s.logGuestLink(r, store.ActivityGuestLinkOpen, link, auth.Scope{}, "")
+	s.logGuestAction(r, store.ActivityGuestLinkOpen, link, "")
 	writeJSON(w, http.StatusOK, map[string]string{"token": secret, "expiresAt": guestTime(link.ExpiresAt)})
 }
 
@@ -502,10 +548,7 @@ func (s *Server) guestPlaybackInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if session.CurrentMedia != mediaID || now.Sub(session.LastActive) > guestPlayLogInterval {
-		_, quietUntil, err := s.guestLinks.Store.ReserveAuthAttempt(r.Context(), guestPlayLogAction, []string{"guest-link:" + session.Link.ID}, now, guestPlayLogBackoff)
-		if err != nil || quietUntil.IsZero() {
-			s.logGuestLink(r, store.ActivityGuestLinkPlay, session.Link, auth.Scope{}, mediaID)
-		}
+		s.logGuestAction(r, store.ActivityGuestLinkPlay, session.Link, mediaID)
 	}
 	writeJSON(w, http.StatusOK, PlaybackInfoResponse{
 		InfoResponse:            resp,

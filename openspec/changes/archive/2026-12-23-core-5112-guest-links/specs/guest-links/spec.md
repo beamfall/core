@@ -23,9 +23,9 @@ address SHALL contain an unguessable identifier and SHALL NOT contain the passwo
 
 The server SHALL reveal nothing about the shared item before the password is accepted. An unknown,
 expired or stopped link and a wrong password SHALL get the same answer. Password attempts SHALL be
-throttled for each link, whatever address they come from, and opens with the right password SHALL be
-paced. Opening a link SHALL NOT enroll a device,
-create a Profile or depend on the remote enrollment setting.
+throttled for each link, whatever address they come from, and one link SHALL have at most one password
+check running at a time. Opening a link SHALL NOT enroll a device, create a Profile or depend on the
+remote enrollment setting.
 
 #### Scenario: Correct password
 - **WHEN** a guest enters the correct password for an active link
@@ -120,7 +120,12 @@ route SHALL refuse it, including browsing, search, Profiles, downloads and admin
 
 A guest link SHALL limit how many guests can watch at once: one by default and at most five. A
 guest's browser and the receiver they cast to SHALL count as one viewer. One guest SHALL NOT hold more
-than two conversions, and leaving an item SHALL end its conversions.
+than two conversions, and leaving an item SHALL end its conversions. When the server has no free
+conversion slot, a signed-in viewer SHALL take one a guest holds.
+
+#### Scenario: Signed-in viewer needs a slot
+- **WHEN** guests hold every conversion slot and a signed-in viewer starts a title that needs converting
+- **THEN** the viewer's conversion starts and a guest's ends
 
 #### Scenario: Limit reached
 - **WHEN** another guest starts playback on a link that has reached its limit
@@ -172,9 +177,9 @@ and no guest credential.
 ### Requirement: Record guest link activity
 
 The server SHALL record in the admin activity log when a guest link is created, opened, refused for
-a wrong password, played and stopped. Plays recorded for one link SHALL be limited, so switching
-items cannot fill the log. Records SHALL NOT contain the password, the guest credential or the link
-address.
+a wrong password, played and stopped. Opens, refusals and plays recorded for one link SHALL be limited,
+so a guest cannot fill the log. Records SHALL NOT contain the password, the guest credential or the
+link address.
 
 #### Scenario: Failed password
 - **WHEN** a guest enters a wrong password for an existing link

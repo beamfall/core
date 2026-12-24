@@ -1015,7 +1015,10 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 	// A foreground/interactive playhead ranks PriorityForeground for admission
 	// control; an unset flag is PriorityNormal, unchanged.
 	priority := PriorityNormal
-	if req.Foreground {
+	switch {
+	case scope.GuestLinkID != "":
+		priority = PriorityGuest
+	case req.Foreground:
 		priority = PriorityForeground
 	}
 	// The device-quirk overlay is resolved ONCE per request, so the
