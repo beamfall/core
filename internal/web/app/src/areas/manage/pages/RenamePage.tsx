@@ -324,7 +324,7 @@ export function RenamePage({ initialFolder = "", autoLoad = false }: RenamePageP
 
   return (
     <div className="space-y-4">
-      <LegacyPageWorkbenchBanner featureLabel={t("workbenchRename")} query="tool=rename" />
+      <LegacyPageWorkbenchBanner featureLabel={t("workbenchRename")} query="tool=find-replace" />
       <ManageSection title={t("renameBatchTitle")}>
         <div className="space-y-3">
           <div className="grid grid-cols-1 items-end gap-3 lg:grid-cols-[220px_1fr_auto]">

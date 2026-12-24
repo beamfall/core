@@ -1,8 +1,9 @@
 import { SlidersHorizontal, Sparkles, Wand2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { StatusBadge } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -47,6 +48,8 @@ export interface TemplateBuilderDrawerProps {
   onPreviewParse?: (mask: string) => void | Promise<void>;
   onApplyParse: (opts: { mask: string; lockOnApply: boolean }) => void | Promise<void>;
   onPreviewFindReplace: (renames: Array<{ path: string; name: string }>) => void | Promise<void>;
+  /** A dialog that opens over the drawer: nested here so using it does not dismiss the drawer. */
+  children?: ReactNode;
 }
 
 const DEFAULT_TOKENS: Array<{ token: string; label: StringKey }> = [
@@ -58,7 +61,8 @@ const DEFAULT_TOKENS: Array<{ token: string; label: StringKey }> = [
   { token: "??", label: "templateTokenFallback" },
 ];
 
-const FALLBACK_MASK_TOKENS = ["{media.title}", "{media.year}", "{media.sortTitle}", "{ignore}"];
+// No "{ignore}": the server has no discard token and would write a field with that name.
+const FALLBACK_MASK_TOKENS = ["{media.title}", "{media.year}", "{media.sortTitle}"];
 
 function splitExt(name: string): [string, string] {
   const dot = name.lastIndexOf(".");
@@ -91,6 +95,10 @@ function renderSampleTemplate(template: string, item: MediaManagerItemInfo): str
   return `${out || item.title || "file"}${ext}`;
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /** Lightweight client-side reverse mask preview when server preview hasn't arrived yet. */
 function computeLocalParsePreview(
   mask: string,
@@ -98,20 +106,25 @@ function computeLocalParsePreview(
   t: (key: StringKey) => string,
 ): ParsedFilenameRowInfo[] {
   const tokenNames: string[] = [];
-  const escaped = mask.replace(/[.*+?^${}()|[\]\\]/g, (m) => {
-    if (m === "{" || m === "}") return m;
-    return `\\${m}`;
-  });
-  const patternStr = escaped.replace(/\{([a-zA-Z0-9_.]+)\}/g, (_, name: string) => {
+  // The same tokens and digit rules as the server's mask (compileFilenameMask). Only the text
+  // between tokens is escaped: a token name may itself contain a dot.
+  let patternStr = "";
+  let last = 0;
+  for (const match of mask.trim().matchAll(/\{([a-zA-Z0-9_.-]+)(?::([^}]*))?\}/g)) {
+    const [token, name, format = ""] = match;
+    patternStr += escapeRegExp(mask.trim().slice(last, match.index));
+    last = match.index + token.length;
     tokenNames.push(name);
-    if (name === "year") return "(\\d{4})";
-    if (name === "track" || name === "season" || name === "episode") return "(\\d+)";
-    return "(.+?)";
-  });
+    const field = name.replace(/^media\./, "").toLowerCase();
+    if (field === "year") patternStr += "(\\d{4})";
+    else if (field === "sequence" || field === "index" || /\d/.test(format)) patternStr += "(\\d+)";
+    else patternStr += "(.+?)";
+  }
+  patternStr += escapeRegExp(mask.trim().slice(last));
 
   let regex: RegExp | null = null;
   try {
-    regex = new RegExp(`^${patternStr}$`, "i");
+    regex = new RegExp(`^${patternStr}$`);
   } catch {
     regex = null;
   }
@@ -141,9 +154,10 @@ function computeLocalParsePreview(
         fields: [],
       };
     }
-    const fields = tokenNames
-      .map((name, idx) => ({ field: name, value: (match[idx + 1] ?? "").trim() }))
-      .filter((f) => f.field !== "ignore");
+    const fields = tokenNames.map((name, idx) => ({
+      field: name,
+      value: (match[idx + 1] ?? "").trim(),
+    }));
     const ambiguous = fields.some((f) => f.value.includes(" - ") || f.value.length === 0);
     return {
       mediaID: item.id,
@@ -169,6 +183,7 @@ export function TemplateBuilderDrawer({
   onPreviewParse,
   onApplyParse,
   onPreviewFindReplace,
+  children,
 }: TemplateBuilderDrawerProps) {
   const t = useT();
   const [tab, setTab] = useState<TemplateDrawerTab>(initialTab);
@@ -201,15 +216,6 @@ export function TemplateBuilderDrawer({
     setTab(initialTab);
   }, [initialTab]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
   const sampleItems = useMemo(() => selectedItems.slice(0, 3), [selectedItems]);
 
   const localParseRows = useMemo(() => {
@@ -239,8 +245,6 @@ export function TemplateBuilderDrawer({
     [findReplacePreviews],
   );
 
-  if (!open) return null;
-
   const handlePresetChange = (presetID: string) => {
     setSelectedPresetID(presetID);
     const found = presets.find((p) => p.id === presetID);
@@ -253,14 +257,18 @@ export function TemplateBuilderDrawer({
   };
 
   return (
-    <div
-      data-testid="template-builder-drawer"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("templateDrawerLabel")}
-      className="fixed inset-0 z-50 flex justify-end bg-background/60 backdrop-blur-xs"
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
     >
-      <div className="flex h-full w-full max-w-xl flex-col border-l bg-background shadow-lg">
+      <DialogContent
+        data-testid="template-builder-drawer"
+        aria-label={t("templateDrawerLabel")}
+        showCloseButton={false}
+        className="top-0 left-auto end-0 flex h-full max-w-xl translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 border-s bg-background p-0 sm:max-w-xl"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b px-4 py-3">
           <div className="space-y-0.5">
@@ -281,7 +289,7 @@ export function TemplateBuilderDrawer({
         </div>
 
         {/* Tab Bar */}
-        <div className="flex gap-1 border-b px-4 py-2" role="tablist">
+        <div className="flex flex-wrap gap-1 border-b px-4 py-2" role="tablist">
           <Button
             type="button"
             role="tab"
@@ -454,12 +462,9 @@ export function TemplateBuilderDrawer({
 
               <div className="flex flex-wrap gap-1">
                 {(fileManagementSpec?.tokens && fileManagementSpec.tokens.length > 0
-                  ? [
-                      ...fileManagementSpec.tokens
-                        .map((info) => info.token)
-                        .filter((token) => token.startsWith("{")),
-                      "{ignore}",
-                    ]
+                  ? fileManagementSpec.tokens
+                      .map((info) => info.token)
+                      .filter((token) => token.startsWith("{"))
                   : FALLBACK_MASK_TOKENS
                 ).map((tok) => (
                   <Button
@@ -713,7 +718,8 @@ export function TemplateBuilderDrawer({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+      {children}
+    </Dialog>
   );
 }

@@ -56,6 +56,14 @@ async function loadFiles(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("RenamePage", () => {
+  it("links to the workbench with the rename tool it knows", async () => {
+    renderPage();
+    expect(await screen.findByRole("link", { name: /workbench|file manager/i })).toHaveAttribute(
+      "href",
+      "/manage/media-manager?tool=find-replace",
+    );
+  });
+
   it("picks the number width from a list, defaulting to two digits", async () => {
     const user = userEvent.setup();
     renderPage();

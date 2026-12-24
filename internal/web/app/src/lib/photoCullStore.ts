@@ -15,6 +15,8 @@
 // A Revealed session never writes: anything it flags may be restricted media, so its flags
 // live in memory for the page's lifetime and are dropped at the next identity transition.
 
+import { clearCullMarks } from "@/lib/cullMarks";
+
 export type CullFlag = "pick" | "reject";
 
 export const PHOTO_CULL_PREFIX = "beamfall.photoCull.v1.";
@@ -183,6 +185,7 @@ export function notePhotoCullIdentity(
   if (key === memoryIdentity) return;
   memoryIdentity = key;
   memory.clear();
+  clearCullMarks();
 }
 
 function memoryKey(scope: PhotoCullScope): string {
@@ -501,6 +504,7 @@ export function clearPhotoCullProfile(
 /** Removes every culling record of every Profile in this browser (removing this device). */
 export function clearPhotoCullDevice(storage: Storage | null = browserStorage()): number {
   memory.clear();
+  clearCullMarks();
   if (!storage) return 0;
   let removed = 0;
   for (const key of storageKeys(storage)) {
