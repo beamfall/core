@@ -210,18 +210,21 @@ func TestAutoIdentifyPreferEmbeddedUsesScoreCandidateAndRejectsConflicts(t *test
 
 func TestAutoIdentifyAmbiguityMargin(t *testing.T) {
 	t.Parallel()
-	engine := &fakeEngine{
-		searchResults: []scrape.Result{
-			{ID: "10", Fields: map[string]any{"title": "Dune"}},
-			{ID: "11", Fields: map[string]any{"title": "Dune (1984)"}},
-		},
-		lookupResult: scrape.Result{Fields: map[string]any{"title": "Dune"}},
+	// The engine records what it is asked, so each parallel case has its own.
+	newEngine := func() *fakeEngine {
+		return &fakeEngine{
+			searchResults: []scrape.Result{
+				{ID: "10", Fields: map[string]any{"title": "Dune"}},
+				{ID: "11", Fields: map[string]any{"title": "Dune (1984)"}},
+			},
+			lookupResult: scrape.Result{Fields: map[string]any{"title": "Dune"}},
+		}
 	}
 
 	t.Run("default 0.05 margin queues near-tie", func(t *testing.T) {
 		t.Parallel()
 		queue := &fakeQueue{}
-		service := identify.NewService(engine, demoBundles(autoScraper()), &fakeStore{})
+		service := identify.NewService(newEngine(), demoBundles(autoScraper()), &fakeStore{})
 		service.RegisterScorer("demo", scoreByIDScorer{"10": 1.0, "11": 0.96}, 0.75)
 		service.SetAutoStores(queue, fakePins{})
 
@@ -238,7 +241,7 @@ func TestAutoIdentifyAmbiguityMargin(t *testing.T) {
 	t.Run("configurable margin 0 allows 1.0 vs 0.96", func(t *testing.T) {
 		t.Parallel()
 		queue := &fakeQueue{}
-		service := identify.NewService(engine, demoBundles(autoScraper()), &fakeStore{})
+		service := identify.NewService(newEngine(), demoBundles(autoScraper()), &fakeStore{})
 		service.RegisterScorer("demo", scoreByIDScorer{"10": 1.0, "11": 0.96}, 0.75)
 		service.SetAmbiguityMargin(0)
 		service.SetAutoStores(queue, fakePins{})

@@ -17,6 +17,7 @@ func newManagedFixture(t *testing.T) *driveFixture {
 	if err := f.st.SetLibraryRoots(t.Context(), f.req.LibraryID, []string{f.root}); err != nil {
 		t.Fatal(err)
 	}
+	f.st.AllowEmbeddedTagWritesForTest() // Scans must still cope with files an earlier build tagged.
 	return f
 }
 
