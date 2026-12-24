@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,11 @@ import (
 )
 
 var errUnstableSample = errors.New("file sample could not be verified")
+
+// errCatalogLookup marks a failed catalog read of what an unchanged file still
+// lacks. It ends the scan: it says nothing about the file, so skipping the file
+// would hide a failing catalog.
+var errCatalogLookup = errors.New("scan catalog lookup failed")
 
 type scanWalkState struct {
 	ctx context.Context
@@ -43,21 +49,28 @@ type scanWalkState struct {
 	mediaClasses []store.MediaClass
 	// tagHints is the Plugin's Bundle.EmbeddedTagHints: embedded tag names
 	// that fill a parse's named search hints (CORE-2333).
-	tagHints      map[string]string
-	backfillStale map[store.MediaID]struct{}
-	// legacyParserPaths are the unchanged files probed on the fast path so
-	// their parse settles legacy parser fields (CORE-2554).
-	legacyParserPaths map[string]struct{}
-	// durationlessPaths are the unchanged files probed on the fast path
-	// because their Media holds no duration.
-	durationlessPaths map[string]struct{}
-	// phashlessPaths are the unchanged image files hashed on the fast path
-	// because their stored perceptual hash is empty (CORE-0308).
-	phashlessPaths map[string]struct{}
-	// localBackfillPaths are unchanged video files probed once on the fast
-	// path so local extractors can run on previously unextracted clips.
-	localBackfillPaths map[string]struct{}
-	legacyReservations map[string][]store.StoredFingerprint
+	tagHints map[string]string
+	// hydrationBackfill is whether this scan hydrates the unchanged files of
+	// Media that lack the hydrator's marker field.
+	hydrationBackfill bool
+	// owedHydration holds, by store.MediaID, whether each Media this run has
+	// reached lacked that marker when the run first saw one of its files. The
+	// answer is kept because the run writes the marker as it hydrates, and the
+	// Media's other files must still be treated as owed.
+	owedHydration sync.Map
+	// legacyParsed holds, by store.MediaID, the Media this run found with legacy
+	// parser fields. The parse of one file settles them for the whole Media, and
+	// its other files are still owed their own.
+	legacyParsed sync.Map
+	// durationless does the same for the Media this run found without a
+	// duration, which the first Version probed fills for them all.
+	durationless sync.Map
+	// localBackfill is whether unchanged video files are probed once on the
+	// fast path so local extractors can run on previously unextracted clips.
+	localBackfill bool
+	// legacyReservations reads the Library's missing legacy fingerprints when
+	// the first new or changed file needs them; an unchanged file never does.
+	legacyReservations func() (map[string][]store.StoredFingerprint, error)
 	req                Request
 	checkpoint         jobCheckpoint
 	scanStarted        time.Time
@@ -252,7 +265,7 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 		return
 	}
 	defer s.releaseBudget()
-	task.fill(ctx, s.req.LibraryID, s.st, s.prober, s.grabber, s.legacyReservations[task.path], s.tagHydrationMarker != "")
+	task.fill(ctx, s.req.LibraryID, s.st, s.prober, s.grabber, s.legacyReservations, s.tagHydrationMarker != "")
 	verified := task.err == nil
 	if task.err == errUnstableSample {
 		// The worker's normal fast-path lookup only sees the public catalog.
@@ -260,7 +273,9 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 		stored, err := s.st.MediaFileFingerprintInLibrary(ctx, s.req.LibraryID, task.path)
 		if err != nil {
 			task.err = errors.Join(errUnstableSample, err)
-		} else if _, stale := s.backfillStale[stored.MediaID]; stale && s.parserReadsTags && s.tagHydrationMarker != "" {
+		} else if stale, err := s.resolveOwedHydration(ctx, stored.MediaID); err != nil {
+			task.err = err
+		} else if stale && s.parserReadsTags && s.tagHydrationMarker != "" {
 			// Leave errUnstableSample for keepPresent. A stale tag backfill
 			// may refresh sidecars only on a verified unchanged file.
 			return
@@ -272,31 +287,83 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 		// must not vouch for them on a later scan (CORE-0701).
 		task.info.identity = store.FileIdentity{}
 	}
-	if task.err == nil && task.fastPath {
+	// Asked before this file is imported, which may write the marker.
+	stale := false
+	if task.err == nil {
+		var err error
+		if stale, err = s.resolveOwedHydration(ctx, task.stored.MediaID); err != nil {
+			task.err = err
+			return
+		}
+	}
+	var lacks store.MediaFileBackfill
+	if task.err == nil && task.fastPath && verified {
+		var err error
+		if lacks, err = s.st.MediaFileBackfill(ctx, s.req.LibraryID, task.path, store.MediaClassVideo); err != nil {
+			task.err = errors.Join(errCatalogLookup, err)
+			return
+		}
 		// An unchanged file whose Media still holds legacy parser fields is
 		// probed once, so its parse can settle them (CORE-2554). One whose
 		// Media holds no duration is probed so the import fills it. Neither
 		// is probed when its sample could not be verified against the stored
 		// bytes, since the file may have been replaced (CORE-2781).
-		_, legacy := s.legacyParserPaths[task.path]
-		_, durationless := s.durationlessPaths[task.path]
-		_, localBackfill := s.localBackfillPaths[task.path]
 		// Tag-aware parsers need the backfill probe before the title is written.
-		_, stale := s.backfillStale[task.stored.MediaID]
-		if (legacy || durationless || localBackfill || (stale && s.parserReadsTags)) && verified {
+		// A byte-identical copy shares its original's facts and is owed no
+		// probe of its own, or its path's parse would replace the original's.
+		legacy := s.parser != nil && !task.stored.FromCopy && foundThisRun(&s.legacyParsed, task.stored.MediaID, lacks.LegacyParserFields)
+		durationless := lacks.FillsDuration && foundThisRun(&s.durationless, task.stored.MediaID, lacks.Duration)
+		if s.prober != nil && (legacy || durationless || lacks.Streams || (s.localBackfill && lacks.LocalExtraction) || (stale && s.parserReadsTags)) {
 			task.probeFile(ctx, s.prober)
 		}
-		if _, phashless := s.phashlessPaths[task.path]; phashless && verified && imageClassForPath(task.path) {
+		if lacks.PHash && imageClassForPath(task.path) {
 			task.hashImage(ctx)
 		}
 	}
 	if class := localMetadataClass(task.path, task.probe); task.err == nil && class != "" {
-		_, localBackfill := s.localBackfillPaths[task.path]
-		if !task.fastPath || imageClassForPath(task.path) || (localBackfill && verified) {
+		if !task.fastPath || imageClassForPath(task.path) || (s.localBackfill && lacks.LocalExtraction) {
 			task.localEligible = true
 			task.local, task.localClean = extractLocalMetadataChecked(ctx, class, s.req.Root, task.path, s.localExtractors)
 		}
 	}
+}
+
+// foundThisRun reports whether a fact the Media's files share holds now, or did
+// when this run reached another of them. The caller reads the catalog first: a
+// file whose import settles the fact is recorded here before that import.
+func foundThisRun(found *sync.Map, id store.MediaID, now bool) bool {
+	if now {
+		found.Store(id, struct{}{})
+		return true
+	}
+	_, ok := found.Load(id)
+	return ok
+}
+
+// resolveOwedHydration reports whether a Media is owed hydration by this
+// backfill scan, reading the catalog the first time the run reaches the Media.
+func (s *scanWalkState) resolveOwedHydration(ctx context.Context, id store.MediaID) (bool, error) {
+	if !s.hydrationBackfill || id == "" {
+		return false, nil
+	}
+	if owed, ok := s.owedHydration.Load(id); ok {
+		return owed.(bool), nil
+	}
+	owed, err := s.st.MediaLacksField(ctx, s.req.LibraryID, id, s.metadataCapability.MediaClasses, s.metadataCapability.MarkerField)
+	if err != nil {
+		return false, errors.Join(errCatalogLookup, err)
+	}
+	first, _ := s.owedHydration.LoadOrStore(id, owed)
+	return first.(bool), nil
+}
+
+// owesHydration reports whether fill found any of the Media owed hydration. It
+// never reads the catalog, where this run may have written the marker since.
+func (s *scanWalkState) owesHydration(ids ...store.MediaID) bool {
+	return slices.ContainsFunc(ids, func(id store.MediaID) bool {
+		owed, ok := s.owedHydration.Load(id)
+		return ok && owed.(bool)
+	})
 }
 
 func (s *scanWalkState) skipOrPropagate(path string, err error) error {
@@ -312,7 +379,7 @@ func (s *scanWalkState) skipOrPropagate(path string, err error) error {
 	if errors.Is(err, jobs.ErrLeaseLost) || errors.Is(err, jobs.ErrYielded) {
 		return err
 	}
-	if errors.Is(err, errUnstableSample) || errors.Is(err, fs.SkipDir) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errImageDerivation) {
+	if errors.Is(err, errUnstableSample) || errors.Is(err, errCatalogLookup) || errors.Is(err, fs.SkipDir) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errImageDerivation) {
 		return err
 	}
 	slog.Warn("scan: skipping unreadable or invalid file", "path", path, "error", err.Error())

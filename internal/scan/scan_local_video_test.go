@@ -685,12 +685,12 @@ func TestScanUnstableLegacyBackfillClipSkipsLocalExtraction(t *testing.T) {
 	if _, err := ScanWithLocalExtractors(ctx, st, prober, nil, nil, nil, resolver, nil, req); err != nil {
 		t.Fatalf("initial legacy scan: %v", err)
 	}
-	missing, err := st.LibraryFilePathsWithoutLocalExtraction(ctx, libraryID, store.MediaClassVideo)
+	lacks, err := st.MediaFileBackfill(ctx, libraryID, clip, store.MediaClassVideo)
 	if err != nil {
-		t.Fatalf("LibraryFilePathsWithoutLocalExtraction before: %v", err)
+		t.Fatalf("MediaFileBackfill before: %v", err)
 	}
-	if _, ok := missing[clip]; !ok {
-		t.Fatalf("expected %q in backfill set before extractor scan, got %v", clip, missing)
+	if !lacks.LocalExtraction {
+		t.Fatalf("clip lacks %+v before the extractor scan, want local extraction", lacks)
 	}
 
 	// Shift mtime back (still past the stability window) so rescan misses the
@@ -722,12 +722,12 @@ func TestScanUnstableLegacyBackfillClipSkipsLocalExtraction(t *testing.T) {
 	if len(extractor.calls) != 0 {
 		t.Fatalf("extractor ran for unverified backfill clip: calls=%v, want 0", extractor.calls)
 	}
-	missingAfter, err := st.LibraryFilePathsWithoutLocalExtraction(ctx, libraryID, store.MediaClassVideo)
+	lacks, err = st.MediaFileBackfill(ctx, libraryID, clip, store.MediaClassVideo)
 	if err != nil {
-		t.Fatalf("LibraryFilePathsWithoutLocalExtraction after: %v", err)
+		t.Fatalf("MediaFileBackfill after: %v", err)
 	}
-	if _, ok := missingAfter[clip]; !ok {
-		t.Fatalf("unverified clip %q dropped from backfill set: %v", clip, missingAfter)
+	if !lacks.LocalExtraction {
+		t.Fatalf("unverified clip lacks %+v after the scan, want local extraction still owed", lacks)
 	}
 }
 

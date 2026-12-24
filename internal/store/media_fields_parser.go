@@ -262,48 +262,6 @@ func (s *Store) RefreshParserMediaFields(ctx context.Context, id MediaID, refres
 	return nil
 }
 
-// LibraryFilePathsWithLegacyParserFields returns the available file paths of
-// the Library's Media that still hold a legacy parser field (one written
-// before parser ownership was recorded). Scan probes these files once, even on
-// its fast path, so their next parse is authoritative and settles them.
-func (s *Store) LibraryFilePathsWithLegacyParserFields(ctx context.Context, libraryID LibraryID) (map[string]struct{}, error) {
-	if libraryID == "" {
-		return nil, errors.New("library ID is required")
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := s.guardLocked(); err != nil {
-		return nil, err
-	}
-	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := plane.reader.QueryContext(ctx, `
-		SELECT f.path
-		FROM media m
-		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
-		WHERE m.library_id = ?
-		  AND EXISTS (
-		    SELECT 1 FROM media_field_provenance p
-		    WHERE p.media_id = m.id AND p.parser_owned IN (?, ?)
-		  )
-	`, libraryID, parserOwnedLegacy, parserOwnedLegacyScan)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]struct{}{}
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		out[path] = struct{}{}
-	}
-	return out, rows.Err()
-}
-
 // parserOwnedFieldsTx returns the Media's parser-owned fields and their
 // markers.
 func parserOwnedFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID) (map[string]int, error) {
