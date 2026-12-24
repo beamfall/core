@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -150,7 +151,84 @@ func TestTrashManifestNamesAreNotTrusted(t *testing.T) {
 		edit(t, tr, func(m *managedTrashManifest) { m.Companions = nil })
 		undoPlan(t, st, batch)
 		assertFileContent(t, tr.film, "Film bytes")
+		assertFileContent(t, tr.nfo, "words")
+	})
+	// Nor what it is called, when it left, or what came along.
+	exec := func(t *testing.T, st *Store, query string, args ...any) {
+		t.Helper()
+		_, err := st.catalogW.ExecContext(t.Context(), query, args...)
+		writeScopeOK(t, err)
+	}
+	older := func(t *testing.T, st *Store, batch BulkOpBatch) {
+		t.Helper()
+		exec(t, st, `UPDATE op_batch_path_item SET prior_state = json_remove(prior_state, '$.companions', '$.kind') WHERE batch_id = ?`, batch.ID)
+	}
+	evil := func(m *managedTrashManifest) {
+		m.Companions[0].OriginalPath = filepath.Join(filepath.Dir(m.OriginalPath), "evil.mkv")
+	}
+	for name, change := range map[string]func(m *managedTrashManifest){
+		"another time": func(m *managedTrashManifest) { m.DeletedAt = m.DeletedAt.Add(time.Hour) },
+		"another letter case": func(m *managedTrashManifest) {
+			m.OriginalPath = filepath.Join(filepath.Dir(m.OriginalPath), "FILM.MP4")
+		},
+		"another companion": evil,
+		"no change":         func(*managedTrashManifest) {},
+	} {
+		for _, journal := range []string{"", " in an older batch"} {
+			if name == "another companion" && journal != "" {
+				continue // below
+			}
+			t.Run(name+journal, func(t *testing.T) {
+				st, batch, tr := setUp(t)
+				edit(t, tr, change)
+				if journal != "" {
+					older(t, st, batch)
+				}
+				if left := undoPlan(t, st, batch); len(left) != 0 {
+					t.Errorf("left = %v", left)
+				}
+				entries, err := os.ReadDir(filepath.Dir(tr.film))
+				writeScopeOK(t, err)
+				var names []string
+				for _, entry := range entries {
+					names = append(names, entry.Name())
+				}
+				if !slices.Equal(names, []string{"film.mp4", "film.srt"}) {
+					t.Errorf("restored %v", names)
+				}
+				var listed int
+				writeScopeOK(t, st.catalogR.QueryRowContext(t.Context(),
+					`SELECT COUNT(*) FROM media_file WHERE path = ? AND missing_at_ms IS NULL`, tr.film).Scan(&listed))
+				if listed != 1 {
+					t.Error("the film is back, but the catalog lists it as missing")
+				}
+			})
+		}
+	}
+	t.Run("another companion in an older batch", func(t *testing.T) {
+		st, batch, tr := setUp(t)
+		edit(t, tr, evil)
+		older(t, st, batch)
+		if undone, err := st.UndoBatch(t.Context(), batch.ID, everyLibrary, time.Unix(1700000060, 0)); err == nil {
+			t.Errorf("undo = %+v, want a refusal", undone)
+		}
+		unmoved(t, tr)
+	})
+	t.Run("a companion left out in an older batch", func(t *testing.T) {
+		st, batch, tr := setUp(t)
+		edit(t, tr, func(m *managedTrashManifest) { m.Companions = nil })
+		older(t, st, batch)
+		undoPlan(t, st, batch)
+		assertFileContent(t, tr.film, "Film bytes")
 		assertFileContent(t, filepath.Join(tr.dir, "companions", "000-film.srt"), "words")
+	})
+	t.Run("a film that stays missing is reported", func(t *testing.T) {
+		st, batch, tr := setUp(t)
+		exec(t, st, `UPDATE media_file SET missing_at_ms = missing_at_ms + 1 WHERE path = ?`, tr.film)
+		if left := undoPlan(t, st, batch); len(left) != 1 {
+			t.Errorf("left = %v, want the film", left)
+		}
+		assertFileContent(t, tr.film, "Film bytes")
 	})
 	t.Run("as it was", func(t *testing.T) {
 		st, batch, tr := setUp(t)

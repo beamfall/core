@@ -128,6 +128,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"EditPlayQueue":                           {},
 	"EditQueueItems":                          {},
 	"EffectivePluginConfigValues":             {},
+	"EmbeddedTagWrites":                       {}, // read-only: reports the tag write switch (CORE-5042)
 	"EncryptedLibraryBackupRotationArtifacts": {},
 	"EndPlayback":                             {},
 	"EngagementEventAggregateFor":             {},
@@ -463,4 +464,5 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"ParseFilenamesPreview":       {},
 	"MediaDiskTags":               {},
 	"ResolveFileUnit":             {},
+	"ResolveFileUnits":            {}, // read-only: lists the files beside each media file
 }

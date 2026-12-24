@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -136,6 +137,34 @@ func TestUndoLeavesEmbeddedTagsAsWritten(t *testing.T) {
 		f.wantInFile(t, "New title")
 		f.st.AllowEmbeddedTagWritesForTest()
 		f.undo(t, batch) // it stayed available
+		f.wantInFile(t, legacyTitle)
+	})
+	t.Run("tags beside a file that is gone", func(t *testing.T) {
+		f := newLegacyTags(t, legacyTagFiles[1], "New title", legacyTitle)
+		gone := filepath.Join(filepath.Dir(f.path), "zgone.mp3")
+		id := importFileOnDisk(t, f.st, "library-local", gone, "New title", "gone")
+		data, err := os.ReadFile(f.path)
+		writeScopeOK(t, err)
+		data = bytes.Replace(data, []byte(legacyArtist), []byte("Someother"), 1)
+		writeScopeOK(t, os.WriteFile(gone, data, 0o600)) //nolint:gosec // test temp path.
+		req := FilePlanRequest{LibraryID: "library-local", Kind: FilePlanWriteTags, MediaIDs: []MediaID{f.id, id}}
+		plan, err := f.st.FilePlanPreview(t.Context(), req, f.spec, everyLibrary)
+		writeScopeOK(t, err)
+		req.ExpectedPlanHash = plan.PlanHash
+		batch := f.apply(t, req)
+		if batch.Affected != 2 {
+			t.Fatalf("wrote %d files", batch.Affected)
+		}
+		writeScopeOK(t, os.Remove(gone))
+		f.st.embeddedTagWrites.Store(false)
+		if undone, err := f.st.UndoBatch(t.Context(), batch.ID, everyLibrary, f.now); !errors.Is(err, errEmbeddedTagUndoOff) {
+			t.Fatalf("undo = %+v, %v", undone, err)
+		}
+		f.st.AllowEmbeddedTagWritesForTest()
+		undone := f.undo(t, batch) // it stayed available
+		if undone.Affected != 1 || len(undone.NotRestored) != 1 {
+			t.Errorf("undo = %+v", undone)
+		}
 		f.wantInFile(t, legacyTitle)
 	})
 	t.Run("bulk edit", func(t *testing.T) {

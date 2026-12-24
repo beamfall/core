@@ -307,9 +307,9 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	}
 
 	var kind string
-	var undoneAt int64
+	var undoneAt, appliedAt int64
 	err := s.catalogR.QueryRowContext(ctx,
-		`SELECT kind, undone_at_ms FROM op_batch WHERE id = ?`, batchID).Scan(&kind, &undoneAt)
+		`SELECT kind, undone_at_ms, created_at_ms FROM op_batch WHERE id = ?`, batchID).Scan(&kind, &undoneAt, &appliedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BulkOpBatch{}, ValidationError("batch not found")
 	}
@@ -425,7 +425,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	undo.kind = kind
+	undo.kind, undo.appliedAt = kind, millisToTime(appliedAt)
 	fail := func(err error) (BulkOpBatch, error) {
 		err = undo.rollback(err)
 		for i := len(createdUndoDirs) - 1; i >= 0; i-- {

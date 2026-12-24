@@ -1877,6 +1877,7 @@ func (s *Store) FilePlanApply(
 						Root:           realRoot,
 						LibraryID:      destLib,
 						Kind:           "file",
+						Companions:     []managedTrashCompanion{},
 					})
 					if mErr != nil {
 						rollbackAll()
@@ -2110,7 +2111,7 @@ func (s *Store) FilePlanApply(
 				trashDir:     trDir,
 				move:         mv,
 			}
-			var manifestComps []managedTrashCompanion
+			manifestComps := []managedTrashCompanion{}
 			for i, cp := range act.Companions {
 				tName := fmt.Sprintf("%03d-%s", i, filepath.Base(cp))
 				cTrash := filepath.Join(trDir, managedTrashCompanionsName, tName)
@@ -2185,6 +2186,7 @@ func (s *Store) FilePlanApply(
 				Root:           realRoot,
 				LibraryID:      req.LibraryID,
 				Kind:           kind,
+				Companions:     manifestComps,
 			})
 			if mErr != nil {
 				rollbackAll()
@@ -2589,6 +2591,9 @@ type pathItemTrashState struct {
 	Root      string    `json:"root"`
 	LibraryID LibraryID `json:"libraryId,omitempty"`
 	Kind      string    `json:"kind,omitempty"`
+	// Companions is what went into the trash with the file. It is null in older
+	// batches, and empty when nothing did.
+	Companions []managedTrashCompanion `json:"companions"`
 }
 
 type pathItemMoveState struct {
