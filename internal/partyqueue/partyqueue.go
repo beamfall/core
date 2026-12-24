@@ -34,7 +34,8 @@ const (
 type Entry struct {
 	ID            string
 	ParticipantID string
-	// AddedAtMS orders a participant's entries and FIFO.
+	// AddedAtMS orders a participant's entries and FIFO. Entries added in the
+	// same millisecond keep their input order.
 	AddedAtMS int64
 	// Pin is the 1-based waiting position the host moved the entry to, or 0.
 	Pin int
@@ -42,7 +43,8 @@ type Entry struct {
 	DurationSeconds int
 }
 
-// Order returns the waiting entries in play order. lastTurnMS maps a
+// Order returns the waiting entries in play order. waiting is in the order the
+// entries were added. lastTurnMS maps a
 // participant to the time their most recent turn started; a participant
 // absent from it has never had a turn and ranks by their first waiting
 // entry's time. Pinned entries keep their positions and the policy fills the
@@ -66,10 +68,7 @@ func Order(fairness Fairness, waiting []Entry, lastTurnMS map[string]int64) []En
 }
 
 func byAdded(a, b Entry) int {
-	if c := cmp.Compare(a.AddedAtMS, b.AddedAtMS); c != 0 {
-		return c
-	}
-	return cmp.Compare(a.ID, b.ID)
+	return cmp.Compare(a.AddedAtMS, b.AddedAtMS)
 }
 
 func fifo(entries []Entry) []Entry {
@@ -83,17 +82,20 @@ func fifo(entries []Entry) []Entry {
 // queue advances, so later free picks rotate around it.
 func roundRobin(entries []Entry, slots []*Entry, lastTurnMS map[string]int64) []Entry {
 	queues := map[string][]Entry{}
-	for _, entry := range fifo(entries) {
+	// first is the position of the participant's first entry in FIFO order.
+	first := map[string]int{}
+	for i, entry := range fifo(entries) {
+		if _, ok := first[entry.ParticipantID]; !ok {
+			first[entry.ParticipantID] = i
+		}
 		queues[entry.ParticipantID] = append(queues[entry.ParticipantID], entry)
 	}
 	// rank is when the participant last had (or, never having had one, first
 	// asked for) a turn; the smallest rank goes next.
 	rank := make(map[string]int64, len(queues))
-	first := make(map[string]int64, len(queues))
 	turned := make(map[string]bool, len(queues))
 	var latest int64
 	for participant, queue := range queues {
-		first[participant] = queue[0].AddedAtMS
 		if at, ok := lastTurnMS[participant]; ok {
 			rank[participant] = at
 			turned[participant] = true
@@ -134,18 +136,15 @@ func roundRobin(entries []Entry, slots []*Entry, lastTurnMS map[string]int64) []
 }
 
 // less orders by rank; on a tie a participant still waiting for a first turn
-// goes before one who has had a turn.
-func less(a, b string, rank, first map[string]int64, turned map[string]bool) bool {
+// goes before one who has had a turn, then whoever asked first.
+func less(a, b string, rank map[string]int64, first map[string]int, turned map[string]bool) bool {
 	if rank[a] != rank[b] {
 		return rank[a] < rank[b]
 	}
 	if turned[a] != turned[b] {
 		return !turned[a]
 	}
-	if first[a] != first[b] {
-		return first[a] < first[b]
-	}
-	return a < b
+	return first[a] < first[b]
 }
 
 // pinSlots returns n slots with each pinned entry at its position.

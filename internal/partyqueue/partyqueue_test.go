@@ -151,3 +151,27 @@ func TestETAs(t *testing.T) {
 		})
 	}
 }
+
+// Entry and participant IDs are random, so they never decide the order of
+// entries added in the same millisecond.
+func TestOrderKeepsInputOrderWithinOneMillisecond(t *testing.T) {
+	waiting := []Entry{
+		{ID: "z", ParticipantID: "Z", AddedAtMS: 5},
+		{ID: "y", ParticipantID: "Z", AddedAtMS: 5},
+		{ID: "x", ParticipantID: "M", AddedAtMS: 5},
+		{ID: "b", ParticipantID: "A", AddedAtMS: 5},
+		{ID: "a", ParticipantID: "A", AddedAtMS: 5},
+	}
+	for fairness, want := range map[Fairness][]string{
+		FIFO:       {"z", "y", "x", "b", "a"},
+		RoundRobin: {"z", "x", "b", "y", "a"},
+	} {
+		var got []string
+		for _, entry := range Order(fairness, waiting, nil) {
+			got = append(got, entry.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("Order(%v) = %v, want %v", fairness, got, want)
+		}
+	}
+}
