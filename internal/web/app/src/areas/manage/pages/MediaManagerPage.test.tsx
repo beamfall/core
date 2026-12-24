@@ -1262,6 +1262,45 @@ describe("MediaManagerPage", () => {
     expect(screen.queryByText(old)).not.toBeInTheDocument();
   });
 
+  it("marks a library's counts old when its plan finished while another was open", async () => {
+    twoLibraries();
+    const audit = (libraryID: string, tagDriftCount: number) =>
+      ({ libraryID, tagDriftCount }) as never;
+    const finishA: ((value: never) => void)[] = [];
+    vi.mocked(auditLibraryDiskHygiene).mockImplementation((id) =>
+      id === "lib-a"
+        ? new Promise((resolve) => finishA.push(resolve))
+        : Promise.resolve(audit("lib-b", 3)),
+    );
+    let finishPlan: (value: typeof applied) => void = () => {};
+    vi.mocked(applyFilePlan).mockReturnValue(
+      new Promise((resolve) => {
+        finishPlan = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    const drift = () => screen.getByRole("tab", { name: /Tag Drift/i });
+    const old = /Disk counts are from before your last change/;
+    await user.click(await screen.findByLabelText("Select Solaris"));
+    await user.click(screen.getByRole("button", { name: "Move selected" }));
+    await user.click(await screen.findByRole("button", { name: "Preview move" }));
+    await user.click(await screen.findByRole("button", { name: "Apply (1)" }));
+    await openLibrary(user, "Library B");
+    await waitFor(() => expect(drift()).toHaveTextContent("3"));
+    await act(async () => finishPlan(applied));
+    expect(drift()).toHaveTextContent("3");
+    expect(screen.queryByText(old)).not.toBeInTheDocument();
+
+    await openLibrary(user, "Library A");
+    await act(async () => finishA[0](audit("lib-a", 7)));
+    expect(drift()).toHaveTextContent("7");
+    expect(screen.getByText(old)).toBeInTheDocument();
+    await act(async () => finishA[1](audit("lib-a", 6)));
+    expect(drift()).toHaveTextContent("6");
+    expect(screen.queryByText(old)).not.toBeInTheDocument();
+  });
+
   it("loads the policy without waiting for the disk audit or the history", async () => {
     vi.mocked(auditLibraryDiskHygiene).mockReturnValue(new Promise(() => {}));
     vi.mocked(fetchRecentBatches).mockReturnValue(new Promise(() => {}));

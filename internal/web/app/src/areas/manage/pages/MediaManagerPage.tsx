@@ -701,9 +701,14 @@ export function MediaManagerPage() {
     void loadItems();
   }, [loadItems]);
 
-  // Also called when an action fails: the server may have done it, or part of it.
+  // Run when an action settles, failed or not: the server may have done it, or part of it. It
+  // counts for the library the action ran in, even if another one is on screen by then.
   const recheckDisk = () => {
     if (isStorageBacked) void loadAudit(libraryID, true);
+  };
+  const actionSettled = () => {
+    reloadInspector();
+    recheckDisk();
   };
 
   // An action refreshes after the server answers, and the user may have opened another
@@ -711,7 +716,6 @@ export function MediaManagerPage() {
   const reload = useRef(async () => {});
   useLayoutEffect(() => {
     reload.current = async () => {
-      recheckDisk();
       // Reload everything already shown, so acting on a late item keeps its place.
       await Promise.all([
         isStorageBacked ? loadTree(libraryID) : Promise.resolve(),
@@ -727,12 +731,11 @@ export function MediaManagerPage() {
     setUndoingBatchID(batchID);
     setError("");
     try {
-      const res = await undoBatch(batchID).finally(reloadInspector);
+      const res = await undoBatch(batchID).finally(actionSettled);
       setNotice(t("fileWorkUndone", { kind: fileKindLabel(res.kind, t), count: res.affected }));
       await refreshWorkspace();
       setError(undoProblems(res, t));
     } catch {
-      recheckDisk();
       setError(t("fileWorkUndoFailed"));
     } finally {
       setUndoingBatchID(null);
@@ -861,7 +864,7 @@ export function MediaManagerPage() {
         planHash: opts.planHash,
         excludedActionIDs: opts.excludedActionIDs,
         collisionPolicy: opts.collisionPolicy,
-      }).finally(reloadInspector);
+      }).finally(actionSettled);
       if (libraryID !== shownLibrary.current) return;
       if (res.appliedCount && activePlan.kind === "rename") {
         const renamed = activePlan.actions.find(
@@ -896,7 +899,6 @@ export function MediaManagerPage() {
       if (refused > 0 && libraryID === shownLibrary.current)
         setError(t("fileWorkTagsRefused", { count: refused }));
     } catch {
-      recheckDisk();
       if (libraryID === shownLibrary.current) setError(t("fileWorkApplyFailed"));
     } finally {
       applying.current = false;
@@ -919,14 +921,13 @@ export function MediaManagerPage() {
           await assignTag(tag.id, "media", item.id);
         }
       } finally {
-        reloadInspector();
+        actionSettled();
       }
       setBulkTagInput("");
       setBulkTagOpen(false);
       setNotice(t("fileWorkTagged", { count: selectedItems.length, tag: tag.name }));
       await refreshWorkspace();
     } catch {
-      recheckDisk();
       setError(t("itemMetadataSaveFailed"));
     } finally {
       setBulkTagBusy(false);
@@ -1023,7 +1024,7 @@ export function MediaManagerPage() {
       return openFilePlanPreview({ libraryID, kind: "trash", paths: [item.filePath] });
     setError("");
     try {
-      await trashMedia(item.id);
+      await trashMedia(item.id).finally(recheckDisk);
       await refreshWorkspace();
     } catch {
       setError(t("mediaManagerMoveFailed"));
@@ -1033,7 +1034,7 @@ export function MediaManagerPage() {
   const onRestoreSingle = async (item: MediaManagerItemInfo) => {
     setError("");
     try {
-      await restoreMedia(item.id);
+      await restoreMedia(item.id).finally(recheckDisk);
       await refreshWorkspace();
     } catch {
       setError(t("restoreFailed"));
@@ -1182,7 +1183,7 @@ export function MediaManagerPage() {
             destination: row.destination,
             conflict: row.conflictChoice,
           })),
-        );
+        ).finally(recheckDisk);
         const resByID = new Map(results.map((r) => [r.uploadID, r]));
         const placedClients = new Set<string>();
         const failedClients = new Map<string, string>();
@@ -2391,7 +2392,10 @@ export function MediaManagerPage() {
                     fields: field ? [field] : undefined,
                   })
                 }
-                onChanged={() => void refreshWorkspace()}
+                onChanged={() => {
+                  recheckDisk();
+                  void refreshWorkspace();
+                }}
               />
             ) : (
               <FolderInspector
@@ -2518,13 +2522,12 @@ export function MediaManagerPage() {
                 mediaIDs: (selectedItems.length > 0 ? selectedItems : items).map((i) => i.id),
                 mask,
                 lockOnApply,
-              }).finally(reloadInspector);
+              }).finally(actionSettled);
               if (libraryID !== shownLibrary.current) return;
               setDrawerOpen(false);
               setNotice(t("fileWorkParsed", { count: res.updatedCount, locked: res.lockedCount }));
               await refreshWorkspace();
             } catch {
-              recheckDisk();
               if (libraryID === shownLibrary.current) setError(t("fileWorkParseFailed"));
             } finally {
               if (libraryID === shownLibrary.current) setPlanBusy(false);
