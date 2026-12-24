@@ -261,9 +261,7 @@ func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, librar
 			u.report(rw.OldPath, "it is back, but its text still names the moved file: "+err.Error())
 		}
 	}
-	if _, err := u.tx.ExecContext(ctx,
-		`UPDATE media_file SET path = ?, mtime_ms = 0 WHERE media_id = ? AND path = ?`,
-		state.OldPath, item.MediaID, state.NewPath); err != nil {
+	if err := repointMediaFileTx(ctx, u.tx, item.MediaID, state.NewPath, state.OldPath); err != nil {
 		return err
 	}
 	if state.SourceLibraryID != "" && state.TargetLibraryID != "" && state.SourceLibraryID != state.TargetLibraryID {

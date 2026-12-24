@@ -2372,11 +2372,27 @@ func updateManagedMediaPathsTx(ctx context.Context, tx *sql.Tx, oldPath, newPath
 		return err
 	}
 	for old, next := range pairs {
-		if _, err := tx.ExecContext(ctx, `UPDATE media_file SET path = ?, mtime_ms = 0 WHERE path = ?`, next, old); err != nil {
+		if err := repointMediaFileTx(ctx, tx, "", old, next); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// repointMediaFileTx records that a file moved, for one Media or, without an
+// ID, for every row of the path. The file counts as seen now: a scan that runs
+// meanwhile can have passed its new folder and would mark it missing. It has no
+// recorded identity until a scan reads it there, because the move can have put
+// it on another drive, and a scan tells by the device number which drive a file
+// left with (CORE-5048).
+func repointMediaFileTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, oldPath, newPath string) error {
+	_, err := tx.ExecContext(ctx, `
+		UPDATE media_file
+		SET path = ?, mtime_ms = 0, last_seen_at_ms = max(last_seen_at_ms, ?),
+		    stat_device = 0, stat_inode = 0, stat_ctime_ns = 0
+		WHERE path = ? AND (? = '' OR media_id = ?)
+	`, newPath, timeToMillis(time.Now().UTC()), oldPath, mediaID, mediaID)
+	return err
 }
 
 func markManagedMediaMissingTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, now time.Time) error {
@@ -2392,13 +2408,16 @@ func markManagedMediaMissingTx(ctx context.Context, tx *sql.Tx, path, kind strin
 	return nil
 }
 
+// restoreManagedMediaTx lists files put back from the trash again, as seen now,
+// so that a scan that has passed their folder does not mark them missing.
 func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, _ time.Time) error {
 	paths, err := managedMediaPaths(ctx, tx, path, kind, false, foldCase)
 	if err != nil {
 		return err
 	}
 	for _, mediaPath := range paths {
-		if _, err := tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms = NULL WHERE path = ?`, mediaPath); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms = NULL, last_seen_at_ms = max(last_seen_at_ms, ?) WHERE path = ?`,
+			timeToMillis(time.Now().UTC()), mediaPath); err != nil {
 			return err
 		}
 	}

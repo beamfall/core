@@ -1856,9 +1856,7 @@ func (s *Store) FilePlanApply(
 						}
 					}
 				}
-				if _, err := tx.ExecContext(ctx,
-					`UPDATE media_file SET path = ?, mtime_ms = 0 WHERE media_id = ? AND path = ?`,
-					om.newPath, om.mediaID, om.oldPath); err != nil {
+				if err := repointMediaFileTx(ctx, tx, om.mediaID, om.oldPath, om.newPath); err != nil {
 					rollbackAll()
 					return BulkOpBatch{}, nil, err
 				}

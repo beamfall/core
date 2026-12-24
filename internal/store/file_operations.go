@@ -1320,9 +1320,7 @@ func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []or
 				renamedRels = append(renamedRels, [2]string{c.oldRel, c.newRel})
 			}
 		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE media_file SET path = ?, mtime_ms = 0 WHERE media_id = ? AND path = ?`,
-			m.newPath, m.mediaID, m.oldPath); err != nil {
+		if err := repointMediaFileTx(ctx, tx, m.mediaID, m.oldPath, m.newPath); err != nil {
 			return 0, compensateFileMoves(err, plan[:seq+1])
 		}
 		if len(renamedRels) > 0 {
