@@ -138,6 +138,39 @@ func (s *Store) ResolveFileUnit(
 	return s.resolveFileUnitLocked(ctx, s.catalogR, libraryID, mediaPath, spec, interactiveSidecars)
 }
 
+// ResolveFileUnits resolves each of mediaPaths as ResolveFileUnit does with the
+// Library's own rules, keyed by the path as given, and lists each folder once
+// for all of them. A path that does not resolve is left out.
+func (s *Store) ResolveFileUnits(ctx context.Context, libraryID LibraryID, mediaPaths []string) (map[string]FileUnit, error) {
+	units := make(map[string]FileUnit, len(mediaPaths))
+	if len(mediaPaths) == 0 {
+		return units, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	if libraryID != "" {
+		if err := s.rejectEncryptedFileManagementTx(ctx, s.catalogR, libraryID); err != nil {
+			return nil, err
+		}
+	}
+	folders := s.newUnitFolders(s.catalogR, libraryID, nil, nil, false)
+	if err := folders.prepare(ctx); err != nil {
+		return nil, err
+	}
+	for _, path := range mediaPaths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if unit, err := folders.resolve(ctx, path); err == nil {
+			units[path] = unit
+		}
+	}
+	return units, nil
+}
+
 func (s *Store) resolveFileUnitLocked(
 	ctx context.Context,
 	q catalogQueryer,

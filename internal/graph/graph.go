@@ -2279,6 +2279,7 @@ func (h *Handler) executeOccurrence(ctx context.Context, scope auth.Scope, req r
 		privilegedOutcomes: map[string]observability.AuditOutcome{},
 		canonical:          occurrence.canonical,
 		responseKey:        occurrence.responseKey,
+		selections:         occurrence.selections,
 	}
 	for _, order := range selectedFieldDispatchOrders(dispatch.fields) {
 		resp := fieldDispatchRuns[order](&dispatch)

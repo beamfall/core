@@ -31,6 +31,7 @@ type unitFolders struct {
 	roots   []libraryRoot // of this Library
 	catalog map[string][]catalogedName
 	folders map[string]*unitFolder
+	failed  map[string]error // folders that could not be listed
 }
 
 type catalogedName struct {
@@ -56,7 +57,7 @@ type unitEntry struct {
 
 func (s *Store) newUnitFolders(q catalogQueryer, libraryID LibraryID, spec *sdk.FileManagementSpec, interactive []string, wholePlan bool) *unitFolders {
 	return &unitFolders{store: s, q: q, libraryID: libraryID, spec: spec, interactive: interactive,
-		wholePlan: wholePlan && libraryID != "", folders: map[string]*unitFolder{}}
+		wholePlan: wholePlan && libraryID != "", folders: map[string]*unitFolder{}, failed: map[string]error{}}
 }
 
 func (u *unitFolders) prepare(ctx context.Context) error {
@@ -143,6 +144,9 @@ func (u *unitFolders) folder(ctx context.Context, dir string) (*unitFolder, erro
 	if known, ok := u.folders[dir]; ok {
 		return known, nil
 	}
+	if err := u.failed[dir]; err != nil {
+		return nil, err
+	}
 	realDir := u.realDir(dir)
 	f := &unitFolder{foldCase: u.store.managedPathFoldsCase(dir), media: map[string]MediaID{}, stems: map[string][]string{}}
 	cataloged := u.catalog[foldedDir(realDir)]
@@ -178,8 +182,12 @@ func (u *unitFolders) folder(ctx context.Context, dir string) (*unitFolder, erro
 	}
 	f.distinct = len(ids)
 
+	if u.store.unitFolderReadHook != nil {
+		u.store.unitFolderReadHook(dir)
+	}
 	names, err := listManagedDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		u.failed[dir] = err
 		return nil, err
 	}
 	f.exists = err == nil

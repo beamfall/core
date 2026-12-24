@@ -6,6 +6,7 @@ import (
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/capabilities"
+	"github.com/beamfall/core/internal/graphquery"
 	"github.com/beamfall/core/internal/observability"
 	"github.com/beamfall/core/internal/store"
 )
@@ -21,6 +22,7 @@ type fieldDispatchContext struct {
 	privilegedOutcomes map[string]observability.AuditOutcome
 	canonical          string
 	responseKey        string
+	selections         []graphquery.Selection
 	queueAddReceipt    *QueueAddReceipt
 }
 
@@ -4130,7 +4132,7 @@ func dispatchFieldBlock110(dispatch *fieldDispatchContext) response {
 			}
 		}
 		if fields["mediamanageritems"] {
-			items, err := h.mediaManagerItems(ctx, scope, req)
+			items, err := h.mediaManagerItems(ctx, scope, req, selects(dispatch.selections, "items", "sidecars"))
 			if resp := resolveField(dispatch, "mediamanageritems", items, err); len(resp.Errors) > 0 {
 				return resp
 			}

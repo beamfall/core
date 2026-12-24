@@ -192,7 +192,7 @@ func (h *Handler) mediaManagerFolderTree(ctx context.Context, scope auth.Scope, 
 	return managedFolderNodeInfo(node), nil
 }
 
-func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req request) (MediaManagerItemsResultInfo, error) {
+func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req request, withSidecars bool) (MediaManagerItemsResultInfo, error) {
 	if h.store == nil {
 		return MediaManagerItemsResultInfo{Items: []MediaManagerItemInfo{}}, nil
 	}
@@ -211,6 +211,17 @@ func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req r
 	})
 	if err != nil {
 		return MediaManagerItemsResultInfo{}, err
+	}
+	var units map[string]store.FileUnit
+	if withSidecars {
+		paths := make([]string, 0, len(res.Items))
+		for _, item := range res.Items {
+			if item.FilePath != "" {
+				paths = append(paths, item.FilePath)
+			}
+		}
+		// Companions are best effort: without them the page still lists its items.
+		units, _ = h.store.ResolveFileUnits(ctx, store.LibraryID(libraryID), paths)
 	}
 	items := make([]MediaManagerItemInfo, len(res.Items))
 	for i, item := range res.Items {
@@ -236,7 +247,7 @@ func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req r
 					diskTags = dt
 				}
 			}
-			if unit, uErr := h.store.ResolveFileUnit(ctx, item.LibraryID, item.FilePath, nil); uErr == nil && len(unit.Companions) > 0 {
+			if unit := units[item.FilePath]; len(unit.Companions) > 0 {
 				sidecars = make([]CompanionSidecarInfo, 0, len(unit.Companions))
 				for _, c := range unit.Companions {
 					sidecars = append(sidecars, CompanionSidecarInfo{
