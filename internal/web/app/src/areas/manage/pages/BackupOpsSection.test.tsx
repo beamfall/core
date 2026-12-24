@@ -159,7 +159,8 @@ describe("BackupOpsSection", () => {
       </I18nProvider>,
     );
 
-    const toggle = await screen.findByRole("switch", { name: "Blocage strict" });
+    await user.click(await screen.findByRole("heading", { name: "Avant une mise à jour" }));
+    const toggle = screen.getByRole("switch", { name: "Exiger une sauvegarde vérifiée" });
     await waitFor(() => expect(toggle).toBeEnabled());
 
     await user.click(toggle);
@@ -244,7 +245,7 @@ describe("BackupOpsSection", () => {
       expect(reminder).toBeInTheDocument();
       expect(reminder).toHaveAttribute("role", "status");
       expect(reminder).toHaveTextContent(
-        "No restore drill has passed in the last 90 days. Run Verify my backup now.",
+        "No restore test has passed in the last 90 days. Run Verify my backup now.",
       );
     });
 

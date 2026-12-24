@@ -1,7 +1,7 @@
 export const stagedRestoreStrings = {
   en: {
     // Console staged restore (CORE-1720).
-    stagedRestoreHeading: "Restore from the Console",
+    stagedRestoreHeading: "Restore from server settings",
     stagedRestoreLead:
       "Open a backup set with its backup key to see what it holds, then stage it. The server restores it the next time it starts, before the database opens, and keeps the current data as a rollback copy.",
     stagedRestorePickSet: "Select a backup set in the history above to restore it.",
@@ -44,7 +44,7 @@ export const stagedRestoreStrings = {
     stagedRestoreOfflineHeading: "Restore offline instead",
   },
   fr: {
-    stagedRestoreHeading: "Restaurer depuis la console",
+    stagedRestoreHeading: "Restaurer depuis les réglages du serveur",
     stagedRestoreLead:
       "Ouvrez un jeu de sauvegarde avec sa clé de sauvegarde pour voir son contenu, puis planifiez-le. Le serveur le restaure au prochain démarrage, avant l’ouverture de la base de données, et conserve les données actuelles comme copie de retour en arrière.",
     stagedRestorePickSet:
@@ -89,7 +89,7 @@ export const stagedRestoreStrings = {
     stagedRestoreOfflineHeading: "Restaurer plutôt hors ligne",
   },
   de: {
-    stagedRestoreHeading: "Aus der Konsole wiederherstellen",
+    stagedRestoreHeading: "Aus den Servereinstellungen wiederherstellen",
     stagedRestoreLead:
       "Öffne ein Backup-Set mit seinem Backup-Schlüssel, um zu sehen, was es enthält, und stelle es dann bereit. Der Server stellt es beim nächsten Start wieder her, bevor die Datenbank geöffnet wird, und behält die aktuellen Daten als Rollback-Kopie.",
     stagedRestorePickSet: "Wähle oben im Verlauf ein Backup-Set aus, um es wiederherzustellen.",
@@ -133,7 +133,7 @@ export const stagedRestoreStrings = {
     stagedRestoreOfflineHeading: "Stattdessen offline wiederherstellen",
   },
   es: {
-    stagedRestoreHeading: "Restaurar desde la consola",
+    stagedRestoreHeading: "Restaurar desde los ajustes del servidor",
     stagedRestoreLead:
       "Abre un conjunto de copia de seguridad con su clave para ver qué contiene y luego prepáralo. El servidor lo restaura en el siguiente inicio, antes de abrir la base de datos, y conserva los datos actuales como copia de reversión.",
     stagedRestorePickSet:
@@ -177,7 +177,7 @@ export const stagedRestoreStrings = {
     stagedRestoreOfflineHeading: "Restaurar sin conexión en su lugar",
   },
   pt: {
-    stagedRestoreHeading: "Restaurar pelo console",
+    stagedRestoreHeading: "Restaurar pelas configurações do servidor",
     stagedRestoreLead:
       "Abra um conjunto de backup com a chave de backup para ver o que ele contém e depois prepare-o. O servidor o restaura na próxima inicialização, antes de abrir o banco de dados, e mantém os dados atuais como cópia de reversão.",
     stagedRestorePickSet: "Selecione um conjunto de backup no histórico acima para restaurá-lo.",

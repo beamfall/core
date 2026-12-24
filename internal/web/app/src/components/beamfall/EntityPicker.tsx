@@ -341,6 +341,9 @@ export interface EntityPickerProps {
   hideSummary?: boolean;
 }
 
+/** The kind the picker shows for a row, for a page that repeats the picked item. */
+export const entityPickerKindLabel = searchRowTypeLabel;
+
 /** Search-and-pick for one Media or Entity ID. */
 export function EntityPicker({
   id,

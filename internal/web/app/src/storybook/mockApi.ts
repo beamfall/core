@@ -979,9 +979,17 @@ function resolveGraphQL(
   }
   if (matchesOp(op, query, "SetLibraryShowOnHome")) {
     const id = String(variables.libraryID ?? variables.id ?? "");
-    const showOnHome = Boolean(variables.showOnHome);
+    const showOnHome = Boolean(variables.enabled);
     store.libraries = store.libraries.map((lib) => (lib.id === id ? { ...lib, showOnHome } : lib));
     return { setLibraryShowOnHome: { id, showOnHome } };
+  }
+  if (matchesOp(op, query, "SetLibraryWatchHistory")) {
+    const id = String(variables.libraryID ?? "");
+    const watchHistory = Boolean(variables.enabled);
+    store.libraries = store.libraries.map((lib) =>
+      lib.id === id ? { ...lib, watchHistory } : lib,
+    );
+    return { setLibraryWatchHistory: { id, watchHistory } };
   }
   if (matchesOp(op, query, "ScanLibrary")) {
     return { scanLibrary: { started: true } };

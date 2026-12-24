@@ -72,6 +72,15 @@ export function PlaybackCache() {
     <Section
       heading="playbackCacheHeading"
       lead="playbackCacheLead"
+      collapsible
+      defaultOpen={failed || overBudget || (data?.failed ?? 0) > 0}
+      status={
+        !data
+          ? undefined
+          : data.configured
+            ? `${formatBytes(data.readyBytes)} / ${formatBytes(data.budgetBytes)}`
+            : t("playbackCacheUnconfigured")
+      }
       actions={
         <Button variant="outline" size="sm" onClick={() => void refresh()}>
           <RefreshCw className="console-nav-icon" aria-hidden />

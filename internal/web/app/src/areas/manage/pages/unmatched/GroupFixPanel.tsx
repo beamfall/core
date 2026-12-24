@@ -169,7 +169,7 @@ export function GroupFixPanel({
               onConfirm={() => onRun("hide", group.items)}
             />
             <Button size="sm" variant="outline" asChild>
-              <Link to="/manage/libraries">{t("unmatchedMoveLibrary")}</Link>
+              <Link to="/manage/folders">{t("unmatchedMoveLibrary")}</Link>
             </Button>
             <ConfirmHide
               label={t("unmatchedIgnoreFolder")}
@@ -188,7 +188,7 @@ export function GroupFixPanel({
           </code>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="outline" asChild>
-              <Link to="/manage/libraries">{t("unmatchedOpenLibraries")}</Link>
+              <Link to="/manage/folders">{t("unmatchedOpenLibraries")}</Link>
             </Button>
             <Button size="sm" variant="outline" asChild>
               <Link to="/manage/rename">{t("unmatchedOpenRename")}</Link>

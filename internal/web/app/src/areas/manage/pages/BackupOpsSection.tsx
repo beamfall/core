@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { withAdminEpoch } from "@/areas/console/adminEpoch";
 import {
+  CollapsibleCard,
   EmptyLine,
   ErrorLine,
   ErrorState,
@@ -267,48 +268,58 @@ export function BackupOpsSection({
           )}
         </div>
 
-        <div className="space-y-2">
-          <div className="space-y-1">
-            <h3 className="text-sm font-semibold">{t("backupOpsVerifyHeading")}</h3>
+        <CollapsibleCard
+          flush
+          level={3}
+          className="is-row"
+          title={t("backupOpsVerifyHeading")}
+          defaultOpen={Boolean(envelope) || drill !== null}
+        >
+          <div className="space-y-2">
             <p className="text-sm text-muted-foreground">{t("backupOpsVerifyLead")}</p>
-          </div>
-          {!envelope ? (
-            <EmptyLine message={t("backupOpsVerifyPickSet")} />
-          ) : (
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="grow space-y-1">
-                <Label htmlFor="backup-drill-key">{t("backupOpsVerifyKeyLabel")}</Label>
-                <Input
-                  id="backup-drill-key"
-                  type="password"
-                  autoComplete="off"
-                  value={backupKey}
-                  onChange={(e) => setBackupKey(e.target.value)}
-                />
+            {!envelope ? (
+              <EmptyLine message={t("backupOpsVerifyPickSet")} />
+            ) : (
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="grow space-y-1">
+                  <Label htmlFor="backup-drill-key">{t("backupOpsVerifyKeyLabel")}</Label>
+                  <Input
+                    id="backup-drill-key"
+                    type="password"
+                    autoComplete="off"
+                    value={backupKey}
+                    onChange={(e) => setBackupKey(e.target.value)}
+                  />
+                </div>
+                <Button type="button" onClick={onDrill} disabled={busy !== "" || !backupKey.trim()}>
+                  {busy === "drill" ? t("backupOpsVerifyRunning") : t("backupOpsVerifyRun")}
+                </Button>
               </div>
-              <Button type="button" onClick={onDrill} disabled={busy !== "" || !backupKey.trim()}>
-                {busy === "drill" ? t("backupOpsVerifyRunning") : t("backupOpsVerifyRun")}
-              </Button>
-            </div>
-          )}
-          {drill && (
-            <p role="status" className="text-sm" data-drill-verified={drill.verified}>
-              {drill.verified
-                ? t("backupOpsVerifyPassed", {
-                    databases: drill.databases ?? 0,
-                    libraries: drill.libraries ?? 0,
-                    set: drill.set || setName,
-                  })
-                : t("backupOpsVerifyFailedResult", {
-                    set: drill.set || setName,
-                    reason: t(drillReasonKey(drill.reason)),
-                  })}
-            </p>
-          )}
-        </div>
+            )}
+            {drill && (
+              <p role="status" className="text-sm" data-drill-verified={drill.verified}>
+                {drill.verified
+                  ? t("backupOpsVerifyPassed", {
+                      databases: drill.databases ?? 0,
+                      libraries: drill.libraries ?? 0,
+                      set: drill.set || setName,
+                    })
+                  : t("backupOpsVerifyFailedResult", {
+                      set: drill.set || setName,
+                      reason: t(drillReasonKey(drill.reason)),
+                    })}
+              </p>
+            )}
+          </div>
+        </CollapsibleCard>
 
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold">{t("backupOpsGateHeading")}</h3>
+        <CollapsibleCard
+          flush
+          level={3}
+          className="is-row"
+          title={t("backupOpsGateHeading")}
+          lead={status ? t(hard ? "foldBackupRequired" : "foldBackupAdvised") : undefined}
+        >
           <div className="flex items-start gap-3">
             <Switch
               id="backup-upgrade-gate"
@@ -322,7 +333,7 @@ export function BackupOpsSection({
               <p className="m-0 text-sm text-muted-foreground">{t("backupOpsGateHardHelp")}</p>
             </div>
           </div>
-        </div>
+        </CollapsibleCard>
 
         {error && <ErrorLine message={error} />}
       </div>

@@ -48,6 +48,7 @@ vi.mock("@/lib/graphql", () => ({
   scanLibrary: vi.fn(),
   setLibraryPreviewClips: vi.fn(),
   setLibraryShowOnHome: vi.fn(),
+  setLibraryWatchHistory: vi.fn(),
   setLibraryRestricted: vi.fn(),
   setLibraryRoots: vi.fn(),
   setScraperCredential: vi.fn(),

@@ -13,10 +13,13 @@ import { type SettingsArea, type SettingsSearchResult, searchSettings } from "@/
 // A setting result opens its page with `revealSetting` in the route state, and
 // RevealSetting on that page scrolls to it.
 
+/** The areas with a menu. A result can also open the person's own settings. */
+type MenuArea = Exclude<SettingsArea, "settings">;
+
 type RevealState = { revealSetting?: string; revealAdvanced?: boolean; revealOpener?: string };
 
 const OTHER_AREA: Record<
-  SettingsArea,
+  MenuArea,
   { to: string; link: "consoleMenuCrossLink" | "manageMenuCrossLink" }
 > = {
   console: { to: "/manage", link: "consoleMenuCrossLink" },
@@ -40,14 +43,14 @@ export function SettingsMenuIntro({
   area,
   visibleManagePage,
 }: {
-  area: SettingsArea;
+  area: MenuArea;
   visibleManagePage?: (path: string) => boolean;
 }) {
   const t = useT();
-  const navigate = useNavigate();
   const { isManager } = useSession();
   const [query, setQuery] = useState("");
   const listID = useId();
+  const firstResult = useRef<HTMLAnchorElement>(null);
 
   const results = useMemo(() => {
     return searchSettings(query, t, {
@@ -60,18 +63,11 @@ export function SettingsMenuIntro({
   const other = OTHER_AREA[area];
   const searching = query.trim() !== "";
 
-  const openFirst = () => {
-    const first = results[0];
-    if (!first) return;
-    const target = resultTarget(first);
-    setQuery("");
-    navigate(target.to, { state: target.state });
-  };
-
   const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      openFirst();
+      // A click, so that a page holding unsaved edits can ask first.
+      firstResult.current?.click();
     } else if (event.key === "Escape" && searching) {
       event.stopPropagation();
       setQuery("");
@@ -118,11 +114,12 @@ export function SettingsMenuIntro({
               className="settings-search-results"
               aria-label={t("settingsSearchLabel")}
             >
-              {results.map((result) => {
+              {results.map((result, index) => {
                 const target = resultTarget(result);
                 return (
                   <li key={result.key}>
                     <Link
+                      ref={index === 0 ? firstResult : undefined}
                       to={target.to}
                       state={target.state}
                       className="settings-search-result"
@@ -130,7 +127,7 @@ export function SettingsMenuIntro({
                     >
                       <span className="settings-search-result-label">{result.label}</span>
                       <span className="settings-search-result-where">
-                        {result.area !== area && (
+                        {result.area !== area && result.area !== "settings" && (
                           <span className="settings-search-result-area">
                             {t(
                               result.area === "console"

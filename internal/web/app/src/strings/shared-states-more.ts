@@ -13,7 +13,6 @@ export const sharedStateMoreStrings = {
     playbackStreamUnreadable: "This stream could not be read. Please try again.",
     couldNotSwitchProfile: "Could not switch the profile.",
     couldNotCreateLibrary: "Could not create the library.",
-    couldNotUpdateLibrary: "Could not update the library.",
     subscriptionsUnavailable: "Subscriptions are unavailable right now.",
     exportSubscriptionsOpml: "Export subscriptions as OPML",
     subscriptionsExportSessionExpired:
@@ -42,7 +41,6 @@ export const sharedStateMoreStrings = {
     playbackStreamUnreadable: "Ce flux n'a pas pu être lu. Veuillez réessayer.",
     couldNotSwitchProfile: "Impossible de changer de profil.",
     couldNotCreateLibrary: "Impossible de créer la bibliothèque.",
-    couldNotUpdateLibrary: "Impossible de mettre à jour la bibliothèque.",
     subscriptionsUnavailable: "Les abonnements sont indisponibles pour le moment.",
     exportSubscriptionsOpml: "Exporter les abonnements au format OPML",
     subscriptionsExportSessionExpired:
@@ -72,7 +70,6 @@ export const sharedStateMoreStrings = {
     playbackStreamUnreadable: "Dieser Stream konnte nicht gelesen werden. Bitte erneut versuchen.",
     couldNotSwitchProfile: "Das Profil konnte nicht gewechselt werden.",
     couldNotCreateLibrary: "Die Bibliothek konnte nicht erstellt werden.",
-    couldNotUpdateLibrary: "Die Bibliothek konnte nicht aktualisiert werden.",
     subscriptionsUnavailable: "Abonnements sind derzeit nicht verfügbar.",
     exportSubscriptionsOpml: "Abonnements als OPML exportieren",
     subscriptionsExportSessionExpired:
@@ -101,7 +98,6 @@ export const sharedStateMoreStrings = {
     playbackStreamUnreadable: "No se pudo leer esta transmisión. Inténtalo de nuevo.",
     couldNotSwitchProfile: "No se pudo cambiar el perfil.",
     couldNotCreateLibrary: "No se pudo crear la biblioteca.",
-    couldNotUpdateLibrary: "No se pudo actualizar la biblioteca.",
     subscriptionsUnavailable: "Las suscripciones no están disponibles en este momento.",
     exportSubscriptionsOpml: "Exportar suscripciones como OPML",
     subscriptionsExportSessionExpired:
@@ -129,7 +125,6 @@ export const sharedStateMoreStrings = {
     playbackStreamUnreadable: "Não foi possível ler este fluxo. Tente novamente.",
     couldNotSwitchProfile: "Não foi possível trocar o perfil.",
     couldNotCreateLibrary: "Não foi possível criar a biblioteca.",
-    couldNotUpdateLibrary: "Não foi possível atualizar a biblioteca.",
     subscriptionsUnavailable: "As assinaturas não estão disponíveis no momento.",
     exportSubscriptionsOpml: "Exportar assinaturas como OPML",
     subscriptionsExportSessionExpired:

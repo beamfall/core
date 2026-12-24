@@ -29,12 +29,12 @@ function zeroPad(value: number): string {
  */
 export function renderTrigger(
   trigger: ScheduleTriggerInfo | null | undefined,
-  t: (key: StringKey) => string,
+  t: (key: StringKey, values?: { count: number }) => string,
 ): string {
   if (!trigger) return "";
   if (trigger.kind === "every") {
-    const unit = (trigger.unit === "minutes" ? t("minutes") : t("hours")).toLowerCase();
-    return `${t("every")} ${trigger.n} ${unit}`;
+    if (trigger.unit === "hours") return t("scanTimerEvery", { count: trigger.n });
+    return `${t("every")} ${trigger.n} ${t("minutes").toLowerCase()}`;
   }
   const time = `${zeroPad(trigger.hour)}:${zeroPad(trigger.minute)}`;
   if (trigger.kind === "weekly") {

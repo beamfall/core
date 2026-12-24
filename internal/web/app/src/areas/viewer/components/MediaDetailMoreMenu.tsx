@@ -142,7 +142,7 @@ export function MediaDetailMoreMenu({
               {canEdit && (
                 <Menu.Item
                   className="bf-card-menu-item"
-                  render={<Link to={`/manage/markers?media=${encodeURIComponent(mediaID)}`} />}
+                  render={<Link to={`/manage/items/${encodeURIComponent(mediaID)}/markers`} />}
                 >
                   <SlidersHorizontal aria-hidden="true" size={15} />
                   {t("markersEdit")}

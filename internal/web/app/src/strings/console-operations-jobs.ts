@@ -14,7 +14,7 @@ export const consoleOperationsJobsStrings = {
     jobKindDescRetentionSweep:
       "Permanently removes trash past its retention window and the records and artwork orphaned by it.",
     jobKindDescEventsCompaction:
-      "Prunes disposable events.db rows older than the retention cutoff.",
+      "Deletes routine server events older than the number of days you keep them.",
     jobKindDescDatabaseBackup: "Writes a backup of the server databases.",
     jobKindDescEntityEnrichment:
       "Looks up details such as genres from online sources for items whose files lack them.",
@@ -75,7 +75,7 @@ export const consoleOperationsJobsStrings = {
     jobKindDescRetentionSweep:
       "Supprime définitivement le contenu de la corbeille dont la durée de conservation est dépassée, ainsi que les enregistrements et illustrations devenus orphelins.",
     jobKindDescEventsCompaction:
-      "Purge les lignes jetables d’events.db antérieures à la limite de conservation.",
+      "Supprime les événements courants du serveur plus anciens que la durée de conservation choisie.",
     jobKindDescDatabaseBackup: "Écrit une sauvegarde des bases de données du serveur.",
     jobKindDescEntityEnrichment:
       "Recherche en ligne des informations comme les genres pour les éléments dont les fichiers n’en ont pas.",
@@ -137,7 +137,7 @@ export const consoleOperationsJobsStrings = {
     jobKindDescRetentionSweep:
       "Entfernt endgültig Papierkorbinhalte, deren Aufbewahrungsfrist abgelaufen ist, sowie die dadurch verwaisten Einträge und Artworks.",
     jobKindDescEventsCompaction:
-      "Entfernt verzichtbare Zeilen aus events.db, die älter als die Aufbewahrungsgrenze sind.",
+      "Löscht gewöhnliche Serverereignisse, die älter als die gewählte Aufbewahrungsdauer sind.",
     jobKindDescDatabaseBackup: "Schreibt eine Sicherung der Server-Datenbanken.",
     jobKindDescEntityEnrichment:
       "Sucht online nach Angaben wie Genres für Einträge, deren Dateien keine enthalten.",
@@ -199,7 +199,7 @@ export const consoleOperationsJobsStrings = {
     jobKindDescRetentionSweep:
       "Elimina definitivamente el contenido de la papelera que superó su periodo de retención, junto con los registros e ilustraciones que quedan huérfanos.",
     jobKindDescEventsCompaction:
-      "Purga las filas prescindibles de events.db anteriores al límite de retención.",
+      "Elimina los eventos rutinarios del servidor más antiguos que el plazo de conservación elegido.",
     jobKindDescDatabaseBackup: "Escribe una copia de seguridad de las bases de datos del servidor.",
     jobKindDescEntityEnrichment:
       "Busca en línea datos como los géneros para los elementos cuyos archivos no los tienen.",
@@ -260,7 +260,7 @@ export const consoleOperationsJobsStrings = {
     jobKindDescRetentionSweep:
       "Remove definitivamente os itens da lixeira que passaram do período de retenção, além dos registros e artes que ficaram órfãos.",
     jobKindDescEventsCompaction:
-      "Remove as linhas descartáveis de events.db anteriores ao limite de retenção.",
+      "Exclui eventos rotineiros do servidor mais antigos que o prazo de retenção escolhido.",
     jobKindDescDatabaseBackup: "Grava um backup dos bancos de dados do servidor.",
     jobKindDescEntityEnrichment:
       "Busca on-line dados como gêneros para os itens cujos arquivos não os têm.",

@@ -9,12 +9,14 @@ import {
   STORY_LIBRARY_SETUP,
   STORY_TRASHED_LIBRARIES,
 } from "@/storybook/mockConsoleOps";
+import { createManageMockHandlers, STORY_NAV_OVERRIDE } from "@/storybook/mockManageOps";
 import { Section } from "./Section";
 import { ActivityLog } from "./sections/ActivityLog";
 import { AddLibrary } from "./sections/AddLibrary";
 import { AudiobookHealth } from "./sections/AudiobookHealth";
 import { Capabilities } from "./sections/Capabilities";
 import { DeletedLibraries } from "./sections/DeletedLibraries";
+import { FeedDefaults } from "./sections/FeedDefaults";
 import { ItemReports } from "./sections/ItemReports";
 import { LibraryLock } from "./sections/LibraryLock";
 import { RefreshMetadataButton } from "./sections/LibraryRefreshMetadata";
@@ -25,6 +27,7 @@ import {
   LiveSourceFields,
 } from "./sections/LiveSourceFields";
 import { LiveSourceSettings } from "./sections/LiveSourceSettings";
+import { NavOverridePage } from "./sections/NavOverridePage";
 import { UpdateAwareness } from "./sections/Operations";
 import { OperationsControls } from "./sections/OperationsControls";
 import { PhotoMetadataSetting } from "./sections/PhotoMetadataSetting";
@@ -322,6 +325,33 @@ export const ServerLogsTail: Story = {
   render: () => (
     <ConsoleStoryFrame>
       <ServerLogs />
+    </ConsoleStoryFrame>
+  ),
+};
+
+export const NavOverrideView: Story = {
+  parameters: { mockHandlers: createManageMockHandlers() },
+  render: () => (
+    <ConsoleStoryFrame>
+      <NavOverridePage />
+    </ConsoleStoryFrame>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await waitFor(() => {
+      expect(canvas.getByText("Feature Cinema")).toBeInTheDocument();
+      expect(
+        canvas.getByDisplayValue(STORY_NAV_OVERRIDE.themeAccentColor ?? ""),
+      ).toBeInTheDocument();
+    });
+  },
+};
+
+export const FeedDefaultsView: Story = {
+  parameters: { mockHandlers: createManageMockHandlers() },
+  render: () => (
+    <ConsoleStoryFrame>
+      <FeedDefaults />
     </ConsoleStoryFrame>
   ),
 };

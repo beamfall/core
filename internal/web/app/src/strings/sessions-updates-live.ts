@@ -2,7 +2,7 @@ export const sessionUpdateLiveStrings = {
   en: {
     liveSessionsHeading: "Live sessions",
     liveSessionsLead:
-      "Playback sessions currently active. A restricted session you have not revealed shows its load without its media.",
+      "Playback sessions currently active. A restricted session you have not unlocked shows its load without its media.",
     liveSessionsRefresh: "Refresh",
     liveSessionsEmpty: "No active sessions.",
     liveSessionsUnavailable: "Could not load live sessions.",
@@ -53,7 +53,7 @@ export const sessionUpdateLiveStrings = {
   fr: {
     liveSessionsHeading: "Sessions en direct",
     liveSessionsLead:
-      "Sessions de lecture actuellement actives. Une session restreinte que vous n'avez pas révélée affiche sa charge sans son média.",
+      "Sessions de lecture actuellement actives. Une session restreinte que vous n'avez pas déverrouillée affiche sa charge sans son média.",
     liveSessionsRefresh: "Actualiser",
     liveSessionsEmpty: "Aucune session active.",
     liveSessionsUnavailable: "Impossible de charger les sessions en direct.",
@@ -105,7 +105,7 @@ export const sessionUpdateLiveStrings = {
   de: {
     liveSessionsHeading: "Aktive Sitzungen",
     liveSessionsLead:
-      "Derzeit aktive Wiedergabesitzungen. Eine eingeschränkte Sitzung, die Sie nicht freigeschaltet haben, zeigt ihre Last ohne ihr Medium.",
+      "Derzeit aktive Wiedergabesitzungen. Eine eingeschränkte Sitzung, die du nicht entsperrt hast, zeigt ihre Last ohne ihr Medium.",
     liveSessionsRefresh: "Aktualisieren",
     liveSessionsEmpty: "Keine aktiven Sitzungen.",
     liveSessionsUnavailable: "Aktive Sitzungen konnten nicht geladen werden.",
@@ -156,7 +156,7 @@ export const sessionUpdateLiveStrings = {
   es: {
     liveSessionsHeading: "Sesiones activas",
     liveSessionsLead:
-      "Sesiones de reproducción actualmente activas. Una sesión restringida que no has revelado muestra su carga sin su medio.",
+      "Sesiones de reproducción actualmente activas. Una sesión restringida que no has desbloqueado muestra su carga sin su medio.",
     liveSessionsRefresh: "Actualizar",
     liveSessionsEmpty: "No hay sesiones activas.",
     liveSessionsUnavailable: "No se pudieron cargar las sesiones activas.",
@@ -207,7 +207,7 @@ export const sessionUpdateLiveStrings = {
   pt: {
     liveSessionsHeading: "Sessões ativas",
     liveSessionsLead:
-      "Sessões de reprodução atualmente ativas. Uma sessão restrita que você não revelou mostra a carga sem o mídia.",
+      "Sessões de reprodução atualmente ativas. Uma sessão restrita que você não desbloqueou mostra a carga sem a mídia.",
     liveSessionsRefresh: "Atualizar",
     liveSessionsEmpty: "Nenhuma sessão ativa.",
     liveSessionsUnavailable: "Não foi possível carregar as sessões ativas.",

@@ -2,7 +2,7 @@ export const accessBulkStrings = {
   en: {
     accessSchedulesHeading: "Access schedules",
     accessSchedulesLead:
-      "Server-enforced weekly time windows for a managed profile. An empty schedule means always allowed.",
+      "Set the days and times a child's profile can watch. With no times set, it can watch at any time.",
     accessScheduleProfileLabel: "Profile",
     accessScheduleLoad: "Load schedule",
     accessScheduleAlwaysAllowed: "Always allowed (no windows).",
@@ -54,7 +54,7 @@ export const accessBulkStrings = {
     bulkOpsLead:
       "Edit or organize many items at once. Every change is previewed first and can be undone.",
     bulkEditPreviewHeading: "Bulk edit",
-    bulkEditMediaIDs: "Media IDs (comma-separated)",
+    bulkEditMediaIDs: "Items",
     bulkEditFieldName: "Field name",
     bulkEditFieldValue: "Value",
     bulkEditPreview: "Preview",
@@ -75,7 +75,7 @@ export const accessBulkStrings = {
   fr: {
     accessSchedulesHeading: "Plages d'accès",
     accessSchedulesLead:
-      "Plages horaires hebdomadaires imposées par le serveur pour un profil géré. Une planification vide signifie toujours autorisé.",
+      "Choisissez les jours et les heures où le profil d’un enfant peut regarder. Sans plage horaire, il peut regarder à tout moment.",
     accessScheduleProfileLabel: "Profil",
     accessScheduleLoad: "Charger la planification",
     accessScheduleAlwaysAllowed: "Toujours autorisé (aucune plage).",
@@ -127,7 +127,7 @@ export const accessBulkStrings = {
     bulkOpsLead:
       "Modifiez ou organisez de nombreux éléments à la fois. Chaque modification est d’abord présentée en aperçu et peut être annulée.",
     bulkEditPreviewHeading: "Édition en lot",
-    bulkEditMediaIDs: "Identifiants de médias (séparés par des virgules)",
+    bulkEditMediaIDs: "Éléments",
     bulkEditFieldName: "Nom du champ",
     bulkEditFieldValue: "Valeur",
     bulkEditPreview: "Aperçu",
@@ -148,7 +148,7 @@ export const accessBulkStrings = {
   de: {
     accessSchedulesHeading: "Zugriffszeiten",
     accessSchedulesLead:
-      "Vom Server erzwungene wöchentliche Zeitfenster für ein verwaltetes Profil. Ein leerer Zeitplan bedeutet immer erlaubt.",
+      "Lege fest, an welchen Tagen und zu welchen Zeiten ein Kinderprofil schauen darf. Ohne Zeiten darf es jederzeit schauen.",
     accessScheduleProfileLabel: "Profil",
     accessScheduleLoad: "Zeitplan laden",
     accessScheduleAlwaysAllowed: "Immer erlaubt (keine Fenster).",
@@ -200,7 +200,7 @@ export const accessBulkStrings = {
     bulkOpsLead:
       "Bearbeite oder organisiere viele Elemente auf einmal. Jede Änderung wird zuerst in der Vorschau gezeigt und kann rückgängig gemacht werden.",
     bulkEditPreviewHeading: "Sammelbearbeitung",
-    bulkEditMediaIDs: "Medien-IDs (durch Komma getrennt)",
+    bulkEditMediaIDs: "Elemente",
     bulkEditFieldName: "Feldname",
     bulkEditFieldValue: "Wert",
     bulkEditPreview: "Vorschau",
@@ -221,7 +221,7 @@ export const accessBulkStrings = {
   es: {
     accessSchedulesHeading: "Horarios de acceso",
     accessSchedulesLead:
-      "Franjas horarias semanales impuestas por el servidor para un perfil gestionado. Un horario vacío significa siempre permitido.",
+      "Elige los días y las horas en que un perfil infantil puede ver contenido. Sin horas definidas, puede hacerlo en cualquier momento.",
     accessScheduleProfileLabel: "Perfil",
     accessScheduleLoad: "Cargar horario",
     accessScheduleAlwaysAllowed: "Siempre permitido (sin franjas).",
@@ -272,7 +272,7 @@ export const accessBulkStrings = {
     bulkOpsLead:
       "Edita u organiza muchos elementos a la vez. Cada cambio se previsualiza primero y se puede deshacer.",
     bulkEditPreviewHeading: "Edición masiva",
-    bulkEditMediaIDs: "ID de medios (separados por comas)",
+    bulkEditMediaIDs: "Elementos",
     bulkEditFieldName: "Nombre del campo",
     bulkEditFieldValue: "Valor",
     bulkEditPreview: "Vista previa",
@@ -293,7 +293,7 @@ export const accessBulkStrings = {
   pt: {
     accessSchedulesHeading: "Horários de acesso",
     accessSchedulesLead:
-      "Janelas de tempo semanais impostas pelo servidor para um perfil gerenciado. Um agendamento vazio significa sempre permitido.",
+      "Escolha os dias e horários em que um perfil infantil pode assistir. Sem horários definidos, ele pode assistir a qualquer momento.",
     accessScheduleProfileLabel: "Perfil",
     accessScheduleLoad: "Carregar agendamento",
     accessScheduleAlwaysAllowed: "Sempre permitido (sem janelas).",
@@ -344,7 +344,7 @@ export const accessBulkStrings = {
     bulkOpsLead:
       "Edite ou organize vários itens de uma vez. Cada alteração é pré-visualizada antes e pode ser desfeita.",
     bulkEditPreviewHeading: "Edição em massa",
-    bulkEditMediaIDs: "IDs de mídia (separados por vírgula)",
+    bulkEditMediaIDs: "Itens",
     bulkEditFieldName: "Nome do campo",
     bulkEditFieldValue: "Valor",
     bulkEditPreview: "Pré-visualizar",

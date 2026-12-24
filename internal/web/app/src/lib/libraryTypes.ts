@@ -68,14 +68,20 @@ export function libraryRows(
   types: LibraryTypeInfo[] | null,
   plugins: PluginSummary[],
   sources: boolean,
+  downloads = false,
 ) {
   const allRows = libraries.map((library) => {
     const plugin = plugins.find((p) => p.id === library.pluginID);
     return { library, plugin, controls: libraryControls(library, types, plugin, sources) };
   });
   // Rescan all includes optional source downloads on both management surfaces.
+  // Content, which has the file tools, also lists a source that saves downloads
+  // (`downloads`). The server lists it once, with the other sources.
   return {
-    rows: allRows.filter(({ controls }) => controls.unknownType || controls.source === sources),
+    rows: allRows.filter(
+      ({ controls }) =>
+        controls.unknownType || controls.source === sources || (downloads && controls.scan),
+    ),
     scannable: allRows.filter(({ controls }) => controls.scan).map(({ library }) => library),
     allRows,
   };

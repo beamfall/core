@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CollapsibleCard } from "@/components/beamfall/workbench";
 import { setAdvancedSettings, useAdvancedSettings } from "@/lib/advancedSettings";
 import { I18nProvider } from "@/lib/i18n";
 import { RevealSetting, SettingsMenuIntro } from "./SettingsMenuIntro";
@@ -22,7 +23,7 @@ function Where() {
   return <div data-testid="path">{pathname}</div>;
 }
 
-// A stand-in Playback & sign-in page: the codec control only shows with
+// A stand-in Playback page: the codec control only shows with
 // Advanced settings on, like the real one.
 function ConfigPage() {
   const [advanced] = useAdvancedSettings();
@@ -36,12 +37,11 @@ function ConfigPage() {
         <button type="button">cap</button>
       </div>
       {advanced && (
-        <details>
-          <summary>more</summary>
+        <CollapsibleCard title="more">
           <div data-setting="console.playback.codec">
             <button type="button">codec</button>
           </div>
-        </details>
+        </CollapsibleCard>
       )}
     </div>
   );
@@ -102,14 +102,14 @@ function renderIntro(area: "console" | "manage" = "console") {
 describe("SettingsMenuIntro", () => {
   it("says what the area is for and links to the other one", () => {
     renderIntro("console");
-    expect(screen.getByRole("link", { name: "Organizing media? Go to Manage" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Organizing media? Go to Content" })).toHaveAttribute(
       "href",
       "/manage",
     );
     cleanup();
     renderIntro("manage");
     expect(screen.getByText("Organize media")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Console" })).toHaveAttribute("href", "/console");
+    expect(screen.getByRole("link", { name: "Server" })).toHaveAttribute("href", "/console");
   });
 
   it("opens a found setting and brings it into view with focus", async () => {
@@ -161,7 +161,7 @@ describe("SettingsMenuIntro", () => {
       <MemoryRouter
         initialEntries={[
           {
-            pathname: "/manage/libraries",
+            pathname: "/manage/folders",
             state: { revealSetting: "console.playback.maxTranscodes" },
           },
         ]}
@@ -217,7 +217,7 @@ describe("SettingsMenuIntro", () => {
     const link = within(results)
       .getAllByRole("link")
       .find((a) => a.getAttribute("href") === "/console/backups");
-    expect(link).toHaveTextContent("Console");
+    expect(link).toHaveTextContent("Server");
   });
 
   it("leaves Manage results out for someone who cannot open Manage", async () => {
@@ -226,7 +226,7 @@ describe("SettingsMenuIntro", () => {
     const box = screen.getByRole("searchbox", { name: "Search settings" });
 
     await user.type(box, "purge");
-    expect(screen.getByRole("list", { name: "Search settings" })).toHaveTextContent("Manage");
+    expect(screen.getByRole("list", { name: "Search settings" })).toHaveTextContent("Content");
 
     cleanup();
     session.isManager = false;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  CollapsibleCard,
   EmptyLine,
   ErrorLine,
   ErrorState,
@@ -48,6 +49,8 @@ const WATCHER_STATE_LABELS: Record<string, StringKey> = {
   available: "watcherStateAvailable",
   unavailable: "watcherStateUnavailable",
 };
+
+const WORKING_WATCHER_STATES = new Set(["watching", "available"]);
 
 // The persisted Schedules with enable + structured-trigger editor (ADR-0032),
 // and the read-only per-Library Watcher status. These render on the Console's
@@ -221,130 +224,131 @@ function ScheduleRow({
   };
 
   return (
-    <div className="manage-fieldrow">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="font-semibold text-[var(--text-primary)]">
-            {jobKindLabel(schedule.jobKind, t)}
-          </span>
-          {library && <span className="break-all text-sm text-muted-foreground">{library}</span>}
-          {schedule.orphaned && (
-            <span className="bf-label-with-tip">
-              <StatusBadge state="amber">{t("orphaned")}</StatusBadge>
-              <HelpTip label={t("orphaned")} text="manageScheduleOrphanedHelp" />
-            </span>
-          )}
-        </div>
-        <Label className="flex items-center gap-2">
-          <Switch
-            checked={schedule.enabled}
-            onCheckedChange={(checked) => onToggle(schedule, checked)}
-          />
-          <span>{t("scheduleEnabled")}</span>
-        </Label>
-      </div>
+    <div className="manage-fieldrow flex items-start gap-3">
+      <CollapsibleCard
+        flush
+        level={3}
+        className="is-row min-w-0 flex-1"
+        title={jobKindLabel(schedule.jobKind, t)}
+        lead={[library, `${t("nextDue")}: ${formatDateTime(schedule.nextDue)}`]
+          .filter(Boolean)
+          .join(" · ")}
+      >
+        <p className="text-sm text-muted-foreground">
+          {renderTrigger(schedule.trigger, t)} · {t("lastEnqueued")}:{" "}
+          {formatDateTime(schedule.lastEnqueued)}
+        </p>
 
-      <p className="mt-1 text-sm text-muted-foreground">
-        {renderTrigger(schedule.trigger, t)} · {t("nextDue")}: {formatDateTime(schedule.nextDue)} ·{" "}
-        {t("lastEnqueued")}: {formatDateTime(schedule.lastEnqueued)}
-      </p>
-
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span className="bf-label-with-tip" data-setting="console.operations.scheduleRepeat">
-          <Select
-            value={kind}
-            onValueChange={(v) => {
-              setSaved(false);
-              setKind(v as TriggerKind);
-            }}
-          >
-            <SelectTrigger className="w-32" aria-label={t("manageScheduleRepeat")}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="every">{t("every")}</SelectItem>
-              <SelectItem value="daily">{t("daily")}</SelectItem>
-              <SelectItem value="weekly">{t("weekly")}</SelectItem>
-            </SelectContent>
-          </Select>
-          <HelpTip label={t("manageScheduleRepeat")} text="manageScheduleRepeatHelp" />
-        </span>
-
-        {kind === "every" && (
-          <>
-            <NumberField
-              label={t("every")}
-              min={1}
-              max={999}
-              value={fields.n}
-              onChange={(n) => setField("n", n)}
-            />
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="bf-label-with-tip" data-setting="console.operations.scheduleRepeat">
             <Select
-              value={fields.unit}
-              onValueChange={(v) => setField("unit", v as "minutes" | "hours")}
+              value={kind}
+              onValueChange={(v) => {
+                setSaved(false);
+                setKind(v as TriggerKind);
+              }}
             >
-              <SelectTrigger className="w-28" aria-label={t("scheduleUnit")}>
+              <SelectTrigger className="w-32" aria-label={t("manageScheduleRepeat")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="minutes">{t("minutes")}</SelectItem>
-                <SelectItem value="hours">{t("hours")}</SelectItem>
+                <SelectItem value="every">{t("every")}</SelectItem>
+                <SelectItem value="daily">{t("daily")}</SelectItem>
+                <SelectItem value="weekly">{t("weekly")}</SelectItem>
               </SelectContent>
             </Select>
-          </>
-        )}
+            <HelpTip label={t("manageScheduleRepeat")} text="manageScheduleRepeatHelp" />
+          </span>
 
-        {kind === "weekly" && (
-          <Select
-            value={String(fields.weekday)}
-            onValueChange={(v) => setField("weekday", Number(v))}
+          {kind === "every" && (
+            <>
+              <NumberField
+                label={t("every")}
+                min={1}
+                max={999}
+                value={fields.n}
+                onChange={(n) => setField("n", n)}
+              />
+              <Select
+                value={fields.unit}
+                onValueChange={(v) => setField("unit", v as "minutes" | "hours")}
+              >
+                <SelectTrigger className="w-28" aria-label={t("scheduleUnit")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="minutes">{t("minutes")}</SelectItem>
+                  <SelectItem value="hours">{t("hours")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </>
+          )}
+
+          {kind === "weekly" && (
+            <Select
+              value={String(fields.weekday)}
+              onValueChange={(v) => setField("weekday", Number(v))}
+            >
+              <SelectTrigger className="w-32" aria-label={t("weekday")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {WEEKDAY_KEYS.map((key, index) => (
+                  <SelectItem key={key} value={String(index)}>
+                    {t(key)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
+          {(kind === "weekly" || kind === "daily") && (
+            <span data-setting="console.operations.scheduleTime">
+              <TimeOfDaySelect
+                value={fields.hour * 60 + fields.minute}
+                onChange={(minute) => {
+                  setSaved(false);
+                  setFields((prev) => ({
+                    ...prev,
+                    hour: Math.floor(minute / 60),
+                    minute: minute % 60,
+                  }));
+                }}
+                aria-label={t("manageScheduleTime")}
+                className="min-w-24"
+              />
+            </span>
+          )}
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={saving}
+            onClick={() => void handleSave()}
           >
-            <SelectTrigger className="w-32" aria-label={t("weekday")}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {WEEKDAY_KEYS.map((key, index) => (
-                <SelectItem key={key} value={String(index)}>
-                  {t(key)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-
-        {(kind === "weekly" || kind === "daily") && (
-          <span data-setting="console.operations.scheduleTime">
-            <TimeOfDaySelect
-              value={fields.hour * 60 + fields.minute}
-              onChange={(minute) => {
-                setSaved(false);
-                setFields((prev) => ({
-                  ...prev,
-                  hour: Math.floor(minute / 60),
-                  minute: minute % 60,
-                }));
-              }}
-              aria-label={t("manageScheduleTime")}
-              className="min-w-24"
-            />
-          </span>
-        )}
-
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={saving}
-          onClick={() => void handleSave()}
-        >
-          {t("save")}
-        </Button>
-        {saved && (
-          <span role="status" className="text-xs text-muted-foreground">
-            {t("manageSaved")}
-          </span>
-        )}
-      </div>
+            {t("save")}
+          </Button>
+          {saved && (
+            <span role="status" className="text-xs text-muted-foreground">
+              {t("manageSaved")}
+            </span>
+          )}
+        </div>
+      </CollapsibleCard>
+      {schedule.orphaned && (
+        <span className="bf-label-with-tip mt-1">
+          <StatusBadge state="amber">{t("orphaned")}</StatusBadge>
+          <HelpTip label={t("orphaned")} text="manageScheduleOrphanedHelp" />
+        </span>
+      )}
+      <Label className="mt-1.5 flex items-center gap-2">
+        <Switch
+          checked={schedule.enabled}
+          onCheckedChange={(checked) => onToggle(schedule, checked)}
+        />
+        <span>{t("scheduleEnabled")}</span>
+      </Label>
     </div>
   );
 }
@@ -406,6 +410,9 @@ function WatcherSection() {
     <ManageSection
       title={t("watcherStatusHeading")}
       collapsible
+      defaultOpen={
+        loadFailed || statuses.some((status) => !WORKING_WATCHER_STATES.has(status.state))
+      }
       lead={t("watcherStatusLead")}
       actions={
         <Button type="button" variant="outline" size="sm" onClick={load}>

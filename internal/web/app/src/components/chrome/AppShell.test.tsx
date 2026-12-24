@@ -70,6 +70,11 @@ vi.mock("@/lib/session", () => ({
   }),
 }));
 
+/** The open account menu; the header links the same areas by the same names. */
+function accountPanel() {
+  return within(document.querySelector<HTMLElement>(".bf-account-panel")!);
+}
+
 function renderShell(path = "/", displayLocale?: string) {
   return render(
     <I18nProvider
@@ -124,12 +129,11 @@ describe("AppShell host chrome suppression", () => {
     sessionState.isManager = true;
     sessionState.signedIn = true;
     renderShell();
-    expect(screen.getByRole("link", { name: "Console" })).toHaveAttribute("href", "/console");
-    expect(screen.queryByRole("link", { name: "Manage libraries" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Server" })).toHaveAttribute("href", "/console");
 
     await user.click(screen.getByRole("button", { name: "Profile menu for Owner" }));
 
-    expect(screen.getByRole("link", { name: "Manage libraries" })).toHaveAttribute(
+    expect(accountPanel().getByRole("link", { name: "Content" })).toHaveAttribute(
       "href",
       "/manage",
     );
@@ -143,7 +147,7 @@ describe("AppShell host chrome suppression", () => {
     );
 
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("link", { name: "Manage libraries" })).toBeNull();
+    expect(document.querySelector(".bf-account-panel")).toBeNull();
     expect(screen.getByRole("button", { name: "Profile menu for Owner" })).toHaveFocus();
   });
 
@@ -153,15 +157,15 @@ describe("AppShell host chrome suppression", () => {
     const user = userEvent.setup();
     sessionState.signedIn = true;
     renderShell();
-    expect(screen.getByRole("link", { name: "Console" })).toHaveAttribute("href", "/console");
+    expect(screen.getByRole("link", { name: "Server" })).toHaveAttribute("href", "/console");
 
     await user.click(screen.getByRole("button", { name: "Profile menu for Owner" }));
 
-    expect(screen.getByRole("link", { name: "Server console" })).toHaveAttribute(
+    expect(accountPanel().getByRole("link", { name: "Server" })).toHaveAttribute(
       "href",
       "/console",
     );
-    expect(screen.queryByRole("link", { name: "Manage libraries" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Content" })).toBeNull();
     expect(screen.queryByText("MANAGER")).toBeNull();
   });
 
@@ -171,15 +175,12 @@ describe("AppShell host chrome suppression", () => {
     sessionState.isManager = true;
     sessionState.profileKind = "managed";
     renderShell();
-    expect(screen.queryByRole("link", { name: "Console" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Server" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Profile menu for Owner" }));
 
-    expect(screen.queryByRole("link", { name: "Console" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Manage libraries" })).toHaveAttribute(
-      "href",
-      "/manage",
-    );
+    expect(screen.queryByRole("link", { name: "Server" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Content" })).toHaveAttribute("href", "/manage");
   });
 
   it("shows running jobs in the header activity link for managers", async () => {
@@ -498,7 +499,7 @@ describe("AppShell library sidebar", () => {
       const banner = screen.getByRole("banner");
       expect(within(banner).getByRole("button", { name: "Navigation" })).toBeInTheDocument();
       expect(within(banner).getByRole("link", { name: /Notifications/ })).toBeInTheDocument();
-      expect(within(banner).queryByRole("link", { name: "Console" })).toBeNull();
+      expect(within(banner).queryByRole("link", { name: "Server" })).toBeNull();
       expect(within(banner).queryByRole("link", { name: /Activity|job running/ })).toBeNull();
 
       await user.click(within(banner).getByRole("button", { name: "Profile menu for Owner" }));
@@ -506,14 +507,8 @@ describe("AppShell library sidebar", () => {
         "href",
         "/profiles",
       );
-      expect(screen.getByRole("link", { name: "Server console" })).toHaveAttribute(
-        "href",
-        "/console",
-      );
-      expect(screen.getByRole("link", { name: "Manage libraries" })).toHaveAttribute(
-        "href",
-        "/manage",
-      );
+      expect(screen.getByRole("link", { name: "Server" })).toHaveAttribute("href", "/console");
+      expect(screen.getByRole("link", { name: "Content" })).toHaveAttribute("href", "/manage");
       expect(await screen.findByRole("link", { name: "1 job running" })).toHaveAttribute(
         "href",
         "/console/operations",
@@ -542,15 +537,15 @@ describe("AppShell library sidebar", () => {
 describe("AppShell area switch", () => {
   const AREAS = [
     ["Viewer", "/"],
-    ["Manage", "/manage"],
-    ["Console", "/console"],
+    ["Content", "/manage"],
+    ["Server", "/console"],
   ] as const;
   const STARTS = [
     ["Viewer", "/"],
     ["Viewer", "/n/space"],
-    ["Manage", "/manage/tags"],
-    ["Console", "/console"],
-    ["Console", "/console/operations"],
+    ["Content", "/manage/tags"],
+    ["Server", "/console"],
+    ["Server", "/console/operations"],
   ] as const;
 
   function PathProbe() {
@@ -607,7 +602,7 @@ describe("AppShell area switch", () => {
     const names = within(areaNav())
       .getAllByRole("link")
       .map((link) => link.textContent);
-    expect(names).toEqual(["Viewer", "Console"]);
+    expect(names).toEqual(["Viewer", "Server"]);
   });
 
   it("shows no switch to a managed Profile, who has only the Viewer", () => {
@@ -638,7 +633,7 @@ describe("AppShell area switch", () => {
     });
 
     function toggle() {
-      return within(areaNav()).getByRole("button", { name: "Manage" });
+      return within(areaNav()).getByRole("button", { name: "Content" });
     }
 
     it("folds the areas behind one button naming the current area", async () => {
@@ -651,8 +646,8 @@ describe("AppShell area switch", () => {
       expect(toggle()).toHaveAttribute("aria-expanded", "true");
       expect(toggle()).toHaveFocus();
       const links = within(areaNav()).getAllByRole("link");
-      expect(links.map((link) => link.textContent)).toEqual(["Viewer", "Manage", "Console"]);
-      expect(within(areaNav()).getByRole("link", { name: "Manage" })).toHaveAttribute(
+      expect(links.map((link) => link.textContent)).toEqual(["Viewer", "Content", "Server"]);
+      expect(within(areaNav()).getByRole("link", { name: "Content" })).toHaveAttribute(
         "aria-current",
         "true",
       );
@@ -688,9 +683,9 @@ describe("AppShell area switch", () => {
       const user = userEvent.setup();
       renderAt("/manage/tags");
       await user.click(toggle());
-      await user.click(within(areaNav()).getByRole("link", { name: "Console" }));
+      await user.click(within(areaNav()).getByRole("link", { name: "Server" }));
       expect(screen.getByTestId("path")).toHaveTextContent("/console");
-      const consoleToggle = within(areaNav()).getByRole("button", { name: "Console" });
+      const consoleToggle = within(areaNav()).getByRole("button", { name: "Server" });
       expect(consoleToggle).toHaveAttribute("aria-expanded", "false");
     });
   });

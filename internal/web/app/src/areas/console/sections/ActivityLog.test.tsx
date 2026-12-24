@@ -61,7 +61,7 @@ describe("Console Activity log", () => {
     renderLog();
 
     expect(await screen.findByText("Alex moved an item to Trash")).toBeInTheDocument();
-    expect(screen.getByText("Alex unlocked the Console")).toBeInTheDocument();
+    expect(screen.getByText("Alex unlocked server settings")).toBeInTheDocument();
     expect(screen.getByText("Widget frobnicate all")).toBeInTheDocument();
     expect(screen.queryByText("media.trash")).not.toBeInTheDocument();
     expect(screen.queryByText("widget.frobnicate_all")).not.toBeInTheDocument();
@@ -103,7 +103,7 @@ describe("Console Activity log", () => {
     const filters = within(await screen.findByRole("group", { name: "Category" }));
     await user.click(filters.getByRole("button", { name: /Security/ }));
 
-    expect(screen.getByText("Alex unlocked the Console")).toBeInTheDocument();
+    expect(screen.getByText("Alex unlocked server settings")).toBeInTheDocument();
     expect(screen.queryByText("Alex moved an item to Trash")).not.toBeInTheDocument();
     expect(screen.getByText("Showing 1 of 3 loaded events")).toBeInTheDocument();
 
@@ -117,7 +117,7 @@ describe("Console Activity log", () => {
 
     const search = await screen.findByRole("searchbox", { name: "Search activity" });
     await user.type(search, "admin.login");
-    expect(screen.getByText("Alex unlocked the Console")).toBeInTheDocument();
+    expect(screen.getByText("Alex unlocked server settings")).toBeInTheDocument();
     expect(screen.queryByText("Alex moved an item to Trash")).not.toBeInTheDocument();
 
     await user.clear(search);

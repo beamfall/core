@@ -97,6 +97,8 @@ export function DeviceUploadGrants() {
     <Section
       heading="deviceUploadGrantsHeading"
       lead="deviceUploadGrantsLead"
+      collapsible
+      defaultOpen={failed || grants.length > 0}
       actions={
         <Button variant="outline" size="sm" onClick={() => void refresh()}>
           <RefreshCw className="console-nav-icon" aria-hidden />

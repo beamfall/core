@@ -175,7 +175,7 @@ describe("TagsPage", () => {
     renderPage();
     await ready();
 
-    await user.type(screen.getByLabelText("Target ID"), "media-7f3a{Enter}");
+    await user.type(screen.getByLabelText("Item to tag"), "media-7f3a{Enter}");
     // Picking loads at once; there is no separate Load button (CORE-4062).
     expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
 
@@ -202,7 +202,7 @@ describe("TagsPage", () => {
     await ready();
 
     // Picking a target loads it at once; picking another drops the first load.
-    const target = screen.getByLabelText("Target ID");
+    const target = screen.getByLabelText("Item to tag");
     await user.type(target, "media-a{Enter}");
     await user.clear(target);
     await user.type(target, "media-b{Enter}");
@@ -286,7 +286,7 @@ describe("TagsPage", () => {
     renderPage();
     await ready();
 
-    await user.type(screen.getByLabelText("Target ID"), "media-1{Enter}");
+    await user.type(screen.getByLabelText("Item to tag"), "media-1{Enter}");
     const alert = await screen.findByRole("alert");
     expect(alert.closest("[data-slot='card']")).toHaveTextContent("Assign");
   });

@@ -62,5 +62,5 @@
   "station.reason.shared": "Lié par {title}",
   "station.short": "Peu de titres correspondent, cette radio est donc courte.",
   "watch_party.participant_fallback": "Participant",
-  "workflow.capability_disabled": "Cette fonctionnalité est désactivée dans Console → Fonctions facultatives."
+  "workflow.capability_disabled": "Cette fonctionnalité est désactivée dans Serveur → Fonctions facultatives."
 }

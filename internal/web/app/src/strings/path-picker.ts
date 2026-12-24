@@ -1,6 +1,5 @@
 export const pathPickerStrings = {
   en: {
-    stagePathPickerRoot: "Add folder",
     pathPickerBrowser: "Folder browser",
     pathPickerLocation: "Current location",
     pathPickerLocations: "Locations",
@@ -33,7 +32,6 @@ export const pathPickerStrings = {
     pathPickerUnavailable: "Path picker unavailable for this destination.",
   },
   fr: {
-    stagePathPickerRoot: "Ajouter une racine",
     pathPickerBrowser: "Navigateur de dossiers",
     pathPickerLocation: "Emplacement actuel",
     pathPickerLocations: "Emplacements",
@@ -69,7 +67,6 @@ export const pathPickerStrings = {
     pathPickerUnavailable: "Sélecteur de chemin indisponible pour cette destination.",
   },
   de: {
-    stagePathPickerRoot: "Stammordner hinzufügen",
     pathPickerBrowser: "Ordnerauswahl",
     pathPickerLocation: "Aktueller Ort",
     pathPickerLocations: "Orte",
@@ -104,7 +101,6 @@ export const pathPickerStrings = {
     pathPickerUnavailable: "Pfadauswahl für dieses Ziel nicht verfügbar.",
   },
   es: {
-    stagePathPickerRoot: "Añadir raíz",
     pathPickerBrowser: "Explorador de carpetas",
     pathPickerLocation: "Ubicación actual",
     pathPickerLocations: "Ubicaciones",
@@ -139,7 +135,6 @@ export const pathPickerStrings = {
     pathPickerUnavailable: "El selector de rutas no está disponible para este destino.",
   },
   pt: {
-    stagePathPickerRoot: "Adicionar raiz",
     pathPickerBrowser: "Navegador de pastas",
     pathPickerLocation: "Local atual",
     pathPickerLocations: "Locais",

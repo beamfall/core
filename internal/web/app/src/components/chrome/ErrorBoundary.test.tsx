@@ -91,7 +91,7 @@ describe("AreaErrorBoundary", () => {
     }
     const view = render(
       <I18nProvider>
-        <AreaErrorBoundary resetKey="/manage/libraries">
+        <AreaErrorBoundary resetKey="/manage/folders">
           <Flaky />
         </AreaErrorBoundary>
       </I18nProvider>,

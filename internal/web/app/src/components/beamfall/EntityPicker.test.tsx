@@ -108,6 +108,12 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+// Pasted, not typed: on a busy machine a pause between keys starts extra searches.
+async function search(text: string) {
+  await userEvent.click(screen.getByRole("combobox"));
+  await userEvent.paste(text);
+}
+
 describe("EntityPicker", () => {
   it("is a labelled ARIA combobox", () => {
     wrap(<Single onChange={vi.fn()} />);
@@ -130,7 +136,7 @@ describe("EntityPicker", () => {
     respond([mediaRow]);
     const onChange = vi.fn();
     wrap(<Single onChange={onChange} />);
-    await userEvent.type(screen.getByRole("combobox"), "harb");
+    await search("harb");
     expect(await screen.findByRole("option", { name: /Harbor Lights/ })).toBeInTheDocument();
     expect(tracked()).toHaveBeenCalledWith("harb", "keyword", expect.anything(), {
       offset: 0,
@@ -157,7 +163,7 @@ describe("EntityPicker", () => {
     respond([mediaRow, entityRow]);
     const onChange = vi.fn();
     wrap(<Single onChange={onChange} />);
-    await userEvent.type(screen.getByRole("combobox"), "harbor");
+    await search("harbor");
     const option = await screen.findByRole("option", { name: /Harbor Lights/ });
     // Media-only picker hides the Entity row.
     expect(screen.queryByRole("option", { name: /Harbor Series/ })).toBeNull();
@@ -195,7 +201,7 @@ describe("EntityPicker", () => {
       .mockResolvedValueOnce({ mode: "keyword", items: media, hasMore: true })
       .mockResolvedValueOnce({ mode: "keyword", items: [entityRow], hasMore: false });
     wrap(<Single onChange={vi.fn()} kind="entity" />);
-    await userEvent.type(screen.getByRole("combobox"), "harbor");
+    await search("harbor");
     expect(await screen.findByRole("option", { name: /Harbor Series/ })).toBeInTheDocument();
     expect(tracked().mock.calls[1]?.[3]).toEqual({ offset: 16, limit: 16 });
   });
@@ -204,7 +210,7 @@ describe("EntityPicker", () => {
     const media = Array.from({ length: 16 }, (_, i) => ({ ...mediaRow, id: `m-${i}` }));
     tracked().mockResolvedValue({ mode: "keyword", items: media, hasMore: true });
     wrap(<Single onChange={vi.fn()} kind="entity" />);
-    await userEvent.type(screen.getByRole("combobox"), "harbor");
+    await search("harbor");
     expect(
       await screen.findByText("No matches in the first results. Try a longer title."),
     ).toBeInTheDocument();
@@ -215,7 +221,7 @@ describe("EntityPicker", () => {
     respond([entityRow]);
     const onChange = vi.fn();
     wrap(<Single onChange={onChange} kind="any" />);
-    await userEvent.type(screen.getByRole("combobox"), "harbor");
+    await search("harbor");
     await userEvent.click(await screen.findByRole("option", { name: /Harbor Series/ }));
     expect(onChange).toHaveBeenCalledWith("e-1");
     expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/entity/e-1");
@@ -226,7 +232,7 @@ describe("EntityPicker", () => {
     respond([]);
     const onChange = vi.fn();
     wrap(<Single onChange={onChange} />);
-    await userEvent.type(screen.getByRole("combobox"), "abc123");
+    await search("abc123");
     expect(await screen.findByText("No items match.")).toBeInTheDocument();
     await screen.findByRole("option", { name: "Use this ID: abc123" });
     await userEvent.keyboard("{Enter}");
@@ -237,7 +243,7 @@ describe("EntityPicker", () => {
   it("says search is unavailable and still offers the pasted ID", async () => {
     searchFailure.on = true;
     wrap(<Single onChange={vi.fn()} />);
-    await userEvent.type(screen.getByRole("combobox"), "abc123");
+    await search("abc123");
     expect(
       await screen.findByText("Search is unavailable. You can still paste an ID."),
     ).toBeInTheDocument();
@@ -248,7 +254,7 @@ describe("EntityPicker", () => {
     respond([]);
     const onChange = vi.fn();
     wrap(<Single onChange={onChange} />);
-    await userEvent.type(screen.getByRole("combobox"), "abc123");
+    await search("abc123");
     await screen.findByRole("option", { name: "Use this ID: abc123" });
     await userEvent.keyboard("{Enter}");
     await userEvent.click(screen.getByRole("button", { name: "Clear" }));

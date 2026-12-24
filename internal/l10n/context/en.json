@@ -62,5 +62,5 @@
   "station.reason.shared": "Short explanation shown to a user on a generated Station item linked through a shared entity; {title} is the shared entity's name.",
   "station.short": "Notice shown to a user on a generated Station when only a few tracks matched so the station is short.",
   "watch_party.participant_fallback": "Fallback name shown in Watch Party notifications and UI when a participant has no display name.",
-  "workflow.capability_disabled": "Refusal message shown to a user when a requested workflow is disabled under Console -> Optional features."
+  "workflow.capability_disabled": "Refusal message shown to a user when a requested workflow is disabled under Server -> Optional features."
 }

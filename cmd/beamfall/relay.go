@@ -132,7 +132,7 @@ func relayConnect(ctx context.Context, dataDir, source string, stdin io.Reader, 
 	if previous.Hostname != "" && previous.Hostname != connection.Hostname {
 		_, _ = fmt.Fprintf(stdout, "The hostname changed from %s. If the server uses a relay certificate (BEAMFALL_RELAY_TLS_BUNDLE), it was issued for the old name: replace it with one for %s, or remove the setting.\n", previous.Hostname, connection.Hostname)
 	}
-	_, err = fmt.Fprintf(stdout, "Saved. Start Beamfall; the Console reports when it is connected as %s.\nBrowsers, Cast and Android playback also need a public certificate: see `beamfall relay certificate-request --help`.\nDelete the connection file: it holds this server's relay secret.\n", connection.Hostname)
+	_, err = fmt.Fprintf(stdout, "Saved. Start Beamfall; the web app reports when it is connected as %s.\nBrowsers, Cast and Android playback also need a public certificate: see `beamfall relay certificate-request --help`.\nDelete the connection file: it holds this server's relay secret.\n", connection.Hostname)
 	return err
 }
 
@@ -197,7 +197,7 @@ func relayStatus(ctx context.Context, dataDir string, stdout io.Writer) error {
 		_, err = fmt.Fprintln(stdout, "No relay connection is saved.")
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "Relay:    %s\nHostname: %s\nThe Console reports whether the running server is connected.\n", saved.Endpoint, saved.Hostname)
+	_, err = fmt.Fprintf(stdout, "Relay:    %s\nHostname: %s\nThe web app reports whether the running server is connected.\n", saved.Endpoint, saved.Hostname)
 	return err
 }
 

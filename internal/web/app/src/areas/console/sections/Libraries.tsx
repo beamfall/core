@@ -26,6 +26,7 @@ import {
   ROOT_PROBLEM_LABEL,
   type RootProblemReason,
 } from "@/components/beamfall/LibraryRootHealth";
+import { SourceHealthNote } from "@/components/beamfall/SourceHealthNote";
 import {
   CollapsibleCard,
   EmptyState,
@@ -65,6 +66,7 @@ import {
   setLibraryRestricted,
   setLibraryRoots,
   setLibraryShowOnHome,
+  setLibraryWatchHistory,
   setScheduleEnabled,
   setScheduleTrigger,
   setSkipDetectionEnabled,
@@ -393,6 +395,11 @@ function LibraryCard({
     onChanged();
   }
 
+  async function toggleWatchHistory(enabled: boolean) {
+    await setLibraryWatchHistory(library.id, enabled);
+    onChanged();
+  }
+
   // Restricting moves the reveal boundary, so the server needs this session
   // revealed; navigation follows the change at once (CORE-2463).
   const [restrictedError, setRestrictedError] = useState("");
@@ -502,6 +509,9 @@ function LibraryCard({
           <RescanStatus libraryID={library.id} hasRoots={roots.length > 0} />
         </div>
       )}
+      <div className="px-4 pt-3 empty:hidden">
+        <SourceHealthNote sourceHealth={library.sourceHealth} />
+      </div>
       {/* A library that already has folders opens folded, so a server with many
           libraries lists them in a screen or two (CORE-1123); one still being
           set up, or with a folder the server cannot find, opens on its folders. */}
@@ -517,7 +527,7 @@ function LibraryCard({
         }
       >
         <div className="space-y-4 px-4 pb-4">
-          <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             {!folders ? (
               liveSourceEntry && (
                 <div id={foldersID}>
@@ -632,6 +642,13 @@ function LibraryCard({
                   checked={library.showOnHome !== false}
                   onChange={(c) => void toggleShowOnHome(c)}
                 />
+                <SettingRow
+                  label={t("libraryWatchHistory")}
+                  help={t("libraryWatchHistoryHelp")}
+                  setting="console.libraries.watchHistory"
+                  checked={library.watchHistory !== false}
+                  onChange={(c) => void toggleWatchHistory(c)}
+                />
                 {scannable && schedule && (
                   <ScanTimerRows schedule={schedule} onSaved={setSavedSchedule} />
                 )}
@@ -707,7 +724,7 @@ function LibraryCard({
               </section>
             </Advanced>
           )}
-          <LibraryLock libraryID={library.id} />
+          <LibraryLock key={library.id} libraryID={library.id} />
         </div>
         <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-hairline)] px-4 py-3">
           <RefreshMetadataButton libraryID={library.id} />
@@ -873,6 +890,9 @@ function LibrarySettings({ sources }: { sources: boolean }) {
     }
   }
   const empty = !firstLoad && !libs.failed && rows.length === 0;
+  // An empty Libraries page starts with the form; Sources are optional, so
+  // their longer form waits for its button (CORE-5036).
+  const setupOpen = adding || (empty && !sources);
   const skipDetectionByLibrary = new Map(
     (skipDetection.data ?? []).map((info) => [info.libraryID, info.enabled]),
   );
@@ -894,7 +914,7 @@ function LibrarySettings({ sources }: { sources: boolean }) {
             <RefreshCw className="console-nav-icon" aria-hidden />
           </Button>
           {!sources && scannable.length > 0 && <RescanAllButton libraries={scannable} />}
-          {!adding && !empty && (
+          {!setupOpen && (
             <Button size="sm" onClick={() => setShowPicker(true)}>
               <Plus className="console-nav-icon" aria-hidden />
               {t(sources ? "addLibrarySource" : "taskAddLibrary")}
@@ -904,11 +924,11 @@ function LibrarySettings({ sources }: { sources: boolean }) {
       }
     >
       {!sources && <MissingProviderKeys libraries={libs.data} />}
-      {types.failed && !adding && !empty && (
+      {types.failed && !setupOpen && (
         <ErrorState message="libraryTypesFailed" onRetry={() => void types.refresh()} />
       )}
 
-      {(adding || empty) && (
+      {setupOpen && (
         <LibrarySetup
           key={adding ? addHash : group}
           types={types}
@@ -981,7 +1001,7 @@ function LibrarySettings({ sources }: { sources: boolean }) {
         ) : empty ? (
           <EmptyState message={sources ? "manageSourcesEmpty" : "manageFilesEmpty"} />
         ) : (
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             {rows.map(({ library, controls, plugin }) => (
               <LibraryCard
                 key={library.id}
