@@ -283,4 +283,10 @@ package store
 // CORE-5034 adds 0198_library_watch_history, one defaulted integer column on
 // library read with the Library list and by one primary-key lookup per playback
 // report, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 189
+// CORE-5068 adds 0199_device_oidc_subject_key on device for OIDC unlink
+// revocation, off the entity-query hot path.
+// CORE-5068 adds 0200_integration_session_hash, verified by session primary
+// key only during compatibility authentication, outside entity queries.
+// CORE-5068 adds 0201_revoke_unattributed_oidc_devices, a one-time data
+// revocation with no schema or query change.
+const schemaFreezeCatalogMigrations = 192

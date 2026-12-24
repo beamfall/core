@@ -76,6 +76,7 @@ var resultTypes = map[string]any{
 	"ambientqueue":                  SourceItem{},
 	"currentsession":                SessionInfo{},
 	"profiles":                      ProfileSummary{},
+	"profilepingrid":                ProfilePinGrid{},
 	"search":                        SourceItem{},
 	"searchresult":                  SearchResultResponse{},
 	"semanticcapability":            SemanticCapabilityInfo{},

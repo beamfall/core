@@ -1373,6 +1373,11 @@
       "tier": "session"
     },
     {
+      "field": "profilepingrid",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "profiles",
       "effect": "read",
       "tier": "session"
@@ -59883,6 +59888,24 @@
         {
           "name": "sourceLibraryID",
           "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "profilepingrid",
+      "kind": "object",
+      "children": [
+        {
+          "name": "positions",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "list",
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          }
         }
       ]
     },

@@ -293,6 +293,7 @@ var originalScopedFields = []string{
 	"pinartworkcandidate",
 	"plugins",
 	"profiles",
+	"profilepingrid",
 	"profilesessions", // AV-3 (ADR-0035 §7): Profile-scoped active-session enumeration
 	"purgetrash",
 	"qualitypolicy",
@@ -730,7 +731,7 @@ func TestFieldHandlerWireMetadataExceptions(t *testing.T) {
 		"duplicatecopies":      {"duplicateCopies", "trash", fieldRead, roleSession | roleManager, fieldDispatchPlan{35}},
 		"reveal":               {"reveal", "reveal", fieldMutation, roleSession, fieldDispatchPlan{25}},
 		"relock":               {"relock", "reveal", fieldMutation, roleSession, fieldDispatchPlan{25}},
-		"setrevealpin":         {"setRevealPin", "reveal", fieldMutation, roleSession | roleManager, fieldDispatchPlan{25}},
+		"setrevealpin":         {"setRevealPin", "reveal", fieldMutation, roleSession | roleManager | roleAdmin | roleAdultProfile, fieldDispatchPlan{25}},
 		"queueadd":             {"queueAdd", "queue", fieldMutation, roleSession, fieldDispatchPlan{30}},
 		"queueclear":           {"queueClear", "queue", fieldMutation, roleSession, fieldDispatchPlan{30}},
 		"queuemove":            {"queueMove", "queue", fieldMutation, roleSession, fieldDispatchPlan{30}},

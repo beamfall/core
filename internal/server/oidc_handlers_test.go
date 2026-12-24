@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/oidc"
+	"github.com/beamfall/core/internal/store"
 )
 
 func signTestEdDSAJWT(t *testing.T, priv ed25519.PrivateKey, kid string, claims map[string]any) string {
@@ -500,5 +502,48 @@ func TestOIDCReturnPath(t *testing.T) {
 	}
 	if got := oidcReturnPath("/n/library-1"); got != "/web/n/library-1" {
 		t.Errorf("library return = %q", got)
+	}
+}
+
+func TestOIDCUnlinkRevokesDevicesByDefault(t *testing.T) {
+	srv, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	ctrl, err := NewOIDCController(oidc.ProviderConfig{
+		Issuer:       "https://idp.example",
+		ClientID:     "beamfall",
+		ClientSecret: "secret",
+		RedirectURL:  "https://beamfall.example/api/web/oidc/callback",
+	}, "IdP", st, http.DefaultClient, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetOIDC(ctrl)
+
+	subject := "oidc_http_unlink_0123456789"
+	if err := st.LinkOIDCSubject(ctx, subject, "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.EnrollOIDCSignInDevice(ctx, subject, store.Device{
+		ID:         "dev-oidc-http",
+		Name:       "Browser",
+		SecretHash: store.HashDeviceSecret("oidc-http-secret"),
+	}, "sess-oidc-http", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.SetSessionAdminUntil(ctx, "session-manager", time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodDelete, "/api/web/oidc/links?subjectKey="+subject, nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	authorizeManager(req)
+	req.Header.Set("X-Beamfall-CSRF", "1")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/web/oidc/links status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"revokedDevices":1`) {
+		t.Fatalf("response body = %s, want revokedDevices:1", rec.Body.String())
 	}
 }

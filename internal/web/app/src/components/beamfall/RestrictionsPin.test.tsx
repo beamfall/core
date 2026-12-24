@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -60,8 +60,8 @@ describe("Restrictions PIN setup (CORE-2463)", () => {
     withSession(false, false);
     renderPage();
 
-    await user.type(screen.getByLabelText("New PIN"), "1357");
-    await user.type(screen.getByLabelText("Confirm PIN"), "7531");
+    await user.type(screen.getByLabelText("New PIN"), "135790");
+    await user.type(screen.getByLabelText("Confirm PIN"), "753190");
     await user.click(screen.getByRole("button", { name: "Set PIN" }));
 
     expect(await screen.findByText("The two PINs don't match.")).toBeInTheDocument();
@@ -90,8 +90,8 @@ describe("Restrictions PIN setup (CORE-2463)", () => {
     withSession(false, false);
     renderPage();
 
-    await user.type(screen.getByLabelText("New PIN"), "1357");
-    await user.type(screen.getByLabelText("Confirm PIN"), "1357");
+    await user.type(screen.getByLabelText("New PIN"), "135790");
+    await user.type(screen.getByLabelText("Confirm PIN"), "135790");
     await user.click(screen.getByRole("button", { name: "Set PIN" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -107,13 +107,13 @@ describe("Restrictions PIN setup (CORE-2463)", () => {
     const pin = screen.getByLabelText("New PIN");
 
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
-    await user.type(pin, "2468");
+    await user.type(pin, "246824");
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
-    await user.type(pin, "0");
+    await user.type(pin, "{Backspace}0");
     expect(screen.getByText(warning)).toBeInTheDocument();
-    await user.type(screen.getByLabelText("Confirm PIN"), "24680");
+    await user.type(screen.getByLabelText("Confirm PIN"), "246820");
     await user.click(screen.getByRole("button", { name: "Set PIN" }));
-    expect(setRevealPin).toHaveBeenCalledWith("24680");
+    expect(setRevealPin).toHaveBeenCalledWith("246820");
   });
 
   it.each(DECLARED_LOCALE_TAGS as readonly Locale[])(
@@ -125,7 +125,7 @@ describe("Restrictions PIN setup (CORE-2463)", () => {
       const copy = STRINGS[locale];
       const { pinSetupPolicyHelp, pinSetupKeypad, pinSetupDirectionsHelp } =
         PARTIAL_CATALOGS[locale];
-      expect(pinSetupPolicyHelp).toBeTruthy();
+      expect(pinSetupPolicyHelp).toContain("6");
       expect(pinSetupKeypad).toBeTruthy();
       expect(pinSetupDirectionsHelp).toBeTruthy();
       expect(screen.getByRole("button", { name: pinSetupKeypad })).toHaveAttribute(
@@ -136,11 +136,18 @@ describe("Restrictions PIN setup (CORE-2463)", () => {
       const confirm = screen.getByLabelText(copy.restrictionsConfirmPin);
       const save = screen.getByRole("button", { name: copy.restrictionsSetPin });
 
-      for (const weakPIN of ["7", "aaaa", "1111", "1234", "9876", "١٢٣٤", "a!2c"]) {
-        await user.clear(pin);
-        await user.clear(confirm);
-        await user.type(pin, weakPIN);
-        await user.type(confirm, weakPIN);
+      for (const weakPIN of [
+        "2468",
+        "13579",
+        "aaaaaa",
+        "111111",
+        "123456",
+        "987654",
+        "١٢٣٤٥٦",
+        "a!2c56",
+      ]) {
+        fireEvent.change(pin, { target: { value: weakPIN } });
+        fireEvent.change(confirm, { target: { value: weakPIN } });
         expect(save).toBeDisabled();
         expect(pin).toHaveAttribute("aria-invalid", "true");
         expect(confirm).toHaveAttribute("aria-invalid", "true");
@@ -161,7 +168,7 @@ describe("Restrictions PIN setup (CORE-2463)", () => {
     renderPage("fr");
 
     const pin = screen.getByLabelText("Nouveau PIN");
-    await user.type(pin, "Ab42");
+    await user.type(pin, "Ab42x7");
     expect(pin).toHaveAccessibleDescription(/Ce PIN ne peut pas être saisi avec une télécommande/);
     await user.click(screen.getByRole("button", { name: "Directions" }));
     const directions = screen.getByRole("group", { name: "Nouveau PIN" });
@@ -262,11 +269,11 @@ describe("Restrictions PIN setup (CORE-2463)", () => {
       "/console/libraries",
     );
     await user.click(screen.getByRole("button", { name: "Change PIN" }));
-    await user.type(screen.getByLabelText("New PIN"), "9786");
-    await user.type(screen.getByLabelText("Confirm PIN"), "9786");
+    await user.type(screen.getByLabelText("New PIN"), "978624");
+    await user.type(screen.getByLabelText("Confirm PIN"), "978624");
     await user.click(screen.getByRole("button", { name: "Change PIN" }));
 
-    await waitFor(() => expect(setRevealPin).toHaveBeenCalledWith("9786"));
+    await waitFor(() => expect(setRevealPin).toHaveBeenCalledWith("978624"));
     expect(await screen.findByRole("status")).toHaveTextContent("PIN saved.");
     expect(screen.queryByLabelText("New PIN")).not.toBeInTheDocument();
   });

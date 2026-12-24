@@ -425,7 +425,7 @@ export const PinEntry: Story = {
           error={error}
           onSubmitPin={() => setError("That PIN is not right.")}
         />
-        <PinField id="story-pin" label="New PIN" hint="Use at least 4 characters." />
+        <PinField id="story-pin" label="New PIN" hint="Use at least 6 letters or digits." />
       </div>
     );
   },

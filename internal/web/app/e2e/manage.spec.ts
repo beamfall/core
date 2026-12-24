@@ -652,7 +652,7 @@ test.describe("manage", () => {
   // leaving the shared harness Profiles untouched.
   test("restrictions sets a PIN, unlocks with it and changes it", async ({ browser, baseURL }) => {
     if (!baseURL) throw new Error("baseURL is not set");
-    const entryPIN = "2463";
+    const entryPIN = "246357";
     const profileID = await createSeedAdultProfile(
       baseURL,
       `Restrictions Setup ${Date.now()}`,
@@ -673,23 +673,23 @@ test.describe("manage", () => {
       await expect(page.getByText(/No Restrictions PIN is set yet/)).toBeVisible();
       await expect(unlock).toHaveCount(0);
 
-      await page.getByLabel("New PIN").fill("2463");
-      await page.getByLabel("Confirm PIN").fill("2463");
+      await page.getByLabel("New PIN").fill("246357");
+      await page.getByLabel("Confirm PIN").fill("246357");
       await setPin.click();
       await expect(page.getByText("PIN saved.", { exact: true })).toBeVisible();
 
-      await unlock.fill("2463");
+      await unlock.fill("246357");
       await page.getByRole("button", { name: "Unlock", exact: true }).click();
       await expect(page.locator('[data-slot="status-badge"][data-state="revealed"]')).toBeVisible();
 
       await page.getByRole("button", { name: "Change PIN", exact: true }).click();
-      await page.getByLabel("New PIN").fill("8642");
-      await page.getByLabel("Confirm PIN").fill("8642");
+      await page.getByLabel("New PIN").fill("864297");
+      await page.getByLabel("Confirm PIN").fill("864297");
       await page.getByRole("button", { name: "Change PIN", exact: true }).click();
       await expect(page.getByText("PIN saved.", { exact: true })).toBeVisible();
 
       await page.getByRole("button", { name: "Lock", exact: true }).click();
-      await unlock.fill("8642");
+      await unlock.fill("864297");
       await page.getByRole("button", { name: "Unlock", exact: true }).click();
       await expect(page.locator('[data-slot="status-badge"][data-state="revealed"]')).toBeVisible();
       expect(errors, errors.join("\n")).toEqual([]);

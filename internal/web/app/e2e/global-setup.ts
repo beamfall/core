@@ -270,7 +270,7 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
 
   let nonOwnerProfile: HarnessState["nonOwnerProfile"];
   if (!externalURL) {
-    const nonOwnerPIN = "2468";
+    const nonOwnerPIN = "246813";
     const nonOwnerProfileID = await createSeedAdultProfile(baseURL, "Non Owner", nonOwnerPIN);
     const managedViewer = await enrollRole(baseURL, "viewer");
     await switchEnrolledProfile(baseURL, managedViewer, "profile-managed");

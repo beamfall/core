@@ -54,6 +54,27 @@ func TestIntegrationAuthenticationOptInScopeRevocationAndReveal(t *testing.T) {
 	if err != nil || scope.SessionKind != store.SessionKindIntegration {
 		t.Fatalf("IntegrationScope = %+v, %v", scope, err)
 	}
+	if scope.SessionID == "" || string(scope.SessionID) == session.Token {
+		t.Fatal("integration scope must identify the session without its bearer")
+	}
+	if _, err := svc.Scope(ctx, scope.SessionID); err == nil {
+		t.Fatal("ordinary auth accepted an integration ID")
+	}
+	if _, err := svc.IntegrationScope(ctx, string(scope.SessionID), store.IntegrationScopeRead); err == nil {
+		t.Fatal("session ID authenticated as bearer")
+	}
+	if err := svc.RevokeIntegrationSession(ctx, string(scope.SessionID)); err == nil {
+		t.Fatal("session ID authorized logout")
+	}
+	listed, err := st.MyProfileSessions(ctx, scope.ProfileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range listed {
+		if row.ID == scope.SessionID || string(row.ID) == session.Token {
+			t.Fatal("device session listing included a keyless integration session")
+		}
+	}
 	profile, err := st.Profile(ctx, "profile-default")
 	if err != nil || profile.OwnerID == "" || scope.OwnerID != profile.OwnerID {
 		t.Fatalf("integration session owner = %q, Profile owner = %q, %v", scope.OwnerID, profile.OwnerID, err)
@@ -85,7 +106,10 @@ func TestIntegrationAuthenticationOptInScopeRevocationAndReveal(t *testing.T) {
 	}
 	revokedAudit := false
 	for _, entry := range entries {
-		revokedAudit = revokedAudit || (entry.Action == "integration.revoke" && entry.ProfileID == "profile-default")
+		if entry.TargetID == session.Token {
+			t.Fatal("activity leaked the bearer")
+		}
+		revokedAudit = revokedAudit || (entry.Action == "integration.revoke" && entry.ProfileID == "profile-default" && entry.TargetID == string(scope.SessionID))
 	}
 	if !revokedAudit {
 		t.Fatal("integration revocation was not audited per Profile")

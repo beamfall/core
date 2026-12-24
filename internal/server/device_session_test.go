@@ -143,7 +143,7 @@ func TestDeviceSessionIssueRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, locked.ID, "4242"); err != nil {
+	if err := st.SetProfileEntryPIN(ctx, locked.ID, "424290"); err != nil {
 		t.Fatal(err)
 	}
 	enter := func(profileID, pin string) string {
@@ -184,7 +184,7 @@ func TestDeviceSessionIssueRefusals(t *testing.T) {
 	if _, err := st.Session(ctx, "session-phone"); err != nil {
 		t.Fatalf("a refused issue removed the session: %v", err)
 	}
-	answer := decodeIssue(t, postIssue(srv, "device-phone", phoneSecret, enter(string(locked.ID), "4242")))
+	answer := decodeIssue(t, postIssue(srv, "device-phone", phoneSecret, enter(string(locked.ID), "424290")))
 	if answer["profileID"] != string(locked.ID) || answer["ownerID"] != string(locked.OwnerID) {
 		t.Fatalf("enter answer = %v, want Profile %s owner %s", answer, locked.ID, locked.OwnerID)
 	}
@@ -200,7 +200,7 @@ func TestDeviceSessionIssueReplacesMismatchCountsNoPINAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, locked.ID, "4242"); err != nil {
+	if err := st.SetProfileEntryPIN(ctx, locked.ID, "424290"); err != nil {
 		t.Fatal(err)
 	}
 	stale := `{"replaces":"session-stale","enter":{"profileID":"` + string(locked.ID) + `","pin":"0000"}}`

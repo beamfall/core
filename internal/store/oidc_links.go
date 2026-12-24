@@ -92,25 +92,77 @@ func (s *Store) LinkOIDCSubject(ctx context.Context, subjectKey string, profileI
 
 // UnlinkOIDCSubject removes an OIDC subject binding and reports whether a row was removed.
 func (s *Store) UnlinkOIDCSubject(ctx context.Context, subjectKey string) (bool, error) {
+	removed, _, err := s.UnlinkOIDCSubjectWithOptions(ctx, subjectKey, false)
+	return removed, err
+}
+
+// UnlinkOIDCSubjectWithOptions removes an OIDC subject binding and, when
+// revokeDevices is true, revokes every device enrolled via that subjectKey and
+// deletes their sessions.
+func (s *Store) UnlinkOIDCSubjectWithOptions(ctx context.Context, subjectKey string, revokeDevices bool) (bool, int, error) {
 	key, err := validateOIDCSubjectKey(subjectKey)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return false, err
+		return false, 0, err
 	}
 
-	res, err := s.catalogW.ExecContext(ctx, `DELETE FROM server_config WHERE key = ?`, oidcSubjectLinkPrefix+key)
+	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, 0, err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, `DELETE FROM server_config WHERE key = ?`, oidcSubjectLinkPrefix+key)
+	if err != nil {
+		return false, 0, err
 	}
 	affected, err := res.RowsAffected()
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
-	return affected > 0, nil
+	var revokedIDs []DeviceID
+	if revokeDevices {
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM device WHERE oidc_subject_key = ? AND revoked = 0`, key)
+		if err != nil {
+			return false, 0, err
+		}
+		for rows.Next() {
+			var id DeviceID
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return false, 0, err
+			}
+			revokedIDs = append(revokedIDs, id)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return false, 0, err
+		}
+		if err := rows.Close(); err != nil {
+			return false, 0, err
+		}
+
+		if _, err := tx.ExecContext(ctx, `UPDATE device SET revoked = 1 WHERE oidc_subject_key = ? AND revoked = 0`, key); err != nil {
+			return false, 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM auth_session WHERE device_id IN (SELECT id FROM device WHERE oidc_subject_key = ?)`, key); err != nil {
+			return false, 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, 0, err
+	}
+	if len(revokedIDs) > 0 {
+		nowMS := timeToMillis(s.serverNow())
+		for _, devID := range revokedIDs {
+			_, _ = s.eventsW.ExecContext(ctx, `UPDATE party_screen SET dropped_at_ms = ? WHERE device_id = ? AND dropped_at_ms IS NULL`, nowMS, devID)
+		}
+	}
+	return affected > 0, len(revokedIDs), nil
 }
 
 // LookupOIDCSubjectProfile resolves an OIDC subject key to its enabled Profile.
@@ -230,6 +282,7 @@ func (s *Store) EnrollOIDCSignInDevice(ctx context.Context, subjectKey string, d
 	} else {
 		device.Role = DeviceRoleViewer
 	}
+	device.OIDCSubjectKey = key
 
 	cfg, err := sessionConfigTx(ctx, tx)
 	if err != nil {

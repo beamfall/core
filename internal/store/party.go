@@ -486,7 +486,7 @@ func (s *Store) partyHostFilterLocked(ctx context.Context, host LibraryFilter, l
 	}
 	return LibraryFilter{
 		AllowedIDs:      allowed,
-		Revealed:        host.Revealed,
+		Revealed:        false,
 		SealedIDs:       slices.Clone(host.SealedIDs),
 		Certification:   slices.Clone(host.Certification),
 		PlaybackGate:    true,

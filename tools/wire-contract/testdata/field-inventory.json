@@ -3974,6 +3974,14 @@
       ]
     },
     {
+      "field": "profilepingrid",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "positions"
+      ]
+    },
+    {
       "field": "profiles",
       "effect": "read",
       "tier": "session",

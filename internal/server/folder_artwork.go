@@ -114,6 +114,10 @@ func (s *Server) serveFolderArtwork(w http.ResponseWriter, r *http.Request) {
 		writeScopeError(w, r, err, "invalid session")
 		return
 	}
+	if scope.IsScopedKey() {
+		writeError(w, r, http.StatusForbidden, "folder artwork is not available to API keys")
+		return
+	}
 	if s.folderArtwork == nil {
 		http.NotFound(w, r)
 		return

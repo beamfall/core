@@ -180,7 +180,11 @@ func (s *Store) SetProfileEntryPIN(ctx context.Context, profileID ProfileID, pin
 	`, profileEntryPINConfigKey(profileID), verifier, timeToMillis(s.serverNow().UTC())); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.storePINGrid(ctx, profileID, verifier, pin)
+	return nil
 }
 
 // VerifyProfileEntryPIN checks only the independent Profile-entry credential.
@@ -218,7 +222,11 @@ func (s *Store) VerifyProfileEntryPIN(ctx context.Context, profileID ProfileID, 
 	if kind != ProfileAdult || !verifier.Valid || verifier.String == "" {
 		return ErrNoProfileEntryPIN
 	}
-	return verifyProfileEntryPINVerifier(ctx, verifier.String, pin)
+	if err := s.checkProfileEntryPIN(ctx, profileID, "", verifier.String, pin); err != nil {
+		return err
+	}
+	s.storePINGrid(ctx, profileID, verifier.String, pin)
+	return nil
 }
 
 // SetSessionProfileWithEntryPIN verifies the target Profile's independent
@@ -248,12 +256,13 @@ func (s *Store) SetSessionProfileWithEntryPIN(ctx context.Context, sessionID Ses
 	defer tx.Rollback()
 
 	var boundProfileID string
+	var deviceID DeviceID
 	var profileFixed int
 	err = tx.QueryRowContext(ctx, `
-		SELECT COALESCE(d.player_profile_id, ''), s.profile_fixed
+		SELECT COALESCE(d.player_profile_id, ''), s.profile_fixed, COALESCE(s.device_id, '')
 		FROM auth_session s
 		LEFT JOIN device d ON d.id = s.device_id
-		WHERE s.id = ?`, sessionID).Scan(&boundProfileID, &profileFixed)
+		WHERE s.id = ?`, sessionID).Scan(&boundProfileID, &profileFixed, &deviceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errors.New("session not found")
 	}
@@ -290,8 +299,8 @@ func (s *Store) SetSessionProfileWithEntryPIN(ctx context.Context, sessionID Ses
 		return ErrProfileDisabled
 	}
 	if kind == ProfileAdult && verifier.Valid && verifier.String != "" {
-		if err := verifyProfileEntryPINVerifier(ctx, verifier.String, pin); err != nil {
-			if errors.Is(err, ErrCredentialKDFBusy) {
+		if err := s.checkProfileEntryPIN(ctx, profileID, deviceID, verifier.String, pin); err != nil {
+			if errors.Is(err, ErrCredentialKDFBusy) || errors.Is(err, ErrProfileEntryThrottled) {
 				return err
 			}
 			return ErrProfileEntryPINMismatch
@@ -311,6 +320,9 @@ func (s *Store) SetSessionProfileWithEntryPIN(ctx context.Context, sessionID Ses
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if kind == ProfileAdult && verifier.String != "" {
+		s.storePINGrid(ctx, profileID, verifier.String, pin)
 	}
 	_, _ = s.eventsW.ExecContext(ctx, `DELETE FROM stream_token_ledger WHERE session_id = ?`, sessionID)
 	_, _ = s.eventsW.ExecContext(ctx, `UPDATE party_screen SET profile_id = ? WHERE auth_session_id = ? AND dropped_at_ms IS NULL`, profileID, sessionID)

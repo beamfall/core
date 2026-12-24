@@ -166,6 +166,12 @@ func authorizeDispatchOrder(dispatch *fieldDispatchContext, order fieldDispatchO
 					authorizationRefused: true,
 				}
 			}
+			if field == "profilepingrid" {
+				return response{
+					Errors:               []graphError{newGraphError(ErrorCodeForbidden, "bound player device cannot switch profiles")},
+					authorizationRefused: true,
+				}
+			}
 			if field == "switchprofile" {
 				return response{
 					Errors:               []graphError{newGraphError(ErrorCodeForbidden, "bound player device cannot switch profiles")},
@@ -803,6 +809,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"pluginworker":                       newFieldHandler("pluginWorker", "pluginWorker", fieldRead, roleSession|roleAdmin, 66),
 	"precomputeplaybackrenditions":       newFieldHandler("precomputePlaybackRenditions", "precomputePlaybackRenditions", fieldMutation, roleSession|roleAdmin, 75),
 	"profiles":                           newFieldHandler("profiles", "profiles", fieldRead, roleSession, 2),
+	"profilepingrid":                     newFieldHandler("profilePinGrid", "profilePinGrid", fieldRead, roleSession, 2),
 	"reorderprofiles":                    newFieldHandler("reorderProfiles", "reorderProfiles", fieldMutation, roleSession|roleAdmin, 38),
 	"setprofileavatar":                   newFieldHandler("setProfileAvatar", "setProfileAvatar", fieldMutation, roleSession|roleAdmin, 38),
 	"profilesessions":                    newFieldHandler("profileSessions", "profileSessions", fieldRead, roleSession, 129),
@@ -972,7 +979,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"setqualitypolicy":                   newFieldHandler("setQualityPolicy", "setQualityPolicy", fieldMutation, roleSession|roleAdmin, 50),
 	"setrating":                          newFieldHandler("setRating", "setRating", fieldMutation, roleSession, 146),
 	"setretentioncandidatehold":          newFieldHandler("setRetentionCandidateHold", "setRetentionCandidateHold", fieldMutation, roleSession|roleManager, 59),
-	"setrevealpin":                       newFieldHandler("setRevealPin", "reveal", fieldMutation, roleSession|roleManager, 25),
+	"setrevealpin":                       newFieldHandler("setRevealPin", "reveal", fieldMutation, roleSession|roleManager|roleAdmin|roleAdultProfile, 25),
 	"setscrapercredential":               newFieldHandler("setScraperCredential", "setScraperCredential", fieldMutation, roleSession|roleAdmin, 66),
 	"setscrobbleeligibility":             newFieldHandler("setScrobbleEligibility", "setScrobbleEligibility", fieldMutation, roleSession|roleAdmin, 29),
 	"setpreplayclips":                    newFieldHandler("setPrePlayClips", "setPrePlayClips", fieldMutation, roleSession|roleAdmin, 149),
@@ -1119,6 +1126,12 @@ func dispatchFieldBlock002(dispatch *fieldDispatchContext) response {
 	if fields["profiles"] {
 		profiles, err := h.profiles(ctx)
 		if resp := resolveField(dispatch, "profiles", profiles, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["profilepingrid"] {
+		grid, err := h.profilePinGrid(ctx, dispatch.scope, dispatch.req)
+		if resp := resolveField(dispatch, "profilepingrid", grid, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

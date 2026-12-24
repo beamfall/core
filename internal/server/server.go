@@ -1636,6 +1636,10 @@ func (s *Server) playbackInfo(w http.ResponseWriter, r *http.Request) {
 		writePlaybackScopeError(w, r, err)
 		return
 	}
+	if scope.IsScopedKey() {
+		writeError(w, r, http.StatusForbidden, "playback is not available to API keys")
+		return
+	}
 	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
 		return
 	}
@@ -1680,6 +1684,10 @@ func (s *Server) playbackPrewarm(w http.ResponseWriter, r *http.Request) {
 		writePlaybackScopeError(w, r, err)
 		return
 	}
+	if scope.IsScopedKey() {
+		writeError(w, r, http.StatusForbidden, "playback prewarm is not available to API keys")
+		return
+	}
 	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
 		return
 	}
@@ -1697,6 +1705,10 @@ func (s *Server) resolvePlayerSpec(w http.ResponseWriter, r *http.Request) {
 	scope, err := s.auth.ScopeFromRequest(r.Context(), r)
 	if err != nil {
 		writePlaybackScopeError(w, r, err)
+		return
+	}
+	if scope.IsScopedKey() {
+		writeError(w, r, http.StatusForbidden, "playback is not available to API keys")
 		return
 	}
 	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
@@ -1731,6 +1743,10 @@ func (s *Server) previewInfo(w http.ResponseWriter, r *http.Request) {
 	scope, err := s.auth.ScopeFromRequest(r.Context(), r)
 	if err != nil {
 		writePlaybackScopeError(w, r, err)
+		return
+	}
+	if scope.IsScopedKey() {
+		writeError(w, r, http.StatusForbidden, "playback is not available to API keys")
 		return
 	}
 	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {

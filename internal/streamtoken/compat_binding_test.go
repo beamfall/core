@@ -251,3 +251,29 @@ func TestCompatDecisionBindingRejectsUnstampedTokenAfterInvalidation(t *testing.
 		t.Fatalf("unstamped token with no decision = %v, want nil", err)
 	}
 }
+
+func TestVerifyAuthenticatedRejectsInvalidatedCompatDecision(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	resolver := &compatResolverStub{decisionID: "decision-1", ok: true}
+	service := NewService([]byte("test-key"), func() time.Time { return now })
+	service.SetCompatDecisionResolver(resolver)
+	scope := auth.Scope{DeviceID: "device-tv", SessionID: "session-default", ProfileID: "profile-default"}
+	token, err := service.Issue(context.Background(), Grant{
+		Target: TargetMediaDirect, MediaID: "media-alpha", DeviceID: scope.DeviceID,
+		SessionID: scope.SessionID, ProfileID: scope.ProfileID, ExpiresAt: now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticated, err := service.Authenticate(token, TargetMediaDirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.VerifyAuthenticated(context.Background(), authenticated, scope); err != nil {
+		t.Fatalf("live decision rejected: %v", err)
+	}
+	resolver.ok, resolver.decisionID = false, ""
+	if _, err := service.VerifyAuthenticated(context.Background(), authenticated, scope); !errors.Is(err, ErrCompatDecisionInvalid) {
+		t.Fatalf("invalidated decision error = %v, want %v", err, ErrCompatDecisionInvalid)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,7 @@ const (
 type OIDCStore interface {
 	LinkOIDCSubject(ctx context.Context, subjectKey string, profileID store.ProfileID) error
 	UnlinkOIDCSubject(ctx context.Context, subjectKey string) (bool, error)
+	UnlinkOIDCSubjectWithOptions(ctx context.Context, subjectKey string, revokeDevices bool) (bool, int, error)
 	EnrollOIDCSignInDevice(ctx context.Context, subjectKey string, device store.Device, sessionID store.SessionID, now time.Time) (store.Profile, store.Session, error)
 }
 
@@ -492,7 +494,17 @@ func (s *Server) oidcUnlinkSubject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	removed, err := s.oidc.store.UnlinkOIDCSubject(r.Context(), subjectKey)
+	revokeDevices := true
+	if rawRevoke := strings.TrimSpace(q.Get("revokeDevices")); rawRevoke != "" {
+		parsed, err := strconv.ParseBool(rawRevoke)
+		if err != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid revokeDevices query parameter")
+			return
+		}
+		revokeDevices = parsed
+	}
+
+	removed, revokedCount, err := s.oidc.store.UnlinkOIDCSubjectWithOptions(r.Context(), subjectKey, revokeDevices)
 	if err != nil {
 		var invalid store.ValidationError
 		if errors.As(err, &invalid) {
@@ -503,8 +515,9 @@ func (s *Server) oidcUnlinkSubject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"subjectKey": subjectKey,
-		"removed":    removed,
+		"subjectKey":     subjectKey,
+		"removed":        removed,
+		"revokedDevices": revokedCount,
 	})
 }
 

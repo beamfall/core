@@ -3158,6 +3158,12 @@ type ProfileSummary struct {
 	EntryPinSet bool `json:"entryPinSet"`
 }
 
+// ProfilePinGrid is the four options offered for each entry PIN position, in
+// the order up, down, left, right.
+type ProfilePinGrid struct {
+	Positions [][]string `json:"positions"`
+}
+
 // profilePictureURL is the versioned path a client fetches a Profile's
 // picture from, empty when the Profile has none (CORE-1240). The version
 // prefix bypasses entries cached before compatibility revalidation.
@@ -3307,10 +3313,10 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		return SessionInfo{}, store.ValidationError("profile not found")
 	}
 	adult := profile.Kind == store.ProfileAdult
-	attemptKey := pinAttemptKey(targetID, scope.DeviceID)
+	attemptKeys := pinAttemptKeys(targetID, scope.DeviceID)
 	now := time.Now().UTC()
 	if adult {
-		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, profileEntryAttemptAction, []string{attemptKey}, now, profileEntryBackoff)
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, profileEntryAttemptAction, attemptKeys, now, profileEntryBackoff)
 		if err != nil {
 			return SessionInfo{}, err
 		}
@@ -3325,12 +3331,7 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		h.transcodeTerminator.TerminateSession(scope.SessionID)
 	}
 	if adult && switchErr == nil {
-		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
-			OccurredAt: now,
-			Action:     profileEntryAttemptAction,
-			Key:        attemptKey,
-			Success:    true,
-		}); recordErr != nil {
+		if recordErr := h.recordPINSuccess(ctx, profileEntryAttemptAction, attemptKeys, now); recordErr != nil {
 			slog.Error("profile entry success attempt append failed", "profile", profileID, "error", recordErr)
 		}
 	}
@@ -3338,7 +3339,11 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		if errors.Is(switchErr, store.ErrNoProfileEntryPIN) || errors.Is(switchErr, store.ErrProfileEntryPINMismatch) {
 			return SessionInfo{}, clientError("profile PIN required")
 		}
-		if errors.Is(switchErr, store.ErrCredentialKDFBusy) {
+		if errors.Is(switchErr, store.ErrProfilePINGuessLimit) {
+			// Distinct so a client can say this wait is long (CORE-5104).
+			return SessionInfo{}, clientError("profile PIN guess limit throttled")
+		}
+		if errors.Is(switchErr, store.ErrCredentialKDFBusy) || errors.Is(switchErr, store.ErrProfileEntryThrottled) {
 			return SessionInfo{}, clientError("profile PIN attempts throttled")
 		}
 		if errors.Is(switchErr, store.ErrProfileDisabled) {
@@ -3369,6 +3374,24 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		RevealPinSet: pinSet,
 		ExpiresAt:    expiresAt,
 	}, nil
+}
+
+// profilePinGrid serves the TV "pick from four" grid to an enrolled Device
+// session that may switch into the Profile. Every other case the Device cannot
+// act on answers null, so a client falls back to normal PIN entry.
+func (h *Handler) profilePinGrid(ctx context.Context, scope auth.Scope, req request) (*ProfilePinGrid, error) {
+	if !scope.IsEnrolledDeviceSession() || scope.IsPlayerBound() || scope.SessionFixed {
+		return nil, clientError("a paired device session that can switch profiles is required")
+	}
+	profileID := trimmedVariable(req, "profileID")
+	if profileID == "" {
+		return nil, clientError("profileID is required")
+	}
+	positions, err := h.store.ProfilePINGrid(ctx, store.ProfileID(profileID), scope.DeviceID)
+	if err != nil || positions == nil {
+		return nil, err
+	}
+	return &ProfilePinGrid{Positions: positions}, nil
 }
 
 // createProfile inserts a Profile granted Libraries from the creating scope:
@@ -5015,13 +5038,22 @@ const (
 	profileEntryAttemptAction = store.ProfileEntryAttemptAction
 )
 
-// pinAttemptKey is the throttle lane for PIN guesses against one Profile from
-// one Device. It must not include the session: a Device can renew into a new
-// session with only its device secret, which would hand it a fresh lane
-// (CORE-2108). Keeping the Device in the key stops one Device from locking a
-// Profile's PIN for the rest of the household.
-func pinAttemptKey(profile store.ProfileID, device store.DeviceID) string {
-	return store.ProfileEntryAttemptKey(profile, device)
+// pinAttemptKeys is the per-(Profile, Device) lane plus a global per-Profile
+// lane, so many Devices cannot multiply one Profile's PIN guess budget. Neither
+// lane includes the session: a Device can renew into a new session with only its
+// device secret, which would hand it a fresh lane (CORE-2108).
+func pinAttemptKeys(profile store.ProfileID, device store.DeviceID) []string {
+	return store.ProfileEntryAttemptKeys(profile, device)
+}
+
+// recordPINSuccess clears every lane in keys after a correct PIN.
+func (h *Handler) recordPINSuccess(ctx context.Context, action string, keys []string, now time.Time) error {
+	for _, key := range keys {
+		if err := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{OccurredAt: now, Action: action, Key: key, Success: true}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // revealBackoff is the Reveal-PIN lane's exponential-backoff curve (ADR-0012
@@ -5421,8 +5453,8 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 	}
 	if fields["reveal"] {
 		now := time.Now().UTC()
-		attemptKey := pinAttemptKey(scope.ProfileID, scope.DeviceID)
-		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, revealAttemptAction, []string{attemptKey}, now, revealBackoff)
+		attemptKeys := pinAttemptKeys(scope.ProfileID, scope.DeviceID)
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, revealAttemptAction, attemptKeys, now, revealBackoff)
 		if err != nil {
 			return nil, err
 		}
@@ -5443,12 +5475,7 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 			}
 			return nil, clientError("reveal PIN mismatch")
 		}
-		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
-			OccurredAt: now,
-			Action:     revealAttemptAction,
-			Key:        attemptKey,
-			Success:    true,
-		}); recordErr != nil {
+		if recordErr := h.recordPINSuccess(ctx, revealAttemptAction, attemptKeys, now); recordErr != nil {
 			return nil, recordErr
 		}
 		if err := h.whileScopeProfile(ctx, scope, func() error {
@@ -8318,6 +8345,7 @@ var queryFields = map[string]bool{
 	"ambientqueue":           true,
 	"currentsession":         true,
 	"profiles":               true,
+	"profilepingrid":         true,
 	"search":                 true,
 	"searchresult":           true,
 	"semanticcapability":     true,
