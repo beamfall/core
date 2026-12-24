@@ -78,6 +78,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		return Result{}, err
 	}
 	state.minFileBytes = minFileBytes
+	state.ignores = newScanIgnores(req.Root)
 	if err := state.loadMounts(); err != nil {
 		return Result{}, err
 	}
@@ -175,7 +176,6 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	if err != nil {
 		return state.stopped(err)
 	}
-	ignores := newScanIgnores(req.Root)
 	if state.result.totalFiles == 0 {
 		// Only media-named regular files are stat'ed: on a slow share a stat
 		// of every sidecar and folder costs as much as the listing itself.
@@ -188,7 +188,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			if err != nil {
 				return nil
 			}
-			if skip, skipErr := ignores.skip(path, entry); skip {
+			if skip, skipErr := state.ignores.skip(path, entry); skip {
 				return skipErr
 			}
 			if !entry.Type().IsRegular() || !mediaExtensions[strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")] {
@@ -221,7 +221,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 				return ctxErr
 			}
 			if walkErr == nil {
-				if skip, skipErr := ignores.skip(path, entry); skip {
+				if skip, skipErr := state.ignores.skip(path, entry); skip {
 					return skipErr
 				}
 			}
@@ -276,7 +276,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		if err := state.retireExcludedImages(); err != nil {
 			return Result{}, err
 		}
-		if err := state.markMissingIfPlausible(scanStarted, ignores); err != nil {
+		if err := state.markMissingIfPlausible(scanStarted); err != nil {
 			return Result{}, err
 		}
 	} else {
@@ -354,8 +354,8 @@ const (
 // it still has present rows, or that trips a guard, skips marking with a
 // warning; planMissing decides both. Paths the walk could not verify were kept
 // present as it went (keepPresent).
-func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time, ignores scanIgnores) error {
-	files, err := s.filesUnderRoot(scanStarted)
+func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
+	files, err := s.catalogedFiles()
 	if err != nil {
 		return err
 	}
@@ -363,34 +363,37 @@ func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time, ignores sc
 	if s.prunedBeforeCheckpoint {
 		walked++
 	}
-	plan, err := planMissing(filepath.Clean(s.req.Root), files, walked, s.mounts.recorded, ignores.matcher.RulesSkip, func(dir string) ([]string, error) {
-		return s.st.LibraryFilePathsUnder(s.ctx, s.req.LibraryID, dir)
-	})
-	if err != nil {
-		return err
-	}
-	// Saved before keepPresent refreshes the last-seen times that
-	// unplacedFiles goes by.
-	if len(plan.record)+len(plan.forget) > 0 {
-		if err := s.updateMounts(func(mounts map[string]string) {
-			maps.Copy(mounts, plan.record)
-			for _, mount := range plan.forget {
-				delete(mounts, mount)
+	recorded := s.mounts.recorded
+	plan := planMissing(filepath.Clean(s.req.Root), files, walked, recorded, s.ignores.matcher.RulesSkip)
+	if !maps.Equal(recorded, plan.mounts) {
+		if err := s.updateMounts(func(mounts map[string]store.ScanMount) {
+			for mount, before := range recorded {
+				if after, ok := plan.mounts[mount]; !ok {
+					delete(mounts, mount)
+				} else if after != before {
+					mounts[mount] = after
+				}
 			}
 		}); err != nil {
 			return err
 		}
 	}
-	for folder, reason := range plan.keep {
-		slog.Warn("scan: keeping unseen files listed; to give them up, ignore the folder in "+scanignore.RulesFileName, "library", string(s.req.LibraryID), "folder", folder, "reason", reason)
-		s.keepPresent(folder)
+	folders, others := plan.keptFolders()
+	for _, folder := range folders {
+		slog.Warn("scan: keeping unseen files listed; to give them up, list them or their folder in "+scanignore.RulesFileName+" in the Library folder", "library", string(s.req.LibraryID), "root", s.req.Root, "folder", folder, "reason", plan.keep[folder])
+	}
+	if others > 0 {
+		slog.Warn("scan: keeping unseen files listed under more folders", "library", string(s.req.LibraryID), "root", s.req.Root, "folders", others)
 	}
 	if s.keepPresentFailed.Load() {
 		plan.skip = "an unverified path could not be kept present"
 	}
 	if plan.skip != "" {
-		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", plan.skip, "present", len(files), "unseen", len(plan.missing))
+		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", plan.skip, "unseen", len(plan.missing))
 		return nil
+	}
+	if err := s.st.TouchMediaFilesLastSeen(s.ctx, s.req.LibraryID, plan.kept, s.seenAt()); err != nil {
+		return err
 	}
 	if err := s.st.MarkMissingMediaFilesNotSeenSince(s.ctx, s.req.LibraryID, s.req.Root, scanStarted); err != nil {
 		return err
@@ -413,26 +416,30 @@ func checkScanRootReadable(root string) error {
 	return nil
 }
 
-// filesUnderRoot lists the library's present files under the scan root and
-// which of them this scan has not refreshed (the rows the missing pass would
-// flip), using the same millisecond cut as the store. Unrefreshed rows that
-// are artwork companions, catalogued before CORE-1708, are left out: the walk
-// skips them on purpose, so they say nothing about the root's health, and
-// counting them would let a library with more artwork than media trip the
-// guard on every rescan and never drop them.
-func (s *scanWalkState) filesUnderRoot(scanStarted time.Time) ([]catalogedFile, error) {
-	root := filepath.Clean(s.req.Root)
-	cutoff := scanStarted.UnixMilli()
+// catalogedFiles lists the Library's present files and which of them this scan
+// has not refreshed (under the scan root, the rows the missing pass would
+// flip), using the same millisecond cut as the store. Unrefreshed rows that are
+// artwork companions, catalogued before CORE-1708, are left out: the walk skips
+// them on purpose, so they say nothing about the root's health, and counting
+// them would let a library with more artwork than media trip the guard on every
+// rescan and never drop them.
+func (s *scanWalkState) catalogedFiles() ([]catalogedFile, error) {
+	cutoff := s.scanStarted.UnixMilli()
 	var files []catalogedFile
-	err := s.st.ForEachMediaFileForLibrary(s.ctx, s.req.LibraryID, func(file store.MediaFile) error {
-		if !pathAtOrUnder(root, file.Path) {
-			return nil
+	add := func(file catalogedFile, lastSeen time.Time) {
+		file.unseen = lastSeen.IsZero() || lastSeen.UnixMilli() < cutoff
+		if !file.unseen || !s.imageRule.skips(file.path) {
+			files = append(files, file)
 		}
-		unseen := file.LastSeenAt.IsZero() || file.LastSeenAt.UnixMilli() < cutoff
-		if unseen && s.imageRule.skips(file.Path) {
-			return nil
-		}
-		files = append(files, catalogedFile{path: file.Path, device: file.Device, lastSeen: file.LastSeenAt, unseen: unseen})
+	}
+	if err := s.st.ForEachMediaFileForLibrary(s.ctx, s.req.LibraryID, func(file store.MediaFile) error {
+		add(catalogedFile{path: file.Path, device: file.Device}, file.LastSeenAt)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	err := s.st.ForEachMediaFileCopyForLibrary(s.ctx, s.req.LibraryID, func(path string, lastSeen time.Time) error {
+		add(catalogedFile{path: path, further: true}, lastSeen)
 		return nil
 	})
 	return files, err

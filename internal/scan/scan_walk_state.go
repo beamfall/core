@@ -137,6 +137,8 @@ type scanWalkState struct {
 	keepPresentFailed atomic.Bool
 	// mounts holds the drives the Library's files are on (scan_mounts.go).
 	mounts *scanMounts
+	// ignores is the walk's view of the operator's ignore rules.
+	ignores scanIgnores
 	// pendingTouchPaths batches unchanged fast-path files for a single
 	// TouchMediaFilesLastSeen transaction instead of per-file ImportMediaFile.
 	pendingTouchPaths []string
@@ -374,14 +376,20 @@ func (s *scanWalkState) skipOrPropagate(path string, err error) error {
 // which this walk could not verify, so the missing pass leaves them alone
 // (CORE-0701). If that write fails the missing pass is skipped instead.
 func (s *scanWalkState) keepPresent(path string) {
-	seenAt := time.Now().UTC()
-	if seenAt.Before(s.scanStarted) {
-		seenAt = s.scanStarted
-	}
-	if err := s.st.KeepMediaFilesPresentUnder(s.ctx, s.req.LibraryID, path, seenAt); err != nil {
+	if err := s.st.KeepMediaFilesPresentUnder(s.ctx, s.req.LibraryID, path, s.seenAt()); err != nil {
 		slog.Warn("scan: could not keep unverified path present", "path", path, "error", err.Error())
 		s.keepPresentFailed.Store(true)
 	}
+}
+
+// seenAt is the last-seen time for files this scan keeps, never before the
+// scan's start.
+func (s *scanWalkState) seenAt() time.Time {
+	seenAt := time.Now().UTC()
+	if seenAt.Before(s.scanStarted) {
+		return s.scanStarted
+	}
+	return seenAt
 }
 
 // compareWalkOrder orders two paths under root the way filepath.WalkDir visits

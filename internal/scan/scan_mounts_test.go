@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -93,6 +94,9 @@ func (f *driveFixture) mount(name string, d fakeDrive) {
 // unmount takes the drive's content away and leaves its empty mount folder.
 func (f *driveFixture) unmount(name string) {
 	f.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(f.away, name)), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
 	if err := os.Rename(f.path(name), filepath.Join(f.away, name)); err != nil {
 		f.t.Fatal(err)
 	}
@@ -106,6 +110,9 @@ func (f *driveFixture) unmount(name string) {
 func (f *driveFixture) remount(name string, d fakeDrive) {
 	f.t.Helper()
 	f.remove(name)
+	if err := os.MkdirAll(filepath.Dir(f.path(name)), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
 	if err := os.Rename(filepath.Join(f.away, name), f.path(name)); err != nil {
 		f.t.Fatal(err)
 	}
@@ -211,14 +218,32 @@ func (f *driveFixture) wantMounts(want map[string]string) {
 		f.t.Fatal(err)
 	}
 	got := map[string]string{}
-	for mount, filesystem := range recorded.Mounts {
+	for mount, record := range recorded {
 		if rel, err := filepath.Rel(f.root, mount); err == nil && filepath.IsLocal(rel) {
-			got[filepath.ToSlash(rel)] = filesystem
+			got[filepath.ToSlash(rel)] = record.Filesystem
 		}
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		f.t.Fatalf("recorded mounts = %v, want %v", got, want)
 	}
+}
+
+// forgetMounts leaves the Library as a version that recorded no mounts did.
+func (f *driveFixture) forgetMounts() {
+	f.t.Helper()
+	storetest.ExecCatalog(f.t, f.dataDir, `DELETE FROM server_config WHERE key LIKE 'library.scan-mounts.%'`)
+}
+
+// chmod changes a folder's mode until the test ends.
+func (f *driveFixture) chmod(name string, mode os.FileMode) {
+	f.t.Helper()
+	if os.Geteuid() == 0 {
+		f.t.Skip("file modes do not bind root")
+	}
+	if err := os.Chmod(f.path(name), mode); err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { _ = os.Chmod(f.path(name), 0o755) }) // #nosec G302 -- a test folder.
 }
 
 // recordAs gives the live files under prefix another recorded device number.
@@ -277,9 +302,10 @@ func TestScanKeepsFilesOfAbsentDrive(t *testing.T) {
 			}
 		}, nil},
 		"visible file in the bare mount folder": {share, func(f *driveFixture) { f.write("nas/README.txt") }, nil},
+		// More of it than the drive held.
 		"media written to the bare mount folder": {share, func(f *driveFixture) {
-			f.write("nas/stray.mp4", "nas/show/new.mp4")
-		}, []string{"nas/stray.mp4", "nas/show/new.mp4"}},
+			f.write("nas/stray.mp4", "nas/show/new.mp4", "nas/show/newer.mp4")
+		}, []string{"nas/stray.mp4", "nas/show/new.mp4", "nas/show/newer.mp4"}},
 		// CORE-5048 case 1: the freed number goes to the next drive mounted.
 		"a sibling drive has its device number": {drive, func(f *driveFixture) {
 			f.mount("usb", fakeDrive{device, otherDrive})
@@ -327,6 +353,24 @@ func TestScanKeepsFilesOfAbsentDrive(t *testing.T) {
 				t.Fatalf("after the drive returned without nas/movie.mp4, present = %q", got)
 			}
 		})
+	}
+}
+
+// A drive that lost half of its files, then went away, is not taken for the
+// folder that gets as many new ones.
+func TestScanKeepsFilesOfAbsentDriveAfterDeletions(t *testing.T) {
+	f := newDriveFixture(t)
+	f.mount("nas", fakeDrive{901, drive})
+	f.write("nas/1.mp4", "nas/2.mp4", "nas/3.mp4", "nas/4.mp4")
+	f.scan()
+	f.remove("nas/1.mp4", "nas/2.mp4")
+	f.scan()
+	f.wantPresent("nas/3.mp4", "nas/4.mp4")
+	f.unmount("nas")
+	f.write("nas/new 1.mp4", "nas/new 2.mp4")
+	for range 3 {
+		f.scan()
+		f.wantPresent("nas/3.mp4", "nas/4.mp4", "nas/new 1.mp4", "nas/new 2.mp4")
 	}
 }
 
@@ -464,7 +508,7 @@ func TestScanRecordsMountOfFilesItDoesNotImport(t *testing.T) {
 // walkOnly runs the walk of a scan that imports nothing.
 func (f *driveFixture) walkOnly() {
 	f.t.Helper()
-	state := scanWalkState{ctx: context.Background(), st: f.st, req: f.req, scanStarted: time.Now()}
+	state := scanWalkState{ctx: context.Background(), st: f.st, req: f.req, scanStarted: time.Now(), ignores: newScanIgnores(f.root)}
 	if err := state.loadMounts(); err != nil {
 		f.t.Fatal(err)
 	}
@@ -500,6 +544,31 @@ func TestScanGivesUpRemovedDrive(t *testing.T) {
 		}
 		f.wantPresent("local/b.mp4", "local/c.mp4")
 		f.wantMounts(map[string]string{})
+	})
+	t.Run("by ignoring some of its files", func(t *testing.T) {
+		f, nas := setup(t)
+		if err := os.Mkdir(f.path("nas"), 0o755); err != nil { // the walk finds the empty folder
+			t.Fatal(err)
+		}
+		f.writeText(".beamfallignore", "/nas/0*\n")
+		f.scan()
+		f.wantPresent(append([]string{"local/b.mp4", "local/c.mp4"}, nas[10:]...)...)
+	})
+	// The Library folder itself cannot be ignored.
+	t.Run("by ignoring the files gone from a new root drive", func(t *testing.T) {
+		f := newDriveFixture(t)
+		f.mount(".", fakeDrive{901, drive})
+		movies := numbered("", 2*missingRatioGuardMinPresent)
+		f.write(movies...)
+		f.scan()
+		f.mount(".", fakeDrive{902, otherDrive})
+		f.remove(movies[:30]...)
+		f.scan()
+		f.wantPresent(movies...)
+		f.writeText(".beamfallignore", "0*\n1*\n2*\n")
+		f.scan()
+		f.wantPresent(movies[30:]...)
+		f.wantMounts(map[string]string{".": otherDrive})
 	})
 	t.Run("by trashing its items", func(t *testing.T) {
 		f, _ := setup(t)
@@ -568,6 +637,42 @@ func TestScanRatioGuardPerMount(t *testing.T) {
 	})
 }
 
+// A second path of the same file is dropped, not marked, once it is gone.
+func TestScanKeepsCopyOnAbsentDrive(t *testing.T) {
+	f := newDriveFixture(t)
+	f.mount("nas", fakeDrive{901, drive})
+	f.write("local/a.mp4", "local/b.mp4", "nas/1.mp4")
+	copies := func() (names []string) {
+		if err := f.st.ForEachMediaFileCopyForLibrary(context.Background(), f.req.LibraryID, func(path string, _ time.Time) error {
+			names = append(names, path)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	writeScanFile(t, f.root, "nas/copy of a.mp4", []byte("bytes of local/a.mp4"))
+	f.scan()
+	want := []string{f.path("nas/copy of a.mp4")}
+	if got := copies(); !slices.Equal(got, want) {
+		t.Fatalf("copies = %q, want %q", got, want)
+	}
+	f.unmount("nas")
+	f.remove("nas") // the walk meets nothing of the drive
+	for range 2 {
+		f.scan()
+		if got := copies(); !slices.Equal(got, want) {
+			t.Fatalf("copies while the drive is away = %q, want %q", got, want)
+		}
+	}
+	f.remount("nas", fakeDrive{902, drive})
+	f.remove("nas/copy of a.mp4")
+	f.scan()
+	if got := copies(); len(got) != 0 {
+		t.Fatalf("copies after the drive returned without it = %q, want none", got)
+	}
+}
+
 func TestScanFollowsReplacedDrive(t *testing.T) {
 	files := []string{"local/a.mp4", "local/b.mp4", "nas/1.mp4", "nas/2.mp4", "nas/3.mp4"}
 	setup := func(t *testing.T) *driveFixture {
@@ -591,9 +696,43 @@ func TestScanFollowsReplacedDrive(t *testing.T) {
 		f.drives[f.path("nas")] = fakeDrive{902, otherDrive}
 		f.remove("nas/3.mp4")
 		f.scan()
-		f.wantPresent(files...)
-		f.wantMounts(map[string]string{"nas": drive})
+		f.wantPresent(files[:4]...)
+		f.wantMounts(map[string]string{"nas": otherDrive})
 	})
+	t.Run("another drive without most files", func(t *testing.T) {
+		f := setup(t)
+		f.drives[f.path("nas")] = fakeDrive{902, otherDrive}
+		f.remove("nas/2.mp4", "nas/3.mp4")
+		for range 2 {
+			f.scan()
+			f.wantPresent(files...)
+			f.wantMounts(map[string]string{"nas": drive})
+		}
+	})
+	// A Library copied to a new disk, a changed container bind, a restored host.
+	for name, tc := range map[string]struct {
+		replace func(*driveFixture)
+		mounts  map[string]string
+	}{
+		"a new drive holds the whole Library":     {func(f *driveFixture) { f.mount(".", fakeDrive{902, otherDrive}) }, map[string]string{".": otherDrive}},
+		"the Library folder is no mount any more": {func(f *driveFixture) { delete(f.drives, f.root) }, map[string]string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDriveFixture(t)
+			f.mount(".", fakeDrive{901, drive})
+			movies := numbered("", 2*missingRatioGuardMinPresent)
+			f.write(movies...)
+			f.scan()
+			tc.replace(f)
+			f.remove(movies[0])
+			f.scan()
+			f.wantPresent(movies[1:]...)
+			f.wantMounts(tc.mounts)
+			f.remove(movies[1:3]...)
+			f.scan()
+			f.wantPresent(movies[3:]...)
+		})
+	}
 	t.Run("files moved to the folder itself", func(t *testing.T) {
 		f := setup(t)
 		delete(f.drives, f.path("nas"))
@@ -624,7 +763,7 @@ func TestScanKeepsFilesOfDriveAbsentAtUpgrade(t *testing.T) {
 		f.write(files...)
 		f.scan()
 		f.recordAs("nas/", 901)
-		storetest.ExecCatalog(t, f.dataDir, `DELETE FROM server_config WHERE key LIKE 'library.scan-mounts.%'`)
+		f.forgetMounts()
 		f.unmount("nas")
 		return f
 	}
@@ -647,6 +786,45 @@ func TestScanKeepsFilesOfDriveAbsentAtUpgrade(t *testing.T) {
 			f.wantMounts(map[string]string{"nas": drive})
 		})
 	}
+	t.Run("device numbers never recorded", func(t *testing.T) {
+		f := setup(t)
+		storetest.ExecCatalog(t, f.dataDir, `UPDATE media_file SET stat_device = 0 WHERE path LIKE '%/nas/%'`)
+		f.remove("local/a.mp4")
+		for range 2 {
+			f.scan()
+			f.wantPresent(files[1:]...)
+		}
+	})
+	// The drive has another number since a restart, but it is there.
+	t.Run("a title deleted from a mounted drive", func(t *testing.T) {
+		f := setup(t)
+		f.remount("nas", fakeDrive{902, drive})
+		f.remove("nas/1.mp4")
+		f.scan()
+		f.wantPresent("local/a.mp4", "local/b.mp4", "local/c.mp4", "nas/2.mp4")
+	})
+	t.Run("back before the end of the scan", func(t *testing.T) {
+		f := setup(t)
+		onceVisited(t, map[string]func(){"z.mp4": func() { f.remount("nas", fakeDrive{902, drive}) }})
+		f.write("z.mp4")
+		f.scan()
+		f.wantPresent(append([]string{"z.mp4"}, files...)...)
+		f.wantMounts(map[string]string{"nas": drive})
+	})
+	t.Run("previewed before the first scan", func(t *testing.T) {
+		f := setup(t)
+		f.remove("local/a.mp4")
+		preview, err := PreviewRoots(context.Background(), f.st, f.req.LibraryID, []string{f.root}, 0, ImagesBesideMedia)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if preview.Missing != 1 || len(preview.MissingSkipped) != 1 {
+			t.Fatalf("preview = %+v, want local/a.mp4 missing and nas kept", preview)
+		}
+		if recorded, err := f.st.LibraryScanMounts(context.Background(), f.req.LibraryID); err != nil || recorded != nil {
+			t.Fatalf("mounts after a preview = %v, %v; want none recorded", recorded, err)
+		}
+	})
 	t.Run("given up", func(t *testing.T) {
 		f := setup(t)
 		f.scan()
@@ -654,6 +832,140 @@ func TestScanKeepsFilesOfDriveAbsentAtUpgrade(t *testing.T) {
 		f.scan()
 		f.wantPresent(files[:3]...)
 	})
+}
+
+// The first scan after the upgrade meets a drive it cannot list, and the drive
+// is gone by the next one.
+func TestScanKeepsFilesOfDriveUnreadableAtUpgrade(t *testing.T) {
+	files := []string{"local/a.mp4", "local/b.mp4", "nas/1.mp4", "nas/2.mp4"}
+	for name, tc := range map[string]struct {
+		device int64
+		stat   error
+		mounts map[string]string
+	}{
+		"same device number":           {901, nil, map[string]string{"nas": drive}},
+		"device number changed":        {902, nil, map[string]string{"nas": ""}},
+		"folder cannot be read at all": {901, errors.New("stale file handle"), map[string]string{"nas": ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDriveFixture(t)
+			f.mount("nas", fakeDrive{901, drive})
+			f.write(files...)
+			f.scan()
+			f.recordAs("nas/", 901)
+			f.forgetMounts()
+			f.drives[f.path("nas")] = fakeDrive{tc.device, drive}
+			f.chmod("nas", 0)
+			device := folderDevice
+			folderDevice = func(dir string) (int64, error) {
+				if tc.stat != nil && dir == f.path("nas") {
+					return 0, tc.stat
+				}
+				return device(dir)
+			}
+			f.scan()
+			f.wantPresent(files...)
+			f.wantMounts(tc.mounts)
+			folderDevice = device
+			f.chmod("nas", 0o755)
+			f.unmount("nas")
+			f.scan()
+			f.wantPresent(files...)
+		})
+	}
+}
+
+// A drive that is away at the upgrade costs one record, not one for each title.
+func TestScanRecordsDriveAbsentAtUpgradeOnce(t *testing.T) {
+	const titles = 40
+	setup := func(t *testing.T, extra ...string) (*driveFixture, []string) {
+		f := newDriveFixture(t)
+		files := append([]string{"local/a.mp4"}, extra...)
+		for i := range titles {
+			files = append(files, fmt.Sprintf("nas/title %02d/movie.mp4", i))
+		}
+		f.write(files...)
+		f.scan()
+		f.recordAs("nas/title", 901)
+		f.forgetMounts()
+		f.unmount("nas")
+		return f, files
+	}
+	t.Run("empty mount folder", func(t *testing.T) {
+		f, files := setup(t)
+		f.scan()
+		f.wantPresent(files...)
+		f.wantMounts(map[string]string{"nas": ""})
+	})
+	// With a file still standing beside them, each folder could be a drive of
+	// its own. The log names only the first few.
+	t.Run("mount folder in use", func(t *testing.T) {
+		f, files := setup(t, "nas/stays.mp4")
+		f.write("nas/stays.mp4")
+		var log strings.Builder
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+		defer slog.SetDefault(previous)
+		f.scan()
+		f.wantPresent(files...)
+		if got := strings.Count(log.String(), "scan: keeping unseen files listed"); got != maxKeptFolders+1 {
+			t.Fatalf("%d warnings for %d folders, want %d", got, titles, maxKeptFolders+1)
+		}
+		if want := fmt.Sprintf("folders=%d", titles-maxKeptFolders); !strings.Contains(log.String(), want) {
+			t.Fatalf("log lacks %q: %s", want, log.String())
+		}
+	})
+}
+
+// Two drives were away with the folder above them when recording began.
+func TestScanJudgesReturnedDriveBesideAbsentOne(t *testing.T) {
+	f := newDriveFixture(t)
+	files := []string{"disks/a/1.mp4", "disks/a/2.mp4", "disks/b/1.mp4", "disks/b/2.mp4", "local/a.mp4"}
+	f.write(files...)
+	f.scan()
+	f.recordAs("disks/", 901)
+	f.forgetMounts()
+	f.unmount("disks/a")
+	f.unmount("disks/b")
+	f.remove("disks")
+	f.scan()
+	f.wantPresent(files...)
+	f.wantMounts(map[string]string{"disks": ""})
+	f.remount("disks/a", fakeDrive{902, drive})
+	f.scan()
+	f.remove("disks/a/1.mp4")
+	f.scan()
+	f.wantPresent(files[1:]...)
+	f.wantMounts(map[string]string{"disks": "", "disks/a": drive})
+	f.remount("disks/b", fakeDrive{903, otherDrive})
+	f.scan()
+	f.wantPresent(files[1:]...)
+	f.wantMounts(map[string]string{"disks/a": drive, "disks/b": otherDrive})
+}
+
+// The process may enter the mount above the Library folder but not list it.
+func TestScanMarksDeletionsBelowUnlistableMount(t *testing.T) {
+	for name, tc := range map[string]struct {
+		filesystem string
+		removed    []string
+	}{
+		"identified":    {drive, []string{"nas/library/1.mp4", "nas/library/2.mp4"}},
+		"known by type": {share, []string{"nas/library/1.mp4"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDriveFixture(t)
+			files := []string{"nas/library/1.mp4", "nas/library/2.mp4", "nas/library/3.mp4"}
+			f.mount("nas", fakeDrive{901, tc.filesystem})
+			f.write(files...)
+			f.req.Root = f.path("nas/library")
+			f.chmod("nas", 0o311)
+			f.scan()
+			f.remove(tc.removed...)
+			f.scan()
+			f.wantPresent(files[len(tc.removed):]...)
+			f.wantMounts(map[string]string{"nas": tc.filesystem})
+		})
+	}
 }
 
 func TestScanMarksDeletedFilesOnRootDevice(t *testing.T) {

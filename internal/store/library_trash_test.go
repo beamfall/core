@@ -235,7 +235,7 @@ func TestPurgeLibraryRemovesRecordsAndLeavesFilesOnDisk(t *testing.T) {
 	if err := st.SetLibraryIcon(ctx, library.ID, "film", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.UpdateLibraryScanMounts(ctx, library.ID, time.Now(), func(map[string]string) {}); err != nil {
+	if _, err := st.UpdateLibraryScanMounts(ctx, library.ID, func(map[string]ScanMount) {}); err != nil {
 		t.Fatal(err)
 	}
 	insertRawProgressRow(t, st, "profile-default", mediaID)
