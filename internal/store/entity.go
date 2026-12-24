@@ -226,20 +226,27 @@ func (s *Store) upsertEntity(ctx context.Context, entity Entity, keepTitle bool)
 }
 
 func (s *Store) upsertEntityTx(ctx context.Context, tx *sql.Tx, entity Entity, keepTitle bool) (string, error) {
-	titleUpdate := "excluded.title"
-	if keepTitle {
-		titleUpdate = "entity.title"
-	}
-	if _, err := tx.ExecContext(ctx, `
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO entity(id, library_id, kind, title) VALUES (?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-		  library_id = excluded.library_id,
-		  kind = excluded.kind,
-		  title = `+titleUpdate+`
-	`, entity.ID, entity.LibraryID, entity.Kind, entity.Title); err != nil {
+		ON CONFLICT(id) DO NOTHING
+	`, entity.ID, entity.LibraryID, entity.Kind, entity.Title)
+	if err != nil {
 		return "", err
 	}
-	if keepTitle {
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	existed := inserted == 0
+	if existed {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE entity SET library_id = ?, kind = ?, title = CASE WHEN ? THEN title ELSE ? END
+			WHERE id = ?
+		`, entity.LibraryID, entity.Kind, keepTitle, entity.Title, entity.ID); err != nil {
+			return "", err
+		}
+	}
+	if keepTitle && existed {
 		// The search document and title fold below index the stored title.
 		if err := tx.QueryRowContext(ctx, `SELECT title FROM entity WHERE id = ?`, entity.ID).Scan(&entity.Title); err != nil {
 			return "", err
@@ -277,9 +284,13 @@ func (s *Store) upsertEntityTx(ctx context.Context, tx *sql.Tx, entity Entity, k
 	// trigger): replace the entity's search document with its title plus the
 	// registered-Searchable field values. Only kinds that opted into
 	// FullTextSearchable carry an FTS row (the KIND-level seam); a non-opted
-	// kind is delete-only so it never surfaces in SearchEntities.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM entity_fts WHERE entity_id = ?`, entity.ID); err != nil {
-		return "", err
+	// kind is delete-only so it never surfaces in SearchEntities. A new Entity
+	// has no row to replace, and entity_id is UNINDEXED: looking for one reads
+	// the whole index, which made a first scan quadratic in its Entities.
+	if existed {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM entity_fts WHERE entity_id = ?`, entity.ID); err != nil {
+			return "", err
+		}
 	}
 	if s.entityKindFullTextSearchableLocked(entity.Kind) {
 		if _, err := tx.ExecContext(ctx, `

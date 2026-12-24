@@ -670,3 +670,42 @@ func TestQuoteSQLiteString(t *testing.T) {
 		}
 	}
 }
+
+// A new Entity skips the search-row delete, so an ID that is written, deleted
+// and written again must still end with one row holding the current text.
+func TestEntitySearchRowIsSingleAcrossRecreation(t *testing.T) {
+	st := openSeeded(t)
+	registerWidgetIndexes(t, st)
+	ctx := t.Context()
+	rows := func() (count int, title string) {
+		t.Helper()
+		if err := st.catalogR.QueryRowContext(ctx,
+			`SELECT COUNT(*), COALESCE(MAX(title), '') FROM entity_fts WHERE entity_id = 'entity-again'`).Scan(&count, &title); err != nil {
+			t.Fatal(err)
+		}
+		return count, title
+	}
+	entity := widgetEntity("entity-again", "library-local")
+	for _, title := range []string{"First", "Second"} {
+		entity.Title = title
+		if err := st.UpsertEntity(ctx, entity); err != nil {
+			t.Fatal(err)
+		}
+		if count, got := rows(); count != 1 || got != title {
+			t.Fatalf("after writing %q: %d search rows titled %q, want one", title, count, got)
+		}
+	}
+	if _, err := st.PurgeOrphanEntities(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if count, _ := rows(); count != 0 {
+		t.Fatalf("after the purge: %d search rows, want none", count)
+	}
+	entity.Title = "Third"
+	if err := st.UpsertEntity(ctx, entity); err != nil {
+		t.Fatal(err)
+	}
+	if count, got := rows(); count != 1 || got != "Third" {
+		t.Fatalf("after recreation: %d search rows titled %q, want one", count, got)
+	}
+}
