@@ -129,3 +129,30 @@ func TestRelayAdmitsAGuestFinishingAfterExpiry(t *testing.T) {
 	f.advance(store.GuestLinkFinishWindow)
 	f.wantAdmitted(false, http.MethodGet, guestLinkPagePath+address, nil)
 }
+
+// The router matches the escaped path, so a guest route spelled through another
+// one must not be admitted, whichever way the caller derived route.
+func TestRelayRefusesAGuestRouteSpelledThroughAnother(t *testing.T) {
+	f := newGuestFixture(t)
+	_, address := f.shareWhole()
+	for _, target := range []string{
+		"/api/media/live/%2e%2e/%2e%2e/guest/view", "/api/media/live/../../guest/view",
+		"/api/guest//view", "/api/guest%2Fview",
+	} {
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		withLinkHeader(address)(r)
+		if f.srv.AdmitGuestLink(httptest.NewRecorder(), throughRelay(r), "/api/guest/view") {
+			t.Errorf("%s was admitted", target)
+		}
+	}
+}
+
+func TestGuestPageKeepsItsAddressOutOfReferers(t *testing.T) {
+	h := webAppHandlerFS(webCacheFS(), nil)
+	if got := getWeb(h, guestLinkPagePath+"g123", nil).Header().Get("Referrer-Policy"); got != "strict-origin" {
+		t.Errorf("Referrer-Policy = %q", got)
+	}
+	if got := getWeb(h, "/web/missing.js", nil).Code; got != http.StatusNotFound {
+		t.Errorf("a missing top-level file = %d, want 404", got)
+	}
+}

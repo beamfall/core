@@ -1852,7 +1852,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	srv.SetPartyGuestStore(st)
 	st.SetGuestLinkNesting(plugins.EntityParentRelations(), graphHandler.ContainerNests())
 	srv.SetGuestLinks(server.GuestLinkConfig{
-		Store: st, TerminateSession: hlsSessions.TerminateSession, Now: readClock,
+		Store: st, TerminateSession: hlsSessions.TerminateSession, TerminatePlayback: hlsSessions.TerminatePlayback, Now: readClock,
 	})
 	// Party entries name what their Library plugin's subtitle template
 	// renders; the store cannot read plugin bundles itself (CORE-3048).

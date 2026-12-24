@@ -20,10 +20,11 @@ const guestLinkCookie = "beamfall_guest_link"
 // AdmitGuestLink reports whether a relayed request belongs to a guest link this
 // server verified (CORE-5112), for the relay admission rule to let through. It
 // covers the guest page, that page's files and the guest routes, nothing else.
-// route is the cleaned path without the base URL prefix. A verified page
-// address also sets the cookie that admits the files and routes the page needs.
+// route is the request path without the base URL prefix. A path that is not
+// already clean, or that needed escaping, is refused: the router may read it
+// differently. A verified page address also sets the cookie for the page's files.
 func (s *Server) AdmitGuestLink(w http.ResponseWriter, r *http.Request, route string) bool {
-	if s.guestLinks.Store == nil || path.Clean(route) != route {
+	if s.guestLinks.Store == nil || r.URL.RawPath != "" || path.Clean(r.URL.Path) != r.URL.Path || path.Clean(route) != route {
 		return false
 	}
 	reading := r.Method == http.MethodGet || r.Method == http.MethodHead

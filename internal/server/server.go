@@ -638,6 +638,11 @@ func webAppHandlerFS(assets fs.FS, base *url.URL) http.HandlerFunc {
 		h.Set("X-Frame-Options", "SAMEORIGIN")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if strings.HasPrefix(r.URL.Path, guestLinkPagePath) {
+			// This address is a secret, so not even this server's own requests
+			// repeat it. "no-referrer" would also blank the Origin header.
+			h.Set("Referrer-Policy", "strict-origin")
+		}
 		// CSP: an XSS backstop for the embedded React surface, whose
 		// CSRF model relies on same-origin script. All scripts/styles/assets load
 		// from same-origin /web/, so default-src 'self' is the base. Provable
@@ -678,7 +683,8 @@ func webAppHandlerFS(assets fs.FS, base *url.URL) http.HandlerFunc {
 			return
 		}
 		if _, err := fs.Stat(assets, rel); err != nil {
-			if strings.HasPrefix(rel, "assets/") {
+			// A missing file is not a client route: no route here has a dot.
+			if strings.HasPrefix(rel, "assets/") || !strings.Contains(rel, "/") && path.Ext(rel) != "" {
 				http.NotFound(w, r)
 				return
 			}

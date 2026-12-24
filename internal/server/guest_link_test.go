@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/beam"
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/graph"
 	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/mediahttp"
@@ -759,5 +761,118 @@ func TestTrashingSharedMediaCutsAStreamInProgress(t *testing.T) {
 	time.Sleep(2500 * time.Millisecond)
 	if n, err := io.Copy(io.Discard, resp.Body); err == nil {
 		t.Fatalf("the trashed film streamed to its end (%d more bytes)", n)
+	}
+}
+
+type stubTranscoder struct{}
+
+func (stubTranscoder) StartHLS(_ context.Context, _, dir string, _ ffmpeg.Rendition) (*ffmpeg.HLSProcess, error) {
+	return &ffmpeg.HLSProcess{}, os.WriteFile(filepath.Join(dir, "index.m3u8"), []byte("#EXTM3U\n"), 0o600)
+}
+
+func (stubTranscoder) StartHLSSegments(ctx context.Context, _, dir string, start, _ int, _ ffmpeg.Rendition) (*ffmpeg.HLSProcess, error) {
+	for name, body := range map[string]string{"init.mp4": "init", fmt.Sprintf("seg%05d.m4s", start): "m4s"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			return nil, err
+		}
+	}
+	return ffmpeg.StartHLSCommand(exec.CommandContext(ctx, "sleep", "60"))
+}
+
+// A guest chooses the capability profile, and each one gets a conversion of its
+// own, so nothing but the guest's limit stops them taking every slot.
+func TestGuestCannotTakeEveryConversionSlot(t *testing.T) {
+	f := newGuestFixture(t)
+	tokens := streamtoken.NewService([]byte("test-token-key"), f.clock)
+	tokens.SetRecorder(f.st)
+	tokens.SetPlaybackGrantResolver(f.st)
+	sessions := sessiontest.New(t, stubTranscoder{}, t.TempDir(), nil)
+	sessions.SetTranscodeCap(4)
+	manifests := manifest.NewService(f.st, f.clock, nil)
+	info := playback.NewService(f.st, tokens, f.clock)
+	info.SetSessions(sessions)
+	authService := f.srv.auth
+	f.srv = New(manifests, info, beam.NewService(f.st, authService, f.clock), pairing.NewService(f.st, f.clock),
+		testServerGraphHandler{Handler: graph.NewHandler(manifests, authService, f.st, nil)},
+		mediahttp.NewHandler(f.st, authService, tokens, artwork.NewService(f.st, nil, t.TempDir()), sessions), authService, f.st)
+	f.srv.SetEvents(f.st)
+	f.srv.SetGuestLinks(GuestLinkConfig{Store: f.st, Now: f.clock, TerminateSession: sessions.TerminateSession, TerminatePlayback: sessions.TerminatePlayback})
+
+	_, address := f.shareWhole()
+	guest := f.open(address)
+	// convert asks for a conversion as one more made-up device, at an earlier
+	// position than the last, so it cannot join a running one.
+	convert := func(media store.MediaID, variant int) {
+		t.Helper()
+		rec := f.guest(http.MethodPost, "/api/guest/playback-info", `{"mediaID":"`+string(media)+`","capabilityProfile":{"client":"beamfall-test","firmware":"`+
+			fmt.Sprint(variant)+`","containers":["mp4"],"directCodecs":["hevc"]}}`, guest)
+		f.want(rec, http.StatusOK, "guest playback info")
+		for _, stream := range decodeDevicePairing[playback.InfoResponse](t, rec).Streams {
+			if strings.Contains(stream.URL, "/api/media/hls/") && len(stream.Renditions) > 0 {
+				f.bytes(strings.TrimSuffix(stream.URL, "master.m3u8") + stream.Renditions[0].ID + fmt.Sprintf("/seg%05d.m4s", 9-3*variant))
+			}
+		}
+	}
+	wantLoad := func(want int, when string) {
+		t.Helper()
+		if used, _ := sessions.TranscodeLoad(); used != want {
+			t.Fatalf("conversions %s = %d, want %d", when, used, want)
+		}
+	}
+	for variant := range 4 {
+		convert(f.first, variant)
+	}
+	wantLoad(2, "after four requests")
+	convert(f.second, 0)
+	wantLoad(1, "after switching item")
+	f.want(f.guest(http.MethodPost, "/api/guest/heartbeat", `{"mediaID":"`+string(f.second)+`","watching":false}`, guest), http.StatusNoContent, "leave")
+	wantLoad(0, "after closing the player")
+}
+
+func TestGuestCannotFillTheActivityLog(t *testing.T) {
+	f := newGuestFixture(t)
+	_, address := f.shareWhole()
+	token := f.open(address)
+	paced := false
+	for range guestOpenedBackoff.FreeAttempts {
+		if rec := f.tryOpen(address, guestTestPassword); rec.Code == http.StatusTooManyRequests {
+			paced = rec.Header().Get("Retry-After") != ""
+			break
+		}
+	}
+	if !paced {
+		t.Fatal("repeated opens with the right password are not paced")
+	}
+	for i := range 2 * guestPlayLogBackoff.FreeAttempts {
+		f.want(f.play(token, []store.MediaID{f.first, f.second}[i%2]), http.StatusOK, "play")
+	}
+	entries, err := f.st.ActivityEntries(t.Context(), store.ActivityQuery{Filter: store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}, Limit: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit := guestOpenedBackoff.FreeAttempts + guestPlayLogBackoff.FreeAttempts + 1; len(entries) > limit {
+		t.Fatalf("activity rows = %d, want at most %d", len(entries), limit)
+	}
+	f.advance(guestOpenedBackoff.MaxDelay + time.Second)
+	f.open(address)
+}
+
+func TestSlowGuessingStaysAtTheLongestWait(t *testing.T) {
+	f := newGuestFixture(t)
+	_, address := f.shareWhole()
+	guesses := 0
+	for start := f.clock(); f.clock().Sub(start) < 12*time.Hour; f.advance(11 * time.Minute) {
+		if f.tryOpen(address, "wrong password").Code == http.StatusUnauthorized {
+			guesses++
+		}
+	}
+	burst := 0
+	for f.tryOpen(address, "wrong password").Code == http.StatusUnauthorized {
+		if burst++; burst > 1 {
+			t.Fatal("pausing between guesses made the link forget them")
+		}
+	}
+	if guesses > 70 {
+		t.Fatalf("%d guesses in 12 hours", guesses)
 	}
 }

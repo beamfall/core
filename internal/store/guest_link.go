@@ -108,10 +108,15 @@ func (g GuestSession) Filter() LibraryFilter {
 // progress is left.
 func (g GuestSession) Finishing(now time.Time) bool { return !now.Before(g.Link.ExpiresAt) }
 
+// guestMaxConversions leaves room for a cast handover, where the browser and the
+// receiver overlap, and keeps one guest from taking every conversion slot.
+const guestMaxConversions = 2
+
 // GuestPlaybackProfile is the fixed playback policy guests play under. No row
 // backs it.
 func GuestPlaybackProfile(id ProfileID) Profile {
-	return Profile{ID: id, Kind: ProfileAdult, TranscodeAllowed: true}
+	limit := guestMaxConversions
+	return Profile{ID: id, Kind: ProfileAdult, TranscodeAllowed: true, MaxConcurrentStreams: &limit}
 }
 
 // GuestLinkInput describes a link to create. TokenHash is the hash of the

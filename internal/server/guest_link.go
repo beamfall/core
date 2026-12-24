@@ -20,6 +20,8 @@ import (
 
 const (
 	guestOpenAttemptAction = "guest_link.open"
+	guestOpenedAction      = "guest_link.opened"
+	guestPlayLogAction     = "guest_link.play_log"
 	// guestLinkTokenPrefix starts the address secret, so it can never be
 	// mistaken for the guest credential.
 	guestLinkTokenPrefix = "g"
@@ -29,9 +31,11 @@ const (
 
 // Behind a relay every guest has one address, so a link's attempts share one
 // lane whoever makes them. The address is unguessable, which keeps a stranger
-// from locking a link they were never sent.
+// from locking a link they were never sent. The long window keeps slow guessing
+// at the longest delay, and the right password resets it. A lane reads back 24
+// hours, so the window must stay well under half of that.
 var guestOpenBackoff = store.AuthBackoff{
-	Window: 10 * time.Minute, FreeAttempts: 10, BaseDelay: 2 * time.Second, MaxDelay: 10 * time.Minute,
+	Window: 6 * time.Hour, FreeAttempts: 10, BaseDelay: 2 * time.Second, MaxDelay: 10 * time.Minute,
 }
 
 // Attempts on addresses this server never issued pass this shared lane first.
@@ -39,6 +43,19 @@ var guestOpenBackoff = store.AuthBackoff{
 // addresses can neither fill the database nor keep the hash slots busy.
 var guestUnknownBackoff = store.AuthBackoff{
 	Window: time.Minute, FreeAttempts: 60, BaseDelay: time.Second, MaxDelay: 30 * time.Second,
+}
+
+// Each open with the right password costs a hash and a permanent activity row,
+// so a link's opens are paced as well. The short delay keeps one guest from
+// shutting the others out.
+var guestOpenedBackoff = store.AuthBackoff{
+	Window: 10 * time.Minute, FreeAttempts: 30, BaseDelay: 10 * time.Second, MaxDelay: time.Minute,
+}
+
+// Past this many plays of one link, a guest who keeps switching items adds only
+// an occasional row to the activity log, which nothing can shorten.
+var guestPlayLogBackoff = store.AuthBackoff{
+	Window: time.Hour, FreeAttempts: 120, BaseDelay: time.Minute, MaxDelay: 10 * time.Minute,
 }
 
 // GuestLinkStore is the store seam of the guest-link routes.
@@ -59,6 +76,7 @@ type GuestLinkStore interface {
 	TouchStreamTokenActivity(ctx context.Context, sessionID store.SessionID, profileID store.ProfileID, mediaID store.MediaID, now time.Time) error
 	EndPlayback(ctx context.Context, sessionID store.SessionID, mediaID store.MediaID) error
 	ReserveAuthAttempt(ctx context.Context, action string, keys []string, now time.Time, policy store.AuthBackoff) (store.AuthAttemptReservation, time.Time, error)
+	AuthBackoffUntil(ctx context.Context, action, key string, now time.Time, policy store.AuthBackoff) (time.Time, error)
 	RecordAuthAttempt(ctx context.Context, attempt store.AuthAttempt) error
 	AppendActivity(ctx context.Context, entry store.ActivityEntry) error
 }
@@ -68,7 +86,9 @@ type GuestLinkConfig struct {
 	Store GuestLinkStore
 	// TerminateSession aborts a guest session's transcodes; nil skips it.
 	TerminateSession func(store.SessionID) int
-	Now              func() time.Time
+	// TerminatePlayback aborts the transcodes of one item; nil skips it.
+	TerminatePlayback func(store.SessionID, store.MediaID) int
+	Now               func() time.Time
 }
 
 // SetGuestLinks wires the guest-link routes; unwired, they answer 503.
@@ -317,6 +337,15 @@ func (s *Server) guestOpen(w http.ResponseWriter, r *http.Request) {
 	// ended one. The attempt counts before the password is checked, so parallel
 	// guesses cannot outrun the limit.
 	key := "guest-link:" + hash
+	pacedUntil, err := links.AuthBackoffUntil(r.Context(), guestOpenedAction, key, now, guestOpenedBackoff)
+	if err != nil {
+		writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
+		return
+	}
+	if !pacedUntil.IsZero() {
+		writePartyRateLimited(w, r, now, pacedUntil)
+		return
+	}
 	_, lockedUntil, err := links.ReserveAuthAttempt(r.Context(), guestOpenAttemptAction, []string{key}, now, guestOpenBackoff)
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
@@ -348,6 +377,9 @@ func (s *Server) guestOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := links.RecordAuthAttempt(r.Context(), store.AuthAttempt{OccurredAt: now, Action: guestOpenAttemptAction, Key: key, Success: true}); err != nil {
 		logRequestFailure(r.Context(), r, http.StatusOK, "guest link success not recorded", err)
+	}
+	if _, _, err := links.ReserveAuthAttempt(r.Context(), guestOpenedAction, []string{key}, now, guestOpenedBackoff); err != nil {
+		logRequestFailure(r.Context(), r, http.StatusOK, "guest link open not counted", err)
 	}
 	s.logGuestLink(r, store.ActivityGuestLinkOpen, link, auth.Scope{}, "")
 	writeJSON(w, http.StatusOK, map[string]string{"token": secret, "expiresAt": guestTime(link.ExpiresAt)})
@@ -453,6 +485,9 @@ func (s *Server) guestPlaybackInfo(w http.ResponseWriter, r *http.Request) {
 		writeGuestError(w, r, err)
 		return
 	}
+	if session.CurrentMedia != mediaID {
+		s.endGuestPlayback(r, session.ID, session.CurrentMedia)
+	}
 	req.NextMediaID = ""
 	// Foreground playback may displace other viewers' conversions.
 	req.Foreground = false
@@ -466,11 +501,11 @@ func (s *Server) guestPlaybackInfo(w http.ResponseWriter, r *http.Request) {
 		writePlaybackError(w, r, "guest playback info unavailable", err)
 		return
 	}
-	if session.CurrentMedia != mediaID && session.CurrentMedia != "" {
-		_ = s.guestLinks.Store.EndPlayback(r.Context(), session.ID, session.CurrentMedia)
-	}
 	if session.CurrentMedia != mediaID || now.Sub(session.LastActive) > guestPlayLogInterval {
-		s.logGuestLink(r, store.ActivityGuestLinkPlay, session.Link, auth.Scope{}, mediaID)
+		_, quietUntil, err := s.guestLinks.Store.ReserveAuthAttempt(r.Context(), guestPlayLogAction, []string{"guest-link:" + session.Link.ID}, now, guestPlayLogBackoff)
+		if err != nil || quietUntil.IsZero() {
+			s.logGuestLink(r, store.ActivityGuestLinkPlay, session.Link, auth.Scope{}, mediaID)
+		}
 	}
 	writeJSON(w, http.StatusOK, PlaybackInfoResponse{
 		InfoResponse:            resp,
@@ -507,10 +542,22 @@ func (s *Server) guestHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// The live dashboard is best effort, as it is for a signed-in player.
 	if req.Watching {
 		_ = s.guestLinks.Store.TouchStreamTokenActivity(r.Context(), session.ID, auth.GuestScope(session).ProfileID, req.MediaID, s.guestLinks.Now().UTC())
-	} else if req.MediaID == session.CurrentMedia && req.MediaID != "" {
-		_ = s.guestLinks.Store.EndPlayback(r.Context(), session.ID, req.MediaID)
+	} else if req.MediaID == session.CurrentMedia {
+		s.endGuestPlayback(r, session.ID, req.MediaID)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// endGuestPlayback takes an item the guest left off the live dashboard and frees
+// its conversions at once, rather than when they next fall idle.
+func (s *Server) endGuestPlayback(r *http.Request, id store.SessionID, mediaID store.MediaID) {
+	if mediaID == "" {
+		return
+	}
+	_ = s.guestLinks.Store.EndPlayback(r.Context(), id, mediaID)
+	if s.guestLinks.TerminatePlayback != nil {
+		s.guestLinks.TerminatePlayback(id, mediaID)
+	}
 }
 
 func (s *Server) guestArtwork(w http.ResponseWriter, r *http.Request) {
