@@ -126,7 +126,7 @@ func (h *Handler) bulkEditApply(ctx context.Context, scope auth.Scope, req reque
 		if err := h.logActivity(ctx, scope, store.ActivityMediaBulkEdit, "batch", batch.ID, ""); err != nil {
 			return BatchResultInfo{}, err
 		}
-		h.writeTagsOnEdit(ctx, scope, ids)
+		h.writeTagsOnEdit(ctx, scope, ids, batch.ID)
 	}
 	return batchResultInfo(batch), nil
 }

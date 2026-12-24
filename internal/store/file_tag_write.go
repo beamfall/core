@@ -22,7 +22,10 @@ import (
 // because the catalog lost some of their characters.
 const tagDamagedReason = "the catalog text is damaged, so the file keeps its own: "
 
-const tagChangedReason = "tag target changed since writeback"
+const errTagTargetChanged = ValidationError("tag target changed since writeback")
+
+// errSameContents refuses a file that would become equal to another item's.
+const errSameContents = ValidationError("another cataloged file already has the same contents")
 
 // openTagParent pins the library first, then descends through the descriptor.
 // A catalog path may use the configured spelling or its canonical spelling.
@@ -178,11 +181,13 @@ func (s *Store) undoTagWrite(ctx context.Context, tx *sql.Tx, item opBatchPathIt
 	defer root.Close()
 	var currentFP string
 	if err := tx.QueryRowContext(ctx, `SELECT f.content_fingerprint FROM media_file f JOIN media m ON m.id=f.media_id
-		WHERE f.path=? AND f.missing_at_ms IS NULL AND m.library_id=? AND m.trashed_at_ms IS NULL`, item.SourcePath, state.LibraryID).Scan(&currentFP); err != nil {
+		WHERE f.path=? AND f.missing_at_ms IS NULL AND m.library_id=? AND m.trashed_at_ms IS NULL`, item.SourcePath, state.LibraryID).Scan(&currentFP); errors.Is(err, sql.ErrNoRows) {
+		return nil, errTagTargetChanged
+	} else if err != nil {
 		return nil, err
 	}
 	if currentFP != state.NewFingerprint {
-		return nil, ValidationError(tagChangedReason)
+		return nil, errTagTargetChanged
 	}
 	// The catalog learns of an edit from outside at the next scan only.
 	unchanged := true
@@ -201,7 +206,7 @@ func (s *Store) undoTagWrite(ctx context.Context, tx *sql.Tx, item opBatchPathIt
 		unchanged = fp == state.NewFingerprint
 	}
 	if !unchanged {
-		return nil, ValidationError(tagChangedReason)
+		return nil, errTagTargetChanged
 	}
 	if state.SidecarCreated {
 		return nil, journal.Remove(root, name)

@@ -378,6 +378,11 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
+	if kind == opKindBulkEdit {
+		if pathItems, err = inLibrariesLeftTx(ctx, tx, pathItems); err != nil {
+			return BulkOpBatch{}, err
+		}
+	}
 	if err := s.verifyPathItemsScopeTx(ctx, pathItems, filter, live); err != nil {
 		return BulkOpBatch{}, err
 	}
@@ -412,6 +417,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
+	undo.kind = kind
 	fail := func(err error) (BulkOpBatch, error) {
 		err = undo.rollback(err)
 		for i := len(createdUndoDirs) - 1; i >= 0; i-- {

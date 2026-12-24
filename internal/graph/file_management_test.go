@@ -474,6 +474,57 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 		if !slices.Contains(fields, want) {
 			t.Fatalf("fields after the read-back = %+v, want %+v among them", fields, want)
 		}
+
+		// 9. Undoing a bulk edit restores the tags it wrote.
+		title := func() []string {
+			t.Helper()
+			tags, _, err := tagwrite.ReadTags(files, entry.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return tags["TITLE"]
+		}
+		bulkEdit := func(value string) BatchResultInfo {
+			t.Helper()
+			var batch BatchResultInfo
+			execGraph(t, handler, authorizeManager,
+				`mutation($mediaIDs:[String!]!,$fields:[MediaFieldInput!]!){ bulkEditApply(mediaIDs:$mediaIDs, fields:$fields){ batchID affected } }`,
+				map[string]any{"mediaIDs": []string{string(current.ID)}, "fields": []map[string]any{{"name": "title", "type": "text", "value": value}}},
+				"bulkEditApply", &batch)
+			if got := title(); !slices.Equal(got, []string{value}) {
+				t.Fatalf("TITLE after the bulk edit = %v, want %q", got, value)
+			}
+			return batch
+		}
+		undo := func(batchID string) (undone BatchResultInfo) {
+			t.Helper()
+			execGraph(t, handler, authorizeManager,
+				`mutation($batchID:String!){ undoBatch(batchID:$batchID){ batchID affected notRestored { path reason } } }`,
+				map[string]any{"batchID": batchID}, "undoBatch", &undone)
+			return undone
+		}
+		before := title()
+		if undone := undo(bulkEdit("New Artist").BatchID); undone.Affected != 1 || len(undone.NotRestored) != 0 || !slices.Equal(title(), before) {
+			t.Fatalf("undo = %+v, TITLE = %v, want %v", undone, title(), before)
+		}
+		// A later write keeps its tags without blocking the catalog undo.
+		first := bulkEdit("First")
+		bulkEdit("Second")
+		if undone := undo(first.BatchID); len(undone.NotRestored) != 1 || !slices.Equal(title(), []string{"Second"}) {
+			t.Fatalf("out of order undo = %+v, TITLE = %v", undone, title())
+		}
+
+		// 10. So does undoing titles taken from filenames.
+		var parsed ParseFilenamesApplyResultInfo
+		execGraph(t, handler, authorizeManager,
+			`mutation($libraryID:String!,$mediaIDs:[String!]!,$mask:String!){ parseFilenamesApply(libraryID:$libraryID, mediaIDs:$mediaIDs, mask:$mask){ batchID updatedCount } }`,
+			map[string]any{"libraryID": "library-local", "mediaIDs": []string{string(current.ID)}, "mask": "{title}"}, "parseFilenamesApply", &parsed)
+		if slices.Equal(title(), []string{"Second"}) {
+			t.Fatalf("parsing the filename left TITLE = %v", title())
+		}
+		if undone := undo(parsed.BatchID); len(undone.NotRestored) != 0 || !slices.Equal(title(), []string{"Second"}) {
+			t.Fatalf("undo = %+v, TITLE = %v, want Second", undone, title())
+		}
 		return
 	}
 	t.Fatalf("no media file left in %v", entries)

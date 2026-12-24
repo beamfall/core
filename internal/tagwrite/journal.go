@@ -113,13 +113,25 @@ func (r replacement) finish(committed bool) error {
 
 // Finish restores the originals on failure or discards backups after commit.
 func (j *Journal) Finish(committed bool) error {
+	return j.finishFrom(0, committed)
+}
+
+// Len counts the replacements made so far.
+func (j *Journal) Len() int { return len(j.entries) }
+
+// RollbackTo restores the originals of all replacements after the first n.
+func (j *Journal) RollbackTo(n int) error {
+	return j.finishFrom(n, false)
+}
+
+func (j *Journal) finishFrom(n int, committed bool) error {
 	var result error
-	for i := len(j.entries) - 1; i >= 0; i-- {
+	for i := len(j.entries) - 1; i >= n; i-- {
 		r := j.entries[i]
 		if err := r.finish(committed); err != nil {
 			result = errors.Join(result, fmt.Errorf("finish tag replacement %s (backup %s): %w", r.name, r.backup, err))
 		}
 	}
-	j.entries = nil
+	j.entries = j.entries[:min(n, len(j.entries))]
 	return result
 }

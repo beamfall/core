@@ -16,12 +16,13 @@ import (
 )
 
 const (
-	undoGoneReason     = "the file is no longer where this change put it"
-	undoOccupiedReason = "another file is in its place"
-	undoUnknownReason  = "it is gone, and the file in its place is not known to be the same one"
-	undoFollowsReason  = "it stays with its file, which could not go back"
-	undoNoMediaReason  = "its item is no longer in the Library"
-	undoTagsReason     = "the earlier text of these tags is damaged, so they stay as written: "
+	undoGoneReason        = "the file is no longer where this change put it"
+	undoOccupiedReason    = "another file is in its place"
+	undoUnknownReason     = "it is gone, and the file in its place is not known to be the same one"
+	undoFollowsReason     = "it stays with its file, which could not go back"
+	undoNoMediaReason     = "its item is no longer in the Library"
+	undoTagsChangedReason = "its tags changed after this edit, so they stay as they are"
+	undoTagsReason        = "the earlier text of these tags is damaged, so they stay as written: "
 )
 
 // opNoMedia is the path item that stands in for the journal row of a moved file
@@ -121,6 +122,7 @@ func mountOf(path string) string {
 // place is no longer inside its Library, is listed in problems and the rest go
 // on. Any other failure stops the undo, and rollback returns what moved.
 type batchUndo struct {
+	kind     string
 	store    *Store
 	tx       *sql.Tx
 	places   *libraryPlaces
@@ -565,17 +567,33 @@ func (u *batchUndo) undoWriteTags(ctx context.Context, item opBatchPathItem) err
 	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
 		return err
 	}
+	// What became of one file later does not stop the undo of a bulk edit, which
+	// is about the catalog first.
+	joined := u.kind == opKindBulkEdit
 	// Writing through a folder that was replaced would change another file.
-	if _, refusal, err := u.place(state.LibraryID, item.SourcePath); err != nil || refusal != nil {
+	if _, refusal, err := u.place(state.LibraryID, item.SourcePath); joined && err == nil && refusal != nil {
+		u.report(item.SourcePath, refusal.Error())
+		return nil
+	} else if err != nil || refusal != nil {
 		return errors.Join(err, refusal)
 	}
 	for _, path := range []string{item.SourcePath, filepath.Join(filepath.Dir(item.SourcePath), filepath.Base(item.TargetPath))} {
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) { //nolint:gosec // checked by place above.
+		info, err := os.Lstat(path) //nolint:gosec // checked by place above.
+		if errors.Is(err, os.ErrNotExist) || joined && err == nil && !info.Mode().IsRegular() {
 			u.report(path, undoGoneReason)
 			return nil
 		}
 	}
+	written := u.journal.Len()
 	kept, err := u.store.undoTagWrite(ctx, u.tx, item, state, &u.journal, u.now)
+	if joined && (errors.Is(err, errTagTargetChanged) || errors.Is(err, errSameContents)) {
+		reason := undoTagsChangedReason
+		if errors.Is(err, errSameContents) {
+			reason = errSameContents.Error()
+		}
+		u.report(item.SourcePath, reason)
+		return u.journal.RollbackTo(written)
+	}
 	if len(kept) > 0 {
 		u.report(item.SourcePath, undoTagsReason+strings.Join(kept, ", "))
 	}
@@ -611,6 +629,28 @@ func itemStep(priorState string) (int, error) {
 	}
 	err := json.Unmarshal([]byte(priorState), &state)
 	return state.Step, err
+}
+
+// inLibrariesLeftTx drops the path items of Libraries purged since, as the Media
+// purged with them are.
+func inLibrariesLeftTx(ctx context.Context, tx *sql.Tx, items []opBatchPathItem) ([]opBatchPathItem, error) {
+	left := make([]opBatchPathItem, 0, len(items))
+	for _, item := range items {
+		var state pathItemMoveState
+		if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
+			return nil, err
+		}
+		purged := false
+		if state.LibraryID != "" {
+			if err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM library WHERE id = ?)`, state.LibraryID).Scan(&purged); err != nil {
+				return nil, err
+			}
+		}
+		if !purged {
+			left = append(left, item)
+		}
+	}
+	return left, nil
 }
 
 // undoPathItemsTx replays the path items of a batch, last first: either the
@@ -649,6 +689,9 @@ func (u *batchUndo) undoPathItemsTx(ctx context.Context, items []opBatchPathItem
 		case "write-tags":
 			if err := u.undoWriteTags(ctx, item); err != nil {
 				return reverted, dirs, err
+			}
+			if u.kind == opKindBulkEdit {
+				continue // counted with its item
 			}
 		case "media-core":
 			var state pathItemCoreMetadataState

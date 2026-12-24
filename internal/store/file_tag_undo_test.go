@@ -123,8 +123,8 @@ func TestUndoKeepsTagsEditedSinceTheWrite(t *testing.T) {
 		writeScopeOK(t, os.WriteFile(f.path, edited, 0o600)) //nolint:gosec // G703: this test's own temporary file.
 
 		_, err = f.st.UndoBatch(t.Context(), batch.ID, LibraryFilter{AllLibraries: true}, f.now)
-		if err == nil || err.Error() != tagChangedReason {
-			t.Errorf("undo = %v, want %q", err, tagChangedReason)
+		if !errors.Is(err, errTagTargetChanged) {
+			t.Errorf("undo = %v, want %v", err, errTagTargetChanged)
 		}
 		if after, err := os.ReadFile(f.path); err != nil || !bytes.Equal(after, edited) {
 			t.Errorf("the undo changed a file edited since (%v)", err)

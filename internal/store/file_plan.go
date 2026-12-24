@@ -695,6 +695,9 @@ type FilePlanRequest struct {
 	MediaIDs           []MediaID             `json:"mediaIds,omitempty"`
 	Fields             []string              `json:"fields,omitempty"`
 	ExcludedIndices    []int                 `json:"excludedIndices,omitempty"`
+	// JoinBatchID journals a write-tags plan in the bulk edit it follows, so
+	// undoing that edit restores the files too. Never set it from a client.
+	JoinBatchID string `json:"-"`
 	// FieldTypes are the declared types of the Library's Media fields, for the
 	// values a tag read-back stores.
 	FieldTypes map[string]EntityFieldType `json:"-"`
@@ -1630,13 +1633,22 @@ func (s *Store) FilePlanApply(
 		return BulkOpBatch{ID: "", Kind: opKindForFilePlan(req.Kind), Affected: 0}, unchanged, nil
 	}
 
-	batchID, err := newBatchID()
-	if err != nil {
-		return BulkOpBatch{}, nil, err
-	}
 	opKind := opKindForFilePlan(req.Kind)
-	if err := insertBatchTx(ctx, tx, batchID, opKind, now); err != nil {
-		return BulkOpBatch{}, nil, err
+	batchID, pathSeq := req.JoinBatchID, 0
+	if batchID != "" {
+		if opKind != opKindFileWriteTags {
+			return BulkOpBatch{}, nil, ValidationError("only tag writes can join a batch")
+		}
+		if pathSeq, err = joinBulkEditBatchTx(ctx, tx, batchID); err != nil {
+			return BulkOpBatch{}, nil, err
+		}
+	} else {
+		if batchID, err = newBatchID(); err != nil {
+			return BulkOpBatch{}, nil, err
+		}
+		if err := insertBatchTx(ctx, tx, batchID, opKind, now); err != nil {
+			return BulkOpBatch{}, nil, err
+		}
 	}
 
 	places, err := s.newLibraryPlaces(ctx, tx)
@@ -1708,7 +1720,6 @@ func (s *Store) FilePlanApply(
 	}
 
 	mediaSeq := 0
-	pathSeq := 0
 	step := 0
 	// movedNow is movedState with the place of the move in the batch.
 	movedNow := func(from, to string) movedFileState {
@@ -2464,6 +2475,18 @@ func skippedFileResult(act FilePlanAction) FileActionResult {
 	return FileActionResult{Op: act.Op, MediaID: act.MediaID, SourcePath: act.SourcePath, TargetPath: act.TargetPath, Skipped: true}
 }
 
+// joinBulkEditBatchTx returns the next path sequence of a bulk edit that has
+// not been undone.
+func joinBulkEditBatchTx(ctx context.Context, tx *sql.Tx, batchID string) (next int, err error) {
+	err = tx.QueryRowContext(ctx, `
+		SELECT (SELECT COALESCE(MAX(seq) + 1, 0) FROM op_batch_path_item WHERE batch_id = op_batch.id)
+		FROM op_batch WHERE id = ? AND kind = ? AND undone_at_ms = 0`, batchID, opKindBulkEdit).Scan(&next)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ValidationError("the edit was already undone")
+	}
+	return next, err
+}
+
 func opKindForFilePlan(kind FilePlanKind) string {
 	switch kind {
 	case FilePlanRename:
@@ -2711,11 +2734,12 @@ func (s *Store) RecentBatches(ctx context.Context, libraryID LibraryID, limit in
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT b.id, b.kind, b.created_at_ms, b.undone_at_ms,
 		       (SELECT COUNT(*) FROM op_batch_item i WHERE i.batch_id = b.id) +
-		       (SELECT COUNT(*) FROM op_batch_path_item p WHERE p.batch_id = b.id) AS item_count
+		       (SELECT COUNT(*) FROM op_batch_path_item p WHERE p.batch_id = b.id
+		           AND NOT (b.kind = ? AND p.op = 'write-tags')) AS item_count
 		FROM op_batch b
 		ORDER BY b.created_at_ms DESC, b.id DESC
 		LIMIT ?
-	`, limit*4)
+	`, opKindBulkEdit, limit*4)
 	if err != nil {
 		return nil, err
 	}
@@ -2893,6 +2917,16 @@ func RekeyMediaFileFingerprintTx(ctx context.Context, tx *sql.Tx, params RekeyMe
 		return err
 	}
 
+	// Refused before any change: an undo that goes on keeps the transaction.
+	var taken bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL)`,
+		params.NewFingerprint).Scan(&taken); err != nil {
+		return err
+	}
+	if taken {
+		return errSameContents
+	}
+
 	// 1. Remove any stale missing row that already carries NewFingerprint so
 	//    re-keying back to a previously seen fingerprint does not collide on PK.
 	//    Its copies wait on the old row, as they go with their own.
@@ -2908,13 +2942,6 @@ func RekeyMediaFileFingerprintTx(ctx context.Context, tx *sql.Tx, params RekeyMe
 		params.NewFingerprint,
 	); err != nil {
 		return err
-	}
-	var taken bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM media_file WHERE content_fingerprint = ?)`, params.NewFingerprint).Scan(&taken); err != nil {
-		return err
-	}
-	if taken {
-		return ValidationError("another cataloged file already has the same contents")
 	}
 
 	// 2. Insert the new media_file row temporarily marked missing_at_ms = 1 so
