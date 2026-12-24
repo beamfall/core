@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -175,6 +176,9 @@ func (s *Store) ledgerSessions(ctx context.Context, now time.Time, filter Librar
 				entry.Title = media.Title
 				entry.LibraryID = media.LibraryID
 				entry.DurationSeconds = media.DurationSeconds
+			}
+			if strings.HasPrefix(string(r.sessionID), GuestSessionIDPrefix) {
+				entry.DeviceName, entry.ProfileName = guestDisplayName, guestDisplayName
 			}
 			collapsed[k] = entry
 			order = append(order, k)
@@ -351,7 +355,11 @@ func (s *Store) TerminateSession(ctx context.Context, id SessionID) error {
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	result, err := s.catalogW.ExecContext(ctx, `DELETE FROM auth_session WHERE id = ?`, id)
+	remove := `DELETE FROM auth_session WHERE id = ?`
+	if strings.HasPrefix(string(id), GuestSessionIDPrefix) {
+		remove = `DELETE FROM guest_session WHERE id = ?`
+	}
+	result, err := s.catalogW.ExecContext(ctx, remove, id)
 	if err != nil {
 		return err
 	}

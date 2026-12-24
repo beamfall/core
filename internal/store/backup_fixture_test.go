@@ -937,6 +937,10 @@ func insertFixtureRow(ctx context.Context, db *sql.DB, table string) error {
 		}
 		foreignValues["to_media_id"] = value
 	}
+	if table == "guest_link" {
+		// A link names one target; media_id is filled below.
+		foreignValues["entity_id"] = nil
+	}
 	if table == "entity_relation" {
 		fromEntity, found, err := firstFixtureValue(ctx, db, "entity", "id")
 		if err != nil {
@@ -1158,6 +1162,7 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"subscription_seed_folder.state":      "pending",
 		"item_report.category":                "video",
 		"item_report.status":                  "open",
+		"guest_session.stream_generation":     []byte("fixture-guest-16"),
 	}[table+"."+column]; ok {
 		return value
 	}

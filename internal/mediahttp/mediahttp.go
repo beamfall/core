@@ -223,7 +223,7 @@ func (h *Handler) verifyMediaGrant(ctx context.Context, token string, target str
 
 func (h *Handler) verifyAuthenticatedMediaGrant(ctx context.Context, authenticated streamtoken.AuthenticatedGrant) (streamtoken.Grant, auth.Scope, error) {
 	grant := authenticated.Grant()
-	scope, err := h.auth.Scope(ctx, grant.SessionID)
+	scope, err := h.auth.MediaByteScope(ctx, grant.SessionID, grant.MediaID)
 	if err != nil {
 		if auth.AccessScheduleEnded(err) && !h.grantMaySeeScheduleReason(ctx, err, authenticated) {
 			// The schedule refusal belongs to the Profile the session held
@@ -1316,6 +1316,8 @@ func (h *Handler) HLS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid stream token", http.StatusUnauthorized)
 		return
 	}
+	r, guestDone := h.guardGuestResponse(w, r, scope, grant.MediaID)
+	defer guestDone()
 	media, err := h.store.Media(r.Context(), grant.MediaID, scope.PlaybackFilter())
 	if ended() {
 		return
@@ -1340,7 +1342,13 @@ func (h *Handler) HLS(w http.ResponseWriter, r *http.Request) {
 		h.servePrecomputedHLS(w, r, grant, scope, library, name)
 		return
 	}
-	if err := binding.Attach(media.LibraryID, scope.ProfileID, h.store.Profile); err != nil {
+	loadProfile := h.store.Profile
+	if scope.GuestLinkID != "" {
+		loadProfile = func(_ context.Context, id store.ProfileID) (store.Profile, error) {
+			return store.GuestPlaybackProfile(id), nil
+		}
+	}
+	if err := binding.Attach(media.LibraryID, scope.ProfileID, loadProfile); err != nil {
 		http.Error(w, "stream ended", http.StatusGone)
 		return
 	}
@@ -1646,7 +1654,25 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	artMedia, err := h.store.Media(r.Context(), store.MediaID(mediaID), scope.PlaybackFilter())
+	h.serveMediaArtwork(w, r, scope, store.MediaID(mediaID), slot, bucket)
+}
+
+// GuestArtwork serves one Media's artwork to a guest whose link the caller has
+// already checked (CORE-5112).
+func (h *Handler) GuestArtwork(w http.ResponseWriter, r *http.Request, scope auth.Scope, mediaID store.MediaID) {
+	slot, bucket := r.URL.Query().Get("slot"), r.URL.Query().Get("bucket")
+	if slot == "" {
+		slot = "poster"
+	}
+	if scope.GuestLinkID == "" || !artwork.ValidSlot(slot) || !artwork.ValidBucket(bucket) {
+		http.Error(w, "unknown artwork", http.StatusNotFound)
+		return
+	}
+	h.serveMediaArtwork(w, r, scope, mediaID, slot, bucket)
+}
+
+func (h *Handler) serveMediaArtwork(w http.ResponseWriter, r *http.Request, scope auth.Scope, mediaID store.MediaID, slot, bucket string) {
+	artMedia, err := h.store.Media(r.Context(), mediaID, scope.PlaybackFilter())
 	if err != nil {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
@@ -2249,6 +2275,8 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		// sealed check, and signed Media binding remain the byte-route gates.
 		filter = store.LibraryFilter{AllLibraries: true, Revealed: true, PlaybackGate: true}
 	}
+	r, guestDone := h.guardGuestResponse(w, r, scope, mediaID)
+	defer guestDone()
 	media, err := h.store.Media(r.Context(), mediaID, filter)
 	if err != nil {
 		http.Error(w, "media unavailable", http.StatusNotFound)

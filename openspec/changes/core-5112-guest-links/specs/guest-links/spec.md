@@ -15,8 +15,8 @@ address SHALL contain an unguessable identifier and SHALL NOT contain the passwo
 - **WHEN** a session without a current Admin Session tries to create, list or stop guest links
 - **THEN** the server refuses
 
-#### Scenario: Restricted or sealed item
-- **WHEN** the item is in a restricted or sealed Library
+#### Scenario: Restricted or encrypted item
+- **WHEN** the item is in a restricted or encrypted Library
 - **THEN** the server refuses to create the link
 
 ### Requirement: Open a guest link with its password

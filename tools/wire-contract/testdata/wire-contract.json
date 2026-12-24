@@ -94834,6 +94834,46 @@
         "note": "Cancel a party guest's own pending or waiting entry"
       },
       {
+        "method": "GET",
+        "pattern": "/api/guest-links",
+        "note": "List guest links"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/guest-links",
+        "note": "Create a guest link to one Media or Entity"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/guest-links/stop",
+        "note": "Stop a guest link and end its playback"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/guest/open",
+        "note": "Open a guest link with its password"
+      },
+      {
+        "method": "GET",
+        "pattern": "/api/guest/view",
+        "note": "Read the shared item as the link's guest"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/guest/playback-info",
+        "note": "Resolve playback for a guest link's Media"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/guest/heartbeat",
+        "note": "Keep or release a guest's viewer place"
+      },
+      {
+        "method": "GET",
+        "pattern": "/api/guest/artwork/",
+        "note": "Serve artwork for a guest link's Media"
+      },
+      {
         "method": "POST",
         "pattern": "/api/pairing-requests",
         "note": "Request device pairing: returns a short code for an administrator to approve"

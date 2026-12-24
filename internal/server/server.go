@@ -73,6 +73,7 @@ type Server struct {
 	audit             observability.AuditRecorder
 	manifest          *manifest.Service
 	playback          *playback.Service
+	guestLinks        GuestLinkConfig
 	beam              *beam.Service
 	pairing           *pairing.Service
 	graph             http.Handler
@@ -437,6 +438,14 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodGet, "/api/party/guest/search", reveal.ContentJSON, s.partyGuestSearch)
 	s.handle(http.MethodPost, "/api/party/guest/request", reveal.ContentJSON, s.partyGuestRequest)
 	s.handle(http.MethodPost, "/api/party/guest/cancel", reveal.ContentJSON, s.partyGuestCancel)
+	s.handle(http.MethodGet, "/api/guest-links", reveal.ContentJSON, s.guestLinkList)
+	s.handle(http.MethodPost, "/api/guest-links", reveal.ContentJSON, s.guestLinkCreate)
+	s.handle(http.MethodPost, "/api/guest-links/stop", reveal.ContentJSON, s.guestLinkStop)
+	s.handle(http.MethodPost, "/api/guest/open", reveal.ContentJSON, s.guestOpen)
+	s.handle(http.MethodGet, "/api/guest/view", reveal.ContentJSON, s.guestView)
+	s.handle(http.MethodPost, "/api/guest/playback-info", reveal.ContentJSON, s.guestPlaybackInfo)
+	s.handle(http.MethodPost, "/api/guest/heartbeat", reveal.ContentJSON, s.guestHeartbeat)
+	s.handle(http.MethodGet, "/api/guest/artwork/", reveal.ContentBytes, s.guestArtwork)
 	// Guideline 1.2 UGC moderation (NATIVEMGR-4, apple ADR-0004 §4): in-app
 	// content reporting + per-Profile content blocking for the self-hosted
 	// client. These are VIEWER content-safety surfaces consumed by the client

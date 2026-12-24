@@ -1850,6 +1850,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// whose candidates are that scheme's IDs, the mapping compat reads too.
 	srv.SetV1ProviderSchemes(providerSchemeScrapers(plugins))
 	srv.SetPartyGuestStore(st)
+	srv.SetGuestLinks(server.GuestLinkConfig{
+		Store: st, ParentRelations: plugins.EntityParentRelations(), ContainerNests: graphHandler.ContainerNests(),
+		TerminateSession: hlsSessions.TerminateSession, Now: readClock,
+	})
 	// Party entries name what their Library plugin's subtitle template
 	// renders; the store cannot read plugin bundles itself (CORE-3048).
 	st.SetPartySubtitler(graphHandler.MediaSubtitles)
