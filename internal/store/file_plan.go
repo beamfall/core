@@ -2169,6 +2169,12 @@ func buildTagRestoreMap(prior map[string][]string, writtenKeys []string) map[str
 		if !found {
 			out[written] = []string{}
 		}
+		// A v2.3 TDRC write can add a TDAT the file never had.
+		if strings.EqualFold(written, "TDRC") {
+			if _, ok := out["TDAT"]; !ok {
+				out["TDAT"] = []string{}
+			}
+		}
 	}
 	return out
 }

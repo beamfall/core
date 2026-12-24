@@ -411,7 +411,7 @@ func updateMP4Ilst(existing []byte, updates map[string][]string, cover *CoverArt
 		}
 		key, _ := decodeMP4IlstItem(it)
 		if key != "" {
-			if _, replaced := normUpdates[key]; replaced {
+			if _, replaced := normUpdates[key]; replaced || replacesFreeform(normUpdates, key) {
 				continue
 			}
 		}
@@ -444,6 +444,19 @@ func updateMP4Ilst(existing []byte, updates map[string][]string, cover *CoverArt
 		out.Write(buildMP4Box("covr", buildMP4DataBox(dt, cover.Data)))
 	}
 	return out.Bytes(), nil
+}
+
+// replacesFreeform matches freeform atom names ignoring case, as readers do.
+func replacesFreeform(updates map[string][]string, key string) bool {
+	if !strings.HasPrefix(key, "----:") {
+		return false
+	}
+	for update := range updates {
+		if strings.EqualFold(update, key) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeMP4Key(k string) string {

@@ -47,3 +47,9 @@ func TestXMPPreservedElementsKeepPrefixes(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteMP4ReplacesFreeformAtomsIgnoringCase(t *testing.T) {
+	if !replacesFreeform(map[string][]string{"----:com.apple.iTunes:ASIN": nil}, "----:com.apple.iTunes:asin") {
+		t.Fatal("a differently cased atom would be kept beside the new one")
+	}
+}

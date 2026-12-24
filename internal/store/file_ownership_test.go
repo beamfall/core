@@ -17,7 +17,7 @@ func TestBuildTagRestoreMapLimitsToWrittenKeys(t *testing.T) {
 	}
 	got := buildTagRestoreMap(prior, []string{"TIT2", "TDRC", "TXXX:ASIN", "TALB"})
 	want := map[string][]string{
-		"TIT2": {"Old"}, "TYER": {"2001"}, "TDRC": {},
+		"TIT2": {"Old"}, "TYER": {"2001"}, "TDRC": {}, "TDAT": {},
 		"----:com.apple.iTunes:ASIN": {"B0"}, "TALB": {},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -81,5 +81,15 @@ func TestHygieneKeepsShowFilesAndOtherLibraries(t *testing.T) {
 	}
 	if !reflect.DeepEqual(orphans, []string{"orphan.srt"}) {
 		t.Fatalf("orphans = %v", orphans)
+	}
+}
+
+func TestReverseMapReadsID3v23Date(t *testing.T) {
+	spec := &sdk.FileManagementSpec{TagWriteback: &sdk.TagWritebackSpec{FieldMappings: []sdk.TagFieldMappingSpec{
+		{Source: "media.date", FormatKeys: map[string]string{"id3v2": "TDRC"}},
+	}}}
+	got := reverseMapDiskTags(map[string][]string{"TYER": {"2020"}, "TDAT": {"0605"}}, "a.mp3", spec)
+	if !reflect.DeepEqual(got["date"], []string{"2020-05-06"}) {
+		t.Fatalf("date = %v", got["date"])
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -281,10 +282,27 @@ func mapCatalogTagsForWriteback(catalogTags map[string][]string, filePath string
 	return mapped
 }
 
+// withID3v23Date adds the TDRC date that ID3v2.3 holds as a year and a DDMM
+// frame.
+func withID3v23Date(tags map[string][]string) map[string][]string {
+	year := tags["TYER"]
+	if len(tags["TDRC"]) > 0 || len(year) == 0 {
+		return tags
+	}
+	date := year[0]
+	if dm := tags["TDAT"]; len(dm) > 0 && len(dm[0]) == 4 {
+		date += "-" + dm[0][2:] + "-" + dm[0][:2]
+	}
+	out := maps.Clone(tags)
+	out["TDRC"] = []string{date}
+	return out
+}
+
 func reverseMapDiskTags(diskTags map[string][]string, filePath string, spec *sdk.FileManagementSpec) map[string][]string {
 	if len(diskTags) == 0 || spec == nil || spec.TagWriteback == nil || len(spec.TagWriteback.FieldMappings) == 0 {
 		return diskTags
 	}
+	diskTags = withID3v23Date(diskTags)
 	family := tagwriteFormatFamily(filepath.Ext(filePath))
 	out := make(map[string][]string, len(diskTags))
 	for k, v := range diskTags {
