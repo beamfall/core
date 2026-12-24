@@ -499,9 +499,9 @@ type containerArtChoice struct {
 }
 
 // stableSidecar reports whether a sidecar is settled (not still being written).
-func stableSidecar(path string) bool {
+func stableSidecar(ctx context.Context, path string) bool {
 	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular() && now().Sub(info.ModTime()) >= stabilityWindow
+	return err == nil && info.Mode().IsRegular() && settledFile(ctx, path, info, now())
 }
 
 // importPaths returns the absolute library root and sidecar path an importer
@@ -565,7 +565,7 @@ func (s *scanWalkState) applyMediaArtworkSlot(key localArtSlot, sidecar string) 
 		return
 	}
 	s.localMatched[key] = true
-	if !stableSidecar(sidecar) {
+	if !stableSidecar(s.ctx, sidecar) {
 		return
 	}
 	root, abs, err := s.importPaths(sidecar)
@@ -769,7 +769,7 @@ func (s *scanWalkState) applyDeferredArtwork() {
 			}
 			return
 		}
-		if !stableSidecar(choice.path) {
+		if !stableSidecar(ctx, choice.path) {
 			return
 		}
 		root, abs, err := s.importPaths(choice.path)

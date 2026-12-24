@@ -149,24 +149,7 @@ func TestOPFAndXMPRoundTrip(t *testing.T) {
 	}
 }
 
-func TestUltraStarCueAndM3URewriters(t *testing.T) {
-	usOrig := "#TITLE:Old\n#ARTIST:Old Artist\n#MP3:old.mp3\n#BPM:120\n: 0 4 12 Hel\n* 4 4 14 lo\n- 8\nE\n"
-	usOut, err := UpdateUltraStarHeaders([]byte(usOrig), map[string]string{
-		"TITLE":    "Café Song",
-		"MP3":      "new.mp3",
-		"LANGUAGE": "French",
-	}, WriteOptions{})
-	if err != nil {
-		t.Fatalf("UpdateUltraStarHeaders: %v", err)
-	}
-	s := string(usOut)
-	if !strings.Contains(s, "#TITLE:Café Song\n") || !strings.Contains(s, "#MP3:new.mp3\n") || !strings.Contains(s, "#LANGUAGE:French\n") {
-		t.Fatalf("UltraStar headers not updated:\n%s", s)
-	}
-	if !strings.HasSuffix(s, ": 0 4 12 Hel\n* 4 4 14 lo\n- 8\nE\n") {
-		t.Fatalf("UltraStar note lines altered:\n%s", s)
-	}
-
+func TestCueAndM3URewriters(t *testing.T) {
 	cueOrig := "PERFORMER \"Artist\"\nFILE \"old name.flac\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n"
 	cueOut, changed := RewriteCueFilePaths([]byte(cueOrig), func(old string) string {
 		if old == "old name.flac" {
@@ -199,6 +182,9 @@ func buildTestZip(t *testing.T, entries map[string][]byte) []byte {
 		if _, err := w.Write(data); err != nil {
 			t.Fatalf("zip write %s: %v", name, err)
 		}
+	}
+	if err := zw.SetComment("made for you"); err != nil {
+		t.Fatalf("zip comment: %v", err)
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatalf("zip close: %v", err)
@@ -238,6 +224,9 @@ func TestSyncMP3GZip(t *testing.T) {
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		t.Fatalf("zip.NewReader: %v", err)
+	}
+	if zr.Comment != "made for you" {
+		t.Errorf("zip comment = %q", zr.Comment)
 	}
 	var names []string
 	for _, f := range zr.File {

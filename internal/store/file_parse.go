@@ -388,6 +388,7 @@ func (s *Store) previewWriteTagDiffsSQL(ctx context.Context, q rowsQueryer, libr
 	if diskTags == nil {
 		diskTags = map[string][]string{}
 	}
+	diskTags = tagwrite.JSONSeriesFor(filepath.Base(filePath), diskTags, writeTags)
 	onDisk := func(k string) string {
 		if val := strings.Join(diskTags[k], "; "); val != "" {
 			return val

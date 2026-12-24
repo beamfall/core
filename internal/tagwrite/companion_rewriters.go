@@ -3,190 +3,152 @@ package tagwrite
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
-	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
-// --- UltraStar .txt header updater ---
-
-var ultraStarManagedHeaders = map[string]bool{
-	"TITLE":      true,
-	"ARTIST":     true,
-	"GENRE":      true,
-	"LANGUAGE":   true,
-	"MP3":        true,
-	"AUDIO":      true,
-	"VIDEO":      true,
-	"COVER":      true,
-	"BACKGROUND": true,
+// mapLines edits the lines of a text. Every line keeps its own ending, and the
+// text its byte order mark.
+func mapLines(data []byte, edit func(line string) (string, bool)) ([]byte, bool) {
+	const mark = "\ufeff"
+	text, marked := strings.CutPrefix(string(data), mark)
+	var out strings.Builder
+	if marked {
+		out.WriteString(mark)
+	}
+	changed := false
+	for len(text) > 0 {
+		end := strings.IndexAny(text, "\r\n")
+		if end < 0 {
+			end = len(text)
+		}
+		line := text[:end]
+		if next, ok := edit(line); ok && next != line {
+			line, changed = next, true
+		}
+		out.WriteString(line)
+		if end < len(text) {
+			out.WriteByte(text[end])
+			end++
+		}
+		text = text[end:]
+	}
+	if !changed {
+		return data, false
+	}
+	return []byte(out.String()), true
 }
 
-// UpdateUltraStarHeaders updates UltraStar .txt header fields (#TITLE:, #ARTIST:,
-// #GENRE:, #LANGUAGE:, #MP3:/#AUDIO:, #VIDEO:, #COVER:, #BACKGROUND:) while
-// preserving UTF-8 encoding, line endings, unrecognized headers, and all note
-// lines verbatim.
-func UpdateUltraStarHeaders(data []byte, updates map[string]string, opts WriteOptions) ([]byte, error) {
-	eol := "\n"
-	if bytes.Contains(data, []byte("\r\n")) {
-		eol = "\r\n"
+// rewriteWithin replaces line[start:end] when rewrite gives another path that
+// fits in one line.
+func rewriteWithin(line string, start, end int, rewrite func(string) string) (string, bool) {
+	old := line[start:end]
+	next := rewrite(old)
+	if next == "" || next == old || strings.ContainsAny(next, "\r\n") {
+		return "", false
 	}
-	norm := make(map[string]string, len(updates))
-	clearKeys := make(map[string]bool)
-	for k, v := range updates {
-		uk := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(k), "#"))
-		if !ultraStarManagedHeaders[uk] {
-			continue
-		}
-		if v == "" {
-			if opts.AllowClear {
-				clearKeys[uk] = true
-			}
-			continue
-		}
-		norm[uk] = v
-	}
+	return line[:start] + next + line[end:], true
+}
 
-	raw := strings.ReplaceAll(string(data), "\r\n", "\n")
-	hasTrailingNewline := strings.HasSuffix(raw, "\n")
-	if hasTrailingNewline {
-		raw = strings.TrimSuffix(raw, "\n")
-	}
-	var lines []string
-	if raw != "" {
-		lines = strings.Split(raw, "\n")
-	}
+// trimmedSpan is where the text of line[from:] starts and ends without the
+// white space around it.
+func trimmedSpan(line string, from int) (start, end int) {
+	const space = " \t"
+	return len(line) - len(strings.TrimLeft(line[from:], space)), max(len(strings.TrimRight(line, space)), from)
+}
 
-	written := make(map[string]bool)
-	lastHeaderIdx := -1
-	inHeaderSection := true
-	var outLines []string
+// --- UltraStar .txt header rewriter ---
 
-	for _, line := range lines {
-		if inHeaderSection && strings.HasPrefix(line, "#") {
-			if colon := strings.IndexByte(line[1:], ':'); colon > 0 {
-				key := strings.ToUpper(line[1 : 1+colon])
-				if clearKeys[key] {
-					continue
-				}
-				if newVal, ok := norm[key]; ok {
-					outLines = append(outLines, "#"+key+":"+newVal)
-					written[key] = true
-				} else {
-					outLines = append(outLines, line)
-				}
-				lastHeaderIdx = len(outLines) - 1
-				continue
-			}
+// RewriteUltraStarPaths rewrites the headers of an UltraStar .txt that name a
+// media file, leaving every other byte alone.
+func RewriteUltraStarPaths(data []byte, rewrite func(oldPath string) string) ([]byte, bool) {
+	return mapLines(data, func(line string) (string, bool) {
+		key, _, found := strings.Cut(line, ":")
+		if !found {
+			return "", false
 		}
-		inHeaderSection = false
-		outLines = append(outLines, line)
-	}
-
-	var missing []string
-	for k := range norm {
-		if !written[k] {
-			missing = append(missing, k)
+		switch strings.ToUpper(strings.TrimSpace(key)) {
+		case "#MP3", "#AUDIO", "#VIDEO", "#VOCALS", "#INSTRUMENTAL":
+		default:
+			return "", false
 		}
-	}
-	sort.Strings(missing)
-	if len(missing) > 0 {
-		insertAt := lastHeaderIdx + 1
-		added := make([]string, 0, len(missing))
-		for _, k := range missing {
-			added = append(added, "#"+k+":"+norm[k])
+		start, end := trimmedSpan(line, len(key)+1)
+		if start >= end {
+			return "", false
 		}
-		combined := make([]string, 0, len(outLines)+len(added))
-		combined = append(combined, outLines[:insertAt]...)
-		combined = append(combined, added...)
-		combined = append(combined, outLines[insertAt:]...)
-		outLines = combined
-	}
-
-	out := strings.Join(outLines, eol)
-	if hasTrailingNewline || len(outLines) > 0 {
-		out += eol
-	}
-	return []byte(out), nil
+		return rewriteWithin(line, start, end, rewrite)
+	})
 }
 
 // --- .cue FILE "..." directive rewriter ---
 
 // RewriteCueFilePaths rewrites FILE "..." directives inside a .cue sheet using
-// rewrite(oldPath) -> newPath while preserving all other lines verbatim.
+// rewrite(oldPath) -> newPath, leaving every other byte alone.
 func RewriteCueFilePaths(data []byte, rewrite func(oldPath string) string) ([]byte, bool) {
-	eol := "\n"
-	if bytes.Contains(data, []byte("\r\n")) {
-		eol = "\r\n"
-	}
-	raw := strings.ReplaceAll(string(data), "\r\n", "\n")
-	lines := strings.Split(raw, "\n")
-	changed := false
-	for i, line := range lines {
-		trimmed := strings.TrimLeft(line, " \t")
-		indent := line[:len(line)-len(trimmed)]
-		if len(trimmed) < 5 || !strings.EqualFold(trimmed[:5], "FILE ") {
-			continue
+	return mapLines(data, func(line string) (string, bool) {
+		at, _ := trimmedSpan(line, 0)
+		const word = "FILE"
+		if len(line) < at+len(word)+1 || !strings.EqualFold(line[at:at+len(word)], word) || !strings.Contains(" \t", line[at+len(word):at+len(word)+1]) {
+			return "", false
 		}
-		rest := strings.TrimLeft(trimmed[5:], " \t")
-		if strings.HasPrefix(rest, `"`) {
-			endQuote := strings.IndexByte(rest[1:], '"')
-			if endQuote < 0 {
-				continue
-			}
-			oldPath := rest[1 : 1+endQuote]
-			tail := rest[2+endQuote:]
-			newPath := rewrite(oldPath)
-			if newPath != "" && newPath != oldPath {
-				lines[i] = indent + `FILE "` + newPath + `"` + tail
-				changed = true
-			}
-		} else {
-			sp := strings.IndexAny(rest, " \t")
-			if sp <= 0 {
-				continue
-			}
-			oldPath := rest[:sp]
-			tail := rest[sp:]
-			newPath := rewrite(oldPath)
-			if newPath != "" && newPath != oldPath {
-				lines[i] = indent + `FILE "` + newPath + `"` + tail
-				changed = true
-			}
+		start, end := trimmedSpan(line, at+len(word))
+		if start >= end {
+			return "", false
 		}
-	}
-	return []byte(strings.Join(lines, eol)), changed
+		if line[start] == '"' {
+			length := strings.IndexByte(line[start+1:], '"')
+			if length < 0 {
+				return "", false
+			}
+			return rewriteWithin(line, start+1, start+1+length, func(old string) string {
+				if next := rewrite(old); !strings.Contains(next, `"`) { // which a sheet cannot hold
+					return next
+				}
+				return ""
+			})
+		}
+		// The type of the file follows its name.
+		space := strings.LastIndexAny(line[start:end], " \t")
+		if space < 0 {
+			return "", false
+		}
+		_, end = trimmedSpan(line[:start+space], start)
+		return rewriteWithin(line, start, end, func(old string) string {
+			next := rewrite(old)
+			if next == "" || next == old || strings.Contains(next, `"`) {
+				return ""
+			}
+			return `"` + next + `"`
+		})
+	})
 }
 
-// --- .m3u / .m3u8 relative path rewriter ---
+// --- .m3u / .m3u8 path rewriter ---
 
-// RewriteM3UPaths rewrites non-comment media entry paths in an .m3u/.m3u8
-// playlist while preserving #EXTM3U, #EXTINF, comments, and blank lines verbatim.
+// RewriteM3UPaths rewrites the entries of an .m3u/.m3u8 playlist, leaving
+// #EXTM3U, #EXTINF, comments and every other byte alone.
 func RewriteM3UPaths(data []byte, rewrite func(oldPath string) string) ([]byte, bool) {
-	eol := "\n"
-	if bytes.Contains(data, []byte("\r\n")) {
-		eol = "\r\n"
-	}
-	raw := strings.ReplaceAll(string(data), "\r\n", "\n")
-	lines := strings.Split(raw, "\n")
-	changed := false
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
+	return mapLines(data, func(line string) (string, bool) {
+		start, end := trimmedSpan(line, 0)
+		if start >= end || line[start] == '#' {
+			return "", false
 		}
-		newPath := rewrite(trimmed)
-		if newPath != "" && newPath != trimmed {
-			lines[i] = newPath
-			changed = true
-		}
-	}
-	return []byte(strings.Join(lines, eol)), changed
+		return rewriteWithin(line, start, end, func(old string) string {
+			next := rewrite(old)
+			if next != strings.TrimRight(next, " \t") {
+				return "" // Players drop the space, so no entry can name this file.
+			}
+			if strings.HasPrefix(next, "#") || next != strings.TrimLeft(next, " \t") {
+				return "./" + next // Else it reads as a comment, or without the space.
+			}
+			return next
+		})
+	})
 }
 
 // --- .zip MP3+G internal stem syncer ---
@@ -281,6 +243,9 @@ func SyncMP3GZipBytes(data []byte, outerStem string) ([]byte, bool, error) {
 			return nil, false, err
 		}
 	}
+	if err := zw.SetComment(zr.Comment); err != nil {
+		return nil, false, err
+	}
 	if err := zw.Close(); err != nil {
 		return nil, false, err
 	}
@@ -330,78 +295,38 @@ func SyncMP3GZip(root *os.Root, zipRel string, opts WriteOptions) (bool, error) 
 	return true, nil
 }
 
-// RewriteCompanionPaths rewrites internal media references inside a companion
-// file (.cue, .m3u/.m3u8, UltraStar .txt, or MP3+G .zip) when the primary
-// media file is renamed or moved from oldMediaBase to newMediaBase.
-func RewriteCompanionPaths(_ context.Context, root *os.Root, compRel, oldMediaBase, newMediaBase string, opts WriteOptions) ([]byte, bool, error) {
-	if root == nil {
-		return nil, false, errors.New("tagwrite: nil os.Root")
-	}
-	clean := path.Clean(strings.ReplaceAll(compRel, "\\", "/"))
-	id, err := StatIdentity(root, clean)
+// RewriteZipStem renames the entries of an MP3+G .zip within root to stem. It
+// returns the bytes that it replaced.
+func RewriteZipStem(root *os.Root, zipRel, stem string, opts WriteOptions) ([]byte, bool, error) {
+	clean, raw, id, err := readCompanion(root, zipRel)
 	if err != nil {
 		return nil, false, err
 	}
-	if id.Size > maxTagWriteFileBytes {
-		return nil, false, fmt.Errorf("%w: companion size %d exceeds max %d bytes", ErrMutationRefused, id.Size, maxTagWriteFileBytes)
-	}
-	raw, err := root.ReadFile(clean)
-	if err != nil {
+	updated, changed, err := SyncMP3GZipBytes(raw, stem)
+	if err != nil || !changed {
 		return nil, false, err
-	}
-	ext := strings.ToLower(path.Ext(clean))
-	var updated []byte
-	var changed bool
-	switch ext {
-	case ".cue":
-		updated, changed = RewriteCueFilePaths(raw, func(p string) string {
-			if strings.EqualFold(path.Base(p), oldMediaBase) {
-				if dir := path.Dir(p); dir != "." && dir != "" {
-					return path.Join(dir, newMediaBase)
-				}
-				return newMediaBase
-			}
-			return p
-		})
-	case ".m3u", ".m3u8":
-		updated, changed = RewriteM3UPaths(raw, func(p string) string {
-			if strings.EqualFold(path.Base(p), oldMediaBase) {
-				if dir := path.Dir(p); dir != "." && dir != "" {
-					return path.Join(dir, newMediaBase)
-				}
-				return newMediaBase
-			}
-			return p
-		})
-	case ".txt":
-		updates := map[string]string{}
-		upper := strings.ToUpper(string(raw))
-		for _, hdr := range []string{"MP3", "AUDIO", "VIDEO"} {
-			if strings.Contains(upper, "#"+hdr+":"+strings.ToUpper(oldMediaBase)) {
-				updates[hdr] = newMediaBase
-			}
-		}
-		if len(updates) > 0 {
-			updated, err = UpdateUltraStarHeaders(raw, updates, opts)
-			if err != nil {
-				return nil, false, err
-			}
-			changed = !bytes.Equal(raw, updated)
-		}
-	case ".zip":
-		outerStem := strings.TrimSuffix(newMediaBase, path.Ext(newMediaBase))
-		updated, changed, err = SyncMP3GZipBytes(raw, outerStem)
-		if err != nil {
-			return nil, false, err
-		}
-	default:
-		return nil, false, nil
-	}
-	if !changed {
-		return nil, false, nil
 	}
 	if _, err := AtomicWriteFile(root, clean, updated, &id, opts); err != nil {
 		return nil, false, err
 	}
 	return raw, true, nil
+}
+
+func readCompanion(root *os.Root, rel string) (clean string, raw []byte, id FileIdentity, err error) {
+	if root == nil {
+		return "", nil, id, errors.New("tagwrite: nil os.Root")
+	}
+	clean = path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+	if id, err = StatIdentity(root, clean); err != nil {
+		return "", nil, id, err
+	}
+	if id.Size > maxTagWriteFileBytes {
+		return "", nil, id, fmt.Errorf("%w: companion size %d exceeds max %d bytes", ErrMutationRefused, id.Size, maxTagWriteFileBytes)
+	}
+	raw, err = root.ReadFile(clean)
+	return clean, raw, id, err
+}
+
+func isASCII(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return r >= utf8.RuneSelf })
 }

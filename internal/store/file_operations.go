@@ -73,6 +73,10 @@ type fileMoveCompanionState struct {
 type companionRewriteState struct {
 	OldPath   string `json:"oldPath"`
 	OrigBytes []byte `json:"origBytes"`
+	// NewPath is where the batch left a list of files, and Written the hash of
+	// the text it wrote there. Both are empty for any other companion.
+	NewPath string `json:"newPath,omitempty"`
+	Written string `json:"written,omitempty"`
 }
 
 type fileMoveItemState struct {

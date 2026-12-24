@@ -24,6 +24,8 @@ type NFOField struct {
 	Attrs    []xml.Attr
 	Value    string
 	RawInner string // non-empty when the element contains nested child XML
+	// commented reports a comment or instruction, which the fields above leave out.
+	commented bool
 }
 
 // NFOBlock represents one top-level XML block in an .nfo file (e.g. <item>).
@@ -83,7 +85,7 @@ func parseNFOBlock(dec *xml.Decoder, root xml.StartElement) (NFOBlock, error) {
 func parseNFOField(dec *xml.Decoder, start xml.StartElement) (NFOField, error) {
 	var rawInner bytes.Buffer
 	var textBuf strings.Builder
-	hasNested := false
+	hasNested, commented := false, false
 	depth := 1
 	for depth > 0 {
 		tok, err := dec.Token()
@@ -120,11 +122,14 @@ func parseNFOField(dec *xml.Decoder, start xml.StartElement) (NFOField, error) {
 			} else {
 				textBuf.Write(t)
 			}
+		case xml.Comment, xml.ProcInst:
+			commented = true
 		}
 	}
 	f := NFOField{
-		Name:  start.Name.Local,
-		Attrs: start.Attr,
+		Name:      start.Name.Local,
+		Attrs:     start.Attr,
+		commented: commented,
 	}
 	if hasNested {
 		f.RawInner = rawInner.String()
@@ -215,7 +220,7 @@ func WriteNFO(existing []byte, defaultRoot string, updates map[string][]string, 
 	if err != nil {
 		return nil, err
 	}
-	if !sameXML(existing, out, nfoUpdated(norm)) {
+	if !sameXML(existing, out, nfoUpdated(norm)) || !keepsXMLValues(existing, out, norm, nfoValues) {
 		return nil, errChanged("other fields of the nfo file")
 	}
 	return out, nil
@@ -223,134 +228,330 @@ func WriteNFO(existing []byte, defaultRoot string, updates map[string][]string, 
 
 // xmlValue is an element that holds one value of an update key.
 type xmlValue struct {
-	text string
-	// raw is the element. Its start tag has open bytes, and 0 means that new
-	// text cannot take the place of the old in it.
-	raw  []byte
+	key, text  string
+	start, end int64
+	raw        []byte
+	attrs      []xml.Attr
+	// open is the length of the start tag. It is 0 when the element holds more
+	// than its value, so that no new value can take its place.
 	open int
-	// other says what a new element of the same key would lose, or "".
-	other string
+	// content is the attribute that holds the value, or -1 when the text does.
+	content int
+	// extras says what a new element for another value would lose, or "".
+	extras string
+	// fixed says why the element cannot even be removed, or "".
+	fixed string
+}
+
+// newXMLValue reads the element f, which starts at start in data. named are the
+// attributes that are part of its key.
+func newXMLValue(data []byte, start, body, end int64, key string, t xml.StartElement, f NFOField, named ...string) xmlValue {
+	v := xmlValue{key: key, text: f.Value, start: start, end: end, raw: data[start:end], attrs: t.Attr, open: int(body - start), content: -1}
+	for _, a := range v.ownAttrs() {
+		if !slices.Contains(named, a.Name.Local) {
+			v.extras = fmt.Sprintf("the attribute %q", a.Name.Local)
+			break
+		}
+	}
+	if f.commented {
+		v.open, v.extras = 0, "a comment"
+	}
+	return v
+}
+
+// ownAttrs returns the attributes that describe the entry and not its value. A
+// file-as is the sort form of one name, so it goes with that name.
+func (v xmlValue) ownAttrs() []xml.Attr {
+	var own []xml.Attr
+	for i, a := range v.attrs {
+		if i != v.content && a.Name.Space != "xmlns" && a.Name.Local != "xmlns" && a.Name.Local != "file-as" {
+			own = append(own, a)
+		}
+	}
+	return own
+}
+
+// withValue returns the element with val in place of its value.
+func (v xmlValue) withValue(val string) (string, error) {
+	var text bytes.Buffer
+	_ = xml.EscapeText(&text, []byte(val))
+	tag := v.raw[:v.open]
+	if v.content >= 0 {
+		spans, err := xmlAttrSpans(tag, len(v.attrs))
+		if err != nil {
+			return "", err
+		}
+		at := spans[v.content]
+		value := at[0] + bytes.IndexByte(tag[at[0]:at[1]], '=') + 1
+		return string(tag[:value]) + `"` + text.String() + `"` + string(v.raw[at[1]:]), nil
+	}
+	drop := map[int]bool{}
+	for i, a := range v.attrs {
+		if a.Name.Local == "file-as" {
+			drop[i] = true
+		}
+	}
+	tag, err := dropXMLAttrs(tag, v.attrs, drop)
+	if err != nil {
+		return "", err
+	}
+	if open, closed := bytes.CutSuffix(tag, []byte("/>")); closed && v.open == len(v.raw) {
+		name, _, _ := strings.Cut(strings.TrimSpace(string(open[1:])), " ")
+		return string(bytes.TrimRight(open, " \t\r\n")) + ">" + text.String() + "</" + strings.Fields(name)[0] + ">", nil
+	}
+	return string(tag) + text.String() + string(v.raw[bytes.LastIndex(v.raw, []byte("</")):]), nil
+}
+
+// sameValues reports whether the elements already hold vals.
+func sameValues(old []xmlValue, vals []string) bool {
+	return slices.EqualFunc(old, vals, func(v xmlValue, val string) bool {
+		return strings.TrimSpace(v.text) == strings.TrimSpace(val)
+	})
+}
+
+// xmlPairs tells what becomes of the old elements of a key.
+type xmlPairs struct {
+	// same and edited are, for each new value, the element that holds it
+	// already and the one whose value it replaces, or -1.
+	same, edited []int
+	// removed have no new value in their place. unsure stand where other values
+	// come, and nothing tells which of them, if any, is theirs.
+	removed, unsure []int
+}
+
+// pairXMLValues finds the elements that hold vals already. What lies between
+// two of those belongs together: one old element and one new value there are
+// one entry that changes.
+func pairXMLValues(old []xmlValue, vals []string) xmlPairs {
+	byText := map[string][]int{}
+	for i, v := range old {
+		text := strings.TrimSpace(v.text)
+		byText[text] = append(byText[text], i)
+	}
+	pairs := xmlPairs{same: make([]int, len(vals)), edited: make([]int, len(vals))}
+	used, wanted, ordered, last := make([]bool, len(old)), map[string]bool{}, true, -1
+	for i, val := range vals {
+		text := strings.TrimSpace(val)
+		wanted[text] = true
+		pairs.same[i], pairs.edited[i] = -1, -1
+		if same := byText[text]; len(same) > 0 {
+			pairs.same[i], byText[text] = same[0], same[1:]
+			used[same[0]], ordered, last = true, ordered && same[0] > last, same[0]
+		}
+	}
+	// place counts the paired elements in front of an old one or a new value.
+	gone, added := map[int][]int{}, map[int][]int{}
+	place := 0
+	for i, v := range old {
+		if used[i] {
+			place++
+		} else if !wanted[strings.TrimSpace(v.text)] {
+			gone[place] = append(gone[place], i)
+		}
+	}
+	places := place
+	place = 0
+	for i, from := range pairs.same {
+		if from >= 0 {
+			place++
+		} else {
+			added[place] = append(added[place], i)
+		}
+	}
+	for place := range places + 1 {
+		here, values := gone[place], added[place]
+		switch {
+		case ordered && len(here) == 1 && len(values) == 1:
+			pairs.edited[values[0]] = here[0]
+		case ordered && len(values) == 0 || len(added) == 0:
+			pairs.removed = append(pairs.removed, here...)
+		default:
+			pairs.unsure = append(pairs.unsure, here...)
+		}
+	}
+	return pairs
 }
 
 // replaceXMLValues returns the elements that hold vals. An element whose value
-// stays is used as it is, with all that it holds besides that value.
+// stays is used as it is, and one whose value changes keeps all that it holds
+// besides. It refuses when that would be lost, or could belong to another value.
 func replaceXMLValues(key string, old []xmlValue, vals []string, render func(string) string) ([]string, error) {
-	byText := map[string][]xmlValue{}
+	wanted, byText := map[string]int{}, map[string][]xmlValue{}
+	for _, val := range vals {
+		wanted[strings.TrimSpace(val)]++
+	}
 	for _, v := range old {
 		text := strings.TrimSpace(v.text)
 		byText[text] = append(byText[text], v)
-	}
-	wanted := map[string]int{}
-	for _, val := range vals {
-		wanted[strings.TrimSpace(val)]++
 	}
 	for text, same := range byText {
 		if n := wanted[text]; n > 0 && n < len(same) && slices.ContainsFunc(same, func(v xmlValue) bool { return !bytes.Equal(v.raw, same[0].raw) }) {
 			return nil, fmt.Errorf("%w: several entries of %q are named the same", ErrMutationRefused, key)
 		}
-		if other := same[0].other; wanted[text] == 0 && other != "" {
-			return nil, fmt.Errorf("%w: the %q entry has %s", ErrMutationRefused, key, other)
+	}
+	pairs := pairXMLValues(old, vals)
+	unsure := pairs.unsure
+	out := make([]string, len(vals))
+	for i, val := range vals {
+		switch same, edited := pairs.same[i], pairs.edited[i]; {
+		case same >= 0:
+			out[i] = string(old[same].raw)
+		case edited >= 0 && old[edited].open > 0:
+			element, err := old[edited].withValue(val)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = element
+		default:
+			if edited >= 0 {
+				unsure = append(unsure, edited)
+			}
+			out[i] = render(val)
 		}
 	}
-	var out []string
-	for _, val := range vals {
-		text := strings.TrimSpace(val)
-		switch same := byText[text]; {
-		case len(same) > 0:
-			out = append(out, string(same[0].raw))
-			byText[text] = same[1:]
-		case len(old) == 1 && len(vals) == 1 && old[0].open > 0:
-			raw := old[0].raw
-			var buf bytes.Buffer
-			buf.Write(raw[:old[0].open])
-			_ = xml.EscapeText(&buf, []byte(val))
-			buf.Write(raw[bytes.LastIndex(raw, []byte("</")):])
-			out = append(out, buf.String())
-		default:
-			out = append(out, render(val))
+	for _, i := range slices.Concat(pairs.removed, unsure) {
+		if v := old[i]; v.fixed != "" {
+			return nil, fmt.Errorf("%w: the %q entry has %s", ErrMutationRefused, key, v.fixed)
+		}
+	}
+	for _, i := range unsure {
+		if v := old[i]; v.extras != "" {
+			return nil, fmt.Errorf("%w: a %q entry has %s, and it is not certain that this belongs to the new value", ErrMutationRefused, key, v.extras)
 		}
 	}
 	return out, nil
 }
 
-// patchNFO replaces the fields updates names in the first block of data.
-func patchNFO(data []byte, updates map[string][]string) ([]byte, error) {
-	type field struct {
-		key        string
-		start, end int64
-	}
-	var fields []field
-	old := map[string][]xmlValue{}
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	root, body, closing := int64(-1), int64(0), int64(-1)
-	for closing < 0 {
-		start := dec.InputOffset()
-		tok, err := dec.Token()
-		if err != nil {
-			return nil, fmt.Errorf("tagwrite: parse nfo: %w", err)
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			if root < 0 {
-				root, body = start, dec.InputOffset()
-				continue
-			}
-			open := int(dec.InputOffset() - start)
-			f, err := parseNFOField(dec, t)
-			if err != nil {
-				return nil, err
-			}
-			key := nfoFieldKey(f)
-			value := xmlValue{text: f.Value, raw: data[start:dec.InputOffset()], open: open}
-			if f.RawInner != "" {
-				value.open = 0
-				if _, byName := updates["actor/name"]; f.Name == "actor" && byName {
-					key, value.text = "actor/name", extractNFONestedChild(f.RawInner, "name")
-				} else {
-					value.other = "fields of its own"
-				}
-			} else if bytes.HasSuffix(value.raw, []byte("/>")) && open == len(value.raw) {
-				value.open = 0
-			}
-			if _, replaced := updates[key]; replaced {
-				fields = append(fields, field{key, start, dec.InputOffset()})
-				old[key] = append(old[key], value)
-			}
-		case xml.EndElement:
-			closing = start
-		}
-	}
+// xmlLayout is where the elements of an update are in a document, and the
+// element that holds them.
+type xmlLayout struct {
+	values              []xmlValue
+	root, body, closing int64
+}
 
+func (l xmlLayout) of(key string) []xmlValue {
+	var values []xmlValue
+	for _, v := range l.values {
+		if v.key == key {
+			values = append(values, v)
+		}
+	}
+	return values
+}
+
+// replace writes updates over the elements of data that hold them. Keys whose
+// values do not change keep their elements where they are.
+func (l xmlLayout) replace(data []byte, updates map[string][]string, sep string, render func(key, val string) string) ([]byte, error) {
 	var added []string
 	kept := map[string]bool{}
 	for _, key := range slices.Sorted(maps.Keys(updates)) {
-		vals := updates[key]
-		if len(vals) == len(old[key]) && slices.EqualFunc(vals, old[key], func(val string, v xmlValue) bool {
-			return strings.TrimSpace(val) == strings.TrimSpace(v.text)
-		}) {
+		old, vals := l.of(key), updates[key]
+		if sameValues(old, vals) {
 			kept[key] = true
 			continue
 		}
-		elements, err := replaceXMLValues(key, old[key], vals, func(val string) string {
-			var buf bytes.Buffer
-			for _, f := range nfoFields(map[string][]string{key: {val}}) {
-				writeNFOField(&buf, f)
-			}
-			return buf.String()
-		})
+		elements, err := replaceXMLValues(key, old, vals, func(val string) string { return render(key, val) })
 		if err != nil {
 			return nil, err
 		}
 		added = append(added, elements...)
 	}
 	patch := xmlPatch{data: data}
-	for _, f := range fields {
-		if !kept[f.key] {
-			patch.cut(f.start, f.end)
+	for _, v := range l.values {
+		if !kept[v.key] {
+			patch.cut(v.start, v.end)
 		}
 	}
-	patch.insert(root, body, closing, "\n  ", added)
+	patch.insert(l.root, l.body, l.closing, sep, added)
 	return patch.bytes(), nil
+}
+
+// keepsXMLValues reports whether out holds the updated values, in elements that
+// kept what the ones of data held besides.
+func keepsXMLValues(data, out []byte, updates map[string][]string, read func([]byte, map[string][]string) (xmlLayout, error)) bool {
+	was, err := read(data, updates)
+	is, newErr := read(out, updates)
+	if err != nil || newErr != nil {
+		return false
+	}
+	for key, vals := range updates {
+		old, now := was.of(key), is.of(key)
+		if !sameValues(now, vals) {
+			return false
+		}
+		pairs := pairXMLValues(old, vals)
+		for i, v := range now {
+			if same := pairs.same[i]; same >= 0 && !bytes.Equal(old[same].raw, v.raw) {
+				return false
+			}
+			if edited := pairs.edited[i]; edited >= 0 && !slices.Equal(old[edited].ownAttrs(), v.ownAttrs()) && old[edited].extras != "" {
+				return false
+			}
+		}
+		if slices.ContainsFunc(pairs.unsure, func(i int) bool { return old[i].extras != "" }) {
+			return false
+		}
+	}
+	return true
+}
+
+// patchNFO replaces the fields updates names in the first block of data.
+func patchNFO(data []byte, updates map[string][]string) ([]byte, error) {
+	layout, err := nfoValues(data, updates)
+	if err != nil {
+		return nil, err
+	}
+	return layout.replace(data, updates, "\n  ", func(key, val string) string {
+		var buf bytes.Buffer
+		for _, f := range nfoFields(map[string][]string{key: {val}}) {
+			writeNFOField(&buf, f)
+		}
+		return buf.String()
+	})
+}
+
+// nfoValues finds the fields updates names in the first block of data.
+func nfoValues(data []byte, updates map[string][]string) (xmlLayout, error) {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	layout := xmlLayout{root: -1, closing: -1}
+	for layout.closing < 0 {
+		start := dec.InputOffset()
+		tok, err := dec.Token()
+		if err != nil {
+			return layout, fmt.Errorf("tagwrite: parse nfo: %w", err)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			body := dec.InputOffset()
+			if layout.root < 0 {
+				layout.root, layout.body = start, body
+				continue
+			}
+			f, err := parseNFOField(dec, t)
+			if err != nil {
+				return layout, err
+			}
+			key, named := nfoFieldKey(f), ""
+			if key != f.Name {
+				named = "type"
+			}
+			value := newXMLValue(data, start, body, dec.InputOffset(), key, t, f, named)
+			if _, byName := updates["actor/name"]; f.RawInner != "" && f.Name == "actor" && byName {
+				value.key, value.text, value.open = "actor/name", extractNFONestedChild(f.RawInner, "name"), 0
+				if strings.TrimSpace(f.RawInner) != nfoFields(map[string][]string{value.key: {value.text}})[0].RawInner {
+					value.extras = "fields of its own"
+				}
+			} else if f.RawInner != "" {
+				value.open, value.fixed = 0, "fields of its own"
+			}
+			if _, replaced := updates[value.key]; replaced {
+				layout.values = append(layout.values, value)
+			}
+		case xml.EndElement:
+			layout.closing = start
+		}
+	}
+	return layout, nil
 }
 
 // nfoUpdated drops the fields that updates names from an nfo file.
@@ -536,7 +737,26 @@ func WriteLRC(existing []byte, updates map[string][]string, opts WriteOptions) (
 		if strings.ContainsAny(vals[0], "\r\n") {
 			return nil, fmt.Errorf("%w: lyrics field %q has more than one line", ErrMutationRefused, lk)
 		}
+		if !utf8.Valid(existing) && !isASCII(vals[0]) {
+			return nil, fmt.Errorf("%w: the lyrics file is in an unknown encoding", ErrMutationRefused)
+		}
 		norm[lk] = vals[0]
+	}
+	stored := map[string]string{}
+	for line := range strings.Lines(strings.TrimPrefix(text, mark)) {
+		k, old, ok := parseLRCHeaderLine(line)
+		val, updated := norm[k]
+		if !ok || !updated && !clearKeys[k] {
+			continue
+		}
+		before, repeated := stored[k]
+		if repeated && before != old || strings.Contains(old, "][") {
+			return nil, fmt.Errorf("%w: the lyrics file holds several values of %q", ErrMutationRefused, k)
+		}
+		stored[k] = old
+		if vals := updates[k]; len(vals) > 1 && strings.TrimSpace(old) != strings.TrimSpace(val) && slices.ContainsFunc(vals[1:], func(v string) bool { return strings.Contains(old, v) }) {
+			return nil, fmt.Errorf("%w: the lyrics field %q holds several values, and only one can be written", ErrMutationRefused, k)
+		}
 	}
 
 	text, hasMark := strings.CutPrefix(text, mark)
@@ -554,7 +774,10 @@ func WriteLRC(existing []byte, updates map[string][]string, opts WriteOptions) (
 				continue
 			}
 			if newVal, has := norm[k]; has {
-				outLines = append(outLines, "["+k+":"+newVal+"]"+line[len(strings.TrimRight(line, "\r\n")):])
+				if strings.TrimSpace(stored[k]) != strings.TrimSpace(newVal) {
+					line = line[:strings.IndexByte(line, ':')+1] + newVal + "]" + line[len(strings.TrimRight(line, "\r\n")):]
+				}
+				outLines = append(outLines, line)
 				written[k] = true
 			} else {
 				outLines = append(outLines, line)
@@ -695,8 +918,25 @@ func WriteJSONSidecar(existing []byte, updates map[string][]string, isABS bool, 
 		return nil, err
 	}
 
+	stored := map[string]jsonShape{}
+	for _, m := range members {
+		stored[m.key] = shapeOfJSON(existing[m.value:m.end])
+	}
+	if entries := stored[jsonSeries].texts; numbersSeries(isABS, entries, updates) {
+		_, ownMember := stored[jsonSeriesNumber]
+		if updates, _, err = numberedSeriesUpdates(entries, ownMember, updates); err != nil {
+			return nil, err
+		}
+	}
 	replaced, added := map[string]bool{}, map[string][]byte{}
 	for k, vals := range updates {
+		old := stored[k]
+		if len(vals) > 0 && slices.Equal(old.texts, vals) {
+			continue // The field keeps its form.
+		}
+		if old.structured && (len(vals) > 0 || opts.AllowClear) {
+			return nil, fmt.Errorf("%w: the json field %q holds more than text", ErrMutationRefused, k)
+		}
 		if len(vals) == 0 {
 			if opts.AllowClear {
 				replaced[k] = true
@@ -707,8 +947,10 @@ func WriteJSONSidecar(existing []byte, updates map[string][]string, isABS bool, 
 		if isABS && (k == "explicit" || k == "abridged") {
 			v := strings.ToLower(strings.TrimSpace(vals[0]))
 			value = v == "true" || v == "1"
-		} else if jsonArrayFields[k] || len(vals) > 1 {
+		} else if jsonArrayFields[k] || len(vals) > 1 || old.list {
 			value = vals
+		} else if old.literal && json.Valid([]byte(vals[0])) && !strings.ContainsAny(vals[0][:1], `"[{n`) {
+			value = json.RawMessage(vals[0])
 		}
 		if added[k], err = encodeJSON(value); err != nil {
 			return nil, err
@@ -786,6 +1028,39 @@ func WriteJSONSidecar(existing []byte, updates map[string][]string, isABS bool, 
 		return nil, errChanged("other fields of the json sidecar")
 	}
 	return out.Bytes(), nil
+}
+
+// jsonShape is what a write must know of the value it replaces.
+type jsonShape struct {
+	texts []string
+	// list is an array, literal a number or a boolean, and structured a value
+	// that no list of texts can stand for.
+	list, literal, structured bool
+}
+
+func shapeOfJSON(value []byte) jsonShape {
+	var list []json.RawMessage
+	switch value[0] {
+	case '"':
+		var text string
+		_ = json.Unmarshal(value, &text) // jsonMembers has checked the syntax.
+		return jsonShape{texts: []string{text}}
+	case '[':
+		_ = json.Unmarshal(value, &list)
+		shape := jsonShape{list: true}
+		for _, item := range list {
+			if item[0] != '"' {
+				return jsonShape{structured: true}
+			}
+			shape.texts = append(shape.texts, shapeOfJSON(item).texts...)
+		}
+		return shape
+	case '{':
+		return jsonShape{structured: true}
+	case 'n':
+		return jsonShape{}
+	}
+	return jsonShape{texts: []string{string(value)}, literal: true}
 }
 
 func encodeJSON(v any) ([]byte, error) {
@@ -995,80 +1270,121 @@ func patchOPF(data []byte, updates map[string][]string, opts WriteOptions) ([]by
 			norm[k] = vals
 		}
 	}
-	type element struct {
-		key        string
-		start, end int64
+	layout, err := opfValues(data, norm)
+	if err != nil {
+		return nil, err
 	}
-	var elements []element
-	old := map[string][]xmlValue{}
+	out, err := layout.replace(data, norm, "\n    ", func(key, val string) string {
+		return strings.TrimSpace(string(opfFields(map[string][]string{key: {val}})))
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !sameXML(data, out, opfUpdated(norm)) || !keepsXMLValues(data, out, norm, opfValues) {
+		return nil, errChanged("other metadata of the opf file")
+	}
+	return out, nil
+}
+
+// opfValues finds the children of the metadata element that updates names.
+func opfValues(data []byte, updates map[string][]string) (xmlLayout, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	inMetadata := false
+	layout := xmlLayout{}
+	used, err := usedXMLIDs(data)
+	if err != nil {
+		return layout, err
+	}
 	for {
 		start := dec.InputOffset()
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
-			return nil, errors.New("tagwrite: missing OPF metadata")
+			return layout, errors.New("tagwrite: missing OPF metadata")
 		}
 		if err != nil {
-			return nil, err
+			return layout, err
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if !inMetadata {
-				inMetadata = t.Name.Local == "metadata"
+			body := dec.InputOffset()
+			if layout.body == 0 {
+				if t.Name.Local == "metadata" {
+					layout.root, layout.body = start, body
+				}
 				continue
 			}
-			open := int(dec.InputOffset() - start)
-			key := opfKey(t)
+			if name := strings.ToLower(t.Name.Local); name == "dc-metadata" || name == "x-metadata" || name != t.Name.Local && strings.HasPrefix(opfKey(t), "dc:") {
+				return layout, fmt.Errorf("%w: the opf file keeps its metadata in the old form, below <%s>", ErrMutationRefused, t.Name.Local)
+			}
 			f, err := parseNFOField(dec, t)
 			if err != nil {
-				return nil, err
+				return layout, err
 			}
-			if _, replaced := norm[key]; !replaced {
+			key := opfKey(t)
+			if _, replaced := updates[key]; !replaced {
 				continue
 			}
-			end := dec.InputOffset()
-			value := xmlValue{text: f.Value, raw: data[start:end], open: open}
-			if t.Name.Local == "meta" {
-				value.text, value.open = nfoAttrValue(t.Attr, "content"), 0
-				if len(t.Attr) > 2 || strings.TrimSpace(f.Value) != "" {
-					value.other = "other attributes"
-				}
-			} else if bytes.HasSuffix(value.raw, []byte("/>")) && open == len(value.raw) {
-				value.open = 0
+			value := opfValue(data, start, body, dec.InputOffset(), key, t, f)
+			if id := nfoAttrValue(t.Attr, "id"); used[id] && value.fixed == "" {
+				value.fixed = "an id that the rest of the file uses"
 			}
-			if f.RawInner != "" {
-				value.open, value.other = 0, "elements of its own"
-			}
-			elements = append(elements, element{key, start, end})
-			old[key] = append(old[key], value)
+			layout.values = append(layout.values, value)
 		case xml.EndElement:
-			if !inMetadata || t.Name.Local != "metadata" {
+			if layout.body == 0 || t.Name.Local != "metadata" {
 				continue
 			}
 			if !bytes.HasPrefix(data[start:], []byte("</")) {
-				return nil, errors.New("tagwrite: self-closing OPF metadata")
+				return layout, errors.New("tagwrite: self-closing OPF metadata")
 			}
-			var added []string
-			for _, key := range slices.Sorted(maps.Keys(norm)) {
-				rendered, err := replaceXMLValues(key, old[key], norm[key], func(val string) string {
-					return strings.TrimSpace(string(opfFields(map[string][]string{key: {val}})))
-				})
-				if err != nil {
-					return nil, err
-				}
-				added = append(added, rendered...)
+			layout.closing = start
+			return layout, nil
+		}
+	}
+}
+
+func opfValue(data []byte, start, body, end int64, key string, t xml.StartElement, f NFOField) xmlValue {
+	var value xmlValue
+	if t.Name.Local == "meta" {
+		value = newXMLValue(data, start, body, end, key, t, f, "name", "content")
+		value.text = nfoAttrValue(t.Attr, "content")
+		value.content = slices.IndexFunc(t.Attr, func(a xml.Attr) bool { return a.Name.Local == "content" })
+		if value.content < 0 {
+			value.open = 0
+		}
+		if value.extras == "" && (strings.TrimSpace(f.Value) != "" || !bytes.HasPrefix(value.raw, []byte("<meta"))) {
+			value.extras = "a form of its own"
+		}
+	} else {
+		named := ""
+		if strings.HasPrefix(key, "dc:creator[") {
+			named = "role"
+		} else if strings.HasPrefix(key, "dc:identifier[") {
+			named = "scheme"
+		}
+		value = newXMLValue(data, start, body, end, key, t, f, named)
+	}
+	if f.RawInner != "" {
+		value.open, value.fixed = 0, "elements of its own"
+	}
+	return value
+}
+
+// usedXMLIDs returns the ids of elements that other elements refer to.
+func usedXMLIDs(data []byte) (map[string]bool, error) {
+	used := map[string]bool{}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return used, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("tagwrite: parse opf: %w", err)
+		}
+		t, _ := tok.(xml.StartElement)
+		for _, a := range t.Attr {
+			if id, refers := strings.CutPrefix(a.Value, "#"); refers || a.Name.Local == "unique-identifier" {
+				used[id] = true
 			}
-			patch := xmlPatch{data: data}
-			for _, e := range elements {
-				patch.cut(e.start, e.end)
-			}
-			patch.insert(0, start, start, "\n    ", added)
-			out := patch.bytes()
-			if !sameXML(data, out, opfUpdated(norm)) {
-				return nil, errChanged("other metadata of the opf file")
-			}
-			return out, nil
 		}
 	}
 }

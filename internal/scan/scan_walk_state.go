@@ -266,15 +266,8 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	if info.ModTime().After(currentNow) {
 		slog.Warn("scan: file has future modification time (clock skew); checking stability",
 			"library", string(s.req.LibraryID), "path", path, "mtime", info.ModTime(), "now", currentNow)
-		// A ctime older than the window means no recent write, so only a
-		// recently changed file pays the wait.
-		ctime := identity.CtimeNS
-		settled := ctime != 0 && currentNow.Sub(time.Unix(0, ctime)) >= stabilityWindow
-		if !settled && !s.stableAcrossWait(path, info, futureMtimeStabilityWait) {
-			s.keepPresent(path)
-			return nil, nil
-		}
-	} else if currentNow.Sub(info.ModTime()) < stabilityWindow {
+	}
+	if !settledFile(s.ctx, path, info, currentNow) {
 		// Still being written: a catalogued file stays present until a
 		// later scan sees it settle.
 		s.keepPresent(path)
@@ -291,15 +284,24 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 
 var futureMtimeStabilityWait = 100 * time.Millisecond
 
-func (s *scanWalkState) stableAcrossWait(path string, initial fs.FileInfo, wait time.Duration) bool {
-	if wait > 0 {
-		timer := time.NewTimer(wait)
-		select {
-		case <-timer.C:
-		case <-s.ctx.Done():
-			timer.Stop()
-			return false
-		}
+// settledFile reports whether a file is no longer being written. The scan and
+// its preview both ask it, so they agree on the files they take.
+func settledFile(ctx context.Context, path string, initial fs.FileInfo, current time.Time) bool {
+	if !initial.ModTime().After(current) {
+		return current.Sub(initial.ModTime()) >= stabilityWindow
+	}
+	// The clock that set a future time says nothing about the file's age. A
+	// ctime older than the window means no recent write, so only a recently
+	// changed file pays the wait.
+	if ctime := walkedIdentity(path, initial).CtimeNS; ctime != 0 && current.Sub(time.Unix(0, ctime)) >= stabilityWindow {
+		return true
+	}
+	timer := time.NewTimer(futureMtimeStabilityWait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return false
 	}
 	second, err := os.Lstat(path)
 	if err != nil || !second.Mode().IsRegular() {
