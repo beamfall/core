@@ -1,6 +1,8 @@
 // Rename, organize and filename-parsing drawer.
 export const fileTemplateStrings = {
   en: {
+    templateFolderMask:
+      "The server matches masks with folders. Select {action} to preview before applying.",
     templateDrawerLabel: "Template and batch rename drawer",
     templateDrawerTitle: "Rename, Organize & Parse",
     templateSelected: "{count, plural, one {# item selected} other {# items selected}}",
@@ -44,6 +46,8 @@ export const fileTemplateStrings = {
       "{count, plural, one {Preview (# changed)} other {Preview (# changed)}}",
   },
   fr: {
+    templateFolderMask:
+      "Le serveur vérifie les masques avec dossiers. Choisissez {action} pour voir l’aperçu avant d’appliquer.",
     templateDrawerLabel: "Panneau des modèles et du renommage par lots",
     templateDrawerTitle: "Renommer, organiser et analyser",
     templateSelected:
@@ -87,6 +91,8 @@ export const fileTemplateStrings = {
     templatePreviewChanged: "{count, plural, one {Aperçu (# modifié)} other {Aperçu (# modifiés)}}",
   },
   de: {
+    templateFolderMask:
+      "Der Server prüft Masken mit Ordnern. Wählen Sie vor dem Anwenden {action} für eine Vorschau.",
     templateDrawerLabel: "Bereich für Vorlagen und Stapelumbenennung",
     templateDrawerTitle: "Umbenennen, organisieren und auswerten",
     templateSelected: "{count, plural, one {# Element ausgewählt} other {# Elemente ausgewählt}}",
@@ -130,6 +136,8 @@ export const fileTemplateStrings = {
       "{count, plural, one {Vorschau (# geändert)} other {Vorschau (# geändert)}}",
   },
   es: {
+    templateFolderMask:
+      "El servidor comprueba las máscaras con carpetas. Elija {action} para ver la vista previa antes de aplicar.",
     templateDrawerLabel: "Panel de plantillas y cambio de nombre por lotes",
     templateDrawerTitle: "Renombrar, organizar y analizar",
     templateSelected:
@@ -174,6 +182,8 @@ export const fileTemplateStrings = {
       "{count, plural, one {Vista previa (# modificado)} other {Vista previa (# modificados)}}",
   },
   pt: {
+    templateFolderMask:
+      "O servidor verifica as máscaras com pastas. Escolha {action} para ver a prévia antes de aplicar.",
     templateDrawerLabel: "Painel de modelos e renomeação em lote",
     templateDrawerTitle: "Renomear, organizar e analisar",
     templateSelected: "{count, plural, one {# item selecionado} other {# itens selecionados}}",

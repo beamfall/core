@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { FileManagementSpec, MediaManagerItemInfo } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
 import type { Locale } from "@/strings";
-import { TemplateBuilderDrawer } from "./TemplateBuilderDrawer";
+import { type ParsePreview, TemplateBuilderDrawer } from "./TemplateBuilderDrawer";
 
 function render(ui: ReactElement, locale: Locale = "en") {
   return renderBare(<I18nProvider initialLocale={locale}>{ui}</I18nProvider>);
@@ -216,6 +216,106 @@ describe("TemplateBuilderDrawer", () => {
     unmount();
     renderParse(ITEMS, null);
     expect(screen.queryByRole("button", { name: "{ignore}" })).not.toBeInTheDocument();
+  });
+
+  it("applies a folder mask only after the server previewed it for these items", () => {
+    const onPreviewParse = vi.fn();
+    const onApplyParse = vi.fn();
+    const mask = "{album}/{title}";
+    const drawer = (parsePreview: ParsePreview | null, locale: Locale = "en") => (
+      <I18nProvider initialLocale={locale}>
+        <TemplateBuilderDrawer
+          open
+          onClose={vi.fn()}
+          initialTab="file-to-tag"
+          selectedItems={ITEMS}
+          parsePreview={parsePreview}
+          onPreviewOrganize={vi.fn()}
+          onPreviewParse={onPreviewParse}
+          onApplyParse={onApplyParse}
+          onPreviewFindReplace={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    // The second item has no file on the server, so its answer has one row.
+    const preview: ParsePreview = {
+      libraryID: "lib-1",
+      mask,
+      matchedCount: 1,
+      unmatchedCount: 0,
+      ambiguousCount: 0,
+      requested: ITEMS,
+      rows: [
+        {
+          mediaID: "m-1",
+          fileName: ITEMS[0].fileName,
+          filePath: ITEMS[0].filePath,
+          matched: true,
+          ambiguous: false,
+          fields: [{ field: "album", value: "films" }],
+        },
+      ],
+    };
+    const { rerender } = renderBare(drawer(null));
+    fireEvent.change(screen.getByLabelText("Reverse filename mask"), { target: { value: mask } });
+    const apply = screen.getByRole("button", { name: "Apply Parsed Tags" });
+    expect(apply).toBeDisabled();
+    expect(screen.queryByText("Unmatched")).not.toBeInTheDocument();
+    expect(screen.getByText(/^The server matches masks with folders/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(onPreviewParse).toHaveBeenCalledWith(mask);
+
+    rerender(drawer({ ...preview, requested: [ITEMS[0]] }));
+    expect(apply).toBeDisabled();
+    rerender(drawer({ ...preview, requested: [{ ...ITEMS[0], filePath: "/old.mkv" }, ITEMS[1]] }));
+    expect(apply).toBeDisabled();
+
+    rerender(drawer(preview));
+    expect(screen.getByTestId("parse-row-m-1")).toHaveTextContent("album: films");
+    fireEvent.click(apply);
+    expect(onApplyParse).toHaveBeenCalledWith({ mask, lockOnApply: true });
+  });
+
+  function renderReplace() {
+    render(
+      <TemplateBuilderDrawer
+        open
+        onClose={vi.fn()}
+        initialTab="find-replace"
+        selectedItems={ITEMS}
+        onPreviewOrganize={vi.fn()}
+        onApplyParse={vi.fn()}
+        onPreviewFindReplace={vi.fn()}
+      />,
+    );
+  }
+
+  it("shows an invalid regex and blocks the preview while other rules apply", () => {
+    renderReplace();
+    fireEvent.change(screen.getByLabelText("Suffix"), { target: { value: " x" } });
+    fireEvent.change(screen.getByLabelText("Find"), { target: { value: "(raw" } });
+    const preview = screen.getByRole("button", { name: /Preview Plan \(2\)/ });
+    expect(preview).toBeEnabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Regex" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Invalid regex:");
+    expect(screen.getByLabelText("Find")).toBeInvalid();
+    expect(preview).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Find"), { target: { value: "(raw)" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(preview).toBeEnabled();
+  });
+
+  it("numbers from zero, and never from below it", () => {
+    renderReplace();
+    fireEvent.change(screen.getByLabelText("Prefix"), { target: { value: "{n}-" } });
+    const start = screen.getByLabelText("Start at");
+    const first = () => screen.getByTestId("find-replace-preview").textContent;
+    for (const value of ["0", "-3"]) {
+      fireEvent.change(start, { target: { value: "5" } });
+      expect(first()).toMatch(/→ 0*5-Solaris/);
+      fireEvent.change(start, { target: { value } });
+      expect(first()).toMatch(/→ 0+-Solaris/);
+    }
   });
 
   it("takes focus, keeps Tab inside, and gives focus back on Escape", async () => {

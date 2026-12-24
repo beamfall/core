@@ -97,7 +97,6 @@ import {
   type ManagedFolderNodeInfo,
   type MediaManagerFilter,
   type MediaManagerItemInfo,
-  type ParseFilenamesPreviewInfo,
   pinArtworkCandidate,
   previewFilePlan,
   previewParseFilenames,
@@ -125,6 +124,7 @@ import type { StringKey } from "@/strings";
 import { DualTruthInspector } from "../components/filemanager/DualTruthInspector";
 import { FilePlanDiffModal } from "../components/filemanager/FilePlanDiffModal";
 import {
+  type ParsePreview,
   TemplateBuilderDrawer,
   type TemplateDrawerTab,
 } from "../components/filemanager/TemplateBuilderDrawer";
@@ -360,7 +360,7 @@ export function MediaManagerPage() {
   const reloadInspector = useCallback(() => setInspectorRevision((n) => n + 1), []);
   const [drawerOpen, setDrawerOpen] = useState(() => initialTool !== null);
   const [drawerTab, setDrawerTab] = useState<TemplateDrawerTab>(() => initialTool ?? "tag-to-file");
-  const [parsePreview, setParsePreview] = useState<ParseFilenamesPreviewInfo | null>(null);
+  const [parsePreview, setParsePreview] = useState<ParsePreview | null>(null);
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [activePlan, setActivePlan] = useState<FilePlanPreviewInfo | null>(null);
   const previewRequest = useRef(0);
@@ -626,6 +626,7 @@ export function MediaManagerPage() {
     // While a list loads, items still holds the previous one, perhaps another library's.
     if (!cullMode || loadingItems || items.length === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -2444,13 +2445,14 @@ export function MediaManagerPage() {
           }
           onPreviewParse={async (mask) => {
             if (!libraryID || typeof previewParseFilenames !== "function") return;
+            const requested = selectedItems.length > 0 ? selectedItems : items;
             try {
               const res = await previewParseFilenames({
                 libraryID,
-                mediaIDs: (selectedItems.length > 0 ? selectedItems : items).map((i) => i.id),
+                mediaIDs: requested.map((i) => i.id),
                 mask,
               });
-              setParsePreview(res);
+              setParsePreview({ ...res, requested });
             } catch {
               setError(t("fileWorkParsePreviewFailed"));
             }

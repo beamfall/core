@@ -1165,6 +1165,44 @@ describe("MediaManagerPage", () => {
     await waitFor(() => expect(fetchMediaMetadata).toHaveBeenLastCalledWith("n-4"));
   });
 
+  it("leaves browser shortcuts and handled keys alone in cull mode", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Solaris");
+    await user.click(screen.getByRole("button", { name: "Table" }));
+    await user.click(screen.getByTestId("cull-mode-toggle"));
+    for (const modifier of ["ctrlKey", "metaKey", "altKey"])
+      expect(fireEvent.keyDown(window, { key: "4", [modifier]: true })).toBe(true);
+    const handled = new KeyboardEvent("keydown", { key: "4", cancelable: true });
+    handled.preventDefault();
+    fireEvent(window, handled);
+    expect(screen.queryByText("★★★★")).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "4" });
+    expect(screen.getByText("★★★★")).toBeInTheDocument();
+  });
+
+  it("shows the server's preview of a folder mask before it is applied", async () => {
+    const user = userEvent.setup();
+    vi.mocked(previewParseFilenames).mockImplementation(async ({ libraryID, mask }) => ({
+      libraryID,
+      mask,
+      matchedCount: 0,
+      unmatchedCount: 0,
+      ambiguousCount: 0,
+      rows: [],
+    }));
+    renderPage("/?tool=file-to-tag");
+    await screen.findByText("Solaris");
+    fireEvent.change(await screen.findByLabelText("Reverse filename mask"), {
+      target: { value: "{album}/{title}" },
+    });
+    const drawer = within(screen.getByTestId("template-builder-drawer"));
+    const apply = drawer.getByRole("button", { name: "Apply Parsed Tags" });
+    expect(apply).toBeDisabled();
+    await user.click(drawer.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(apply).toBeEnabled());
+  });
+
   it("shows cull marks in the table and keeps them per library when the page is left", async () => {
     twoLibraries();
     const user = userEvent.setup();

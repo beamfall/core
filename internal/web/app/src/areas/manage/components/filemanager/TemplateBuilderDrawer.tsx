@@ -29,9 +29,13 @@ import {
   previewRenames,
   RENAME_PRESETS,
   type RenamePattern,
+  validatePatternRegex,
 } from "../../lib/renamePattern";
 
 export type TemplateDrawerTab = "tag-to-file" | "file-to-tag" | "find-replace";
+
+/** A server preview, and the items it was asked for. */
+export type ParsePreview = ParseFilenamesPreviewInfo & { requested: MediaManagerItemInfo[] };
 
 export interface TemplateBuilderDrawerProps {
   open: boolean;
@@ -39,7 +43,7 @@ export interface TemplateBuilderDrawerProps {
   initialTab?: TemplateDrawerTab;
   selectedItems: MediaManagerItemInfo[];
   fileManagementSpec?: FileManagementSpec | null;
-  parsePreview?: ParseFilenamesPreviewInfo | null;
+  parsePreview?: ParsePreview | null;
   busy?: boolean;
   onPreviewOrganize: (opts: {
     template: string;
@@ -99,7 +103,10 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Lightweight client-side reverse mask preview when server preview hasn't arrived yet. */
+/**
+ * Lightweight client-side reverse mask preview when server preview hasn't arrived yet. Not for
+ * masks with "/": the server matches those below the library root, which the client may not know.
+ */
 function computeLocalParsePreview(
   mask: string,
   items: MediaManagerItemInfo[],
@@ -218,19 +225,20 @@ export function TemplateBuilderDrawer({
 
   const sampleItems = useMemo(() => selectedItems.slice(0, 3), [selectedItems]);
 
-  const localParseRows = useMemo(() => {
-    if (parsePreview && parsePreview.mask === mask) {
-      const selectedIDs = new Set(selectedItems.map((i) => i.id));
-      if (
-        parsePreview.rows.length === selectedItems.length &&
-        parsePreview.rows.every((r) => selectedIDs.has(r.mediaID))
-      ) {
-        return parsePreview.rows;
-      }
-    }
-    return computeLocalParsePreview(mask, selectedItems, t);
-  }, [parsePreview, mask, selectedItems, t]);
+  const serverPreviewed =
+    parsePreview?.mask === mask.trim() &&
+    parsePreview.requested.length === selectedItems.length &&
+    parsePreview.requested.every(
+      (item, i) => item.id === selectedItems[i].id && item.filePath === selectedItems[i].filePath,
+    );
+  const needsServerPreview = mask.includes("/") && !serverPreviewed;
 
+  const localParseRows = useMemo(() => {
+    if (serverPreviewed && parsePreview) return parsePreview.rows;
+    return needsServerPreview ? [] : computeLocalParsePreview(mask, selectedItems, t);
+  }, [serverPreviewed, needsServerPreview, parsePreview, mask, selectedItems, t]);
+
+  const regexError = useMemo(() => validatePatternRegex(pattern), [pattern]);
   const findReplacePreviews = useMemo(
     () =>
       previewRenames(
@@ -492,7 +500,11 @@ export function TemplateBuilderDrawer({
                 <span className="font-semibold text-muted-foreground">
                   {t("templateParsedPreview")}
                 </span>
-                {localParseRows.length === 0 ? (
+                {needsServerPreview ? (
+                  <p className="text-muted-foreground">
+                    {t("templateFolderMask", { action: t("refresh") })}
+                  </p>
+                ) : localParseRows.length === 0 ? (
                   <p className="text-muted-foreground">{t("templateParsedEmpty")}</p>
                 ) : (
                   <div className="space-y-1.5">
@@ -546,7 +558,9 @@ export function TemplateBuilderDrawer({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={busy || !mask.trim() || selectedItems.length === 0}
+                  disabled={
+                    busy || !mask.trim() || selectedItems.length === 0 || needsServerPreview
+                  }
                   onClick={() => void onApplyParse({ mask: mask.trim(), lockOnApply })}
                 >
                   {t("templateApplyParsed")}
@@ -577,10 +591,17 @@ export function TemplateBuilderDrawer({
                   <Label htmlFor="fr-find">{t("renameFindLabel")}</Label>
                   <Input
                     id="fr-find"
+                    aria-invalid={regexError !== null || undefined}
+                    aria-describedby={regexError !== null ? "fr-find-error" : undefined}
                     value={pattern.find}
                     onChange={(e) => setPattern((p) => ({ ...p, find: e.target.value }))}
                     className="h-8 text-xs"
                   />
+                  {regexError !== null && (
+                    <p id="fr-find-error" role="alert" className="text-xs text-destructive">
+                      {t("renameInvalidRegex", { error: regexError })}
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="fr-replace">{t("renameReplaceLabel")}</Label>
@@ -615,10 +636,13 @@ export function TemplateBuilderDrawer({
                   <Input
                     id="fr-start"
                     type="number"
+                    min={0}
                     value={pattern.startAt}
-                    onChange={(e) =>
-                      setPattern((p) => ({ ...p, startAt: Number(e.target.value) || 1 }))
-                    }
+                    onChange={(e) => {
+                      const parsed = Number.parseInt(e.target.value, 10);
+                      const startAt = Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+                      setPattern((p) => ({ ...p, startAt }));
+                    }}
                     className="h-8 text-xs"
                   />
                 </div>
@@ -705,7 +729,7 @@ export function TemplateBuilderDrawer({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={busy || changedFindReplace.length === 0}
+                  disabled={busy || regexError !== null || changedFindReplace.length === 0}
                   onClick={() =>
                     void onPreviewFindReplace(
                       changedFindReplace.map((r) => ({ path: r.path, name: r.newName })),
