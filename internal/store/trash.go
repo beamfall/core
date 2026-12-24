@@ -255,6 +255,11 @@ func (s *Store) RestoreMedia(ctx context.Context, id MediaID, filter LibraryFilt
 	}) {
 		return errors.New("media not found")
 	}
+	if err := undoMediaCertifiedTx(ctx, tx, filter, live, id); errors.Is(err, errUndoTargetHidden) {
+		return errors.New("media not found")
+	} else if err != nil {
+		return err
+	}
 	merged, err := mergedAsVersion(ctx, tx, id)
 	if err != nil {
 		return err

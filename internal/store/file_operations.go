@@ -701,7 +701,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 	if err != nil {
 		return nil, nil, err
 	}
-	hidden, err := hiddenLibraryMedia(ctx, q, places, libraryID, policies...)
+	hidden, err := s.hiddenLibraryMedia(ctx, q, places, libraryID, policies...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -964,12 +964,16 @@ func (s *Store) organizePlanWithOptionsLocked(
 	moving := make(map[string]bool, len(moves))
 	units := make([]FileUnit, len(moves))
 	folders := s.newUnitFolders(q, libraryID, opts.Spec, owner.InteractiveSidecars, true)
+	hidden.folders = folders
 	for i, m := range moves {
 		if m.refused != "" {
 			continue
 		}
 		units[i], err = folders.resolve(ctx, m.oldPath)
 		if err != nil {
+			return nil, nil, err
+		}
+		if err := hidden.leaveShared(ctx, &units[i]); err != nil {
 			return nil, nil, err
 		}
 		moving[paths.key(m.oldPath)] = true
@@ -1018,6 +1022,10 @@ func (s *Store) organizePlanWithOptionsLocked(
 					key = paths.key(suffixed)
 				}
 			case OrganizeCollisionTrashExisting:
+				refused := hidden.refuse(ctx, m.target.path)
+				if refused != nil && !errors.Is(refused, errPlaneMediaNotFound) {
+					return nil, nil, refused
+				}
 				switch {
 				case inBatch && batchOwner == m.mediaID:
 					conflictMsg = "intra-media version/part collision at " + m.newPath
@@ -1026,7 +1034,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 				case moving[key] || moving[paths.key(m.target.path)]:
 					// Trashing it would lose a file this plan is renaming.
 					conflictMsg = "organize target is the current path of a file this plan moves: " + m.newPath
-				case hidden.refuse(places, libraryID, m.target.path) != nil:
+				case refused != nil:
 					conflictMsg = "organize target already exists: " + m.newPath
 				case !m.target.certain || !m.target.info.Mode().IsRegular():
 					conflictMsg = "organize target exists and cannot be identified as a file to trash: " + m.newPath

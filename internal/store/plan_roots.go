@@ -451,7 +451,7 @@ func mediaAtPathsTx(ctx context.Context, tx *sql.Tx, paths []string) ([]MediaID,
 	seen := map[MediaID]bool{}
 	for _, path := range paths {
 		var id MediaID
-		err := tx.QueryRowContext(ctx, `SELECT media_id FROM media_file WHERE path = ?`, path).Scan(&id)
+		err := tx.QueryRowContext(ctx, `SELECT media_id FROM media_file f WHERE f.path = ? AND `+fileRowAtPath, path).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}

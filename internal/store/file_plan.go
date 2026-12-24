@@ -873,11 +873,12 @@ func (s *Store) buildFilePlanLocked(
 	if err != nil {
 		return FilePlan{}, err
 	}
-	hidden, err := hiddenLibraryMedia(ctx, q, places, req.LibraryID, policies...)
+	hidden, err := s.hiddenLibraryMedia(ctx, q, places, req.LibraryID, policies...)
 	if err != nil {
 		return FilePlan{}, err
 	}
 	folders := s.newUnitFolders(q, req.LibraryID, spec, nil, true)
+	hidden.folders = folders
 
 	plan := FilePlan{
 		LibraryID: req.LibraryID,
@@ -912,6 +913,9 @@ func (s *Store) buildFilePlanLocked(
 			if mediaID != "" {
 				unit, err = folders.resolve(ctx, src.path)
 				if err != nil {
+					return FilePlan{}, err
+				}
+				if err := hidden.leaveShared(ctx, &unit); err != nil {
 					return FilePlan{}, err
 				}
 			}
@@ -1168,6 +1172,9 @@ func (s *Store) buildFilePlanLocked(
 			targets := []string{p}
 			if pol.SidecarWritebackEnabled && spec != nil && len(spec.CompanionSidecars) != 0 {
 				unit, err := folders.resolve(ctx, p)
+				if err == nil {
+					err = hidden.leaveShared(ctx, &unit)
+				}
 				if err != nil {
 					_ = rows.Close()
 					return FilePlan{}, err
@@ -1189,6 +1196,12 @@ func (s *Store) buildFilePlanLocked(
 				physical := target
 				if tagwrite.IsProprietaryRAW(target) {
 					physical = tagwrite.XMPSidecarPath(target, "")
+					if err := hidden.refuse(ctx, physical); errors.Is(err, errPlaneMediaNotFound) {
+						continue // A hidden file has this sidecar too.
+					} else if err != nil {
+						_ = rows.Close()
+						return FilePlan{}, err
+					}
 				}
 				if owner, seen := seenTargets[physical]; seen {
 					if owner != id {
@@ -1326,7 +1339,7 @@ func (s *Store) buildFilePlanLocked(
 		if stErr != nil && !errors.Is(stErr, os.ErrNotExist) {
 			return FilePlan{}, stErr
 		}
-		if err := hidden.refuse(places, req.LibraryID, act.SourcePath); err != nil {
+		if err := hidden.refuse(ctx, act.SourcePath); err != nil {
 			return FilePlan{}, err
 		}
 		act.info = info
@@ -1983,7 +1996,7 @@ func (s *Store) FilePlanApply(
 					}
 					if destLib != req.LibraryID {
 						for _, newP := range movedPaths {
-							if _, uErr := tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file WHERE path = ?)`, destLib, newP); uErr != nil {
+							if _, uErr := tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file f WHERE f.path = ? AND `+fileRowAtPath+`)`, destLib, newP); uErr != nil {
 								rollbackAll()
 								return BulkOpBatch{}, nil, uErr
 							}
@@ -2682,7 +2695,8 @@ type pathUndoMove struct {
 }
 
 // RecentBatches returns recent op_batch summaries visible to filter, scoped to
-// libraryID when non-empty.
+// libraryID when non-empty. Items the filter hides are not counted, and a batch
+// with one cannot be undone.
 func (s *Store) RecentBatches(ctx context.Context, libraryID LibraryID, limit int, filter LibraryFilter) ([]FileBatchSummary, error) {
 	if limit <= 0 {
 		limit = 25
@@ -2731,6 +2745,10 @@ func (s *Store) RecentBatches(ctx context.Context, libraryID LibraryID, limit in
 		}
 	}
 
+	view, err := s.newBatchView(ctx, s.catalogR, filter)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT b.id, b.kind, b.created_at_ms, b.undone_at_ms,
 		       (SELECT COUNT(*) FROM op_batch_item i WHERE i.batch_id = b.id) +
@@ -2780,6 +2798,15 @@ func (s *Store) RecentBatches(ctx context.Context, libraryID LibraryID, limit in
 			b.UndoneAt = millisToTime(undoneMS)
 		}
 		b.CanUndo = undoneMS == 0 && b.Kind != opKindPairMotionPart && b.Kind != opKindGroupStillVersion && b.Kind != opKindRegroupParts
+		hidden, refused, err := view.hidden(ctx, b.ID, b.Kind)
+		if err != nil {
+			return nil, err
+		}
+		if hidden > 0 && hidden >= b.ItemCount {
+			continue // It did nothing the caller may know of.
+		}
+		b.ItemCount -= hidden
+		b.CanUndo = b.CanUndo && !refused
 		out = append(out, b)
 		if len(out) >= limit {
 			break
@@ -2998,6 +3025,8 @@ func RekeyMediaFileFingerprintTx(ctx context.Context, tx *sql.Tx, params RekeyMe
 	`, params.OldFingerprint); err != nil {
 		return err
 	}
+	//    It keeps the path, as after a scan that finds a file rewritten: that is
+	//    how fingerprintSupersededInPlaceTx knows a copy is another item now.
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE media_file SET missing_at_ms = COALESCE(missing_at_ms, ?) WHERE content_fingerprint = ?
 	`, timeToMillis(time.Now().UTC()), params.OldFingerprint); err != nil {

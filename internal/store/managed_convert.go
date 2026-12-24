@@ -94,6 +94,9 @@ func (s *Store) ResolveManagedMediaFile(ctx context.Context, libraryID LibraryID
 	if source.Kind != "file" {
 		return "", "", "", ValidationError("conversion source is not a file")
 	}
+	if err := s.refuseHiddenMediaLocked(ctx, s.catalogR, libraryID, []LibraryFilter{filter}, source.Path); err != nil {
+		return "", "", "", err
+	}
 	mediaID, _, err = s.mediaForManagedFilePath(ctx, libraryID, source.Path)
 	if err != nil {
 		return "", "", "", err

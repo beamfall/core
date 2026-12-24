@@ -334,11 +334,15 @@ func (u *batchUndo) checkDrives(items []opBatchItem, pathItems []opBatchPathItem
 		}
 		return nil
 	}
-	seen := map[string]bool{} // Many files share a place.
+	seen := map[string]bool{}   // Many files share a place.
+	left := map[string]string{} // the stamps of the roots files left
 	see := func(moved movedFileState, now, old string) error {
 		oldRoot, newRoot := u.places.rootByName(old), ""
 		if now != "" {
 			newRoot = u.places.rootByName(now)
+		}
+		if moved.OldRoot != "" {
+			left[oldRoot] = moved.OldRoot
 		}
 		key := strings.Join([]string{oldRoot, moved.OldRoot, newRoot, moved.OldMount, moved.OldMountID, moved.NewMount, moved.NewMountID}, "\x00")
 		if seen[key] {
@@ -376,6 +380,15 @@ func (u *batchUndo) checkDrives(items []opBatchItem, pathItems []opBatchPathItem
 			return err
 		}
 		if err := see(state.movedFileState, item.TargetPath, item.SourcePath); err != nil {
+			return err
+		}
+	}
+	// The journal does not say on which drive a file was that got new tags.
+	for _, item := range pathItems {
+		if item.Op != "write-tags" {
+			continue
+		}
+		if err := see(movedFileState{OldRoot: left[u.places.rootByName(item.SourcePath)]}, "", item.SourcePath); err != nil {
 			return err
 		}
 	}
@@ -491,7 +504,7 @@ func (u *batchUndo) undoPathMoveTx(ctx context.Context, item opBatchPathItem) er
 		return nil
 	}
 	for _, path := range paths {
-		if _, err := u.tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file WHERE path = ?)`, state.LibraryID, path); err != nil {
+		if _, err := u.tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file f WHERE f.path = ? AND `+fileRowAtPath+`)`, state.LibraryID, path); err != nil {
 			return err
 		}
 	}
@@ -550,7 +563,7 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 		}
 		foldCase := u.store.managedPathFoldsCase(manifest.OriginalPath)
 		for _, path := range u.places.spellings(own) {
-			if err := restoreManagedMediaTx(ctx, u.tx, path, manifest.Kind, foldCase, u.now); err != nil {
+			if err := restoreManagedMediaTx(ctx, u.tx, path, manifest.Kind, foldCase, manifest.DeletedAt); err != nil {
 				return "", err
 			}
 		}
@@ -586,7 +599,7 @@ func (u *batchUndo) undoWriteTags(ctx context.Context, item opBatchPathItem) err
 	}
 	written := u.journal.Len()
 	kept, err := u.store.undoTagWrite(ctx, u.tx, item, state, &u.journal, u.now)
-	if joined && (errors.Is(err, errTagTargetChanged) || errors.Is(err, errSameContents)) {
+	if joined && errors.Is(err, errTagTargetChanged) || errors.Is(err, errSameContents) {
 		reason := undoTagsChangedReason
 		if errors.Is(err, errSameContents) {
 			reason = errSameContents.Error()

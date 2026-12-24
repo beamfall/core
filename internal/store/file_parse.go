@@ -728,7 +728,7 @@ func (s *Store) ParseFilenamesPreview(
 	if err != nil {
 		return ParseFilenamesPreviewResult{}, err
 	}
-	hidden, err := hiddenLibraryMedia(ctx, s.catalogR, places, libraryID, filter)
+	hidden, err := s.hiddenLibraryMedia(ctx, s.catalogR, places, libraryID, filter)
 	if err != nil {
 		return ParseFilenamesPreviewResult{}, err
 	}

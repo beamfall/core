@@ -717,6 +717,10 @@ type ManagedTrash struct {
 	Kind         string
 }
 
+// errManagedTrashEntryNotFound answers for an entry that is not there, and for
+// one the caller cannot see.
+const errManagedTrashEntryNotFound = ValidationError("managed trash entry not found")
+
 type managedTrashCompanion struct {
 	OriginalPath string `json:"originalPath"`
 	TrashName    string `json:"trashName"`
@@ -793,11 +797,15 @@ func (s *Store) RenameManagedPath(ctx context.Context, libraryID LibraryID, path
 	if source.Path == root {
 		return ManagedPath{}, ValidationError("library root cannot be renamed")
 	}
-	if err := s.refuseHiddenMediaLocked(ctx, tx, libraryID, writePolicies(filter, live), source.Path); err != nil {
+	hidden, err := s.hiddenMediaLocked(ctx, tx, libraryID, writePolicies(filter, live))
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	if err := hidden.refuse(ctx, source.Path); err != nil {
 		return ManagedPath{}, err
 	}
 	target := filepath.Join(filepath.Dir(source.Path), name)
-	return s.renameManagedPathLocked(ctx, tx, live, libraryID, source, root, target)
+	return s.renameManagedPathLocked(ctx, tx, live, hidden, libraryID, source, root, target)
 }
 
 // BatchRenameManagedPaths renames cataloged managed files as one journaled undo
@@ -827,7 +835,7 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	hidden, err := hiddenLibraryMedia(ctx, tx, places, libraryID, writePolicies(filter, live)...)
+	hidden, err := s.hiddenLibraryMedia(ctx, tx, places, libraryID, writePolicies(filter, live)...)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
@@ -843,7 +851,7 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 		if source.Kind != "file" {
 			return BulkOpBatch{}, ValidationError("batch rename only supports media files")
 		}
-		if err := hidden.refuse(places, libraryID, source.Path); err != nil {
+		if err := hidden.refuse(ctx, source.Path); err != nil {
 			return BulkOpBatch{}, err
 		}
 		target := filepath.Join(filepath.Dir(source.Path), rename.Name)
@@ -870,6 +878,9 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 		target = filepath.Join(filepath.Dir(source.Path), rename.Name)
 		unit, err := s.resolveFileUnitLocked(ctx, tx, libraryID, source.Path, nil, nil)
 		if err != nil {
+			return BulkOpBatch{}, err
+		}
+		if err := hidden.leaveShared(ctx, &unit); err != nil {
 			return BulkOpBatch{}, err
 		}
 		companions, err := s.planCompanionMoves(unit, target, root)
@@ -947,11 +958,15 @@ func (s *Store) MoveManagedPath(ctx context.Context, libraryID LibraryID, path, 
 	if source.Kind == "folder" && pathWithinRoot(source.Path, parent.Path) {
 		return ManagedPath{}, ValidationError("folder cannot be moved into itself")
 	}
-	if err := s.refuseHiddenMediaLocked(ctx, tx, libraryID, writePolicies(filter, live), source.Path); err != nil {
+	hidden, err := s.hiddenMediaLocked(ctx, tx, libraryID, writePolicies(filter, live))
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	if err := hidden.refuse(ctx, source.Path); err != nil {
 		return ManagedPath{}, err
 	}
 	target := filepath.Join(parent.Path, filepath.Base(source.Path))
-	return s.renameManagedPathLocked(ctx, tx, live, libraryID, source, root, target)
+	return s.renameManagedPathLocked(ctx, tx, live, hidden, libraryID, source, root, target)
 }
 
 // trashedMove is one file or folder moved into the trash.
@@ -1377,10 +1392,19 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 		if refused != nil {
 			return ManagedPath{}, refused
 		}
-		return ManagedPath{}, ValidationError("managed trash entry not found")
+		return ManagedPath{}, errManagedTrashEntryNotFound
 	}
 	if !pathWithinRoot(root, manifest.OriginalPath) || isManagedTrashInternal(root, manifest.OriginalPath) {
 		return ManagedPath{}, ValidationError("restore target escapes the library root")
+	}
+	hidden, err := s.hiddenMediaLocked(ctx, tx, libraryID, writePolicies(filter, live))
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	if err := hidden.refuseReturn(ctx, manifest.OriginalPath); errors.Is(err, errPlaneMediaNotFound) {
+		return ManagedPath{}, errManagedTrashEntryNotFound
+	} else if err != nil {
+		return ManagedPath{}, err
 	}
 	aliases, err := s.managedRootAliasesLocked(ctx, libraryID, root)
 	if err != nil {
@@ -1544,7 +1568,7 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	}
 	foldCase := s.managedPathFoldsCase(manifest.OriginalPath)
 	for _, path := range aliases.spellings(manifest.OriginalPath) {
-		if err := restoreManagedMediaTx(ctx, tx, path, manifest.Kind, foldCase, now); err != nil {
+		if err := restoreManagedMediaTx(ctx, tx, path, manifest.Kind, foldCase, manifest.DeletedAt); err != nil {
 			return ManagedPath{}, rollbackAll(err)
 		}
 	}
@@ -1729,7 +1753,7 @@ func managedRootRelative(root, path string) (string, error) {
 // renameManagedPathLocked moves source to target and repoints its catalog
 // paths in tx, the live write already holding the catalog writer, so a policy
 // change cannot land between the move and the commit.
-func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live LibraryFilter, libraryID LibraryID, source ManagedPath, root, target string) (ManagedPath, error) {
+func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live LibraryFilter, hidden hiddenMedia, libraryID LibraryID, source ManagedPath, root, target string) (ManagedPath, error) {
 	if source.Path == target {
 		return source, nil
 	}
@@ -1754,6 +1778,9 @@ func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live Li
 		unit, unitErr := s.resolveFileUnitLocked(ctx, tx, libraryID, source.Path, nil, nil)
 		if unitErr != nil {
 			return ManagedPath{}, unitErr
+		}
+		if err := hidden.leaveShared(ctx, &unit); err != nil {
+			return ManagedPath{}, err
 		}
 		companions, err = s.planCompanionMoves(unit, target, root)
 		if err != nil {
@@ -2388,19 +2415,25 @@ func updateManagedMediaPathsTx(ctx context.Context, tx *sql.Tx, oldPath, newPath
 	return nil
 }
 
+// fileRowAtPath is the condition on a media_file f found by its path that picks
+// the row of the file there. A path can also have rows of files that left it, as
+// one in the trash did: the live row counts, or else the one that left last.
+const fileRowAtPath = `f.rowid = (
+	SELECT o.rowid FROM media_file o WHERE o.path = f.path
+	ORDER BY o.missing_at_ms IS NOT NULL, o.missing_at_ms DESC, o.rowid DESC LIMIT 1)`
+
 // repointMediaFileTx records that a file moved, for one Media or, without an
-// ID, for every row of the path. The file counts as seen now: a scan that runs
+// ID, for the one its path names. The file counts as seen now: a scan that runs
 // meanwhile can have passed its new folder and would mark it missing. It has no
 // recorded identity until a scan reads it there, because the move can have put
 // it on another drive, and a scan tells by the device number which drive a file
 // left with (CORE-5048).
 func repointMediaFileTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, oldPath, newPath string) error {
 	_, err := tx.ExecContext(ctx, `
-		UPDATE media_file
+		UPDATE media_file AS f
 		SET path = ?, mtime_ms = 0, last_seen_at_ms = max(last_seen_at_ms, ?),
 		    stat_device = 0, stat_inode = 0, stat_ctime_ns = 0
-		WHERE path = ? AND (? = '' OR media_id = ?)
-	`, newPath, timeToMillis(time.Now().UTC()), oldPath, mediaID, mediaID)
+		WHERE f.path = ? AND (? = '' OR f.media_id = ?) AND `+fileRowAtPath, newPath, timeToMillis(time.Now().UTC()), oldPath, mediaID, mediaID)
 	return err
 }
 
@@ -2410,7 +2443,7 @@ func markManagedMediaMissingTx(ctx context.Context, tx *sql.Tx, path, kind strin
 		return err
 	}
 	for _, mediaPath := range paths {
-		if _, err := tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms = ? WHERE path = ?`, timeToMillis(now.UTC()), mediaPath); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms = ? WHERE path = ? AND missing_at_ms IS NULL`, timeToMillis(now.UTC()), mediaPath); err != nil {
 			return err
 		}
 	}
@@ -2418,15 +2451,27 @@ func markManagedMediaMissingTx(ctx context.Context, tx *sql.Tx, path, kind strin
 }
 
 // restoreManagedMediaTx lists files put back from the trash again, as seen now,
-// so that a scan that has passed their folder does not mark them missing.
-func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, _ time.Time) error {
+// so that a scan that has passed their folder does not mark them missing. Of the
+// rows a path can have, only the one trashed at trashedAt comes back: the others
+// are of files whose bytes were replaced there. When a live file has taken the
+// path or the slot in the Media since, the row stays as it is. The file must
+// still leave the trash, and the next scan catalogs it.
+func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, trashedAt time.Time) error {
 	paths, err := managedMediaPaths(ctx, tx, path, kind, false, foldCase)
 	if err != nil {
 		return err
 	}
 	for _, mediaPath := range paths {
-		if _, err := tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms = NULL, last_seen_at_ms = max(last_seen_at_ms, ?) WHERE path = ?`,
-			timeToMillis(time.Now().UTC()), mediaPath); err != nil {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE media_file AS f SET missing_at_ms = NULL, last_seen_at_ms = max(last_seen_at_ms, ?1)
+			WHERE f.rowid = (
+			    SELECT o.rowid FROM media_file o WHERE o.path = ?2 AND o.missing_at_ms = ?3
+			    ORDER BY o.rowid DESC LIMIT 1)
+			  AND NOT EXISTS (
+			    SELECT 1 FROM media_file live WHERE live.missing_at_ms IS NULL
+			      AND (live.path = f.path OR live.media_id = f.media_id AND live.version_label = f.version_label
+			        AND (live.part_ordinal = f.part_ordinal OR live.part_role = 'motion' AND f.part_role = 'motion')))
+		`, timeToMillis(time.Now().UTC()), mediaPath, timeToMillis(trashedAt.UTC())); err != nil {
 			return err
 		}
 	}

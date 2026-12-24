@@ -8,6 +8,19 @@ import (
 	"time"
 )
 
+// editedTitle returns the title a bulk edit gave the item of f, "" for none.
+func editedTitle(t *testing.T, f *legacyTagsFixture) string {
+	t.Helper()
+	fields, err := f.st.MediaFields(t.Context(), f.id, everyLibrary)
+	writeScopeOK(t, err)
+	for _, field := range fields {
+		if field.Name == "title" {
+			return field.Text
+		}
+	}
+	return ""
+}
+
 // joinedEdit bulk edits the title of f and writes it to the file in one batch.
 func joinedEdit(t *testing.T, f *legacyTagsFixture, title string) BulkOpBatch {
 	t.Helper()
@@ -29,7 +42,10 @@ func TestUndoBulkEditPastFilesItCannotRestore(t *testing.T) {
 		left   int
 	}{
 		"nothing": {func(*testing.T, *legacyTagsFixture) {}, 0},
-		"deleted": {func(t *testing.T, f *legacyTagsFixture) { writeScopeOK(t, os.Remove(f.path)) }, 1},
+		"deleted": {func(t *testing.T, f *legacyTagsFixture) {
+			writeAt(t, filepath.Join(filepath.Dir(f.path), "other.txt"), "other")
+			writeScopeOK(t, os.Remove(f.path))
+		}, 1},
 		"replaced by a link": {func(t *testing.T, f *legacyTagsFixture) {
 			writeScopeOK(t, os.Rename(f.path, f.path+".old"))
 			writeScopeOK(t, os.Symlink(f.path+".old", f.path))
@@ -52,41 +68,89 @@ func TestUndoBulkEditPastFilesItCannotRestore(t *testing.T) {
 			if len(undone.NotRestored) != tc.left || undone.Affected != 1 {
 				t.Errorf("undone = %+v, want one item and %d files left", undone, tc.left)
 			}
-			if got := f.catalogTitle(t); got != "Old title" {
-				t.Errorf("title = %q, want the old one", got)
+			if got := editedTitle(t, &f); got != "" {
+				t.Errorf("edited title = %q, want none", got)
 			}
 		})
 	}
 }
 
+// An undo waits for a drive that is away. Its root is then missing or an empty
+// mount point.
+func TestUndoTagWritesWaitsForTheDrive(t *testing.T) {
+	for name, joined := range map[string]bool{"bulk edit": true, "tags alone": false} {
+		for state, empty := range map[string]bool{"missing": false, "empty": true} {
+			t.Run(name+" "+state, func(t *testing.T) {
+				f := newLegacyTags(t, legacyTagFiles[1], "Old title", legacyTitle)
+				var batch BulkOpBatch
+				if joined {
+					batch = joinedEdit(t, &f, "New title")
+				} else {
+					req, _ := f.preview(t, FilePlanWriteTags)
+					batch = f.apply(t, req)
+				}
+				root := filepath.Dir(f.path)
+				away := filepath.Join(t.TempDir(), "away")
+				writeScopeOK(t, os.Rename(root, away))
+				if empty {
+					writeAt(t, filepath.Join(root, ".DS_Store"), "")
+				}
+				if _, err := f.st.UndoBatch(t.Context(), batch.ID, everyLibrary, f.now); err == nil || err.Error() != driveAwayError(root).Error() {
+					t.Fatalf("undo = %v, want %v", err, driveAwayError(root))
+				}
+				if got := editedTitle(t, &f); joined && got != "New title" {
+					t.Errorf("edited title = %q, want the new one", got)
+				}
+				writeScopeOK(t, os.RemoveAll(root))
+				writeScopeOK(t, os.Rename(away, root))
+				if undone := f.undo(t, batch); len(undone.NotRestored) != 0 {
+					t.Errorf("not restored = %+v, want nothing", undone.NotRestored)
+				}
+				f.wantInFile(t, legacyTitle)
+			})
+		}
+	}
+}
+
 // Undoing would make the file equal to one that became an item of its own: one
 // file cannot stand for both, so it keeps the tags it has.
-func TestUndoBulkEditKeepsAFileThatWouldEqualAnother(t *testing.T) {
-	f := newLegacyTags(t, legacyTagFiles[1], "Old title", legacyTitle)
-	f.id = importSampled(t, f.st, f.path, "Old title")
-	batch := joinedEdit(t, &f, "New title")
-	written, err := os.ReadFile(f.path)
-	writeScopeOK(t, err)
+func TestUndoTagWritesKeepsAFileThatWouldEqualAnother(t *testing.T) {
+	for name, joined := range map[string]bool{"bulk edit": true, "tags alone": false} {
+		t.Run(name, func(t *testing.T) {
+			write := func(f *legacyTagsFixture) BulkOpBatch {
+				if joined {
+					return joinedEdit(t, f, "New title")
+				}
+				req, _ := f.preview(t, FilePlanWriteTags)
+				return f.apply(t, req)
+			}
+			f := newLegacyTags(t, legacyTagFiles[1], "Old title", legacyTitle)
+			f.id = importSampled(t, f.st, f.path, "Old title")
+			batch := write(&f)
+			written, err := os.ReadFile(f.path)
+			writeScopeOK(t, err)
 
-	restored := newLegacyTags(t, legacyTagFiles[1], "Old title", legacyTitle)
-	restored.undo(t, joinedEdit(t, &restored, "New title"))
-	data, err := os.ReadFile(restored.path)
-	writeScopeOK(t, err)
-	other := filepath.Join(filepath.Dir(f.path), "other.mp3")
-	writeAt(t, other, string(data))
-	importSampled(t, f.st, other, "Other")
+			restored := newLegacyTags(t, legacyTagFiles[1], "Old title", legacyTitle)
+			restored.undo(t, write(&restored))
+			data, err := os.ReadFile(restored.path)
+			writeScopeOK(t, err)
+			other := filepath.Join(filepath.Dir(f.path), "other.mp3")
+			writeAt(t, other, string(data))
+			importSampled(t, f.st, other, "Other")
 
-	if undone := f.undo(t, batch); len(undone.NotRestored) != 1 || undone.NotRestored[0].Reason != errSameContents.Error() {
-		t.Errorf("not restored = %+v, want the file and why", undone.NotRestored)
-	}
-	if after, err := os.ReadFile(f.path); err != nil || string(after) != string(written) {
-		t.Errorf("the refused undo changed the file (%v)", err)
-	}
-	if got := f.catalogTitle(t); got != "Old title" {
-		t.Errorf("title = %q, want the old one", got)
-	}
-	if entries, err := os.ReadDir(filepath.Dir(f.path)); err != nil || len(entries) != 2 {
-		t.Errorf("folder = %v (%v), want no backups left", entries, err)
+			if undone := f.undo(t, batch); len(undone.NotRestored) != 1 || undone.NotRestored[0].Reason != errSameContents.Error() {
+				t.Errorf("not restored = %+v, want the file and why", undone.NotRestored)
+			}
+			if after, err := os.ReadFile(f.path); err != nil || string(after) != string(written) {
+				t.Errorf("the refused undo changed the file (%v)", err)
+			}
+			if got := editedTitle(t, &f); got != "" {
+				t.Errorf("edited title = %q, want none", got)
+			}
+			if entries, err := os.ReadDir(filepath.Dir(f.path)); err != nil || len(entries) != 2 {
+				t.Errorf("folder = %v (%v), want no backups left", entries, err)
+			}
+		})
 	}
 }
 

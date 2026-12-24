@@ -64,3 +64,93 @@ func TestScanAfterATagWriteCatalogsTheUnchangedCopy(t *testing.T) {
 		}
 	}
 }
+
+// A tagged file whose untouched copy is still there comes back from the trash as
+// the item it was, whichever way it returns and whether or not a scan ran since.
+// So does one whose bytes were replaced outside the server.
+func TestTaggedFileWithACopyReturnsFromTheTrash(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "store", "testdata", "legacy-tags", "title.m4a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := &sdk.FileManagementSpec{StorageBacked: true, TagWriteback: &sdk.TagWritebackSpec{
+		Formats:       []string{"mp4"},
+		FieldMappings: []sdk.TagFieldMappingSpec{{Source: "title", FormatKeys: map[string]string{"mp4": "\u00a9nam"}, Writable: true}},
+	}}
+	all := store.LibraryFilter{AllLibraries: true}
+	for name, tt := range map[string]struct{ rescan, plan, replaced bool }{
+		"restore":                  {},
+		"undo a plan":              {plan: true},
+		"restore after a scan":     {rescan: true},
+		"undo a plan after a scan": {rescan: true, plan: true},
+		"replaced by hand":         {replaced: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, ctx := newManagedFixture(t), t.Context()
+			tagged, copied := filepath.Join(f.root, "a.mp4"), filepath.Join(f.root, "b.mp4")
+			f.writeBytes("a.mp4", string(data))
+			f.scan()
+			f.writeBytes("b.mp4", string(data))
+			f.scan()
+			id := f.rowOf(tagged)
+			if _, err := f.st.SetLibraryFileManagementPolicy(ctx, f.req.LibraryID, store.FileManagementPolicy{TagWritebackMode: store.TagWritebackManualOnly}, all, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			run := func(req store.FilePlanRequest) store.BulkOpBatch {
+				t.Helper()
+				req.LibraryID = f.req.LibraryID
+				plan, err := f.st.FilePlanPreview(ctx, req, spec, all)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.ExpectedPlanHash = plan.PlanHash
+				batch, _, err := f.st.FilePlanApply(ctx, req, spec, all, time.Now())
+				if err != nil || batch.Affected != 1 {
+					t.Fatalf("%s = %+v, %v", req.Kind, batch, err)
+				}
+				return batch
+			}
+			if tt.replaced {
+				f.writeBytes("a.mp4", string(data)+"more")
+			} else {
+				run(store.FilePlanRequest{Kind: store.FilePlanWriteTags, MediaIDs: []store.MediaID{id}})
+			}
+			if tt.rescan || tt.replaced {
+				f.scan()
+			}
+			if tt.plan {
+				batch := run(store.FilePlanRequest{Kind: store.FilePlanTrash, Paths: []string{tagged}})
+				if _, err := f.st.UndoBatch(ctx, batch.ID, all, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				trash, err := f.st.DeleteManagedPath(ctx, f.req.LibraryID, tagged, all, time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.st.RestoreManagedPath(ctx, f.req.LibraryID, trash.TrashID, all, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if _, err := os.Stat(tagged); err != nil {
+					t.Fatal(err)
+				}
+				if got := f.rowOf(tagged); got != id {
+					t.Fatalf("the file returned as %s, want %s", got, id)
+				}
+				sample, err := store.SampleMediaFileContentChecked(ctx, tagged, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if stored, err := f.st.MediaFileFingerprintInLibrary(ctx, f.req.LibraryID, tagged); err != nil || stored.ContentFingerprint != sample {
+					t.Fatalf("the file is cataloged as %s, holds %s (%v)", stored.ContentFingerprint, sample, err)
+				}
+				f.scan()
+			}
+			if got := f.rowOf(copied); got == id {
+				t.Error("the copy stands for the tagged file")
+			}
+		})
+	}
+}
