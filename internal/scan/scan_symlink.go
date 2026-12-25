@@ -48,8 +48,15 @@ func walkScanTreeWithOptions(root string, followExternal bool, fn fs.WalkDirFunc
 func walkScanTreeWithIgnores(root string, followExternal bool, ignores *scanIgnores, fn fs.WalkDirFunc) error {
 	root = filepath.Clean(root)
 	var onApproved func(virtualPath, realDir string)
-	if ignores != nil && ignores.matcher != nil {
-		onApproved = ignores.matcher.AllowExternalDir
+	if ignores != nil {
+		onApproved = func(virtualPath, realDir string) {
+			if ignores.matcher != nil {
+				ignores.matcher.AllowExternalDir(virtualPath, realDir)
+			}
+			if ignores.approvedDirs != nil {
+				ignores.approvedDirs.allow(virtualPath, realDir)
+			}
+		}
 	}
 	rootReal, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -133,44 +140,46 @@ func (w *symlinkWalk) walkChildren(dirRoot *os.Root, dirVirtual, relDir string, 
 		if relDir != "." {
 			childRel = filepath.Join(relDir, name)
 		}
-		info, err := dirRoot.Lstat(childRel)
-		if err != nil {
-			if callErr := w.fn(childVirtual, child, err); callErr != nil {
-				if errors.Is(callErr, fs.SkipDir) {
-					continue
-				}
-				return callErr
-			}
-			continue
-		}
-		if info.Mode()&fs.ModeSymlink != 0 {
+		typ := child.Type()
+		if typ&fs.ModeSymlink != 0 {
 			if err := w.follow(childVirtual); err != nil {
 				return err
 			}
 			continue
 		}
-		if !info.IsDir() {
-			if callErr := w.fn(childVirtual, fs.FileInfoToDirEntry(info), nil); callErr != nil {
-				if errors.Is(callErr, fs.SkipDir) {
-					return nil
-				}
-				return callErr
+		if typ.IsDir() {
+			if err := w.descendDir(dirRoot, childVirtual, childRel, child); err != nil {
+				return err
 			}
 			continue
 		}
-		if err := w.descendDir(dirRoot, childVirtual, childRel, info); err != nil {
-			return err
+		// Defer per-file Lstat until the callback actually asks for entry.Info()
+		// so skipped sidecars, ignored files, and resumed walks avoid extra RTTs.
+		if callErr := w.fn(childVirtual, child, nil); callErr != nil {
+			if errors.Is(callErr, fs.SkipDir) {
+				return nil
+			}
+			return callErr
 		}
 	}
 	return nil
 }
 
-func (w *symlinkWalk) descendDir(dirRoot *os.Root, childVirtual, childRel string, info fs.FileInfo) error {
-	// Call fn before opening the directory so fs.SkipDir (e.g. excluded folders
-	// or folders before a resume checkpoint) never opens an unreadable directory.
-	entry := fs.FileInfoToDirEntry(info)
+func (w *symlinkWalk) descendDir(dirRoot *os.Root, childVirtual, childRel string, entry fs.DirEntry) error {
+	// Call fn before Lstat/Open so fs.SkipDir (e.g. excluded folders or folders
+	// before a resume checkpoint) never touches an unreadable or skipped directory.
 	if err := w.fn(childVirtual, entry, nil); err != nil {
 		return skipDirIsDone(err)
+	}
+	info, err := dirRoot.Lstat(childRel)
+	if err != nil {
+		return skipDirIsDone(w.fn(childVirtual, entry, err))
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return w.follow(childVirtual)
+	}
+	if !info.IsDir() {
+		return nil
 	}
 	dirFile, err := dirRoot.Open(childRel)
 	if err != nil {
@@ -179,7 +188,7 @@ func (w *symlinkWalk) descendDir(dirRoot *os.Root, childVirtual, childRel string
 		if linfo, lerr := dirRoot.Lstat(childRel); lerr == nil && linfo.Mode()&fs.ModeSymlink != 0 {
 			return w.follow(childVirtual)
 		}
-		return skipDirIsDone(w.fn(childVirtual, entry, err))
+		return skipDirIsDone(w.fn(childVirtual, fs.FileInfoToDirEntry(info), err))
 	}
 	opened, err := dirFile.Stat()
 	if err != nil || !opened.IsDir() || !os.SameFile(info, opened) {

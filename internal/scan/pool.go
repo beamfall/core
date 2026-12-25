@@ -58,9 +58,11 @@ func scanWorkers(gov WorkerGovernor) int {
 // frame-grabbing are per-worker transients, so peak memory is bounded by the
 // governor's worker budget, never by library size.
 type workerTask struct {
-	path    string
-	info    fileStat
-	dropped bool
+	path         string
+	scanRoot     string
+	approvedDirs *approvedScanDirs
+	info         fileStat
+	dropped      bool
 
 	// Filled by the worker; the consumer must not read them before done closes.
 	stored        store.StoredFingerprint
@@ -189,7 +191,7 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 		// any file at a new path is, so path-tracking metadata sees the move.
 		t.relinkFrom = moved.Path
 	}
-	oshash, err := OSHash(t.path)
+	oshash, err := osHashInRoot(t.scanRoot, t.approvedDirs, t.path)
 	if err != nil {
 		t.err = err
 		return

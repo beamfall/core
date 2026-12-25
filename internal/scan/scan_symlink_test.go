@@ -135,7 +135,7 @@ func TestWalkScanTreeDescendDirRejectsSymlinkSwap(t *testing.T) {
 		followExternal: false,
 		seen:           map[dirIdentity]bool{},
 	}
-	if err := w.descendDir(dirRoot, swapped, "shows", info); err != nil {
+	if err := w.descendDir(dirRoot, swapped, "shows", fs.FileInfoToDirEntry(info)); err != nil {
 		t.Fatalf("descendDir returned error: %v", err)
 	}
 	for _, p := range visited {
@@ -198,4 +198,42 @@ func TestWalkScanTreeWithIgnoresReadsApprovedExternalIgnoreRules(t *testing.T) {
 	if !slices.Equal(visited, want) {
 		t.Fatalf("visited = %v, want %v", visited, want)
 	}
+}
+
+func TestOpenRegularScanFileInRootRejectsEscapedParentSymlink(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.mp4"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "ok"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	okFile := filepath.Join(root, "ok", "inside.mp4")
+	if err := os.WriteFile(okFile, []byte("inside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	approved := newApprovedScanDirs()
+	f, err := openRegularScanFileInRoot(root, approved, okFile)
+	if err != nil {
+		t.Fatalf("expected in-root file to open: %v", err)
+	}
+	_ = f.Close()
+
+	escapedFile := filepath.Join(root, "escape", "secret.mp4")
+	if f, err := openRegularScanFileInRoot(root, approved, escapedFile); err == nil {
+		_ = f.Close()
+		t.Fatal("openRegularScanFileInRoot followed unapproved external parent symlink")
+	}
+
+	// Once approved by the walk, reading through the verified target succeeds.
+	approved.allow(filepath.Join(root, "escape"), outside)
+	f, err = openRegularScanFileInRoot(root, approved, escapedFile)
+	if err != nil {
+		t.Fatalf("expected approved external file to open: %v", err)
+	}
+	_ = f.Close()
 }

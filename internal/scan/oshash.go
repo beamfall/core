@@ -7,9 +7,99 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 )
 
 var errScanNotRegular = errors.New("scan: not a regular file")
+
+// approvedScanDirs tracks symlinked folders verified and approved by a scan
+// walk (virtualPath -> resolved realDir) so downstream file opens can confine
+// every path component via os.Root without rejecting approved external folders.
+type approvedScanDirs struct {
+	mu   sync.Mutex
+	dirs map[string]string
+}
+
+func newApprovedScanDirs() *approvedScanDirs {
+	return &approvedScanDirs{dirs: map[string]string{}}
+}
+
+func (a *approvedScanDirs) allow(virtualPath, realDir string) {
+	if a == nil {
+		return
+	}
+	v := filepath.Clean(virtualPath)
+	r := filepath.Clean(realDir)
+	a.mu.Lock()
+	a.dirs[v] = r
+	a.mu.Unlock()
+}
+
+func (a *approvedScanDirs) resolve(rootDir, path string) (openBase, rel string, ok bool) {
+	cleanPath := filepath.Clean(path)
+	if a != nil {
+		var bestVirtual, bestReal string
+		a.mu.Lock()
+		for virtual, real := range a.dirs {
+			if cleanPath == virtual || strings.HasPrefix(cleanPath, rootPrefix(virtual)) {
+				if len(virtual) > len(bestVirtual) {
+					bestVirtual, bestReal = virtual, real
+				}
+			}
+		}
+		a.mu.Unlock()
+		if bestVirtual != "" {
+			relPath, err := filepath.Rel(bestVirtual, cleanPath)
+			if err == nil && relPath != ".." && !strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+				return bestReal, relPath, true
+			}
+			return "", "", false
+		}
+	}
+	cleanRoot := filepath.Clean(rootDir)
+	relPath, err := filepath.Rel(cleanRoot, cleanPath)
+	if err != nil || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+		return "", "", false
+	}
+	realRoot, err := filepath.EvalSymlinks(cleanRoot)
+	if err != nil {
+		realRoot = cleanRoot
+	}
+	return realRoot, relPath, true
+}
+
+func openRegularScanFileInRoot(rootDir string, approved *approvedScanDirs, path string) (*os.File, error) {
+	if rootDir == "" {
+		return openRegularScanFile(path)
+	}
+	openBase, rel, ok := approved.resolve(rootDir, path)
+	if !ok {
+		return nil, errScanNotRegular
+	}
+	root, err := os.OpenRoot(openBase)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	entry, err := root.Lstat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.Mode().IsRegular() {
+		return nil, errScanNotRegular
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
+		_ = f.Close()
+		return nil, errScanNotRegular
+	}
+	return f, nil
+}
 
 func openRegularScanFile(path string) (*os.File, error) {
 	root, err := os.OpenRoot(filepath.Dir(path))
@@ -51,6 +141,18 @@ func OSHash(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return osHashFile(f)
+}
+
+func osHashInRoot(rootDir string, approved *approvedScanDirs, path string) (string, error) {
+	f, err := openRegularScanFileInRoot(rootDir, approved, path)
+	if err != nil {
+		return "", err
+	}
+	return osHashFile(f)
+}
+
+func osHashFile(f *os.File) (string, error) {
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {

@@ -152,6 +152,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		return st.MissingLegacyVersionFingerprints(ctx, req.LibraryID)
 	})
 	ignores := newScanIgnores(req.Root)
+	state.approvedDirs = ignores.approvedDirs
 	if state.result.totalFiles == 0 {
 		// Only media-named regular files are stat'ed: on a slow share a stat
 		// of every sidecar and folder costs as much as the listing itself.
