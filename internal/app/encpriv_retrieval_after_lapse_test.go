@@ -1,8 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -58,7 +62,13 @@ func TestRetrievalAfterLapseSurvivesNoEntitlementNoAccountNoCloud(t *testing.T) 
 	// TestMigrationWizardNFOImportReachesFilmtvSourceEndToEnd — no ffmpeg/scan
 	// needed for a still image).
 	photoPath := filepath.Join(photoRoot, "photo.jpg")
-	photoBytes := []byte("byte-exact original photo bytes")
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 0x33, G: 0x66, B: 0x99, A: 0xff})
+	var photoBuf bytes.Buffer
+	if err := jpeg.Encode(&photoBuf, img, nil); err != nil {
+		t.Fatalf("encode minimal JPEG fixture: %v", err)
+	}
+	photoBytes := photoBuf.Bytes()
 	if err := os.WriteFile(photoPath, photoBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +138,8 @@ func TestRetrievalAfterLapseSurvivesNoEntitlementNoAccountNoCloud(t *testing.T) 
 	if _, err := readFull(downloadResp, got); err != nil {
 		t.Fatalf("read downloaded bytes: %v", err)
 	}
-	if string(got) != string(photoBytes) {
-		t.Fatalf("downloaded bytes = %q, want byte-exact %q", got, photoBytes)
+	if !bytes.Equal(got, photoBytes) {
+		t.Fatalf("downloaded bytes differ (got %d bytes, want %d bytes)", len(got), len(photoBytes))
 	}
 
 	// 3. BULK EXPORT: run the photo-export job substrate directly against the
@@ -159,8 +169,8 @@ func TestRetrievalAfterLapseSurvivesNoEntitlementNoAccountNoCloud(t *testing.T) 
 	if err != nil {
 		t.Fatalf("read exported original: %v", err)
 	}
-	if string(exportedBytes) != string(photoBytes) {
-		t.Fatalf("exported bytes = %q, want byte-exact %q", exportedBytes, photoBytes)
+	if !bytes.Equal(exportedBytes, photoBytes) {
+		t.Fatalf("exported bytes differ (got %d bytes, want %d bytes)", len(exportedBytes), len(photoBytes))
 	}
 }
 
