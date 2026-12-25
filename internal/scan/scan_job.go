@@ -277,7 +277,7 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 		if errors.Is(err, jobs.ErrYielded) {
 			return jobs.Result{Checkpoint: latest}, jobs.ErrYielded
 		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if stoppedByContext(ctx, err) {
 			if result.interrupted != nil {
 				interrupted := *result.interrupted
 				interrupted.Unidentified = tally.snapshotExcluding(interrupted.rewalked)

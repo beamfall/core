@@ -379,7 +379,7 @@ func (s *scanWalkState) skipOrPropagate(path string, err error) error {
 	if errors.Is(err, jobs.ErrLeaseLost) || errors.Is(err, jobs.ErrYielded) {
 		return err
 	}
-	if errors.Is(err, errUnstableSample) || errors.Is(err, errCatalogLookup) || errors.Is(err, fs.SkipDir) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errImageDerivation) {
+	if errors.Is(err, errUnstableSample) || errors.Is(err, errCatalogLookup) || errors.Is(err, fs.SkipDir) || errors.Is(err, errImageDerivation) || stoppedByContext(s.ctx, err) {
 		return err
 	}
 	slog.Warn("scan: skipping unreadable or invalid file", "path", path, "error", err.Error())

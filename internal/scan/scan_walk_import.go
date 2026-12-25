@@ -585,6 +585,9 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		if err != nil {
 			return err
 		}
+		// The Version is in the catalog, so a cancel from here on must carry
+		// its count to the resume (CORE-5164).
+		s.committed = path
 		if err := s.refreshAttachedSidecars(mediaID, path, fingerprint); err != nil {
 			return err
 		}
@@ -618,12 +621,16 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	s.noteImported(path, media.ID)
 	s.committed = path
 	if !task.stored.OK || task.stored.FromCopy || task.stored.ContentFingerprint != fingerprint {
-		after, err := s.st.MediaFileFingerprintByPath(s.ctx, path)
+		// The import is in the catalog, so a cancel must not skip learning
+		// where its row went: the resume checkpoint would take an identical
+		// copy for a file the resume counts again, and lose it (CORE-5164).
+		ctx := context.WithoutCancel(s.ctx)
+		after, err := s.st.MediaFileFingerprintByPath(ctx, path)
 		if err != nil {
 			return err
 		}
 		if !after.OK {
-			after, err = s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, path)
+			after, err = s.st.MediaFileFingerprintInLibrary(ctx, s.req.LibraryID, path)
 			if err != nil {
 				return err
 			}

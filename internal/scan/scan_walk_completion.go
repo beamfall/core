@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -342,7 +343,7 @@ func (s *scanWalkState) recountedOnResume(lastPath string) map[string]bool {
 // in the catalog (CORE-2040).
 func (s *scanWalkState) stopped(err error) (Result, error) {
 	err = s.flushDeferredArtworkOnYield(err)
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if stoppedByContext(s.ctx, err) {
 		// The resumed run skips the Media this one finished, so their
 		// artwork decisions are written now or lost (CORE-2430).
 		s.applyDeferredArtwork()
@@ -350,6 +351,18 @@ func (s *scanWalkState) stopped(err error) (Result, error) {
 		return Result{interrupted: &checkpoint}, err
 	}
 	return Result{}, err
+}
+
+// stoppedByContext reports whether a scan stopped with err because ctx ended.
+// A statement or transaction cut off by a cancel can fail with the database's
+// own error instead of the context's, so once ctx has ended any error but the
+// job's own yield counts as the cancel: the scan resumes, and an error that
+// was real comes back then (CORE-5164).
+func stoppedByContext(ctx context.Context, err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	return err != nil && ctx.Err() != nil && !errors.Is(err, jobs.ErrYielded)
 }
 
 func (s *scanWalkState) applyTally(path string) fileTally {

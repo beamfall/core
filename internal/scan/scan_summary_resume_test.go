@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1087,5 +1088,123 @@ func TestScanFinishesHundredDuplicateImagePairsBetweenPendingParts(t *testing.T)
 				}
 			})
 		}
+	}
+}
+
+// cancelAtCheck is a context that cancels itself at its nth cancellation
+// check, so a test can stop a scan at every point where a cancel can land.
+type cancelAtCheck struct {
+	context.Context
+	cancel context.CancelFunc
+	checks atomic.Int64
+	at     int64
+}
+
+func newCancelAtCheck(ctx context.Context, at int64) *cancelAtCheck {
+	ctx, cancel := context.WithCancel(ctx)
+	return &cancelAtCheck{Context: ctx, cancel: cancel, at: at}
+}
+
+func (c *cancelAtCheck) check() {
+	if c.checks.Add(1) == c.at {
+		c.cancel()
+	}
+}
+
+func (c *cancelAtCheck) Done() <-chan struct{} {
+	c.check()
+	return c.Context.Done()
+}
+
+func (c *cancelAtCheck) Err() error {
+	c.check()
+	return c.Context.Err()
+}
+
+func TestScanCancelledAnywhereCountsEachFileOnce(t *testing.T) {
+	// feature:scan-pipeline
+	// A scan can be cancelled between committing a file to the catalog and
+	// recording what the commit did. Wherever the cancel lands, the job that
+	// resumes ends with an uninterrupted scan's counts: an identical copy
+	// committed just before it was not counted at all (CORE-5164).
+	// The lost copy's window spans about eighteen checks, so a stride of seven
+	// lands in it more than once.
+	const stride = 7
+	for name, tc := range map[string]struct {
+		parser FilenameParser
+		files  map[string][]byte
+	}{
+		"identical images between parts": {numberedPartsParser{}, map[string][]byte{
+			"01.mp3": []byte("01"), "02-a.jpg": jpegBytes("pair"), "02-b.jpg": jpegBytes("pair"), "03.mp3": []byte("03"),
+		}},
+		"attached versions": {labelledTitleParser{}, map[string][]byte{
+			"Title (2000) - 1080p.mkv": []byte("1080p"), "Title (2000) - 4K.mkv": []byte("4K"),
+		}},
+	} {
+		t.Run(name, func(t *testing.T) { sweepScanCancels(t, stride, tc.parser, tc.files) })
+	}
+}
+
+// sweepScanCancels cancels a scan of files at every strideth cancellation
+// check and requires the resumed scan to end with an uninterrupted one's counts.
+func sweepScanCancels(t *testing.T, stride int64, parser FilenameParser, files map[string][]byte) {
+	parsers := map[string]FilenameParser{"parts": parser}
+	scan := func(ctx context.Context, st *store.Store, req Request, checkpoint *jobCheckpoint, started time.Time) (Result, error) {
+		save := func(c jobCheckpoint, _ store.JobProgress) error {
+			*checkpoint = c
+			return nil
+		}
+		hydrators := map[string]MetadataHydrator{"parts": &sidecarHydrator{fakeMetadataHydrator: fakeMetadataHydrator{
+			capability: MetadataHydrationCapability{MediaClasses: []store.MediaClass{store.MediaClassVideo}},
+		}}}
+		return scanFromCheckpoint(ctx, st, nil, nil, parsers, nil, nil, nil, hydrators, fixedGovernor(1), nil, req, *checkpoint, started, save)
+	}
+	fresh := func(t *testing.T, dataDir string) (*store.Store, Request) {
+		root := t.TempDir()
+		for name, data := range files {
+			writeScanFile(t, root, name, data)
+		}
+		st := storetest.OpenAt(t, dataDir)
+		return st, Request{LibraryID: partsLibrary(t, st), Root: root}
+	}
+	counts := func(r Result) [5]int {
+		return [5]int{r.FilesSeen, r.FilesAdded, r.FilesChanged, r.MediaImported, r.MediaUnmatched}
+	}
+	st, req := fresh(t, storetest.MigratedDataDir(t))
+	whole := newCancelAtCheck(t.Context(), 0)
+	uninterrupted, err := scan(whole, st, req, &jobCheckpoint{}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := counts(uninterrupted)
+	for at := int64(1); at <= whole.checks.Load(); at += stride {
+		t.Run(strconv.FormatInt(at, 10), func(t *testing.T) {
+			t.Parallel()
+			dataDir := storetest.MigratedDataDir(t)
+			st, req := fresh(t, dataDir)
+			started := time.Now().UTC()
+			var checkpoint jobCheckpoint
+			ctx := newCancelAtCheck(t.Context(), at)
+			result, err := scan(ctx, st, req, &checkpoint, started)
+			if err != nil {
+				if !stoppedByContext(ctx, err) {
+					t.Fatalf("cancelled scan: %v", err)
+				}
+				if result.interrupted != nil {
+					checkpoint = *result.interrupted
+				}
+				// The job resumes in a restarted server.
+				if err := st.Close(); err != nil {
+					t.Fatal(err)
+				}
+				st = storetest.OpenAt(t, dataDir)
+				if result, err = scan(t.Context(), st, req, &checkpoint, started); err != nil {
+					t.Fatalf("resumed scan: %v", err)
+				}
+			}
+			if got := counts(result); got != want {
+				t.Fatalf("resumed seen/added/changed/imported/unmatched = %v, uninterrupted %v", got, want)
+			}
+		})
 	}
 }
