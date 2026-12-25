@@ -16,6 +16,15 @@ type dirIdentity struct {
 	dev, ino uint64
 }
 
+var errScanDirChanged = errors.New("scan: directory changed before open")
+
+func dirChangedErr(err error) error {
+	if err != nil {
+		return err
+	}
+	return errScanDirChanged
+}
+
 // symlinkWalk is one scan walk's view of the folders it has already listed:
 // the real path of the root and of every followed symlink target, and their
 // device/inode identities (CORE-0364).
@@ -114,7 +123,7 @@ func (w *symlinkWalk) walkRoot(virtualRoot, realRoot string, expectedInfo fs.Fil
 	opened, err := dirFile.Stat()
 	if err != nil || !opened.IsDir() || !os.SameFile(expectedInfo, opened) {
 		_ = dirFile.Close()
-		return nil
+		return skipDirIsDone(w.fn(virtualRoot, fs.FileInfoToDirEntry(expectedInfo), dirChangedErr(err)))
 	}
 	entry := fs.FileInfoToDirEntry(opened)
 	if err := w.fn(virtualRoot, entry, nil); err != nil {
@@ -194,7 +203,7 @@ func (w *symlinkWalk) descendDir(dirRoot *os.Root, childVirtual, childRel string
 	if err != nil || !opened.IsDir() || !os.SameFile(info, opened) {
 		_ = dirFile.Close()
 		slog.Debug("scan: skipping directory changed before open", "path", childVirtual)
-		return nil
+		return skipDirIsDone(w.fn(childVirtual, fs.FileInfoToDirEntry(info), dirChangedErr(err)))
 	}
 	children, readErr := dirFile.ReadDir(-1)
 	_ = dirFile.Close()
@@ -247,7 +256,7 @@ func (w *symlinkWalk) follow(path string) error {
 	if err != nil || !targetInfo.IsDir() || !os.SameFile(opened, targetInfo) {
 		_ = dirFile.Close()
 		slog.Debug("scan: skipping symlinked folder changed before root open", "path", path, "target", real)
-		return nil
+		return skipDirIsDone(w.fn(path, fs.FileInfoToDirEntry(opened), dirChangedErr(err)))
 	}
 	if w.onApprovedDir != nil {
 		w.onApprovedDir(path, real)
@@ -274,7 +283,7 @@ func openVerifiedDir(path, real string, info fs.FileInfo) (*os.File, fs.FileInfo
 	realInfo, err := os.Lstat(real)
 	if err != nil || !realInfo.IsDir() || !os.SameFile(info, realInfo) {
 		slog.Debug("scan: skipping symlinked folder changed during resolution", "path", path, "target", real)
-		return nil, nil, false, nil
+		return nil, nil, false, dirChangedErr(err)
 	}
 	dirFile, err := os.Open(real) //nolint:gosec // G304: real is resolved, checked against root/opt-in, and verified via Lstat + SameFile
 	if err != nil {
@@ -284,7 +293,7 @@ func openVerifiedDir(path, real string, info fs.FileInfo) (*os.File, fs.FileInfo
 	if err != nil || !opened.IsDir() || !os.SameFile(info, opened) || !os.SameFile(realInfo, opened) {
 		_ = dirFile.Close()
 		slog.Debug("scan: skipping symlinked folder changed before open", "path", path, "target", real)
-		return nil, nil, false, nil
+		return nil, nil, false, dirChangedErr(err)
 	}
 	return dirFile, opened, true, nil
 }

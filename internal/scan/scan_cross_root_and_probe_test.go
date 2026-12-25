@@ -1,6 +1,9 @@
 package scan
 
 import (
+	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,5 +162,66 @@ func TestProbeSiblingsAndHydrateUnchangedRefuseSwappedSymlink(t *testing.T) {
 	}
 	if len(prober.calls) != 0 {
 		t.Fatalf("hydrateUnchanged probed swapped symlink %v, want none", prober.calls)
+	}
+}
+
+type spyFrameGrabber struct {
+	calls int
+}
+
+func (g *spyFrameGrabber) FrameGrab(context.Context, string, float64, int, string) error {
+	g.calls++
+	return nil
+}
+
+func TestPHashInRootRefusesSwappedSymlink(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	_ = writeScanFile(t, outside, "secret.mp4", []byte("outside media"))
+
+	swappedDir := filepath.Join(root, "movies")
+	if err := os.Symlink(outside, swappedDir); err != nil {
+		t.Fatal(err)
+	}
+	escaped := filepath.Join(swappedDir, "secret.mp4")
+
+	grabber := &spyFrameGrabber{}
+	_, err := pHashInRoot(t.Context(), root, newApprovedScanDirs(), grabber, escaped, 60)
+	if err == nil {
+		t.Fatal("pHashInRoot succeeded on swapped symlink, want refusal")
+	}
+	if grabber.calls != 0 {
+		t.Fatalf("pHashInRoot invoked FrameGrab %d time(s) on swapped symlink, want 0", grabber.calls)
+	}
+}
+
+func TestOpenVerifiedDirReportsChangedIdentity(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	infoB, err := os.Stat(dirB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pass dirB's FileInfo when opening dirA to simulate a directory swap
+	// between Lstat/Stat and Open.
+	f, _, ok, openErr := openVerifiedDir(dirA, dirA, infoB)
+	if f != nil {
+		_ = f.Close()
+	}
+	if ok || !errors.Is(openErr, errScanDirChanged) {
+		t.Fatalf("openVerifiedDir(mismatched identity) = (ok=%t, err=%v), want (false, %v)", ok, openErr, errScanDirChanged)
+	}
+
+	// Verify walkScanTreeWithIgnores reports the directory open error via fn
+	// instead of silently returning nil.
+	unreadable := filepath.Join(t.TempDir(), "missing")
+	var gotErr error
+	_ = walkScanTreeWithIgnores(unreadable, false, nil, func(_ string, _ fs.DirEntry, err error) error {
+		gotErr = err
+		return nil
+	})
+	if gotErr == nil {
+		t.Fatal("walkScanTreeWithIgnores did not report error for unreadable directory")
 	}
 }

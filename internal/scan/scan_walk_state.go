@@ -335,7 +335,13 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 	if class := localMetadataClass(task.path, task.probe); task.err == nil && class != "" {
 		if !task.fastPath || imageClassForPath(task.path) || (s.localBackfill && lacks.LocalExtraction) {
 			task.localEligible = true
-			task.local, task.localClean = extractLocalMetadataChecked(ctx, class, s.req.Root, task.path, s.localExtractors)
+			if f, err := openRegularScanFileInRoot(s.req.Root, s.approvedDirs, task.path); err != nil {
+				slog.Debug("scan: skipping local metadata extraction for unverified file", "path", task.path, "error", err.Error())
+				task.localClean = false
+			} else {
+				_ = f.Close()
+				task.local, task.localClean = extractLocalMetadataChecked(ctx, class, s.req.Root, task.path, s.localExtractors)
+			}
 		}
 	}
 }

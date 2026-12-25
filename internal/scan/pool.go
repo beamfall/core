@@ -211,7 +211,7 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 		// Best-effort, like the probe fallback: a failed grab (no FFmpeg,
 		// corrupt frame) leaves phash empty for a later scan — the store never
 		// overwrites a stored phash with "".
-		if phash, phashErr := PHash(ctx, grabber, t.path, t.probe.value.DurationSeconds); phashErr == nil {
+		if phash, phashErr := pHashInRoot(ctx, t.scanRoot, t.approvedDirs, grabber, t.path, t.probe.value.DurationSeconds); phashErr == nil {
 			t.phash = phash
 		} else {
 			slog.Debug("scan: perceptual hash failed", "path", t.path, "error", phashErr.Error())
