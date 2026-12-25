@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -33,13 +34,14 @@ func TestOpenVerifiedDirRejectsSwappedIdentity(t *testing.T) {
 	}
 	_ = f.Close()
 
-	// Swapped directory (infoA vs dirB) is rejected.
+	// Swapped directory (infoA vs dirB) is rejected and reports errScanDirChanged
+	// so walk callbacks keep previously cataloged files present.
 	f, _, ok, err = openVerifiedDir(dirA, dirB, infoA)
-	if err != nil || ok || f != nil {
+	if !errors.Is(err, errScanDirChanged) || ok || f != nil {
 		if f != nil {
 			_ = f.Close()
 		}
-		t.Fatalf("openVerifiedDir swapped dir = (%v, %v, %v), want rejected (nil, false, nil)", f, ok, err)
+		t.Fatalf("openVerifiedDir swapped dir = (%v, %v, %v), want rejected (nil, false, %v)", f, ok, err, errScanDirChanged)
 	}
 
 	// Symlink at real is rejected even when pointing to the same inode.
@@ -48,11 +50,11 @@ func TestOpenVerifiedDirRejectsSwappedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, _, ok, err = openVerifiedDir(link, link, infoA)
-	if err != nil || ok || f != nil {
+	if !errors.Is(err, errScanDirChanged) || ok || f != nil {
 		if f != nil {
 			_ = f.Close()
 		}
-		t.Fatalf("openVerifiedDir symlink real = (%v, %v, %v), want rejected (nil, false, nil)", f, ok, err)
+		t.Fatalf("openVerifiedDir symlink real = (%v, %v, %v), want rejected (nil, false, %v)", f, ok, err, errScanDirChanged)
 	}
 }
 
