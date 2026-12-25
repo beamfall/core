@@ -1223,7 +1223,13 @@ func (s *Sessions) CanAdmitPriority(key SessionKey, priority Priority) bool {
 	if s.admittedCount() < s.cap && s.processFreeLocked() {
 		return true
 	}
-	return s.admittedCount() <= s.cap && s.preemptableLocked(key, priority, now) != nil
+	var fits func(*hlsSession) bool
+	if s.admittedCount() >= s.cap {
+		fits = func(victim *hlsSession) bool {
+			return s.charges[victim] > 0 && s.admittedCount()-s.charges[victim] < s.cap
+		}
+	}
+	return s.preemptableMatchingLocked(key, priority, now, fits) != nil
 }
 
 // SetExternalTranscodes counts encodes outside these sessions against the
@@ -1278,6 +1284,10 @@ func (s *Sessions) liveCount() int {
 // An active session of equal-or-higher rank is never a victim, so oversubscrip-
 // tion never fails an equal-or-better stream mid-play. Callers hold mu.
 func (s *Sessions) preemptableLocked(key SessionKey, priority Priority, now time.Time) *hlsSession {
+	return s.preemptableMatchingLocked(key, priority, now, nil)
+}
+
+func (s *Sessions) preemptableMatchingLocked(key SessionKey, priority Priority, now time.Time, fits func(*hlsSession) bool) *hlsSession {
 	cutoff := now.Add(-preemptIdleAfter)
 	var victim *hlsSession
 	var oldest time.Time
@@ -1306,6 +1316,9 @@ func (s *Sessions) preemptableLocked(key SessionKey, priority Priority, now time
 		// PriorityForeground without waiting for preemptIdleAfter.
 		if !idle && !outranked && (!isSpec || priority <= PrioritySpeculative) {
 			continue // active and of equal-or-higher rank: protected
+		}
+		if fits != nil && !fits(session) {
+			continue
 		}
 		victimSpec := victim != nil && victim.priority == PrioritySpeculative
 		if victim == nil || (isSpec && !victimSpec) || (isSpec == victimSpec && session.lastAccess.Before(oldest)) {
@@ -2777,7 +2790,15 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 		case <-ticker.C:
 			if run.waiting.Load() > 0 {
 				if err := s.resumeEncoder(run); err != nil {
-					run.proc.Kill()
+					s.mu.Lock()
+					active := run.session != nil && run.session.proc == run.proc && run.session.run == run
+					if active {
+						run.acceptReasonLocked(exitStopped)
+					}
+					s.mu.Unlock()
+					if active {
+						run.proc.Kill()
+					}
 					return
 				}
 				if time.Since(run.lastProgressAt()) >= stall {
