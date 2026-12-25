@@ -1386,10 +1386,8 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 		now = time.Now().UTC()
 	}
 	foldCase := s.managedPathFoldsCase(manifest.OriginalPath)
-	for _, path := range aliases.spellings(manifest.OriginalPath) {
-		if err := restoreManagedMediaTx(ctx, tx, path, manifest.Kind, foldCase, manifest.DeletedAt, now); err != nil {
-			return ManagedPath{}, rollback(err)
-		}
+	if err := restoreManagedMediaAliasesTx(ctx, tx, aliases.spellings(manifest.OriginalPath), manifest.Kind, foldCase, manifest.DeletedAt, now); err != nil {
+		return ManagedPath{}, rollback(err)
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return ManagedPath{}, rollback(err)
@@ -1589,14 +1587,12 @@ func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live Li
 	if err := executeManagedMove(move, source.Path, target); err != nil {
 		return ManagedPath{}, err
 	}
-	foldCase := s.managedPathFoldsCase(source.Path)
+	srcFoldCase := s.managedPathFoldsCase(source.Path)
+	dstFoldCase := s.managedPathFoldsCase(target)
 	oldPaths, newPaths := aliases.spellings(source.Path), aliases.spellings(target)
-	now := time.Now().UTC()
-	for i := range min(len(oldPaths), len(newPaths)) {
-		if err := updateManagedMediaPathsTx(ctx, tx, oldPaths[i], newPaths[i], source.Kind, foldCase, now, nil); err != nil {
-			_ = executeManagedMove(move, target, source.Path)
-			return ManagedPath{}, err
-		}
+	if err := updateManagedMediaPathAliasesTx(ctx, tx, oldPaths, newPaths, source.Kind, srcFoldCase, dstFoldCase, time.Now().UTC()); err != nil {
+		_ = executeManagedMove(move, target, source.Path)
+		return ManagedPath{}, err
 	}
 	if source.Kind == "folder" {
 		if err := s.migrateFolderMetadataOnMoveTx(ctx, tx, libraryID, libraryID, root, root, source.Path, target, time.Now().UTC()); err != nil {
@@ -2162,6 +2158,30 @@ func newManagedTrashID() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
+// updateManagedMediaPathAliasesTx repoints media_file rows across all root
+// alias spellings for a single managed move or rename, sharing one exclusion
+// set so a case-only alias spelling processed after the rows have moved never
+// marks the just-moved rows missing.
+func updateManagedMediaPathAliasesTx(ctx context.Context, tx *sql.Tx, oldPaths, newPaths []string, kind string, srcFoldCase, dstFoldCase bool, now time.Time) error {
+	count := min(len(oldPaths), len(newPaths))
+	exclude := map[string]bool{}
+	for _, oldPath := range oldPaths[:count] {
+		rows, err := managedMediaRows(ctx, tx, `missing_at_ms IS NULL`, nil, oldPath, kind, srcFoldCase)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			exclude[row.fingerprint] = true
+		}
+	}
+	for i := range count {
+		if err := updateManagedMediaPathsTx(ctx, tx, oldPaths[i], newPaths[i], kind, srcFoldCase, dstFoldCase, now, exclude); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // updateManagedMediaPathsTx repoints the media_file rows a managed move or
 // rename relocated. It also clears their stored mtime: the move keeps bytes,
 // size and mtime, so the next scan would otherwise take the unchanged-file fast
@@ -2173,9 +2193,11 @@ func newManagedTrashID() (string, error) {
 // exist on disk (or, for a case-only rename, named the same inode). Any live
 // media_file row still occupying newPath (or beneath it for a folder) is stale
 // and is marked missing before the move updates paths, except rows whose
-// content_fingerprint is in exclude (rows moving within the same batch).
-func updateManagedMediaPathsTx(ctx context.Context, tx *sql.Tx, oldPath, newPath, kind string, foldCase bool, now time.Time, exclude map[string]bool) error {
-	pairs, err := managedMediaPathPairs(ctx, tx, oldPath, newPath, kind, foldCase)
+// content_fingerprint is in exclude (rows moving within the same batch or alias
+// set). srcFoldCase governs matching source rows; dstFoldCase governs stale
+// cleanup on the destination volume.
+func updateManagedMediaPathsTx(ctx context.Context, tx *sql.Tx, oldPath, newPath, kind string, srcFoldCase, dstFoldCase bool, now time.Time, exclude map[string]bool) error {
+	pairs, err := managedMediaPathPairs(ctx, tx, oldPath, newPath, kind, srcFoldCase)
 	if err != nil {
 		return err
 	}
@@ -2183,14 +2205,14 @@ func updateManagedMediaPathsTx(ctx context.Context, tx *sql.Tx, oldPath, newPath
 	// path of a missing row, so read them all once and write by fingerprint.
 	var rows []managedMediaRow
 	if len(pairs) > 0 {
-		rows, err = managedMediaRows(ctx, tx, `1 = 1`, nil, oldPath, kind, foldCase)
+		rows, err = managedMediaRows(ctx, tx, `1 = 1`, nil, oldPath, kind, srcFoldCase)
 		if err != nil {
 			return err
 		}
 	}
 	// Exclude every row being moved by this call in addition to any sibling
-	// rows the caller passed for a multi-item batch, so a case-only rename or
-	// overlapping path inside the batch never marks a moving row missing.
+	// rows the caller passed for a multi-item batch or alias set, so a
+	// case-only rename or overlapping path never marks a moving row missing.
 	skip := exclude
 	if len(rows) > 0 {
 		skip = make(map[string]bool, len(exclude)+len(rows))
@@ -2204,8 +2226,8 @@ func updateManagedMediaPathsTx(ctx context.Context, tx *sql.Tx, oldPath, newPath
 	// Skip marking missing for an uncataloged case-only rename: on a
 	// case-insensitive volume oldPath and newPath name the same file, so a live
 	// row at newPath may already describe the file that was just renamed back.
-	if len(pairs) > 0 || !foldCase || !strings.EqualFold(oldPath, newPath) {
-		if err := markStaleManagedMediaMissingTx(ctx, tx, newPath, kind, foldCase, now, skip); err != nil {
+	if len(pairs) > 0 || !srcFoldCase || !dstFoldCase || !strings.EqualFold(oldPath, newPath) {
+		if err := markStaleManagedMediaMissingTx(ctx, tx, newPath, kind, dstFoldCase, now, skip); err != nil {
 			return err
 		}
 	}
@@ -2261,22 +2283,51 @@ func markManagedMediaMissingTx(ctx context.Context, tx *sql.Tx, path, kind strin
 	return nil
 }
 
+// restoreManagedMediaAliasesTx brings back deleted rows across all root alias
+// spellings using one shared exclusion set so a case-only alias spelling
+// processed after the rows are restored never marks them missing again.
+func restoreManagedMediaAliasesTx(ctx context.Context, tx *sql.Tx, paths []string, kind string, foldCase bool, deletedAt, now time.Time) error {
+	exclude := map[string]bool{}
+	for _, path := range paths {
+		rows, err := managedMediaRows(ctx, tx, `missing_at_ms = ?`, []any{timeToMillis(deletedAt.UTC())}, path, kind, foldCase)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			exclude[row.fingerprint] = true
+		}
+	}
+	for _, path := range paths {
+		if err := restoreManagedMediaTx(ctx, tx, path, kind, foldCase, deletedAt, now, exclude); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // restoreManagedMediaTx brings back the rows the deletion at deletedAt hid. A
 // file edited in place keeps its superseded row, missing, at the same path, and
 // only one row per path may be live: the last seen row is the one that was.
 // Callers invoke this only after a disk check has confirmed path did not exist
 // on disk, so any live row still at (or under) path is stale and is marked
-// missing before the deleted rows are brought back.
-func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, deletedAt, now time.Time) error {
+// missing before the deleted rows are brought back, except rows whose
+// content_fingerprint is in exclude (rows being restored across alias spellings).
+func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, deletedAt, now time.Time, exclude map[string]bool) error {
 	rows, err := managedMediaRows(ctx, tx, `missing_at_ms = ?`, []any{timeToMillis(deletedAt.UTC())}, path, kind, foldCase)
 	if err != nil {
 		return err
 	}
-	exclude := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		exclude[row.fingerprint] = true
+	skip := exclude
+	if len(rows) > 0 {
+		skip = make(map[string]bool, len(exclude)+len(rows))
+		for fp := range exclude {
+			skip[fp] = true
+		}
+		for _, row := range rows {
+			skip[row.fingerprint] = true
+		}
 	}
-	if err := markStaleManagedMediaMissingTx(ctx, tx, path, kind, foldCase, now, exclude); err != nil {
+	if err := markStaleManagedMediaMissingTx(ctx, tx, path, kind, foldCase, now, skip); err != nil {
 		return err
 	}
 	restored := make(map[string]bool, len(rows))

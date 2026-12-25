@@ -329,10 +329,10 @@ func TestBatchRenameAndExcludedSiblingPreserveMovingRows(t *testing.T) {
 		if err := markStaleManagedMediaMissingTx(ctx, tx, pathB, "file", false, now, exclude); err != nil {
 			t.Fatalf("markStaleManagedMediaMissingTx(pathB): %v", err)
 		}
-		if err := updateManagedMediaPathsTx(ctx, tx, pathB, pathC, "file", false, now, exclude); err != nil {
+		if err := updateManagedMediaPathsTx(ctx, tx, pathB, pathC, "file", false, false, now, exclude); err != nil {
 			t.Fatalf("updateManagedMediaPathsTx(pathB -> pathC): %v", err)
 		}
-		if err := updateManagedMediaPathsTx(ctx, tx, pathA, pathB, "file", false, now, exclude); err != nil {
+		if err := updateManagedMediaPathsTx(ctx, tx, pathA, pathB, "file", false, false, now, exclude); err != nil {
 			t.Fatalf("updateManagedMediaPathsTx(pathA -> pathB): %v", err)
 		}
 		if err := tx.Commit(); err != nil {
@@ -342,6 +342,123 @@ func TestBatchRenameAndExcludedSiblingPreserveMovingRows(t *testing.T) {
 		assertMediaFileState(t, st, impB.ContentFingerprint, pathC, false)
 		assertMediaFileState(t, st, impA.ContentFingerprint, pathB, false)
 		assertMediaFileState(t, st, impC.ContentFingerprint, pathC, true)
+	})
+
+	t.Run("restoreManagedMediaAliasesTx preserves row across case-only alias spellings", func(t *testing.T) {
+		st, root, _ := setupManagedStalePathTest(t)
+		ctx := t.Context()
+
+		upperPath := filepath.Join(root, "Media", "harbor.mkv")
+		lowerPath := filepath.Join(root, "media", "harbor.mkv")
+		stalePath := filepath.Join(root, "Media", "harbor.mkv")
+		orig := versionImport("library-local", upperPath, "Harbor Original")
+		stale := versionImport("library-local", stalePath, "Harbor Stale")
+		stale.ContentFingerprint = HashMediaFilePath(stalePath + "#stale")
+		deletedAt := time.Now().UTC().Truncate(time.Millisecond).Add(-time.Minute)
+		now := deletedAt.Add(time.Minute)
+
+		if _, _, err := st.ImportMediaFile(ctx, orig); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.catalogW.ExecContext(ctx,
+			`UPDATE media_file SET missing_at_ms = ? WHERE content_fingerprint = ?`,
+			timeToMillis(deletedAt), orig.ContentFingerprint,
+		); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.ImportMediaFile(ctx, stale); err != nil {
+			t.Fatal(err)
+		}
+
+		tx, err := st.catalogW.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+
+		// Both alias spellings match orig when foldCase is true. The first
+		// spelling marks stale missing and restores orig; the second finds no
+		// missing row but must keep orig excluded and live.
+		if err := restoreManagedMediaAliasesTx(ctx, tx, []string{upperPath, lowerPath}, "file", true, deletedAt, now); err != nil {
+			t.Fatalf("restoreManagedMediaAliasesTx: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+
+		assertMediaFileState(t, st, orig.ContentFingerprint, upperPath, false)
+		assertMediaFileState(t, st, stale.ContentFingerprint, stalePath, true)
+	})
+
+	t.Run("updateManagedMediaPathAliasesTx preserves row across case-only alias spellings", func(t *testing.T) {
+		st, root, _ := setupManagedStalePathTest(t)
+		ctx := t.Context()
+
+		oldUpper := filepath.Join(root, "Media", "a.mkv")
+		oldLower := filepath.Join(root, "media", "a.mkv")
+		newUpper := filepath.Join(root, "Media", "b.mkv")
+		newLower := filepath.Join(root, "media", "b.mkv")
+
+		src := versionImport("library-local", oldUpper, "Alpha")
+		stale := versionImport("library-local", newUpper, "Stale Beta")
+		for _, imp := range []ImportMediaFile{src, stale} {
+			if _, _, err := st.ImportMediaFile(ctx, imp); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		tx, err := st.catalogW.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		if err := updateManagedMediaPathAliasesTx(ctx, tx, []string{oldUpper, oldLower}, []string{newUpper, newLower}, "file", true, true, now); err != nil {
+			t.Fatalf("updateManagedMediaPathAliasesTx: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+
+		assertMediaFileState(t, st, src.ContentFingerprint, newUpper, false)
+		assertMediaFileState(t, st, stale.ContentFingerprint, newUpper, true)
+	})
+
+	t.Run("updateManagedMediaPathsTx uses destination foldCase for stale cleanup", func(t *testing.T) {
+		st, root, _ := setupManagedStalePathTest(t)
+		ctx := t.Context()
+
+		srcPath := filepath.Join(root, "src", "Clip.mkv")
+		dstPath := filepath.Join(root, "dst", "Clip.mkv")
+		dstCaseSibling := filepath.Join(root, "dst", "clip.mkv")
+
+		src := versionImport("library-local", srcPath, "Moving Clip")
+		sibling := versionImport("library-local", dstCaseSibling, "Real Lowercase Clip")
+		for _, imp := range []ImportMediaFile{src, sibling} {
+			if _, _, err := st.ImportMediaFile(ctx, imp); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		tx, err := st.catalogW.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+
+		// Source ignores case (srcFoldCase=true), destination is case-sensitive
+		// (dstFoldCase=false): moving Clip.mkv must not mark real clip.mkv missing.
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		if err := updateManagedMediaPathsTx(ctx, tx, srcPath, dstPath, "file", true, false, now, nil); err != nil {
+			t.Fatalf("updateManagedMediaPathsTx: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+
+		assertMediaFileState(t, st, src.ContentFingerprint, dstPath, false)
+		assertMediaFileState(t, st, sibling.ContentFingerprint, dstCaseSibling, false)
 	})
 }
 
