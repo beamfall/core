@@ -393,6 +393,7 @@ func composedEncodeArgs(audioSrc string, picture ComposedPicture, rendition Rend
 		args = append(args, "-f", "rawvideo", "-pix_fmt", "rgba",
 			"-s", fmt.Sprintf("%dx%d", width, height), "-r", strconv.Itoa(composedFPS), "-i", "pipe:0")
 	} else {
+		args = append(args, syntheticInputArgs()...)
 		args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("color=c=black:s=%dx%d:r=%d", width, height, composedFPS))
 		switch {
 		case tempo != 1:

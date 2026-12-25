@@ -166,9 +166,8 @@ func (r *Runner) openingTextCuesForStream(ctx context.Context, src string, strea
 	if err != nil {
 		return nil, fmt.Errorf("ffmpeg is not available: %w", err)
 	}
-	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath,
-		"-v", "error",
-		"-protocol_whitelist", productionProtocolAllowlist,
+	args := append([]string{"-v", "error"}, inputProtocolArgs()...)
+	args = append(args,
 		"-i", src,
 		"-t", strconv.Itoa(maxSeconds),
 		"-map", fmt.Sprintf("0:%d", streamIndex),
@@ -176,6 +175,7 @@ func (r *Runner) openingTextCuesForStream(ctx context.Context, src string, strea
 		"-f", "webvtt",
 		"pipe:1",
 	)
+	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath, args...)
 	stdout, stderr, err := r.run(ctx, cmd)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("ffmpeg opening cues: %s", captureDetail(stdout, stderr, err)), survivedError(err))
@@ -277,7 +277,9 @@ func (r *Runner) audioFingerprint(ctx context.Context, src string, windowCount i
 	args = append(args, inputSeek...)
 	args = append(args,
 		"-t", strconv.FormatFloat(FingerprintWindowSeconds*float64(windowCount), 'f', 3, 64),
-		"-protocol_whitelist", productionProtocolAllowlist,
+	)
+	args = append(args, inputProtocolArgs()...)
+	args = append(args,
 		"-i", src,
 		"-map", "0:a:0",
 		"-af", filter,

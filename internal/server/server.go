@@ -120,6 +120,8 @@ type Server struct {
 	capsMu             sync.RWMutex
 	capabilities       []string
 	sourceOfferURL     string
+	oidcStartLimiter   *fixedWindowLimiter
+	moderationLimiter  *fixedWindowLimiter
 	ffmpegSourceDir    string
 	proxyTee           http.HandlerFunc
 	liveTune           http.HandlerFunc
@@ -669,6 +671,8 @@ func webAppHandlerFS(assets fs.FS, base *url.URL) http.HandlerFunc {
 				"worker-src 'self' blob:; "+
 				"media-src 'self' blob:; "+
 				"object-src 'none'; "+
+				"base-uri 'self'; "+
+				"form-action 'self'; "+
 				"frame-ancestors 'self'")
 		_, _ = w.Write(index)
 	}
@@ -912,6 +916,10 @@ func (s *Server) moderationReport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.allowModerationRequest(scope.ProfileID) {
+		writeError(w, r, http.StatusTooManyRequests, "moderation rate limit exceeded")
+		return
+	}
 	var req moderation.ReportRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeDecodeError(w, r, err)
@@ -937,6 +945,10 @@ func (s *Server) moderationBlock(w http.ResponseWriter, r *http.Request) {
 	}
 	scope, ok := s.moderationScope(w, r)
 	if !ok {
+		return
+	}
+	if !s.allowModerationRequest(scope.ProfileID) {
+		writeError(w, r, http.StatusTooManyRequests, "moderation rate limit exceeded")
 		return
 	}
 	var req moderation.BlockRequest
@@ -1079,6 +1091,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the same token (ADR-0013 §5 ops log correlation).
 	reqID := newRequestID()
 	w.Header().Set(requestIDHeader, reqID)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	r = r.WithContext(auth.WithRefusalNote(context.WithValue(r.Context(), requestIDKey{}, reqID)))
 	// The locale for server-rendered text (CORE-2102): Accept-Language, then
 	// the source locale. GraphQL puts the Profile's stored interface language
@@ -1093,6 +1106,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.recordAuthRefusal(r, reqID, status)
 	}()
 	r = s.resolveProxyRequest(r)
+	if requestIsHTTPS(r) {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+	}
 	var ok bool
 	w, r, ok = s.applyBaseURL(w, r)
 	if !ok {
@@ -1880,6 +1896,10 @@ func (s *Server) createPairingCode(w http.ResponseWriter, r *http.Request) {
 func (s *Server) enrollDevice(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, maxControlBody)
+	if sentByWebApp(r) {
+		writeError(w, r, http.StatusForbidden, "browsers enroll with /api/web/enroll")
+		return
+	}
 	var body enrollDeviceRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeDecodeError(w, r, err)
@@ -2004,6 +2024,9 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.WriteHeader(status)
 	_, _ = w.Write(data)
 	_, _ = w.Write([]byte("\n"))

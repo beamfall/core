@@ -230,19 +230,20 @@ func TestEncryptedLibraryPlaintextLibraryControlPlaneColumnsFrozen(t *testing.T)
 	// library display name and is classified explicitly; media titles and other
 	// descriptive content live in the encrypted per-library DB.
 	allowed := map[string]string{
-		"id":                    "opaque library locator",
-		"title":                 "operator-facing library display name",
-		"plugin_id":             "plugin routing handle",
-		"is_restricted":         "Reveal policy bit",
-		"preview_clips_enabled": "generation policy bit",
-		"trashed_at_ms":         "recoverable lifecycle marker",
-		"ai_indexing_enabled":   "enrichment policy bit",
-		"family_scope":          "profile access policy handle",
-		"custodial":             "storage custody policy bit",
-		"encrypted":             "encrypted backing policy bit",
-		"show_on_home":          "home surfacing policy bit",
-		"watch_history":         "watch history policy bit (CORE-5034)",
-		"min_file_size":         "scan size threshold policy (CORE-0619)",
+		"id":                       "opaque library locator",
+		"title":                    "operator-facing library display name",
+		"plugin_id":                "plugin routing handle",
+		"is_restricted":            "Reveal policy bit",
+		"preview_clips_enabled":    "generation policy bit",
+		"trashed_at_ms":            "recoverable lifecycle marker",
+		"ai_indexing_enabled":      "enrichment policy bit",
+		"family_scope":             "profile access policy handle",
+		"custodial":                "storage custody policy bit",
+		"encrypted":                "encrypted backing policy bit",
+		"show_on_home":             "home surfacing policy bit",
+		"watch_history":            "watch history policy bit (CORE-5034)",
+		"min_file_size":            "scan size threshold policy (CORE-0619)",
+		"follow_external_symlinks": "external symlink traversal opt-in policy bit (CORE-5153)",
 	}
 	rows, err := st.catalogR.QueryContext(ctx, `PRAGMA table_info(library)`)
 	if err != nil {

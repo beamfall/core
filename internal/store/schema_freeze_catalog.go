@@ -283,7 +283,9 @@ package store
 // CORE-5034 adds 0198_library_watch_history, one defaulted integer column on
 // library read with the Library list and by one primary-key lookup per playback
 // report, off the entity-query hot path.
-// CORE-5112 adds 0199_guest_link, two standalone tables for guest links and
+// CORE-5153 adds 0199_library_follow_external_symlinks, one defaulted integer
+// column on library read with the Library list and once per scan; no index.
+// CORE-5112 adds 0206_guest_link, two standalone tables for guest links and
 // their sessions, read by primary key, unique hash and link id, off the
 // entity-query hot path.
-const schemaFreezeCatalogMigrations = 190
+const schemaFreezeCatalogMigrations = 191

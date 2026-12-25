@@ -293,14 +293,21 @@ func TestProbeResponderDelegatesOrdinaryHandshakes(t *testing.T) {
 
 func TestPublicAddr(t *testing.T) {
 	for addr, want := range map[string]bool{
-		"203.0.113.7":   true,
-		"198.51.100.1":  true,
-		"10.1.2.3":      false,
-		"172.16.0.1":    false,
-		"100.64.0.1":    false,
-		"100.127.255.1": false,
-		"169.254.1.1":   false,
-		"0.0.0.0":       false,
+		"203.0.113.7":          true,
+		"198.51.100.1":         true,
+		"10.1.2.3":             false,
+		"172.16.0.1":           false,
+		"100.64.0.1":           false,
+		"100.127.255.1":        false,
+		"169.254.1.1":          false,
+		"0.0.0.0":              false,
+		"0.1.2.3":              false,
+		"240.0.0.1":            false,
+		"::7f00:1":             false,
+		"64:ff9b::127.0.0.1":   false,
+		"fec0::1":              false,
+		"fd00:ec2::254":        false,
+		"2606:4700:4700::1111": true,
 	} {
 		if got := publicAddr(netip.MustParseAddr(addr)); got != want {
 			t.Fatalf("publicAddr(%s) = %v", addr, got)

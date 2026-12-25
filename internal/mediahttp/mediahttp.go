@@ -1694,12 +1694,13 @@ func (h *Handler) serveMediaArtwork(w http.ResponseWriter, r *http.Request, scop
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
+	nonCacheable := library.Encrypted || library.IsRestricted
 	var opened openedArtwork
 	var encryptedObjectID string
 	var served string
 	var version string
 	var versionOK bool
-	if !library.Encrypted {
+	if !nonCacheable {
 		if resolved, ok := h.artwork.ResolveSlot(artMedia.ID, slot); ok {
 			served = resolved
 			version, versionOK = h.artwork.ArtworkVersion(artMedia.ID, served)
@@ -1750,11 +1751,12 @@ func (h *Handler) serveMediaArtwork(w http.ResponseWriter, r *http.Request, scop
 		}
 		opened.reader = bytes.NewReader(plain)
 	}
+	if nonCacheable {
+		w.Header().Set("Cache-Control", "no-store")
+		opened.serve(w, r)
+		return
+	}
 	if !artworkNotModified(w, r, version, versionOK) {
-		if library.Encrypted {
-			opened.serve(w, r)
-			return
-		}
 		h.serveAndCacheArtwork(w, r, "media", string(artMedia.ID), served, bucket, version, versionOK, opened)
 	}
 }
@@ -1825,8 +1827,9 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
+	nonCacheable := library.Encrypted || library.IsRestricted
 	version, versionOK := h.artwork.EntityArtworkVersion(store.EntityID(entityID), served)
-	if !library.Encrypted {
+	if !nonCacheable {
 		if validators := r.Header.Values("If-None-Match"); len(validators) != 0 && r.URL.Query().Get("v") != "" {
 			if artworkIfNoneMatchShortCircuit(w, r, validators, version, versionOK) {
 				return
@@ -1852,11 +1855,22 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	if !artworkNotModified(w, r, version, versionOK) {
+	if nonCacheable {
+		w.Header().Set("Cache-Control", "no-store")
 		if library.Encrypted {
 			h.serveArtworkFile(w, r, library, path, "artwork/entity/"+entityID+"/"+served+"/"+bucket)
 			return
 		}
+		opened, err := openArtwork(path)
+		if err != nil {
+			http.Error(w, "unknown artwork", http.StatusNotFound)
+			return
+		}
+		defer opened.file.Close()
+		opened.serve(w, r)
+		return
+	}
+	if !artworkNotModified(w, r, version, versionOK) {
 		opened, err := openArtwork(path)
 		if err != nil {
 			http.Error(w, "unknown artwork", http.StatusNotFound)

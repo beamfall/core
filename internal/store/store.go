@@ -122,6 +122,10 @@ type Library struct {
 	// out any file smaller than this, as a partial or junk download. Zero, the
 	// default, means no minimum: every size is indexed.
 	MinFileSize int64
+	// FollowExternalSymlinks opts a Library in to following symlinked folders
+	// whose resolved targets lie outside the resolved Library root (CORE-5153).
+	// Default OFF.
+	FollowExternalSymlinks bool
 	// Custodial is the backing-model axis: false is a Scanned
 	// Library (it indexes the operator's own files on disk; a vanished
 	// fingerprint goes missing, never deleted), true is a Custodial Library —
@@ -2819,6 +2823,52 @@ func (s *Store) LibraryMinFileSize(ctx context.Context, id LibraryID) (int64, er
 		return 0, nil
 	}
 	return size, err
+}
+
+// LibraryFollowExternalSymlinks returns whether a scan of id follows symlinked
+// folders whose resolved targets lie outside the resolved Library root.
+func (s *Store) LibraryFollowExternalSymlinks(ctx context.Context, id LibraryID) (bool, error) {
+	if id == "" {
+		return false, errors.New("library ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	var flag int
+	err := s.catalogR.QueryRowContext(ctx, "SELECT follow_external_symlinks FROM library WHERE id = ?", id).Scan(&flag)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return flag != 0, err
+}
+
+// SetLibraryFollowExternalSymlinks sets whether scans of id follow symlinked
+// folders pointing outside the Library root (CORE-5153). Operator-only; the
+// graph layer gates the call.
+func (s *Store) SetLibraryFollowExternalSymlinks(ctx context.Context, id LibraryID, enabled bool) error {
+	if id == "" {
+		return errors.New("library ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	result, err := s.catalogW.ExecContext(ctx,
+		"UPDATE library SET follow_external_symlinks = ? WHERE id = ? AND trashed_at_ms IS NULL", boolToInt(enabled), id)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ValidationError("library not found")
+	}
+	return nil
 }
 
 // SetLibraryMinFileSize sets the Library's minimum file size in bytes; zero

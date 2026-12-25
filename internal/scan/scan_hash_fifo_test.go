@@ -57,3 +57,33 @@ func TestHashScanFileFIFOReleasesSlot(t *testing.T) {
 		t.Fatalf("hash regular file after FIFO: got %q, %v", fingerprint, err)
 	}
 }
+
+func TestOpenRegularScanFileInRootRejectsFIFO(t *testing.T) {
+	root := t.TempDir()
+	fifo := filepath.Join(root, "swap.mp4")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := make(chan error, 1)
+	go func() {
+		f, err := openRegularScanFileInRoot(root, newApprovedScanDirs(), fifo)
+		if f != nil {
+			_ = f.Close()
+		}
+		res <- err
+	}()
+	select {
+	case err := <-res:
+		if !errors.Is(err, errScanNotRegular) {
+			t.Fatalf("openRegularScanFileInRoot(FIFO) = %v, want %v", err, errScanNotRegular)
+		}
+	case <-time.After(time.Second):
+		if dir, err := os.OpenRoot(root); err == nil {
+			defer dir.Close()
+			if f, err := dir.OpenFile("swap.mp4", os.O_RDWR|syscall.O_NONBLOCK, 0); err == nil {
+				_ = f.Close()
+			}
+		}
+		t.Fatal("openRegularScanFileInRoot blocked on FIFO")
+	}
+}

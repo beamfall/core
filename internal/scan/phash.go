@@ -33,6 +33,20 @@ const phashFrameWidth = 160
 // (ADR-0027 D2 §7 v1: coarse single-frame dHash). Identical content hashes
 // identically; the grid is too coarse for sub-second jitter to matter.
 func PHash(ctx context.Context, grabber FrameGrabber, path string, durationSeconds int) (string, error) {
+	return pHashInRoot(ctx, "", nil, grabber, path, durationSeconds)
+}
+
+func pHashInRoot(ctx context.Context, rootDir string, approved *approvedScanDirs, grabber FrameGrabber, path string, durationSeconds int) (string, error) {
+	if rootDir != "" {
+		// Re-verify root confinement immediately before ffmpeg execve; a small
+		// check-to-execve residual window remains because cross-platform ffmpeg
+		// accepts a filesystem path rather than a Go file descriptor.
+		f, err := openRegularScanFileInRoot(rootDir, approved, path)
+		if err != nil {
+			return "", err
+		}
+		_ = f.Close()
+	}
 	dir, err := os.MkdirTemp("", "beamfall-phash-")
 	if err != nil {
 		return "", err
@@ -45,7 +59,7 @@ func PHash(ctx context.Context, grabber FrameGrabber, path string, durationSecon
 	if err != nil {
 		return "", err
 	}
-	f, err := os.Open(frame) //nolint:gosec // frame file in the temp directory this function created
+	f, err := openRegularScanFile(frame)
 	if err != nil {
 		return "", err
 	}
@@ -82,13 +96,17 @@ var errImageTooLarge = errors.New("scan: image too large to hash")
 // sampleJPEGMinSide pixels on each side decode only the pixels the hash reads
 // (jpegDHash), with the same result as the standard library's full decode.
 func ImagePHash(ctx context.Context, path string) (string, error) {
+	return imagePHashInRoot(ctx, "", nil, path)
+}
+
+func imagePHashInRoot(ctx context.Context, rootDir string, approved *approvedScanDirs, path string) (string, error) {
 	select {
 	case imagePHashSlot <- struct{}{}:
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
 	defer func() { <-imagePHashSlot }()
-	f, err := os.Open(path) // #nosec G304 -- path is a file the scan walk found under the Library root.
+	f, err := openRegularScanFileInRoot(rootDir, approved, path)
 	if err != nil {
 		return "", err
 	}

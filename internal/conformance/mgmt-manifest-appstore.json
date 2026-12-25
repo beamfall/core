@@ -462,6 +462,10 @@
       "effect": "write"
     },
     {
+      "field": "setlibraryfollowexternalsymlinks",
+      "effect": "write"
+    },
+    {
       "field": "setlibrarypreviewclips",
       "effect": "write"
     },

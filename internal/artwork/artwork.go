@@ -202,11 +202,23 @@ func (s *Service) PosterPath(id store.MediaID) string {
 	return s.ArtworkPath(id, SlotPoster)
 }
 
+// validArtworkID reports whether id is a non-empty single path segment with
+// no directory separators, traversal segments, or NUL bytes.
+func validArtworkID(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	return !strings.ContainsAny(id, "/\\\x00")
+}
+
 // ArtworkPath returns where a Media item's artwork slot lives (whether or not
-// it exists yet). Callers must pass a known slot; unknown slot names are not
-// path-addressable.
+// it exists yet). Callers must pass a valid single-segment ID and a known
+// slot; invalid IDs or unknown slot names are not path-addressable.
 func (s *Service) ArtworkPath(id store.MediaID, slot string) string {
-	return filepath.Join(s.dir, filepath.Base(string(id)), slot+slotExt(slot))
+	if !validArtworkID(string(id)) || !ValidSlot(slot) {
+		return ""
+	}
+	return filepath.Join(s.dir, string(id), slot+slotExt(slot))
 }
 
 // slotExt is a slot's file extension. Logo, clearart and disc are drawn over
@@ -259,7 +271,10 @@ func (s *Service) EntityPosterPath(id store.EntityID) string {
 
 // EntityArtworkPath returns where an Entity's artwork slot lives.
 func (s *Service) EntityArtworkPath(id store.EntityID, slot string) string {
-	return filepath.Join(s.dir, "entity", filepath.Base(string(id)), slot+slotExt(slot))
+	if !validArtworkID(string(id)) || !ValidSlot(slot) {
+		return ""
+	}
+	return filepath.Join(s.dir, "entity", string(id), slot+slotExt(slot))
 }
 
 // HasPoster reports whether a poster file exists for the Media item.
@@ -537,15 +552,33 @@ func (s *Service) SweepUnlistedEntityArtwork(keep []store.EntityID) (int, error)
 // exactly what invariant #5 forbids at rest, and it is losslessly regenerable
 // from the sealed original, so recoverability (invariant #6) does not apply to it.
 func (s *Service) PurgeMediaArtwork(id store.MediaID) error {
-	return s.removeArtworkDir(filepath.Join(s.dir, filepath.Base(string(id))))
+	if !validArtworkID(string(id)) {
+		return fmt.Errorf("artwork: invalid media id %q", id)
+	}
+	return s.removeArtworkDir(filepath.Join(s.dir, string(id)))
 }
 
-// removeArtworkDir deletes one owner's artwork directory and forgets its
-// memoised version tokens.
+// removeArtworkDir deletes one owner's artwork directory inside s.dir and
+// forgets its memoised version tokens.
 func (s *Service) removeArtworkDir(dir string) error {
-	err := os.RemoveAll(dir)
+	rel, err := filepath.Rel(s.dir, dir)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("artwork: directory %q escapes artwork root", dir)
+	}
+	root, err := os.OpenRoot(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		s.forgetDir(dir)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.RemoveAll(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	s.forgetDir(dir)
-	return err
+	return nil
 }
 
 // candidatePrefix namespaces fetched-candidate-preview cache directories under
@@ -588,6 +621,9 @@ func IsUploadedSource(sourceURL string) bool {
 // uploadedCandidatePath is where an upload's original is kept, or "" when
 // sourceURL is not a well-formed upload source.
 func (s *Service) uploadedCandidatePath(id store.MediaID, sourceURL string) string {
+	if !validArtworkID(string(id)) {
+		return ""
+	}
 	digest, ok := strings.CutPrefix(sourceURL, UploadedSourcePrefix)
 	if !ok || len(digest) != sha256.Size*2 {
 		return ""
@@ -595,7 +631,7 @@ func (s *Service) uploadedCandidatePath(id store.MediaID, sourceURL string) stri
 	if _, err := hex.DecodeString(digest); err != nil {
 		return ""
 	}
-	return filepath.Join(s.dir, filepath.Base(string(id)), uploadedCandidateDir, digest+".bin")
+	return filepath.Join(s.dir, string(id), uploadedCandidateDir, digest+".bin")
 }
 
 // KeepUploadedCandidate keeps an uploaded candidate's original bytes under the
@@ -1895,9 +1931,16 @@ func (s *Service) normalizeArtwork(ctx context.Context, dst, owner string, data 
 // may hold an upload's plaintext source. Call it at startup before the artwork
 // service is used; a failure must stop startup, not be logged and skipped.
 func (s *Service) ClearImportStaging() error {
-	dir := filepath.Join(s.dir, ".imports")
-	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("erase artwork import scratch %s: %w", dir, err)
+	root, err := os.OpenRoot(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("erase artwork import scratch %s: %w", filepath.Join(s.dir, ".imports"), err)
+	}
+	defer root.Close()
+	if err := root.RemoveAll(".imports"); err != nil {
+		return fmt.Errorf("erase artwork import scratch %s: %w", filepath.Join(s.dir, ".imports"), err)
 	}
 	return nil
 }

@@ -2217,6 +2217,7 @@ function toRegistrySourceInput(reg: PluginRegistrySourceInfo): PluginRegistrySou
     checksVersion: reg.checksVersion,
     allowThirdParty: reg.allowThirdParty,
     allowUnsigned: reg.allowUnsigned,
+    allowLocal: reg.allowLocal,
     enabled: reg.enabled,
   };
 }
@@ -2296,6 +2297,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
   const [newAuthorKey, setNewAuthorKey] = useState("");
   const [newAllowThirdParty, setNewAllowThirdParty] = useState(false);
   const [newAllowUnsigned, setNewAllowUnsigned] = useState(false);
+  const [newAllowLocal, setNewAllowLocal] = useState(false);
   const [fetchingKeys, setFetchingKeys] = useState(false);
   const [fetchKeysError, setFetchKeysError] = useState<string | null>(null);
   const [artifact, setArtifact] = useState("");
@@ -2392,7 +2394,9 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
     setFetchingKeys(true);
     setFetchKeysError(null);
     try {
-      const keys = await fetchPluginRegistryKeys(url);
+      const keys = newAllowLocal
+        ? await fetchPluginRegistryKeys(url, undefined, true)
+        : await fetchPluginRegistryKeys(url);
       if (keys.length === 0) {
         setFetchKeysError(t("pluginCatalogFetchKeysEmpty"));
         return;
@@ -2469,6 +2473,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
       authorKeys: parseRegistryPublicKeys(newAuthorKey),
       allowThirdParty: newAllowThirdParty,
       allowUnsigned: newAllowUnsigned,
+      allowLocal: newAllowLocal,
       enabled: true,
     };
     const existing = (registryConfig?.registries ?? [])
@@ -2486,6 +2491,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
       setNewAuthorKey("");
       setNewAllowThirdParty(false);
       setNewAllowUnsigned(false);
+      setNewAllowLocal(false);
       setFetchKeysError(null);
       await loadAll(true);
     } catch {
@@ -2756,6 +2762,13 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                     onCheckedChange={(checked) => setNewAllowUnsigned(checked === true)}
                   />
                   <span>{t("pluginCatalogAllowUnsigned")}</span>
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <Checkbox
+                    checked={newAllowLocal}
+                    onCheckedChange={(checked) => setNewAllowLocal(checked === true)}
+                  />
+                  <span>{t("pluginCatalogAllowLocal")}</span>
                 </label>
               </div>
             </details>

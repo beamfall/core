@@ -305,22 +305,37 @@ func SanitizeMediaID(raw string) string {
 	return trimmed
 }
 
-// SanitizeImageURL permits only clean HTTP/HTTPS URLs without userinfo.
+// SanitizeImageURL strips external http/https and unsafe schemes so Viewer
+// clients never fetch raw third-party origins directly; only safe same-origin
+// relative paths (starting with "/" and not "//") are permitted.
 func SanitizeImageURL(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
 	}
+	if strings.HasPrefix(trimmed, "//") || strings.Contains(trimmed, "..") || strings.Contains(trimmed, `\`) {
+		return ""
+	}
 	parsed, err := url.Parse(trimmed)
-	if err != nil || parsed.User != nil || parsed.Host == "" {
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" || parsed.User != nil {
 		return ""
 	}
-	switch strings.ToLower(parsed.Scheme) {
-	case "http", "https":
-		return parsed.String()
-	default:
+	if !strings.HasPrefix(parsed.Path, "/") {
 		return ""
 	}
+	lowerRawPath := strings.ToLower(parsed.EscapedPath())
+	if strings.Contains(lowerRawPath, "%2e") || strings.Contains(lowerRawPath, "%2f") || strings.Contains(lowerRawPath, "%5c") {
+		return ""
+	}
+	if strings.HasPrefix(parsed.Path, "//") || strings.Contains(parsed.Path, `\`) {
+		return ""
+	}
+	for _, seg := range strings.Split(parsed.Path, "/") {
+		if seg == ".." {
+			return ""
+		}
+	}
+	return parsed.String()
 }
 
 // StripUnsafeMarkup strips XML/HTML tags, collapses surrounding whitespace, and

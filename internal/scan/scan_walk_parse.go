@@ -247,6 +247,14 @@ func (s *scanWalkState) probeSiblings(candidates []string) []ParseProbe {
 			defer s.releaseBudget()
 			probeCtx, cancel := context.WithTimeout(s.ctx, probeTimeout)
 			defer cancel()
+			// Re-verify root confinement immediately before ffprobe execve; a small
+			// check-to-execve residual window remains because cross-platform ffprobe
+			// accepts a filesystem path rather than a Go file descriptor.
+			f, err := openRegularScanFileInRoot(s.req.Root, s.approvedDirs, candidate)
+			if err != nil {
+				return
+			}
+			_ = f.Close()
 			if probe, err := s.prober.Probe(probeCtx, candidate); err == nil {
 				probes[i] = ParseProbe{HasVideo: probe.HasVideo, HasAudio: probe.AudioCodec != "", DurationSeconds: probe.DurationSeconds, Tags: probe.Tags}
 			}
@@ -422,7 +430,7 @@ func (s *scanWalkState) flushPendingParts() error {
 	if err := s.refreshParserFields(media.ID, first.refresh); err != nil {
 		return err
 	}
-	if err := ensurePartBoundaryMarkers(s.ctx, s.st, s.prober, s.parser, parts, media, files, now()); err != nil {
+	if err := ensurePartBoundaryMarkersInRoot(s.ctx, s.req.Root, s.approvedDirs, s.st, s.prober, s.parser, parts, media, files, now()); err != nil {
 		return err
 	}
 	// A multi-part Media hydrates from its first part's tags and path under

@@ -90,3 +90,36 @@ func FuzzParseRules(f *testing.F) {
 		_ = matches(rules, "/lib/a/b.mkv", false)
 	})
 }
+
+func TestMatcherRejectsSymlinkedRulesAndMarkers(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+
+	outsideRules := filepath.Join(outside, "outside.rules")
+	if err := os.WriteFile(outsideRules, []byte("*.mkv\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideRules, filepath.Join(root, RulesFileName)); err != nil {
+		t.Fatal(err)
+	}
+
+	sub := filepath.Join(root, "Sub")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outsideMarker := filepath.Join(outside, "outside.marker")
+	if err := os.WriteFile(outsideMarker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideMarker, filepath.Join(sub, ".nomedia")); err != nil {
+		t.Fatal(err)
+	}
+
+	m := New(root)
+	if m.Skip(filepath.Join(root, "movie.mkv"), false) {
+		t.Fatal("symlinked .beamfallignore should not be read")
+	}
+	if m.Skip(sub, true) {
+		t.Fatal("symlinked .nomedia marker should not be honored")
+	}
+}

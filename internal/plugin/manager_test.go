@@ -131,6 +131,7 @@ func TestAddonManagerE2ERegistryInstallOfflineSideloadRemoveRollback(t *testing.
 			BaseURL:       srv.URL,
 			PublicKeys:    map[string]string{regKeyID: regPubEncoded},
 			ChecksVersion: checksVersion,
+			AllowLocal:    true,
 			Enabled:       true,
 		}},
 	})
@@ -172,6 +173,7 @@ func TestAddonManagerE2ERegistryInstallOfflineSideloadRemoveRollback(t *testing.
 				BaseURL:         tpSrv.URL,
 				PublicKeys:      map[string]string{regKeyID: regPubEncoded},
 				AllowThirdParty: true,
+				AllowLocal:      true,
 				Enabled:         true,
 			},
 		},
@@ -265,13 +267,22 @@ func TestAddonManagerE2ERegistryInstallOfflineSideloadRemoveRollback(t *testing.
 			BaseURL:       badSrv.URL,
 			PublicKeys:    map[string]string{regKeyID: regPubEncoded},
 			ChecksVersion: checksVersion,
+			AllowLocal:    true,
 			Enabled:       true,
 		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mgr.InstallFromCatalog(ctx, "tamper", "music", ""); !errors.Is(err, ErrArtifactRejected) {
-		t.Fatalf("InstallFromCatalog with tampered artifact = %v, want ErrArtifactRejected", err)
+	tamperedErr := func() error {
+		_, err := mgr.InstallFromCatalog(ctx, "tamper", "music", "")
+		return err
+	}()
+	if !errors.Is(tamperedErr, ErrArtifactRejected) {
+		t.Fatalf("InstallFromCatalog with tampered artifact = %v, want ErrArtifactRejected", tamperedErr)
+	}
+	tamperedSum := sha256.Sum256([]byte("tampered"))
+	if strings.Contains(tamperedErr.Error(), hex.EncodeToString(tamperedSum[:])) {
+		t.Fatalf("ErrArtifactRejected leaked actual response body SHA-256: %v", tamperedErr)
 	}
 
 	// 6. Sideload requires explicit confirm: true.
@@ -707,6 +718,7 @@ func TestAddonManagerNonOfficialServerTrustAndMobileStanding(t *testing.T) {
 		AuthorKeys:      map[string]string{commAuthKeyID: base64.RawURLEncoding.EncodeToString(commAuthPub)},
 		ChecksVersion:   checksVersion,
 		AllowThirdParty: true,
+		AllowLocal:      true,
 		Enabled:         true,
 	}
 	if !mgr.IsOfficialRegistry(officialSrc) {
@@ -977,6 +989,7 @@ func TestAddonManagerCustomPublicKeysPreservedWithoutChecksVersion(t *testing.T)
 		AuthorKeys:      map[string]string{"custom-auth": base64.RawURLEncoding.EncodeToString(authPub)},
 		AllowThirdParty: true,
 		AllowUnsigned:   false,
+		AllowLocal:      true,
 		Enabled:         true,
 	}
 
@@ -1060,12 +1073,12 @@ func TestAddonManagerDefaultSSRFHygiene(t *testing.T) {
 		}
 	}
 
-	// Redirect responses must never be followed and httptest loopback remains reachable.
+	// Redirect responses must never be followed and httptest loopback remains reachable with AllowLocal opt-in.
 	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
 	}))
 	defer redirectSrv.Close()
-	if _, status, err := mgr.downloadBounded(ctx, redirectSrv.URL+"/keys.json", 1024); err != nil || status != http.StatusFound {
+	if _, status, err := mgr.downloadBounded(withAllowLocalRegistry(ctx, true), redirectSrv.URL+"/keys.json", 1024); err != nil || status != http.StatusFound {
 		t.Fatalf("redirect response = (%d, %v), want (302, nil) without following redirect", status, err)
 	}
 }
@@ -1257,5 +1270,47 @@ func TestStoreRefreshElapsedDeadlineBeforeCancellation(t *testing.T) {
 	_, err := consumer.fetch(ctx)
 	if calls != 0 || !errors.Is(err, ErrCatalogUnavailable) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("requests after deadline = %d, err = %v", calls, err)
+	}
+}
+
+func TestResolveArtifactURLPinsOrigin(t *testing.T) {
+	src := RegistrySource{ID: "reg", BaseURL: "https://plugins.example.com"}
+	if got, err := resolveArtifactURL(src, "https://plugins.example.com:443/artifacts/a.tar.gz"); err != nil || got != "https://plugins.example.com:443/artifacts/a.tar.gz" {
+		t.Fatalf("same-origin deliveryRef = (%q, %v)", got, err)
+	}
+	for _, bad := range []string{
+		"https://evil.example.com/artifacts/a.tar.gz",
+		"http://plugins.example.com/artifacts/a.tar.gz",
+		"http://169.254.169.254/latest/meta-data/",
+	} {
+		if got, err := resolveArtifactURL(src, bad); err == nil {
+			t.Fatalf("resolveArtifactURL(%q) = %q, want error", bad, got)
+		}
+	}
+}
+
+func TestConfiguredRegistryAllowsLocalCanonicalizesDefaultPorts(t *testing.T) {
+	cfg := RegistryConfig{
+		SchemaVersion: 1,
+		Registries: []RegistrySource{
+			{ID: "lan-http", BaseURL: "http://192.168.1.10", Enabled: true, AllowLocal: true},
+			{ID: "lan-https", BaseURL: "https://192.168.1.20:443", Enabled: true, AllowLocal: true},
+			{ID: "lan-disabled", BaseURL: "http://192.168.1.30", Enabled: false, AllowLocal: true},
+		},
+	}
+	if !configuredRegistryAllowsLocal(cfg, "http://192.168.1.10:80/keys.json") {
+		t.Fatal("expected http://192.168.1.10:80 to match http://192.168.1.10")
+	}
+	if !configuredRegistryAllowsLocal(cfg, "https://192.168.1.20/keys.json") {
+		t.Fatal("expected https://192.168.1.20 to match https://192.168.1.20:443")
+	}
+	if configuredRegistryAllowsLocal(cfg, "http://192.168.1.10:8080/keys.json") {
+		t.Fatal("expected non-default port :8080 to be rejected")
+	}
+	if configuredRegistryAllowsLocal(cfg, "https://192.168.1.10/keys.json") {
+		t.Fatal("expected scheme mismatch to be rejected")
+	}
+	if configuredRegistryAllowsLocal(cfg, "http://192.168.1.30:80/keys.json") {
+		t.Fatal("expected disabled registry to be rejected")
 	}
 }

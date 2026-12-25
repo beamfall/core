@@ -190,7 +190,7 @@ func deviceDecodeSampleArgs(source string, class TransferClass) []string {
 		transfer = "arib-std-b67"
 	}
 	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi"}
-	args = append(args, inputProtocolArgs()...)
+	args = append(args, syntheticInputArgs()...)
 	return append(args,
 		"-i", fmt.Sprintf("nullsrc=s=%[1]dx%[1]d:r=1:d=0.1", deviceDecodeSampleSize),
 		"-frames:v", "1",

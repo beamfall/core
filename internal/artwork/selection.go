@@ -226,7 +226,7 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 	for _, entry := range entries {
 		path := filepath.Join(dir, selectionDir, entry.Name())
 		if entry.IsDir() && strings.HasPrefix(entry.Name(), unverifiedPosterPrefix) {
-			unverified = append(unverified, path)
+			unverified = append(unverified, entry.Name())
 			continue
 		}
 		journal, applied := strings.CutSuffix(path, appliedSelectionSuffix)
@@ -246,12 +246,20 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 		return err
 	}
 	// A completed repair or a new catalog decision supersedes these copies.
-	for _, path := range unverified {
-		if err := os.RemoveAll(path); err != nil {
+	if len(unverified) > 0 {
+		root, err := os.OpenRoot(s.dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-	}
-	if len(unverified) > 0 {
+		defer root.Close()
+		for _, name := range unverified {
+			if err := root.RemoveAll(filepath.Join(string(id), selectionDir, name)); err != nil {
+				return err
+			}
+		}
 		return syncDir(filepath.Join(dir, selectionDir))
 	}
 	return nil
@@ -658,9 +666,25 @@ func (s *Service) FinishLibraryArtworkPublications(ctx context.Context, owner st
 // DiscardArtworkPublications removes interrupted plaintext staging while the
 // store keeps the Media ineligible for plaintext writes.
 func (s *Service) DiscardArtworkPublications(ids []store.MediaID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	for _, id := range ids {
+		if !validArtworkID(string(id)) {
+			return fmt.Errorf("artwork: invalid media id %q", id)
+		}
+	}
+	root, err := os.OpenRoot(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	for _, id := range ids {
 		dir := filepath.Dir(s.PosterPath(id))
-		if err := os.RemoveAll(filepath.Join(dir, selectionDir)); err != nil {
+		if err := root.RemoveAll(filepath.Join(string(id), selectionDir)); err != nil {
 			return err
 		}
 		for _, stagingDir := range []string{dir, filepath.Join(dir, uploadedCandidateDir)} {

@@ -41,6 +41,10 @@ func parsedMediaTitle(parser FilenameParser, path string, probe ParseProbe, pars
 // An unchanged group can reuse the persisted timeline. Fresh probes,
 // regrouping, and legacy rows without a precise total rebuild it.
 func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prober, parser FilenameParser, parts []parsedPartImport, media store.Media, files []store.MediaFile, observedAt time.Time) error {
+	return ensurePartBoundaryMarkersInRoot(ctx, "", nil, st, prober, parser, parts, media, files, observedAt)
+}
+
+func ensurePartBoundaryMarkersInRoot(ctx context.Context, rootDir string, approved *approvedScanDirs, st *store.Store, prober Prober, parser FilenameParser, parts []parsedPartImport, media store.Media, files []store.MediaFile, observedAt time.Time) error {
 	multiPart := len(parts) > 1
 	anyProbed := false
 	for _, part := range parts {
@@ -120,7 +124,7 @@ func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prob
 			}
 			// A cue sheet can arrive after the audio it describes was
 			// catalogued, like any other sidecar.
-			chapters := cueMarkersForPart(parts[0].imported.Path, int64(max(target, mediaDuration))*1000)
+			chapters := cueMarkersForPartInRoot(rootDir, approved, parts[0].imported.Path, int64(max(target, mediaDuration))*1000)
 			if len(chapters) == 0 {
 				return nil
 			}
@@ -138,6 +142,17 @@ func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prob
 		if !part.probed {
 			if prober == nil {
 				return nil
+			}
+			// Re-verify confinement immediately before ffprobe execve (residual
+			// check-to-execve window remains because cross-platform ffprobe
+			// accepts a path rather than a Go fd).
+			if rootDir != "" {
+				if f, err := openRegularScanFileInRoot(rootDir, approved, part.imported.Path); err != nil {
+					slog.Warn("scan: part-boundary marker probe refused", "path", part.imported.Path, "error", err.Error())
+					return nil
+				} else {
+					_ = f.Close()
+				}
 			}
 			probeCtx, probeCancel := context.WithTimeout(ctx, probeTimeout)
 			probe, err := prober.Probe(probeCtx, part.imported.Path)
@@ -173,7 +188,7 @@ func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prob
 	}
 	hasChapters := hasEmbeddedChapters
 	if !hasEmbeddedChapters {
-		if cueMarkers := cueMarkersForPart(prepared[0].imported.Path, prepared[0].durationMillis); len(cueMarkers) > 0 {
+		if cueMarkers := cueMarkersForPartInRoot(rootDir, approved, prepared[0].imported.Path, prepared[0].durationMillis); len(cueMarkers) > 0 {
 			chapters = cueMarkers
 			hasChapters = true
 		}
@@ -190,8 +205,8 @@ func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prob
 
 // cueMarkersForPart is cueChaptersForPart with a refused cue sheet logged and
 // read as none.
-func cueMarkersForPart(path string, durationMillis int64) []store.Marker {
-	markers, err := cueChaptersForPart(path, durationMillis)
+func cueMarkersForPartInRoot(rootDir string, approved *approvedScanDirs, path string, durationMillis int64) []store.Marker {
+	markers, err := cueChaptersForPartInRoot(rootDir, approved, path, durationMillis)
 	if err != nil {
 		slog.Warn("scan: cue sheet refused", "path", cuePathForPart(path), "error", err.Error())
 		return nil

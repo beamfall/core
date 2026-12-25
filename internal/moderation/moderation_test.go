@@ -298,3 +298,33 @@ func TestReportCleanupPostRenameSyncFailureReturnsNilWithoutDuplicate(t *testing
 		t.Fatalf("reports = %d, want 1", got)
 	}
 }
+
+func TestBlockEnforcesPerProfileCapWithoutStarvingOthers(t *testing.T) {
+	origPerProfile := maxBlocksPerProfile
+	origGlobal := maxBlocks
+	maxBlocksPerProfile = 2
+	maxBlocks = 10
+	defer func() {
+		maxBlocksPerProfile = origPerProfile
+		maxBlocks = origGlobal
+	}()
+
+	svc, err := Open(tempStore(t), ContactInfo{})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	p1 := Scope{ProfileID: "p1", DeviceID: "d1"}
+	p2 := Scope{ProfileID: "p2", DeviceID: "d2"}
+
+	for _, id := range []string{"m1", "m2"} {
+		if err := svc.Block(p1, BlockRequest{TargetType: "media", TargetID: id}); err != nil {
+			t.Fatalf("Block(%s): %v", id, err)
+		}
+	}
+	if err := svc.Block(p1, BlockRequest{TargetType: "media", TargetID: "m3"}); !errors.Is(err, ErrBlockLimit) {
+		t.Fatalf("p1 3rd block = %v, want ErrBlockLimit", err)
+	}
+	if err := svc.Block(p2, BlockRequest{TargetType: "media", TargetID: "m3"}); err != nil {
+		t.Fatalf("p2 block should succeed when only p1 hit per-profile cap: %v", err)
+	}
+}

@@ -11,12 +11,54 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
+
+// pushSpecialUsePrefixes mirrors internal/scrape.specialUsePrefixes so
+// internal/push remains a leaf package per ARCHITECTURE.md §4.
+var pushSpecialUsePrefixes = mustPushSpecialUsePrefixes(
+	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+	"169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24",
+	"192.31.196.0/24", "192.52.193.0/24", "192.88.99.0/24", "192.168.0.0/16",
+	"192.175.48.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
+	"224.0.0.0/4", "240.0.0.0/4",
+	"::/96", "::/128", "::1/128", "::ffff:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48",
+	"100::/64", "100:0:0:1::/64", "2001::/23", "2001:db8::/32", "2002::/16",
+	"2620:4f:8000::/48", "3fff::/20", "5f00::/16", "fc00::/7", "fe80::/10",
+	"fec0::/10", "ff00::/8",
+)
+
+func mustPushSpecialUsePrefixes(raw ...string) []netip.Prefix {
+	prefixes := make([]netip.Prefix, len(raw))
+	for i, value := range raw {
+		prefixes[i] = netip.MustParsePrefix(value)
+	}
+	return prefixes
+}
+
+func isPublicPushIP(ip net.IP) bool {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return false
+	}
+	addr = addr.WithZone("").Unmap()
+	if !addr.IsGlobalUnicast() {
+		return false
+	}
+	for _, prefix := range pushSpecialUsePrefixes {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+	return true
+}
 
 // The three real dispatch backends. Each signs with the
 // operator's credential (passed in by the composition root from the 0600 secure
@@ -61,10 +103,49 @@ type apnsBackend struct {
 	jwtIssued time.Time
 }
 
-// NewAPNsBackend builds the APNs backend. client defaults to http.DefaultClient.
+const defaultPushHTTPTimeout = 15 * time.Second
+
+func newHardenedPushClient(publicOnly bool) *http.Client {
+	dialer := &net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	if publicOnly {
+		dialer.Control = func(_, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return errors.New("push: refused dial to unparseable address")
+			}
+			ip := net.ParseIP(host)
+			if !isPublicPushIP(ip) {
+				return errors.New("push: refused dial to non-public address")
+			}
+			return nil
+		}
+	}
+	transport := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          4,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
+	return &http.Client{
+		Timeout:   defaultPushHTTPTimeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// NewAPNsBackend builds the APNs backend. client defaults to a hardened
+// proxy-free, no-redirect, timeout-bounded HTTP client.
 func NewAPNsBackend(cfg APNsConfig, client Doer) *apnsBackend {
 	if client == nil {
-		client = http.DefaultClient
+		client = newHardenedPushClient(false)
 	}
 	return &apnsBackend{cfg: cfg, client: client, now: time.Now}
 }
@@ -171,10 +252,11 @@ type fcmBackend struct {
 	tokenExpiry time.Time
 }
 
-// NewFCMBackend builds the FCM v1 backend. client defaults to http.DefaultClient.
+// NewFCMBackend builds the FCM v1 backend. client defaults to a hardened
+// proxy-free, no-redirect, timeout-bounded HTTP client.
 func NewFCMBackend(cfg FCMConfig, client Doer) *fcmBackend {
 	if client == nil {
-		client = http.DefaultClient
+		client = newHardenedPushClient(false)
 	}
 	now := time.Now
 	if cfg.now != nil {
@@ -315,11 +397,12 @@ type webPushBackend struct {
 	now    func() time.Time
 }
 
-// NewWebPushBackend builds the Web Push backend. client defaults to
-// http.DefaultClient.
+// NewWebPushBackend builds the Web Push backend. client defaults to a
+// hardened proxy-free, no-redirect, timeout-bounded client with public-only
+// dial control.
 func NewWebPushBackend(cfg WebPushConfig, client Doer) *webPushBackend {
 	if client == nil {
-		client = http.DefaultClient
+		client = newHardenedPushClient(true)
 	}
 	now := time.Now
 	if cfg.now != nil {

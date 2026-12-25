@@ -601,9 +601,12 @@ func hwAccelProbeArgs(encode HWAccelEncode) []string {
 	args := []string{
 		"-v", "error",
 		"-f", "lavfi",
+	}
+	args = append(args, syntheticInputArgs()...)
+	args = append(args,
 		"-i", probeSource,
 		"-frames:v", "1",
-	}
+	)
 	if accel == HWAccelQSV {
 		// The probe initialises QSV on the selected node exactly as the encode
 		// does (CORE-2092), so a pass proves the GPU the encode will use.
@@ -614,10 +617,13 @@ func hwAccelProbeArgs(encode HWAccelEncode) []string {
 			"-v", "error",
 			"-vaapi_device", vaapiDevicePath(),
 			"-f", "lavfi",
+		}
+		args = append(args, syntheticInputArgs()...)
+		args = append(args,
 			"-i", probeSource,
 			"-frames:v", "1",
 			"-vf", "format=nv12,hwupload",
-		}
+		)
 	}
 	args = append(args, "-c:v", encoder)
 	if encode.LowPower && hwAccelLowPowerCapable(accel) {

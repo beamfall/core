@@ -68,14 +68,15 @@ const (
 	// is the preview's audit id. ActivityScanPreviewCommit audits the commit
 	// that spent the preview's token, under the OperationID "<audit id>.commit".
 	// Both carry the Library id in TargetID.
-	ActivityScanPreview         = "scan.preview"
-	ActivityScanPreviewCommit   = "scan.preview_commit"
-	ActivityPathPickerRootAdded = "path_picker.root_added"
-	ActivityLibraryPreviewClips = "library.preview_clips"
-	ActivityLibraryShowOnHome   = "library.show_on_home"
-	ActivityLibraryWatchHistory = "library.watch_history"
-	ActivityLibraryRestriction  = "library.restriction"
-	ActivityLibraryIcon         = "library.icon"
+	ActivityScanPreview                   = "scan.preview"
+	ActivityScanPreviewCommit             = "scan.preview_commit"
+	ActivityPathPickerRootAdded           = "path_picker.root_added"
+	ActivityLibraryPreviewClips           = "library.preview_clips"
+	ActivityLibraryShowOnHome             = "library.show_on_home"
+	ActivityLibraryWatchHistory           = "library.watch_history"
+	ActivityLibraryFollowExternalSymlinks = "library.follow_external_symlinks"
+	ActivityLibraryRestriction            = "library.restriction"
+	ActivityLibraryIcon                   = "library.icon"
 	// ActivityLibraryRestore audits bringing a soft-deleted Library back;
 	// ActivityLibraryPurge audits removing one for good, by an admin or by the
 	// retention sweep. Both carry the Library id in TargetID.
