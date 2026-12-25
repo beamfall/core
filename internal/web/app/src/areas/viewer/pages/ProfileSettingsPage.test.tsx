@@ -388,6 +388,53 @@ describe("ProfileSettingsPage", () => {
     SLOW_FLOW_TIMEOUT,
   );
 
+  it(
+    "applies bfp plugin skins through theme.preset (never theme.selected) and clears cleanly back to a preset",
+    async () => {
+      const user = userEvent.setup();
+      vi.mocked(fetchThemes).mockResolvedValue([
+        {
+          themeID: "bfp:demo.pack:sunset",
+          document: JSON.stringify({
+            schema_version: 3,
+            name: "Sunset Skin",
+            color_overrides: { dark: { "bg-root": "#101018" } },
+          }),
+          selected: false,
+          ...THEME_TIMES,
+        },
+      ]);
+      vi.mocked(setClientPref).mockResolvedValue(undefined as never);
+      renderPage();
+
+      await user.click(await screen.findByLabelText("Theme"));
+      await user.click(await screen.findByRole("option", { name: "Sunset Skin" }));
+      await waitFor(() =>
+        expect(setClientPref).toHaveBeenCalledWith("theme.preset", "bfp:demo.pack:sunset"),
+      );
+      expect(setClientPref).not.toHaveBeenCalledWith("theme.selected", "bfp:demo.pack:sunset");
+      expect(setClientPref).toHaveBeenCalledTimes(1);
+      expect(document.documentElement.style.getPropertyValue("--theme-dark-bg-root")).toBe(
+        "#101018",
+      );
+      expect(screen.getByLabelText("Theme")).toHaveTextContent("Sunset Skin");
+
+      vi.mocked(setClientPref).mockClear();
+      await user.click(screen.getByLabelText("Theme"));
+      await user.click(await screen.findByRole("option", { name: "Tide" }));
+      await waitFor(() => expect(setClientPref).toHaveBeenCalledWith("theme.preset", "tide"));
+      expect(setClientPref).not.toHaveBeenCalledWith("theme.selected", "");
+      expect(setClientPref).toHaveBeenCalledTimes(1);
+      expect(screen.getByLabelText("Theme")).toHaveTextContent("Tide");
+      expect(JSON.parse(localStorage.getItem("beamfall.web.appearance.v1") ?? "{}")).toEqual({
+        scheme: "dark",
+        preset: "tide",
+      });
+      localStorage.clear();
+    },
+    SLOW_FLOW_TIMEOUT,
+  );
+
   it("picks an accent over the theme, saves it to the Profile and clears it (CORE-1184)", async () => {
     const user = userEvent.setup();
     vi.mocked(setClientPref).mockResolvedValue(undefined as never);

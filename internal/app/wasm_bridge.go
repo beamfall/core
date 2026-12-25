@@ -638,7 +638,7 @@ func resolveWASMGrantScope(ctx context.Context, st *store.Store, pluginID sdk.ID
 
 func narrowWASMGrantFilter(ctx context.Context, st *store.Store, matched store.PluginGrantRow) (store.LibraryFilter, store.ProfileID, error) {
 	if matched.AllLibraries {
-		if matched.BoundProfileID == "" {
+		if strings.TrimSpace(string(matched.BoundProfileID)) == "" {
 			return store.LibraryFilter{AllLibraries: true, Revealed: false}, "", nil
 		}
 		profileFilter, err := profileUnrevealedFilter(ctx, st, string(matched.BoundProfileID))
