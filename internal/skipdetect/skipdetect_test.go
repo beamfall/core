@@ -556,6 +556,22 @@ func TestFingerprintDoesNotReplaceChapterSegments(t *testing.T) {
 			t.Fatalf("credits = %+v, want the fingerprint match", credits)
 		}
 	}
+
+	// The other way round: credits named by a chapter, the intro only heard.
+	det.chaptersByPath[pathA] = []ffmpeg.Chapter{{StartSeconds: 1700, EndSeconds: 1790, Title: "End Credits"}}
+	if err := st.ReplaceDetectedMarkers(context.Background(), a.ID, MethodChapterImport, nil, serverFilter, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DetectForMedia(context.Background(), a.ID); err != nil {
+		t.Fatalf("DetectForMedia: %v", err)
+	}
+	markers := markersOf(t, st, a.ID)
+	if credits, ok := segmentOfKind(markers, "credits"); !ok || credits.Method != MethodChapterImport || credits.StartSeconds != 1700 {
+		t.Fatalf("credits = %+v, want the chapter's [1700,1790]", credits)
+	}
+	if intro, ok := segmentOfKind(markers, "intro"); !ok || intro.Method != MethodFingerprint {
+		t.Fatalf("intro = %+v, want the fingerprint match", intro)
+	}
 }
 
 func TestFingerprintSweepInvalidatesLegacyCreditsWithoutSiblings(t *testing.T) {
