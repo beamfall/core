@@ -337,3 +337,28 @@ func TestCombineMediaKeepsUnplayedPartsUnwatched(t *testing.T) {
 		})
 	}
 }
+
+// TestCombineMediaWithUnknownRuntimeIsNotWatched: without the first disc's
+// runtime there is no resume point to carry, but an unplayed disc two still
+// keeps the combined Media from reading watched.
+func TestCombineMediaWithUnknownRuntimeIsNotWatched(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	disc1, disc2, _, _ := partEditFixture(t, st)
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media SET duration_seconds = 0 WHERE id = ?`, disc1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{ProfileID: "profile-default", MediaID: disc1}, true, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CombineMedia(ctx, disc1, []MediaID{disc2}, LibraryFilter{Revealed: true, AllLibraries: true}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	progress, ok, err := st.PlaybackProgressFor(ctx, "profile-default", disc1)
+	if err != nil || !ok || progress.Watched || progress.PositionSeconds != 0 || progress.PlayCount != 1 {
+		t.Fatalf("combined progress = %+v ok=%v err=%v, want unwatched from the start with one play", progress, ok, err)
+	}
+	if err := st.rebuildEngagementProjections(ctx); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+}

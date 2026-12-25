@@ -885,7 +885,8 @@ func partTitle(fingerprint string, ctx context.Context, tx *sql.Tx) string {
 // and watchlist entries onto target without overwriting target's own, and
 // carries each Profile's resume point to target at offset when mapped. The
 // newer of the two resume points wins; the combined Media counts as watched
-// only when both were.
+// only when both were. Without a mapping there is no resume point to carry, so
+// only a finished target is changed: it reads unwatched from the start again.
 func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target MediaID, offset, sourceDuration, total int, mapped bool) error {
 	for _, stmt := range []string{
 		`INSERT OR IGNORE INTO media_favorite(profile_id, media_id, favorited_at_ms)
@@ -900,9 +901,6 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 		if _, err := tx.ExecContext(ctx, stmt, target, source); err != nil {
 			return err
 		}
-	}
-	if !mapped {
-		return nil
 	}
 	events, err := versionMergeProgressEventsTx(ctx, tx, source, target, true)
 	if err != nil {
@@ -933,9 +931,11 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 		`, event.ProfileID, target).Scan(&current.position, &current.playCount, &current.watched,
 			&current.hidden, &current.updated, &current.lastPlayed)
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
-		case err != nil:
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return err
+		case !mapped && (err != nil || !current.watched || event.Watched):
+			continue
+		case err != nil:
 		default:
 			watched = current.watched && event.Watched
 			if current.watched {
@@ -949,6 +949,9 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 			if current.lastPlayed.Valid && (event.LastPlayedAtMS == nil || current.lastPlayed.Int64 > *event.LastPlayedAtMS) {
 				event.LastPlayedAtMS = &current.lastPlayed.Int64
 			}
+		}
+		if !mapped {
+			position = 0
 		}
 		event.PositionSeconds, event.Watched, event.PlayCount, event.ExplicitCount = position, watched, playCount, playCount
 		// The source's own runtime would sit behind the mapped position; the
