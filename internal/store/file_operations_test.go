@@ -114,7 +114,7 @@ func TestApplyFileMovesTxCompensatesInReverseOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := applyFileMovesTx(ctx, tx, "batch-reverse-compensation", plan); err == nil || !strings.Contains(err.Error(), "injected move journal failure") {
+	if _, err := applyFileMovesTx(ctx, tx, "batch-reverse-compensation", plan, time.Now().UTC()); err == nil || !strings.Contains(err.Error(), "injected move journal failure") {
 		t.Fatalf("applyFileMovesTx err = %v, want injected failure", err)
 	}
 

@@ -3,6 +3,9 @@ package playback
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -407,5 +410,430 @@ func TestPromotedSharedFollowerCutoffStaysOpen(t *testing.T) {
 	case <-follower.cutoffDone():
 		t.Fatal("promoted follower cutoffDone closed when old leader detached")
 	default:
+	}
+}
+
+func TestSharedEncoderFollowerExitStoppedReturnsArtifactChanged(t *testing.T) {
+	transcoder := &fakeTranscoder{}
+	s := newTestSessions(t, transcoder, t.TempDir(), nil)
+	rung := Rung{ID: "720p", Height: 720, VideoKbps: 4000}
+
+	leaderDir := t.TempDir()
+	followerDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(leaderDir, rung.ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(followerDir, rung.ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	leaderCtx, leaderCancel := context.WithCancel(context.Background())
+	defer leaderCancel()
+	followerCtx, followerCancel := context.WithCancel(context.Background())
+	defer followerCancel()
+
+	exited := make(chan struct{})
+	close(exited)
+	leaderRun := &encoderRun{
+		exited:    exited,
+		reaped:    make(chan struct{}),
+		hasReason: true,
+		outcome:   exitStopped,
+	}
+	leader := &hlsSession{
+		key:              SessionKey{SessionID: "sess-a", MediaID: "m1", ProfileCapability: "web"},
+		profile:          "prof-1",
+		library:          "lib-1",
+		dir:              leaderDir,
+		scratch:          &scratchPath{name: "leader", state: scratchLive, cutoff: make(chan struct{})},
+		cutoffCtx:        leaderCtx,
+		cancelCutoff:     leaderCancel,
+		state:            sessionRunning,
+		currentRung:      rung.ID,
+		baseSegment:      0,
+		frontier:         0,
+		sourceGeneration: "fp1",
+		run:              leaderRun,
+		admitted:         true,
+		rungs:            []Rung{rung},
+		durationSeconds:  60,
+	}
+	leaderRun.session = leader
+
+	follower := &hlsSession{
+		key:              SessionKey{SessionID: "sess-b", MediaID: "m1", ProfileCapability: "web"},
+		profile:          "prof-1",
+		library:          "lib-1",
+		dir:              followerDir,
+		scratch:          &scratchPath{name: "follower", state: scratchLive, cutoff: make(chan struct{})},
+		cutoffCtx:        followerCtx,
+		cancelCutoff:     followerCancel,
+		state:            sessionRunning,
+		sourceGeneration: "fp1",
+		admitted:         true,
+		rungs:            []Rung{rung},
+		durationSeconds:  60,
+	}
+
+	s.mu.Lock()
+	s.sessions[leader.key] = leader
+	s.sessions[follower.key] = follower
+	t.Cleanup(func() {
+		s.mu.Lock()
+		delete(s.sessions, leader.key)
+		delete(s.sessions, follower.key)
+		s.mu.Unlock()
+	})
+	leader.proc = &ffmpeg.HLSProcess{}
+	s.reserveEncoderLocked(leader)
+	s.registerSharedLeaderLocked(leader, rung)
+	if got := s.attachSharedGroupLocked(follower, rung, 1); got != leader {
+		s.mu.Unlock()
+		t.Fatalf("attachSharedGroupLocked = %v, want leader", got)
+	}
+	s.mu.Unlock()
+
+	leaderPath := filepath.Join(leaderDir, rung.ID, "seg00001.m4s")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := s.waitForEncoder(ctx, follower.key, follower, rung, 1, true, leaderPath, leaderRun, nil)
+	if !errors.Is(err, ErrArtifactChanged) {
+		t.Fatalf("waitForEncoder(attached follower) err = %v, want ErrArtifactChanged", err)
+	}
+	if got := transcoder.startCount(); got != 0 {
+		t.Fatalf("attached follower spawned %d encoders, want 0", got)
+	}
+
+	// Even after the follower has been detached (e.g. group dissolved on a
+	// leader rung switch), watching the leader's stopped run against leaderDir
+	// must still return ErrArtifactChanged instead of spawning in followerDir.
+	s.mu.Lock()
+	s.detachFromSharedGroupLocked(follower)
+	s.mu.Unlock()
+	_, err = s.waitForEncoder(ctx, follower.key, follower, rung, 1, true, leaderPath, leaderRun, nil)
+	if !errors.Is(err, ErrArtifactChanged) {
+		t.Fatalf("waitForEncoder(detached follower) err = %v, want ErrArtifactChanged", err)
+	}
+	if got := transcoder.startCount(); got != 0 {
+		t.Fatalf("detached follower spawned %d encoders, want 0", got)
+	}
+}
+
+func TestSharedEncoderRegisterLeaderAfterRungSwitch(t *testing.T) {
+	s := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), nil)
+	rung720 := Rung{ID: "720p", Height: 720, VideoKbps: 4000}
+	rung480 := Rung{ID: "480p", Height: 480, VideoKbps: 1500}
+
+	leaderDir := t.TempDir()
+	followerDir := t.TempDir()
+	leaderProc := &ffmpeg.HLSProcess{}
+	leaderRun := &encoderRun{exited: make(chan struct{}), reaped: make(chan struct{})}
+	leader := &hlsSession{
+		key:              SessionKey{SessionID: "sess-a", MediaID: "m1", ProfileCapability: "web"},
+		profile:          "prof-1",
+		library:          "lib-1",
+		dir:              leaderDir,
+		scratch:          &scratchPath{name: "leader", state: scratchLive, cutoff: make(chan struct{})},
+		state:            sessionRunning,
+		currentRung:      rung720.ID,
+		baseSegment:      0,
+		frontier:         2,
+		sourceGeneration: "fp1",
+		proc:             leaderProc,
+		run:              leaderRun,
+		admitted:         true,
+		rungs:            []Rung{rung720, rung480},
+	}
+	leaderRun.session = leader
+	follower := &hlsSession{
+		key:              SessionKey{SessionID: "sess-b", MediaID: "m1", ProfileCapability: "web"},
+		profile:          "prof-1",
+		library:          "lib-1",
+		dir:              followerDir,
+		scratch:          &scratchPath{name: "follower", state: scratchLive, cutoff: make(chan struct{})},
+		state:            sessionRunning,
+		sourceGeneration: "fp1",
+		admitted:         true,
+		rungs:            []Rung{rung720, rung480},
+	}
+	viewer480 := &hlsSession{
+		key:              SessionKey{SessionID: "sess-c", MediaID: "m1", ProfileCapability: "web"},
+		profile:          "prof-1",
+		library:          "lib-1",
+		dir:              t.TempDir(),
+		scratch:          &scratchPath{name: "viewer480", state: scratchLive, cutoff: make(chan struct{})},
+		state:            sessionRunning,
+		sourceGeneration: "fp1",
+		admitted:         true,
+		rungs:            []Rung{rung720, rung480},
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reserveEncoderLocked(leader)
+	key720, ok := s.sharedKeyFor(leader, rung720)
+	if !ok {
+		t.Fatal("sharedKeyFor(720p) failed")
+	}
+	key480, ok := s.sharedKeyFor(leader, rung480)
+	if !ok {
+		t.Fatal("sharedKeyFor(480p) failed")
+	}
+	s.registerSharedLeaderLocked(leader, rung720)
+	if got := s.attachSharedGroupLocked(follower, rung720, 1); got != leader {
+		t.Fatalf("attachSharedGroupLocked(720p) = %v, want leader", got)
+	}
+	beforeVer := follower.artifactVersion
+
+	// Leader switches from 720p to 480p and re-registers.
+	leader.currentRung = rung480.ID
+	s.registerSharedLeaderLocked(leader, rung480)
+
+	if _, stale := s.sharedGroups[key720]; stale {
+		t.Fatal("stale 720p sharedGroups entry remained after rendition switch")
+	}
+	g480 := s.sharedGroups[key480]
+	if g480 == nil || g480.leader != leader {
+		t.Fatalf("sharedGroups[480p] = %+v, want leader", g480)
+	}
+	if len(g480.leases) != 1 {
+		t.Fatalf("sharedGroups[480p].leases len = %d, want 1", len(g480.leases))
+	}
+	if leader.dir != leaderDir || leader.proc != leaderProc || leader.run != leaderRun || !leader.charged {
+		t.Fatal("leader lost ownership of its encoder/dir/charge on rung switch")
+	}
+	if follower.sharedGroup != nil || follower.sharedDir != "" {
+		t.Fatalf("old 720p follower stayed attached: group=%v sharedDir=%q", follower.sharedGroup, follower.sharedDir)
+	}
+	if follower.artifactVersion == beforeVer {
+		t.Fatal("old 720p follower artifactVersion did not bump when dissolved")
+	}
+	if got := s.attachSharedGroupLocked(viewer480, rung480, 1); got != leader {
+		t.Fatalf("attachSharedGroupLocked(480p viewer) = %v, want leader", got)
+	}
+
+	// Re-registering under the same key keeps active followers attached.
+	s.registerSharedLeaderLocked(leader, rung480)
+	if viewer480.sharedGroup != g480 || viewer480.sharedDir != leaderDir {
+		t.Fatal("same-key registerSharedLeaderLocked disturbed existing follower")
+	}
+
+	// Becoming non-shareable dissolves the group cleanly.
+	leader.degraded = true
+	s.registerSharedLeaderLocked(leader, rung480)
+	if _, stale := s.sharedGroups[key480]; stale {
+		t.Fatal("sharedGroups[480p] remained after leader became non-shareable")
+	}
+	if leader.sharedGroup != nil || viewer480.sharedGroup != nil || viewer480.sharedDir != "" {
+		t.Fatal("group members stayed attached after non-shareable dissolution")
+	}
+}
+
+func TestSharedEncoderOpenPlainFollowerDetachRace(t *testing.T) {
+	s := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), nil)
+	rung := Rung{ID: "720p", Height: 720, VideoKbps: 4000}
+
+	leaderDir := t.TempDir()
+	followerDir := t.TempDir()
+	seedScratchFile(t, filepath.Join(leaderDir, masterPlaylistName))
+	seedScratchFile(t, filepath.Join(followerDir, masterPlaylistName))
+	seedScratchFile(t, filepath.Join(leaderDir, rung.ID, "seg00001.m4s"))
+	seedScratchFile(t, filepath.Join(followerDir, rung.ID, "seg00001.m4s"))
+	if err := os.WriteFile(filepath.Join(leaderDir, masterPlaylistName), []byte("leader-master"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(followerDir, masterPlaylistName), []byte("follower-master"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leaderDir, rung.ID, "seg00001.m4s"), []byte("leader-seg1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(followerDir, rung.ID, "seg00001.m4s"), []byte("follower-seg1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	leaderCtx, leaderCancel := context.WithCancel(context.Background())
+	defer leaderCancel()
+	followerCtx, followerCancel := context.WithCancel(context.Background())
+	defer followerCancel()
+
+	leader := &hlsSession{
+		key:              SessionKey{SessionID: "sess-a", MediaID: "m1", ProfileCapability: "web"},
+		profile:          "prof-1",
+		library:          "lib-1",
+		dir:              leaderDir,
+		scratch:          &scratchPath{name: "leader", state: scratchLive, cutoff: make(chan struct{})},
+		cutoffCtx:        leaderCtx,
+		cancelCutoff:     leaderCancel,
+		state:            sessionRunning,
+		currentRung:      rung.ID,
+		baseSegment:      0,
+		frontier:         2,
+		sourceGeneration: "fp1",
+		proc:             &ffmpeg.HLSProcess{},
+		run:              &encoderRun{exited: make(chan struct{}), reaped: make(chan struct{})},
+		admitted:         true,
+		rungs:            []Rung{rung},
+		durationSeconds:  60,
+	}
+	follower := &hlsSession{
+		key:              SessionKey{SessionID: "sess-b", MediaID: "m1", ProfileCapability: "web"},
+		profile:          "prof-1",
+		library:          "lib-1",
+		dir:              followerDir,
+		scratch:          &scratchPath{name: "follower", state: scratchLive, cutoff: make(chan struct{})},
+		cutoffCtx:        followerCtx,
+		cancelCutoff:     followerCancel,
+		state:            sessionRunning,
+		sourceGeneration: "fp1",
+		admitted:         true,
+		rungs:            []Rung{rung},
+		durationSeconds:  60,
+	}
+
+	s.mu.Lock()
+	s.sessions[leader.key] = leader
+	s.sessions[follower.key] = follower
+	t.Cleanup(func() {
+		s.mu.Lock()
+		delete(s.sessions, leader.key)
+		delete(s.sessions, follower.key)
+		s.mu.Unlock()
+	})
+	s.reserveEncoderLocked(leader)
+	s.registerSharedLeaderLocked(leader, rung)
+	if got := s.attachSharedGroupLocked(follower, rung, 1); got != leader {
+		s.mu.Unlock()
+		t.Fatalf("attachSharedGroupLocked = %v, want leader", got)
+	}
+	segVersion := follower.artifactVersion
+	s.mu.Unlock()
+
+	// 1. trackRun=true with ctx: detaching between resolve and OpenPlain re-resolves
+	// against followerDir instead of returning ErrNotFound (404).
+	segArtifact := &LiveArtifact{
+		manager:  s,
+		session:  follower,
+		scratch:  follower.scratch,
+		path:     filepath.Join(leaderDir, rung.ID, "seg00001.m4s"),
+		dir:      leaderDir,
+		trackRun: true,
+		version:  segVersion,
+		ctx:      t.Context(),
+		name:     "720p/seg00001.m4s",
+		budget:   time.Second,
+		deadline: time.Now().Add(time.Second),
+	}
+	// 2. trackRun=false (master.m3u8) with ctx: resolves while attached to leaderDir.
+	masterObs, err := s.resolveArtifactPath(t.Context(), follower.key, follower, masterPlaylistName, time.Second)
+	if err != nil {
+		t.Fatalf("resolveArtifactPath(master): %v", err)
+	}
+	if masterObs.dir != leaderDir {
+		t.Fatalf("masterObs.dir = %q, want %q", masterObs.dir, leaderDir)
+	}
+	masterArtifact := &LiveArtifact{
+		manager:  s,
+		session:  follower,
+		scratch:  follower.scratch,
+		path:     masterObs.path,
+		dir:      masterObs.dir,
+		version:  masterObs.version,
+		ctx:      t.Context(),
+		name:     masterPlaylistName,
+		budget:   time.Second,
+		deadline: time.Now().Add(time.Second),
+	}
+	// 3. trackRun=true without ctx: returns ErrArtifactChanged, never ErrNotFound.
+	noCtxArtifact := &LiveArtifact{
+		manager:  s,
+		session:  follower,
+		scratch:  follower.scratch,
+		path:     filepath.Join(leaderDir, rung.ID, "seg00001.m4s"),
+		dir:      leaderDir,
+		trackRun: true,
+		version:  segVersion,
+	}
+
+	s.mu.Lock()
+	s.detachFromSharedGroupLocked(follower)
+	// Also stop leader's rung so retry resolves to followerDir rather than
+	// re-attaching to the same leader.
+	leader.currentRung = ""
+	s.mu.Unlock()
+
+	f, _, err := segArtifact.OpenPlain()
+	if err != nil {
+		t.Fatalf("segArtifact.OpenPlain after detach: %v", err)
+	}
+	data, _ := io.ReadAll(f)
+	_ = f.Close()
+	if string(data) != "follower-seg1" {
+		t.Fatalf("segArtifact content = %q, want %q", string(data), "follower-seg1")
+	}
+
+	mf, _, err := masterArtifact.OpenPlain()
+	if err != nil {
+		t.Fatalf("masterArtifact.OpenPlain after detach: %v", err)
+	}
+	mdata, _ := io.ReadAll(mf)
+	_ = mf.Close()
+	if string(mdata) != "follower-master" {
+		t.Fatalf("masterArtifact content = %q, want %q", string(mdata), "follower-master")
+	}
+
+	// Reverse race: resolved against followerDir, then concurrently attached
+	// to leaderDir before OpenPlain runs; OpenPlain retries and reads leaderDir.
+	s.mu.Lock()
+	leader.currentRung = rung.ID
+	reattachArtifact := &LiveArtifact{
+		manager:  s,
+		session:  follower,
+		scratch:  follower.scratch,
+		path:     filepath.Join(followerDir, rung.ID, "seg00001.m4s"),
+		dir:      followerDir,
+		trackRun: true,
+		version:  follower.artifactVersion,
+		ctx:      t.Context(),
+		name:     "720p/seg00001.m4s",
+		budget:   time.Second,
+		deadline: time.Now().Add(time.Second),
+	}
+	if got := s.attachSharedGroupLocked(follower, rung, 1); got != leader {
+		s.mu.Unlock()
+		t.Fatalf("re-attach = %v, want leader", got)
+	}
+	s.mu.Unlock()
+	rf, _, err := reattachArtifact.OpenPlain()
+	if err != nil {
+		t.Fatalf("reattachArtifact.OpenPlain: %v", err)
+	}
+	rdata, _ := io.ReadAll(rf)
+	_ = rf.Close()
+	if string(rdata) != "leader-seg1" {
+		t.Fatalf("reattachArtifact content = %q, want %q", string(rdata), "leader-seg1")
+	}
+
+	if _, _, err := noCtxArtifact.OpenPlain(); !errors.Is(err, ErrArtifactChanged) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("noCtxArtifact.OpenPlain err = %v, want ErrArtifactChanged (not ErrNotFound)", err)
+	}
+
+	// 4. Simulate detach happening strictly between validateVersion and sessionMediaDir
+	// (same version, mismatched claim.dir vs mediaDir).
+	s.mu.Lock()
+	s.detachFromSharedGroupLocked(follower)
+	currentVer := follower.artifactVersion
+	s.mu.Unlock()
+	raceArtifact := &LiveArtifact{
+		manager:  s,
+		session:  follower,
+		scratch:  follower.scratch,
+		path:     filepath.Join(leaderDir, rung.ID, "seg00001.m4s"),
+		dir:      leaderDir,
+		trackRun: true,
+		version:  currentVer,
+	}
+	if _, _, err := raceArtifact.OpenPlain(); !errors.Is(err, ErrArtifactChanged) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("raceArtifact.OpenPlain err = %v, want ErrArtifactChanged (not ErrNotFound)", err)
 	}
 }

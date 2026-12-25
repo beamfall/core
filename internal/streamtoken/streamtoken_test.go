@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -575,5 +576,156 @@ func TestLiveRenditionReadsOnlyLiveGrants(t *testing.T) {
 	hls := Grant{Target: TargetMediaHLS, FileFingerprint: "h264"}
 	if got := hls.LiveRendition(); got != "" {
 		t.Fatalf("non-live grant rendition = %q, want empty", got)
+	}
+}
+
+func TestNewServiceDefaultsClock(t *testing.T) {
+	service := NewService([]byte("test-key"), nil)
+	if service.now == nil {
+		t.Fatal("NewService with nil clock left now nil")
+	}
+	token, err := service.Issue(t.Context(), Grant{
+		Target:    TargetMediaDirect,
+		MediaID:   "media-alpha",
+		DeviceID:  "device-tv",
+		SessionID: "session-default",
+		ProfileID: "profile-default",
+		ExpiresAt: time.Now().Add(time.Minute),
+	})
+	if err != nil || token == "" {
+		t.Fatalf("Issue with default clock = %q, %v", token, err)
+	}
+}
+
+func TestPrepareIssueRejectsInvalidGrantsAndBounds(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	base := Grant{
+		Target:    TargetMediaDirect,
+		MediaID:   "media-alpha",
+		DeviceID:  "device-tv",
+		SessionID: "session-default",
+		ProfileID: "profile-default",
+		ExpiresAt: now.Add(time.Minute),
+	}
+
+	noKey := NewService(nil, func() time.Time { return now })
+	if _, _, err := noKey.PrepareIssue(t.Context(), base); err == nil || err.Error() != "stream token key is required" {
+		t.Fatalf("empty key error = %v", err)
+	}
+
+	service := NewService([]byte("test-key"), func() time.Time { return now })
+	for _, tc := range []struct {
+		name string
+		edit func(*Grant)
+		want string
+	}{
+		{"unknown target", func(g *Grant) { g.Target = Target("unknown") }, "stream token grant is incomplete"},
+		{"empty media", func(g *Grant) { g.MediaID = "" }, "stream token grant is incomplete"},
+		{"empty device", func(g *Grant) { g.DeviceID = "" }, "stream token grant is incomplete"},
+		{"empty session", func(g *Grant) { g.SessionID = "" }, "stream token grant is incomplete"},
+		{"empty profile", func(g *Grant) { g.ProfileID = "" }, "stream token grant is incomplete"},
+		{"expiry at now", func(g *Grant) { g.ExpiresAt = now }, "stream token expiry must be in the future"},
+		{"expiry in past", func(g *Grant) { g.ExpiresAt = now.Add(-time.Nanosecond) }, "stream token expiry must be in the future"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := base
+			tc.edit(&g)
+			if _, _, err := service.PrepareIssue(t.Context(), g); err == nil || err.Error() != tc.want {
+				t.Fatalf("PrepareIssue() error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("non-finite tempo fails marshal", func(t *testing.T) {
+		g := base
+		g.Tempo = math.NaN()
+		if _, _, err := service.PrepareIssue(t.Context(), g); err == nil {
+			t.Fatal("PrepareIssue accepted NaN tempo")
+		}
+	})
+
+	t.Run("exact MaxStreamTokenTTL preserved", func(t *testing.T) {
+		g := base
+		g.ExpiresAt = now.Add(MaxStreamTokenTTL)
+		token, err := service.Issue(t.Context(), g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := service.UnverifiedGrant(token, TargetMediaDirect)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !signed.ExpiresAt.Equal(g.ExpiresAt) {
+			t.Fatalf("expiry = %s, want %s", signed.ExpiresAt, g.ExpiresAt)
+		}
+	})
+}
+
+func TestAuthenticateRejectsMalformedPayloadTargetAndExpiry(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	service := NewService([]byte("test-key"), func() time.Time { return now })
+	signPayload := func(payload []byte) string {
+		return encode(payload) + "." + encode(service.sign(payload))
+	}
+
+	invalidJSON := signPayload([]byte(`{not-json`))
+	wrongTarget, err := json.Marshal(generationTestGrant(now, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknownTarget, err := json.Marshal(Grant{
+		Target:    Target("unknown"),
+		MediaID:   "media-alpha",
+		DeviceID:  "device-tv",
+		SessionID: "session-default",
+		ProfileID: "profile-default",
+		ExpiresAt: now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyMedia, err := json.Marshal(Grant{
+		Target:    TargetMediaDirect,
+		DeviceID:  "device-tv",
+		SessionID: "session-default",
+		ProfileID: "profile-default",
+		ExpiresAt: now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiringNow, err := json.Marshal(Grant{
+		Target:    TargetMediaDirect,
+		MediaID:   "media-alpha",
+		DeviceID:  "device-tv",
+		SessionID: "session-default",
+		ProfileID: "profile-default",
+		ExpiresAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		token  string
+		target Target
+		want   string
+	}{
+		{"no separator", "not-a-token", TargetMediaDirect, "invalid stream token"},
+		{"too many segments", "a.b.c", TargetMediaDirect, "invalid stream token"},
+		{"invalid payload base64", "%.AA", TargetMediaDirect, "invalid stream token payload"},
+		{"invalid signature base64", "AA.%", TargetMediaDirect, "invalid stream token signature"},
+		{"invalid json payload", invalidJSON, TargetMediaDirect, "invalid stream token payload"},
+		{"target mismatch", signPayload(wrongTarget), TargetMediaHLS, "stream token target mismatch"},
+		{"unknown target", signPayload(unknownTarget), Target("unknown"), "stream token target/subject mismatch"},
+		{"empty mediaID", signPayload(emptyMedia), TargetMediaDirect, "stream token target/subject mismatch"},
+		{"expires exactly at now", signPayload(expiringNow), TargetMediaDirect, "stream token expired"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := service.Authenticate(tc.token, tc.target); err == nil || err.Error() != tc.want {
+				t.Fatalf("Authenticate() error = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
