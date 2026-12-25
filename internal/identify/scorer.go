@@ -59,9 +59,90 @@ type CandidateScorerSource interface {
 	ScorerFor(ctx context.Context, request CandidateScoring) MatchScorer
 }
 
+// ContextualMatchScorer is an optional extension of MatchScorer that receives
+// request context and the Media item's Library ID.
+type ContextualMatchScorer interface {
+	ScoreWithLibrary(ctx context.Context, libraryID store.LibraryID, candidate Candidate, parsed ParsedMedia) float64
+}
+
+// BatchMatchScorer is an optional extension of MatchScorer that scores an
+// entire candidate slice in one call (for example across a WASM boundary) with
+// request context and Library scoping.
+type BatchMatchScorer interface {
+	ScoreBatch(ctx context.Context, libraryID store.LibraryID, candidates []Candidate, parsed ParsedMedia) []float64
+}
+
+// SetDynamicScorerLookup wires a dynamic scorer resolver consulted on each
+// scoring call when no static scorer is registered for pluginID. Safe for
+// concurrent use so hot-reloaded WASM scorers take effect without restart.
+func (s *Service) SetDynamicScorerLookup(fn func(pluginID string) (MatchScorer, float64, bool)) {
+	s.scorersMu.Lock()
+	defer s.scorersMu.Unlock()
+	s.dynamicScorerLookup = fn
+}
+
+func (s *Service) resolveScorer(pluginID string) (scorerBinding, bool) {
+	s.scorersMu.RLock()
+	binding, ok := s.scorers[pluginID]
+	lookup := s.dynamicScorerLookup
+	s.scorersMu.RUnlock()
+	if ok {
+		return binding, true
+	}
+	if lookup == nil {
+		return scorerBinding{}, false
+	}
+	scorer, threshold, found := lookup(pluginID)
+	if !found || scorer == nil {
+		return scorerBinding{}, false
+	}
+	return scorerBinding{scorer: scorer, threshold: clampThreshold(threshold)}, true
+}
+
+func scoreWithLibraryOrPlain(ctx context.Context, libraryID store.LibraryID, scorer MatchScorer, candidate Candidate, parsed ParsedMedia) float64 {
+	if ctxScorer, ok := scorer.(ContextualMatchScorer); ok {
+		return ctxScorer.ScoreWithLibrary(ctx, libraryID, candidate, parsed)
+	}
+	return scorer.Score(candidate, parsed)
+}
+
+func (s *Service) scoreCandidatesBatch(ctx context.Context, libraryID store.LibraryID, pluginID string, scraper plugin.ScraperSpec, candidates []Candidate, parsed ParsedMedia) []MatchDecision {
+	decisions := make([]MatchDecision, len(candidates))
+	if len(candidates) == 0 {
+		return decisions
+	}
+	binding, ok := s.resolveScorer(pluginID)
+	if !ok {
+		return decisions
+	}
+	if binding.source == nil {
+		if batch, isBatch := binding.scorer.(BatchMatchScorer); isBatch {
+			scores := batch.ScoreBatch(ctx, libraryID, candidates, parsed)
+			if len(scores) == len(candidates) {
+				for i, score := range scores {
+					decisions[i] = decide(clampScore(score), binding.threshold)
+				}
+				return decisions
+			}
+			slog.Warn("identify: batch scorer returned mismatched length; falling back to per-candidate scoring",
+				"plugin", pluginID, "got", len(scores), "want", len(candidates))
+		}
+		for i, candidate := range candidates {
+			decisions[i] = decide(clampScore(scoreWithLibraryOrPlain(ctx, libraryID, binding.scorer, candidate, parsed)), binding.threshold)
+		}
+		return decisions
+	}
+	for i, candidate := range candidates {
+		decisions[i] = s.scoreCandidateWithBinding(ctx, libraryID, binding, scraper, candidate, parsed)
+	}
+	return decisions
+}
+
 // SetCandidateScorerSource binds source to pluginID's registered scorer. It is
 // a no-op when the plugin registered no scorer.
 func (s *Service) SetCandidateScorerSource(pluginID string, source CandidateScorerSource) {
+	s.scorersMu.Lock()
+	defer s.scorersMu.Unlock()
 	binding, ok := s.scorers[pluginID]
 	if !ok || source == nil {
 		return
@@ -78,15 +159,26 @@ type documentLookup interface {
 // scoreCandidate is ScoreMatch with the plugin's CandidateScorerSource, if
 // any, choosing the scorer for this candidate.
 func (s *Service) scoreCandidate(ctx context.Context, pluginID string, scraper plugin.ScraperSpec, candidate Candidate, parsed ParsedMedia) MatchDecision {
-	binding, ok := s.scorers[pluginID]
-	if !ok || binding.source == nil {
-		return s.ScoreMatch(pluginID, candidate, parsed)
+	return s.scoreCandidateForLibrary(ctx, "", pluginID, scraper, candidate, parsed)
+}
+
+func (s *Service) scoreCandidateForLibrary(ctx context.Context, libraryID store.LibraryID, pluginID string, scraper plugin.ScraperSpec, candidate Candidate, parsed ParsedMedia) MatchDecision {
+	binding, ok := s.resolveScorer(pluginID)
+	if !ok {
+		return MatchDecision{}
+	}
+	return s.scoreCandidateWithBinding(ctx, libraryID, binding, scraper, candidate, parsed)
+}
+
+func (s *Service) scoreCandidateWithBinding(ctx context.Context, libraryID store.LibraryID, binding scorerBinding, scraper plugin.ScraperSpec, candidate Candidate, parsed ParsedMedia) MatchDecision {
+	if binding.source == nil {
+		return decide(clampScore(scoreWithLibraryOrPlain(ctx, libraryID, binding.scorer, candidate, parsed)), binding.threshold)
 	}
 	scorer := binding.source.ScorerFor(ctx, s.candidateScoring(scraper, candidate, parsed))
 	if scorer == nil {
-		return s.ScoreMatch(pluginID, candidate, parsed)
+		return decide(clampScore(scoreWithLibraryOrPlain(ctx, libraryID, binding.scorer, candidate, parsed)), binding.threshold)
 	}
-	return decide(clampScore(scorer.Score(candidate, parsed)), binding.threshold)
+	return decide(clampScore(scoreWithLibraryOrPlain(ctx, libraryID, scorer, candidate, parsed)), binding.threshold)
 }
 
 func (s *Service) candidateScoring(scraper plugin.ScraperSpec, candidate Candidate, parsed ParsedMedia) CandidateScoring {
@@ -114,7 +206,10 @@ type AbsoluteOrdinalPlacer interface {
 // wherever the parser's ordinal feeds a lookup, so identify, Fix Match and a
 // refresh agree on the placement.
 func (s *Service) placeAbsolute(ctx context.Context, mediaID store.MediaID, pluginID string, scraper plugin.ScraperSpec, candidateID string) *store.MediaOrdinal {
-	placer, ok := s.scorers[pluginID].source.(AbsoluteOrdinalPlacer)
+	s.scorersMu.RLock()
+	sourceVal := s.scorers[pluginID].source
+	s.scorersMu.RUnlock()
+	placer, ok := sourceVal.(AbsoluteOrdinalPlacer)
 	if !ok {
 		return nil
 	}
@@ -167,6 +262,8 @@ func (s *Service) RegisterScorer(pluginID string, scorer MatchScorer, threshold 
 	if scorer == nil {
 		return
 	}
+	s.scorersMu.Lock()
+	defer s.scorersMu.Unlock()
 	if s.scorers == nil {
 		s.scorers = map[string]scorerBinding{}
 	}
@@ -186,16 +283,23 @@ type MatchDecision struct {
 }
 
 // ScoreMatch scores one Candidate against a file's parsed guess using the
-// plugin's registered scorer and reports whether it clears the auto-apply
-// threshold. With no scorer registered for the plugin it returns a zero
-// MatchDecision (Scored=false) — identification keeps its manual-apply
-// behaviour, exactly as ADR-0044 §2 specifies until a scorer ships per plugin.
+// plugin's registered (or dynamically resolved) scorer and reports whether it
+// clears the auto-apply threshold. With no scorer registered for the plugin it
+// returns a zero MatchDecision (Scored=false) — identification keeps its
+// manual-apply behaviour, exactly as ADR-0044 §2 specifies until a scorer ships
+// per plugin.
 func (s *Service) ScoreMatch(pluginID string, candidate Candidate, parsed ParsedMedia) MatchDecision {
-	binding, ok := s.scorers[pluginID]
+	return s.ScoreMatchWithLibrary(context.Background(), "", pluginID, candidate, parsed)
+}
+
+// ScoreMatchWithLibrary is ScoreMatch with request context and Library scoping
+// passed to ContextualMatchScorer implementations when supported.
+func (s *Service) ScoreMatchWithLibrary(ctx context.Context, libraryID store.LibraryID, pluginID string, candidate Candidate, parsed ParsedMedia) MatchDecision {
+	binding, ok := s.resolveScorer(pluginID)
 	if !ok {
 		return MatchDecision{}
 	}
-	return decide(clampScore(binding.scorer.Score(candidate, parsed)), binding.threshold)
+	return decide(clampScore(scoreWithLibraryOrPlain(ctx, libraryID, binding.scorer, candidate, parsed)), binding.threshold)
 }
 
 func decide(score, threshold float64) MatchDecision {

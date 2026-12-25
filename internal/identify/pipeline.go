@@ -100,14 +100,14 @@ func (s *Service) embeddedCandidateIDs(ctx context.Context, mediaID store.MediaI
 // because a different provider item would contradict the file (CORE-3027).
 // A parser hint (veto false) only picks: an item NFO's ID never names its
 // series candidate, so with no candidate carrying it the scored choice stands.
-func (s *Service) preferEmbedded(pluginID string, candidates []Candidate, parsed ParsedMedia, embedded []string, veto bool, best Candidate, decision MatchDecision, hasBest bool) (Candidate, MatchDecision, bool) {
+func (s *Service) preferEmbedded(ctx context.Context, libraryID store.LibraryID, pluginID string, candidates []Candidate, parsed ParsedMedia, embedded []string, veto bool, best Candidate, decision MatchDecision, hasBest bool) (Candidate, MatchDecision, bool) {
 	if len(embedded) == 0 {
 		return best, decision, hasBest
 	}
 	for _, candidate := range candidates {
 		for _, id := range embedded {
 			if strings.EqualFold(strings.TrimSpace(candidate.ID), id) {
-				matched := s.ScoreMatch(pluginID, candidate, parsed)
+				matched := s.ScoreMatchWithLibrary(ctx, libraryID, pluginID, candidate, parsed)
 				matched.AutoApply = matched.Scored
 				return candidate, matched, true
 			}
@@ -201,7 +201,7 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	if mediaID == "" {
 		return AutoOutcome{}, errors.New("identify: media ID is required")
 	}
-	if _, ok := s.scorers[pluginID]; !ok {
+	if _, ok := s.resolveScorer(pluginID); !ok {
 		return skipped(SkipNoScorer), nil // no scorer → manual-only (ADR-0044 §2)
 	}
 	if s.queue == nil {
@@ -213,18 +213,40 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	if pinned, err := s.matchPinned(ctx, fingerprint); err != nil || pinned {
 		return skipped(SkipPinned), err
 	}
-	bundle, ok := s.bundles.Bundle(plugin.ID(pluginID))
-	if !ok {
-		return skipped(SkipNoBundle), nil
+	var (
+		bundle    plugin.Bundle
+		hasBundle bool
+		scraper   plugin.ScraperSpec
+		ok        bool
+	)
+	if s.bundles != nil {
+		bundle, hasBundle = s.bundles.Bundle(plugin.ID(pluginID))
+		if hasBundle {
+			scraper, ok = s.searchableScraperForClass(pluginID, bundle, parsed.Class, parsed.Hints)
+		}
 	}
-	scraper, ok := s.searchableScraperForClass(pluginID, bundle, parsed.Class, parsed.Hints)
+	isCustom := false
 	if !ok {
-		return skipped(SkipNoScraper), nil
+		if s.usesCustomMetadata(pluginID, "") {
+			scraper = plugin.ScraperSpec{ID: DefaultCustomMetadataScraperID}
+			isCustom = true
+			ok = true
+		} else if !hasBundle {
+			return skipped(SkipNoBundle), nil
+		} else {
+			return skipped(SkipNoScraper), nil
+		}
 	}
-	if outcome, applied, err := s.applyProviderHint(ctx, mediaID, pluginID, fingerprint, scraper, parsed); err != nil || applied {
-		return outcome, err
+	if !isCustom {
+		if outcome, applied, err := s.applyProviderHint(ctx, mediaID, pluginID, fingerprint, scraper, parsed); err != nil || applied {
+			return outcome, err
+		}
 	}
 	candidates, err := s.search(ctx, pluginID, scraper.ID, parsed.Title, mediaID, parsed.Year, parsed.Hints)
+	if err != nil {
+		return AutoOutcome{}, err
+	}
+	libraryID, err := s.mediaLibraryForID(ctx, mediaID)
 	if err != nil {
 		return AutoOutcome{}, err
 	}
@@ -232,11 +254,11 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	if err != nil {
 		return AutoOutcome{}, err
 	}
-	best, decision, hasBest := s.bestCandidate(ctx, pluginID, scraper, candidates, parsed)
+	best, decision, hasBest := s.bestCandidateForLibrary(ctx, libraryID, pluginID, scraper, candidates, parsed)
 	if len(recorded) > 0 {
-		best, decision, hasBest = s.preferEmbedded(pluginID, candidates, parsed, recorded, true, best, decision, hasBest)
+		best, decision, hasBest = s.preferEmbedded(ctx, libraryID, pluginID, candidates, parsed, recorded, true, best, decision, hasBest)
 	} else if hinted != "" {
-		best, decision, hasBest = s.preferEmbedded(pluginID, candidates, parsed, []string{hinted}, false, best, decision, hasBest)
+		best, decision, hasBest = s.preferEmbedded(ctx, libraryID, pluginID, candidates, parsed, []string{hinted}, false, best, decision, hasBest)
 	}
 	// A Fix Match can land while the provider search runs. It pins the file
 	// under this lock, so check the pin again before writing: the operator's
@@ -371,6 +393,9 @@ func (s *Service) QueueManual(ctx context.Context, mediaID store.MediaID, plugin
 			return skipped(SkipPinned), nil
 		}
 	}
+	if s.bundles == nil {
+		return skipped(SkipNoBundle), nil
+	}
 	if _, ok := s.bundles.Bundle(plugin.ID(pluginID)); !ok {
 		return skipped(SkipNoBundle), nil
 	}
@@ -399,14 +424,22 @@ func (s *Service) QueueManual(ctx context.Context, mediaID store.MediaID, plugin
 // A plugin that registered a CandidateScorerSource scores each candidate with
 // the scorer the source returns for it (CORE-0362).
 func (s *Service) bestCandidate(ctx context.Context, pluginID string, scraper plugin.ScraperSpec, candidates []Candidate, parsed ParsedMedia) (Candidate, MatchDecision, bool) {
+	return s.bestCandidateForLibrary(ctx, "", pluginID, scraper, candidates, parsed)
+}
+
+func (s *Service) bestCandidateForLibrary(ctx context.Context, libraryID store.LibraryID, pluginID string, scraper plugin.ScraperSpec, candidates []Candidate, parsed ParsedMedia) (Candidate, MatchDecision, bool) {
 	var (
 		best      Candidate
 		bestDec   MatchDecision
 		hasBest   bool
 		tiedAtTop bool
 	)
-	for _, candidate := range candidates {
-		decision := s.scoreCandidate(ctx, pluginID, scraper, candidate, parsed)
+	if len(candidates) == 0 {
+		return best, bestDec, false
+	}
+	decisions := s.scoreCandidatesBatch(ctx, libraryID, pluginID, scraper, candidates, parsed)
+	for i, candidate := range candidates {
+		decision := decisions[i]
 		switch {
 		case !hasBest || decision.Score > bestDec.Score:
 			best, bestDec, hasBest, tiedAtTop = candidate, decision, true, false

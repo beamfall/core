@@ -1,0 +1,427 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/beamfall/core/internal/graph"
+	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
+	"github.com/beamfall/core/internal/theme"
+	sdk "github.com/beamfall/plugin-sdk"
+)
+
+type stubEventSubscribers struct {
+	mu   sync.RWMutex
+	subs map[string][]sdk.ID
+}
+
+func (s *stubEventSubscribers) EventSubscribers(event string) []sdk.ID {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]sdk.ID(nil), s.subs[event]...)
+}
+
+func (s *stubEventSubscribers) set(event string, ids ...sdk.ID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.subs == nil {
+		s.subs = make(map[string][]sdk.ID)
+	}
+	if len(ids) == 0 {
+		delete(s.subs, event)
+		return
+	}
+	s.subs[event] = append([]sdk.ID(nil), ids...)
+}
+
+type fakeWASMEventCatalog struct {
+	mu sync.Mutex
+
+	latestSeq int64
+	outbox    []store.OutboxEvent
+	media     map[store.MediaID]store.Media
+	visible   map[store.LibraryID]bool
+	sessions  []store.ActiveSession
+	mediaErr  map[store.MediaID]error
+
+	latestCalls   int
+	outboxCalls   int
+	sessionsCalls int
+}
+
+func (f *fakeWASMEventCatalog) LatestEventSeq(_ context.Context) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.latestCalls++
+	return f.latestSeq, nil
+}
+
+func (f *fakeWASMEventCatalog) ReadEventOutbox(_ context.Context, afterSeq int64, limit int) ([]store.OutboxEvent, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.outboxCalls++
+	var out []store.OutboxEvent
+	for _, ev := range f.outbox {
+		if ev.Seq > afterSeq {
+			out = append(out, ev)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeWASMEventCatalog) Media(_ context.Context, id store.MediaID, _ store.LibraryFilter) (store.Media, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err, ok := f.mediaErr[id]; ok {
+		return store.Media{}, err
+	}
+	m, ok := f.media[id]
+	if !ok {
+		return store.Media{}, store.ValidationError("media not found")
+	}
+	return m, nil
+}
+
+func (f *fakeWASMEventCatalog) LibraryVisible(_ context.Context, id store.LibraryID, _ store.LibraryFilter) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.visible[id], nil
+}
+
+func (f *fakeWASMEventCatalog) ActiveSessions(_ context.Context, _ time.Time, _ store.LibraryFilter) ([]store.ActiveSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessionsCalls++
+	return append([]store.ActiveSession(nil), f.sessions...), nil
+}
+
+func TestWASMEventQueueBoundedDropAndShutdownDrain(t *testing.T) {
+	var processed atomic.Int64
+	release := make(chan struct{})
+	q := newWASMEventQueueWithDispatch(2, 1, 2*time.Second, nil, func(_ context.Context, _ wasmEventItem) {
+		<-release
+		processed.Add(1)
+	}, slog.Default())
+
+	if !q.Enqueue(wasmEventItem{Event: "media.added", MediaID: "m1"}) {
+		t.Fatal("expected first enqueue to succeed")
+	}
+	if !q.Enqueue(wasmEventItem{Event: "media.added", MediaID: "m2"}) {
+		t.Fatal("expected second enqueue to succeed")
+	}
+	if q.Enqueue(wasmEventItem{Event: "media.added", MediaID: "m3"}) {
+		t.Fatal("expected third enqueue to drop when queue is full")
+	}
+	if q.Dropped() != 1 {
+		t.Fatalf("Dropped() = %d, want 1", q.Dropped())
+	}
+
+	q.Start(context.Background())
+	// Release workers shortly after Stop begins so shutdown must wait for drain.
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		close(release)
+	}()
+
+	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := q.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if processed.Load() != 2 {
+		t.Fatalf("processed = %d, want 2 drained items", processed.Load())
+	}
+	if q.Enqueue(wasmEventItem{Event: "media.added", MediaID: "m4"}) {
+		t.Fatal("expected enqueue after Stop to return false")
+	}
+}
+
+func TestWASMEventQueueWatchedObserver(t *testing.T) {
+	subs := &stubEventSubscribers{}
+	q := newWASMEventQueueWithDispatch(4, 1, time.Second, subs, nil, slog.Default())
+
+	tr := graph.WatchedTransition{
+		ProfileID: "p1",
+		MediaID:   "m1",
+		LibraryID: "lib1",
+		Class:     store.MediaClassVideo,
+		Title:     "Pilot",
+		Year:      2025,
+		WatchedAt: time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC),
+	}
+	q.Watched(tr)
+	if q.Pending() != 0 {
+		t.Fatalf("expected no enqueue without subscribers, got %d", q.Pending())
+	}
+
+	subs.set("playback.watched", "demo-plugin")
+	q.Watched(tr)
+	if q.Pending() != 1 {
+		t.Fatalf("expected 1 enqueued watched event, got %d", q.Pending())
+	}
+}
+
+func TestWASMOutboxEventSourceAllEventsAndTailSeed(t *testing.T) {
+	ctx := context.Background()
+	subs := &stubEventSubscribers{}
+	cat := &fakeWASMEventCatalog{
+		latestSeq: 5,
+		outbox: []store.OutboxEvent{
+			{Seq: 5, Kind: store.MediaEventCreated, AggregateID: "old-media", OccurredAt: time.Now().UTC()},
+		},
+		media: map[store.MediaID]store.Media{
+			"old-media":        {ID: "old-media", LibraryID: "lib-open", Title: "Old", Class: store.MediaClassVideo},
+			"m-open":           {ID: "m-open", LibraryID: "lib-open", Title: "Open Film", Year: 2024, Class: store.MediaClassVideo},
+			"m-sealed":         {ID: "m-sealed", LibraryID: "lib-sealed", Title: "Secret Film", Class: store.MediaClassVideo},
+			"m-restricted":     {ID: "m-restricted", LibraryID: "lib-restricted", Title: "Hidden Film", Class: store.MediaClassVideo},
+			"m-play":           {ID: "m-play", LibraryID: "lib-open", Title: "Playing Film", Year: 2025, Class: store.MediaClassVideo},
+			"m-play-to-sealed": {ID: "m-play-to-sealed", LibraryID: "lib-open", Title: "Later Sealed", Class: store.MediaClassVideo},
+		},
+		visible: map[store.LibraryID]bool{
+			"lib-open":       true,
+			"lib-sealed":     true,
+			"lib-restricted": false,
+		},
+	}
+
+	sealedMu := sync.RWMutex{}
+	sealedLibs := map[store.LibraryID]bool{"lib-sealed": true}
+	isSealed := func(id store.LibraryID) bool {
+		sealedMu.RLock()
+		defer sealedMu.RUnlock()
+		return sealedLibs[id]
+	}
+
+	var gotMu sync.Mutex
+	var got []wasmEventItem
+	q := newWASMEventQueueWithDispatch(32, 1, time.Second, subs, func(_ context.Context, item wasmEventItem) {
+		gotMu.Lock()
+		got = append(got, item)
+		gotMu.Unlock()
+	}, slog.Default())
+	q.Start(ctx)
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = q.Stop(stopCtx)
+	}()
+
+	src := newWASMOutboxEventSource(cat, subs, q, isSealed, slog.Default())
+
+	// With zero subscribers, PollOnce performs zero store reads.
+	if err := src.PollOnce(ctx); err != nil {
+		t.Fatalf("PollOnce idle: %v", err)
+	}
+	if cat.latestCalls != 0 || cat.outboxCalls != 0 || cat.sessionsCalls != 0 {
+		t.Fatalf("expected zero reads when idle, got latest=%d outbox=%d sessions=%d", cat.latestCalls, cat.outboxCalls, cat.sessionsCalls)
+	}
+
+	for _, ev := range []string{"media.added", "media.updated", "media.removed", "library.scanned", "playback.started", "playback.stopped"} {
+		subs.set(ev, "watcher")
+	}
+
+	// Seed tail before adding new rows so seq 5 is never replayed.
+	if err := src.SeedTail(ctx); err != nil {
+		t.Fatalf("SeedTail: %v", err)
+	}
+	cat.sessions = []store.ActiveSession{
+		{SessionID: "s-init", MediaID: "m-play", LibraryID: "lib-open", Title: "Playing Film"},
+	}
+	if err := src.PollOnce(ctx); err != nil {
+		t.Fatalf("PollOnce prime: %v", err)
+	}
+
+	delOpen, _ := json.Marshal(store.MediaDeletedPayload{LibraryID: "lib-open"})
+	delSealed, _ := json.Marshal(store.MediaDeletedPayload{LibraryID: "lib-sealed"})
+	delRestricted, _ := json.Marshal(store.MediaDeletedPayload{LibraryID: "lib-restricted"})
+	cat.outbox = append(cat.outbox,
+		store.OutboxEvent{Seq: 6, Kind: store.MediaEventCreated, AggregateID: "m-open"},
+		store.OutboxEvent{Seq: 7, Kind: store.MediaEventCreated, AggregateID: "m-sealed"},
+		store.OutboxEvent{Seq: 8, Kind: store.MediaEventCreated, AggregateID: "m-restricted"},
+		store.OutboxEvent{Seq: 9, Kind: store.MediaEventUpdated, AggregateID: "m-open"},
+		store.OutboxEvent{Seq: 10, Kind: store.MediaEventDeleted, AggregateID: "m-del-open", Payload: delOpen},
+		store.OutboxEvent{Seq: 11, Kind: store.MediaEventDeleted, AggregateID: "m-del-sealed", Payload: delSealed},
+		store.OutboxEvent{Seq: 12, Kind: store.MediaEventDeleted, AggregateID: "m-del-restricted", Payload: delRestricted},
+		store.OutboxEvent{Seq: 13, Kind: store.MediaEventDeleted, AggregateID: "m-del-missing-lib"},
+		store.OutboxEvent{Seq: 14, Kind: "library.scanned", AggregateID: "lib-open"},
+		store.OutboxEvent{Seq: 15, Kind: "library.scanned", AggregateID: "lib-sealed"},
+	)
+
+	// Start two sessions: one stays open, one becomes sealed before stopping.
+	cat.sessions = append(cat.sessions,
+		store.ActiveSession{SessionID: "s-new", MediaID: "m-play", LibraryID: "lib-open", Title: "Playing Film"},
+		store.ActiveSession{SessionID: "s-secret", MediaID: "m-play-to-sealed", LibraryID: "lib-open", Title: "Later Sealed"},
+	)
+	if err := src.PollOnce(ctx); err != nil {
+		t.Fatalf("PollOnce events+start: %v", err)
+	}
+
+	// Seal lib-open's copy by reassigning libraryID to sealed and stop both sessions.
+	sealedMu.Lock()
+	cat.media["m-play-to-sealed"] = store.Media{ID: "m-play-to-sealed", LibraryID: "lib-sealed", Title: "Later Sealed"}
+	sealedMu.Unlock()
+	cat.sessions = []store.ActiveSession{
+		{SessionID: "s-init", MediaID: "m-play", LibraryID: "lib-open", Title: "Playing Film"},
+	}
+	if err := src.PollOnce(ctx); err != nil {
+		t.Fatalf("PollOnce stop: %v", err)
+	}
+
+	if !src.NotifyLibraryScanned(ctx, "lib-open", map[string]any{"added": 2}) {
+		t.Fatal("expected NotifyLibraryScanned for open library to enqueue")
+	}
+	if src.NotifyLibraryScanned(ctx, "lib-sealed", map[string]any{"added": 9}) {
+		t.Fatal("expected NotifyLibraryScanned for sealed library to be rejected")
+	}
+
+	// Transient error on stop keeps session pending instead of dropping.
+	cat.mediaErr = map[store.MediaID]error{"m-play": errors.New("db busy")}
+	cat.sessions = nil
+	if err := src.PollOnce(ctx); err == nil {
+		t.Fatal("expected transient lookup error on stop")
+	}
+
+	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := q.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+
+	gotMu.Lock()
+	defer gotMu.Unlock()
+	counts := map[string]int{}
+	for _, item := range got {
+		counts[item.Event]++
+		if item.LibraryID == "lib-sealed" || item.LibraryID == "lib-restricted" {
+			t.Fatalf("leaked restricted/sealed library event: %+v", item)
+		}
+		if item.MediaID == "old-media" {
+			t.Fatalf("replayed pre-seed outbox event: %+v", item)
+		}
+	}
+	want := map[string]int{
+		"media.added":      1,
+		"media.updated":    1,
+		"media.removed":    1,
+		"library.scanned":  2,
+		"playback.started": 2,
+		"playback.stopped": 1,
+	}
+	for k, w := range want {
+		if counts[k] != w {
+			t.Fatalf("event %s count = %d, want %d (all=%+v)", k, counts[k], w, counts)
+		}
+	}
+}
+
+func TestBFPSkinToThemeDocumentAndActiveEntries(t *testing.T) {
+	skin := plugin.BFPManifestSkin{
+		ID:   "midnight",
+		Name: "Midnight Cinema With A Very Long Descriptive Name That Definitely Exceeds Sixty Four Runes",
+		Mode: "dark",
+		Tokens: map[string]string{
+			"bgRoot":       "#0d1117",
+			"bgSurface":    "#161b22",
+			"text":         "#f0f6fc",
+			"textMuted":    "#8b949e",
+			"accent":       "#58a6ff",
+			"stateDirect":  "#3fb950",
+			"unknownToken": "#ff00ff",
+		},
+	}
+	docJSON, err := bfpSkinToThemeDocument("demo.skin", skin)
+	if err != nil {
+		t.Fatalf("bfpSkinToThemeDocument: %v", err)
+	}
+	decoded, err := theme.Decode([]byte(docJSON))
+	if err != nil {
+		t.Fatalf("theme.Decode: %v", err)
+	}
+	if err := theme.Validate(decoded); err != nil {
+		t.Fatalf("theme.Validate: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(docJSON), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	overrides := parsed["color_overrides"].(map[string]any)["dark"].(map[string]any)
+	if overrides["bg-root"] != "#0d1117" || overrides["text-muted"] != "#8b949e" || overrides["state-direct"] != "#3fb950" {
+		t.Fatalf("unexpected mapped overrides: %+v", overrides)
+	}
+	if _, exists := overrides["unknownToken"]; exists {
+		t.Fatalf("unknown token should have been skipped: %+v", overrides)
+	}
+
+	// Build a real .bfp skin pack and verify activeBFPSkinEntries respects PluginActivations.
+	bundle := sdk.Bundle{
+		ID:           "demo-skin",
+		Version:      "1.0.0",
+		SDKFloor:     sdk.Version,
+		SDKCeiling:   sdk.Version,
+		DisplayName:  sdk.LocaleString{"en": "Demo Skin"},
+		MediaLabel:   sdk.LocaleString{"en": "Entry"},
+		MediaClasses: []string{"video"},
+		Layouts:      []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+	}
+	artifact, err := plugin.BuildBFPWithOptions(bundle, nil, nil, plugin.BFPBuildOptions{
+		Skins: []plugin.BFPManifestSkin{skin},
+	})
+	if err != nil {
+		t.Fatalf("BuildBFPWithOptions: %v", err)
+	}
+	sum := sha256.Sum256(artifact)
+	inv, err := plugin.OpenInventory(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("OpenInventory: %v", err)
+	}
+	if _, err := inv.Stage(plugin.StageBundleRequest{
+		Artifact: artifact,
+		Origin:   plugin.BundleOriginSideloaded,
+		Confirmation: &plugin.StageConfirmation{
+			Origin:         plugin.BundleOriginSideloaded,
+			PluginID:       bundle.ID,
+			Version:        bundle.Version,
+			ArtifactSHA256: hex.EncodeToString(sum[:]),
+		},
+	}); err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	if _, _, err := inv.Apply(); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	st := storetest.Open(t)
+	ctx := context.Background()
+	entries, err := activeBFPSkinEntries(ctx, inv, st)
+	if err != nil {
+		t.Fatalf("activeBFPSkinEntries: %v", err)
+	}
+	if len(entries) != 1 || entries[0].ID != "bfp:demo-skin:midnight" {
+		t.Fatalf("entries = %+v, want [bfp:demo-skin:midnight]", entries)
+	}
+
+	// Disable the plugin and ensure its skin disappears.
+	if err := st.SetPluginActivation(ctx, "demo-skin", false, time.Now().UTC()); err != nil {
+		t.Fatalf("SetPluginActivation: %v", err)
+	}
+	entries, err = activeBFPSkinEntries(ctx, inv, st)
+	if err != nil {
+		t.Fatalf("activeBFPSkinEntries disabled: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected disabled plugin skins to be excluded, got %+v", entries)
+	}
+}

@@ -15,6 +15,7 @@ import { DetailHeroLayout } from "@/components/layout";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isAuthRejection } from "@/lib/api";
+import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { displayString } from "@/lib/display";
 import {
   type FollowInfo,
@@ -26,7 +27,14 @@ import {
   setFollow,
   setFollowNewEntryRoute,
 } from "@/lib/graphql";
-import type { EntityInfo, Layout, Section, SourceItem } from "@/lib/graphql/types";
+import { fetchPluginSurfaces, isPluginSurfaceAllowedForHost } from "@/lib/graphql/pluginSurfaces";
+import type {
+  EntityInfo,
+  Layout,
+  PluginSurfaceDescriptor,
+  Section,
+  SourceItem,
+} from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import { useDelayedLoading } from "@/lib/useDelayedLoading";
@@ -54,6 +62,7 @@ import { findCachedSectionItem } from "../components/HydratedSection";
 import { LayoutView } from "../components/LayoutView";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { NotAvailable } from "../components/NotAvailable";
+import { PluginSurfaceRenderer } from "../components/PluginSurfaceRenderer";
 import type { SeeAllTarget } from "../components/SectionView";
 import { StartRadioButton } from "../components/StartRadio";
 import { useListingRows } from "../components/useListingRows";
@@ -179,6 +188,24 @@ export function EntityPage() {
   const [fallback, setFallback] = useState<SourceItem[] | null>(
     () => readViewerCache<SourceItem[]>(identity, entityMediaCacheKey(entityId)) ?? null,
   );
+  const [entityDetailSurfaces, setEntityDetailSurfaces] = useState<PluginSurfaceDescriptor[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    const appStore = isBeamfallAppStoreHost();
+    void fetchPluginSurfaces("entity-detail", displayLocale)
+      .then((surfaces) => {
+        if (alive) {
+          setEntityDetailSurfaces(
+            surfaces.filter((s) => isPluginSurfaceAllowedForHost(s, appStore)),
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [displayLocale]);
 
   // Media of the next-up child container, read only when this Entity has no
   // playable Media of its own (a container of containers).
@@ -1429,6 +1456,17 @@ export function EntityPage() {
               items={group.items}
             />
           ))}
+
+          {entity &&
+            entityId &&
+            entityDetailSurfaces.map((s) => (
+              <PluginSurfaceRenderer
+                key={`${s.pluginID}:${s.surfaceID}:${entityId}`}
+                surface={s}
+                entityID={entityId}
+                showWorkflowLink
+              />
+            ))}
         </div>
       )}
     </AppShell>
