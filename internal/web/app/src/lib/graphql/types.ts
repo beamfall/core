@@ -2113,6 +2113,7 @@ export interface PluginRegistrySourceInfo {
   checksVersion?: string;
   allowThirdParty: boolean;
   allowUnsigned?: boolean;
+  allowLocal?: boolean;
   official?: boolean;
   enabled: boolean;
 }
@@ -2128,6 +2129,7 @@ export interface PluginRegistrySourceInput {
   checksVersion?: string;
   allowThirdParty?: boolean;
   allowUnsigned?: boolean;
+  allowLocal?: boolean;
   enabled: boolean;
 }
 

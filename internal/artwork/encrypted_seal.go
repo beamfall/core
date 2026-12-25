@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -62,15 +63,22 @@ type SealFunc func(path, objectID string) error
 // derived or transient, and PurgePlaintextMediaArtwork removes them. A
 // missing artwork directory is not an error.
 func (s *Service) SealMediaArtwork(id store.MediaID, isCiphertext HeaderCheck, seal SealFunc) error {
+	if !validArtworkID(string(id)) {
+		return fmt.Errorf("artwork: invalid media id %q", id)
+	}
 	if isCiphertext == nil || seal == nil {
 		return errors.New("artwork seal requires a header check and a sealer")
 	}
 	dir := s.mediaArtworkDir(id)
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+	root, mediaRoot, err := s.openMediaRoot(id)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return err
 	}
+	defer root.Close()
+	defer mediaRoot.Close()
 	defer s.forgetDir(dir)
 	members, err := s.sealableArtworkMembers(id)
 	if err != nil {
@@ -81,7 +89,11 @@ func (s *Service) SealMediaArtwork(id store.MediaID, isCiphertext HeaderCheck, s
 	sealedIn := map[string]bool{}
 	for _, path := range slices.Sorted(maps.Keys(members)) {
 		objectID := members[path]
-		ciphertext, err := regularFileHasHeader(path, isCiphertext)
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		ciphertext, err := regularFileHasHeader(mediaRoot, rel, isCiphertext)
 		if err != nil {
 			return err
 		}
@@ -108,18 +120,34 @@ func (s *Service) SealMediaArtwork(id store.MediaID, isCiphertext HeaderCheck, s
 // scaled buckets, shadowed legacy slot files, selection journals and markers,
 // staging temps). An emptied directory is removed.
 func (s *Service) PurgePlaintextMediaArtwork(id store.MediaID, isCiphertext HeaderCheck) error {
+	if !validArtworkID(string(id)) {
+		return fmt.Errorf("artwork: invalid media id %q", id)
+	}
 	if isCiphertext == nil {
 		return errors.New("artwork purge requires a header check")
 	}
 	dir := s.mediaArtworkDir(id)
 	defer s.forgetDir(dir)
+	root, mediaRoot, err := s.openMediaRoot(id)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	defer mediaRoot.Close()
 	members, err := s.sealableArtworkMembers(id)
 	if err != nil {
 		return err
 	}
 	keep := map[string]bool{}
 	for path := range members {
-		ciphertext, err := regularFileHasHeader(path, isCiphertext)
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		ciphertext, err := regularFileHasHeader(mediaRoot, rel, isCiphertext)
 		if err != nil {
 			return err
 		}
@@ -127,12 +155,28 @@ func (s *Service) PurgePlaintextMediaArtwork(id store.MediaID, isCiphertext Head
 			keep[path] = true
 		}
 	}
-	return pruneDirKeeping(dir, keep)
+	if err := pruneDirKeeping(mediaRoot, ".", dir, keep); err != nil {
+		return err
+	}
+	f, err := mediaRoot.Open(".")
+	if err == nil {
+		remaining, readErr := f.ReadDir(-1)
+		_ = f.Close()
+		if readErr == nil && len(remaining) == 0 {
+			if err := root.Remove(string(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // mediaArtworkDir is the per-Media directory ArtworkPath writes into.
 func (s *Service) mediaArtworkDir(id store.MediaID) string {
-	return filepath.Join(s.dir, filepath.Base(string(id)))
+	if !validArtworkID(string(id)) {
+		return ""
+	}
+	return filepath.Join(s.dir, string(id))
 }
 
 // sealableArtworkMembers maps each stored slot original and well-formed kept
@@ -181,47 +225,92 @@ func lstatRegular(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func regularFileHasHeader(path string, isCiphertext HeaderCheck) (bool, error) {
-	// #nosec G304 -- path is a member of the server-owned artwork directory.
-	f, err := os.Open(path)
+func (s *Service) openMediaRoot(id store.MediaID) (*os.Root, *os.Root, error) {
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	mediaRoot, err := root.OpenRoot(string(id))
+	if err != nil {
+		_ = root.Close()
+		return nil, nil, err
+	}
+	return root, mediaRoot, nil
+}
+
+func regularFileHasHeader(mediaRoot *os.Root, relPath string, isCiphertext HeaderCheck) (bool, error) {
+	entry, err := mediaRoot.Lstat(relPath)
+	if err != nil {
+		return false, err
+	}
+	if !entry.Mode().IsRegular() {
+		return false, fmt.Errorf("artwork: %s is not a regular file", relPath)
+	}
+	f, err := mediaRoot.Open(relPath)
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
+		return false, fmt.Errorf("artwork: %s changed while opening", relPath)
+	}
 	return isCiphertext(f)
 }
 
-// pruneDirKeeping removes every entry under dir except the files in keep,
-// descending into directories that hold a kept file and removing any
-// directory left empty, dir included. A missing dir is not an error.
-func pruneDirKeeping(dir string, keep map[string]bool) error {
-	entries, err := os.ReadDir(dir)
+// pruneDirKeeping removes every entry under relDir inside mediaRoot except the
+// files in keep, descending into directories that hold a kept file and
+// removing any directory left empty (other than ".", which the caller removes).
+func pruneDirKeeping(mediaRoot *os.Root, relDir, absDir string, keep map[string]bool) error {
+	f, err := mediaRoot.Open(relDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	entries, err := f.ReadDir(-1)
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
 	var joined error
 	for _, entry := range entries {
-		path := filepath.Join(dir, entry.Name())
+		relPath := entry.Name()
+		if relDir != "." {
+			relPath = filepath.Join(relDir, entry.Name())
+		}
+		absPath := filepath.Join(absDir, entry.Name())
 		switch {
-		case keep[path] && entry.Type().IsRegular():
-		case entry.IsDir() && holdsKept(path, keep):
-			joined = errors.Join(joined, pruneDirKeeping(path, keep))
+		case keep[absPath] && entry.Type().IsRegular():
+		case entry.IsDir() && holdsKept(absPath, keep):
+			joined = errors.Join(joined, pruneDirKeeping(mediaRoot, relPath, absPath, keep))
 		default:
-			joined = errors.Join(joined, os.RemoveAll(path))
+			joined = errors.Join(joined, mediaRoot.RemoveAll(relPath))
 		}
 	}
 	if joined != nil {
 		return joined
 	}
-	if remaining, err := os.ReadDir(dir); err != nil {
-		return err
-	} else if len(remaining) == 0 {
-		return os.Remove(dir)
+	if relDir == "." {
+		return syncDir(absDir)
 	}
-	return syncDir(dir)
+	f, err = mediaRoot.Open(relDir)
+	if err != nil {
+		return err
+	}
+	remaining, err := f.ReadDir(-1)
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
+	if len(remaining) == 0 {
+		return mediaRoot.Remove(relDir)
+	}
+	return syncDir(absDir)
 }
 
 func holdsKept(dir string, keep map[string]bool) bool {
@@ -248,26 +337,51 @@ func (s *Service) RewrapEncryptedLibraryArtwork(ctx context.Context, files []sto
 		if seen[file.MediaID] || file.MediaID == "" {
 			continue
 		}
+		if !validArtworkID(string(file.MediaID)) {
+			return fmt.Errorf("artwork: invalid media id %q", file.MediaID)
+		}
 		seen[file.MediaID] = true
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		members, err := s.sealableArtworkMembers(file.MediaID)
+		dir := s.mediaArtworkDir(file.MediaID)
+		root, mediaRoot, err := s.openMediaRoot(file.MediaID)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
+		members, err := s.sealableArtworkMembers(file.MediaID)
+		if err != nil {
+			_ = mediaRoot.Close()
+			_ = root.Close()
+			return err
+		}
 		for path, objectID := range members {
-			sealed, err := regularFileHasHeader(path, libencrypt.HasObjectHeader)
+			rel, err := filepath.Rel(dir, path)
 			if err != nil {
+				_ = mediaRoot.Close()
+				_ = root.Close()
+				return err
+			}
+			sealed, err := regularFileHasHeader(mediaRoot, rel, libencrypt.HasObjectHeader)
+			if err != nil {
+				_ = mediaRoot.Close()
+				_ = root.Close()
 				return err
 			}
 			if sealed {
 				if err := rewrap(path, objectID); err != nil {
+					_ = mediaRoot.Close()
+					_ = root.Close()
 					return err
 				}
 			}
 		}
-		s.forgetDir(s.mediaArtworkDir(file.MediaID))
+		_ = mediaRoot.Close()
+		_ = root.Close()
+		s.forgetDir(dir)
 	}
 	return nil
 }

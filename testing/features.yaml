@@ -4147,7 +4147,7 @@ features:
     area: management
     summary: "Create, configure and remove libraries and roots."
     adr: ["0060"]
-    graphql: [createLibrary, deleteLibrary, libraries, libraryTypes, setLibraryBacking, setLibraryRoots, setLibraryShowOnHome, setLibraryWatchHistory]
+    graphql: [createLibrary, deleteLibrary, libraries, libraryTypes, setLibraryBacking, setLibraryFollowExternalSymlinks, setLibraryRoots, setLibraryShowOnHome, setLibraryWatchHistory]
     applies: [server, web, ipad, macos, windows]
     status: planned
     unsupported:

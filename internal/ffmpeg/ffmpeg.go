@@ -602,16 +602,19 @@ func (r *Runner) FrameGrab(ctx context.Context, src string, atSeconds float64, w
 		return err
 	}
 	defer out.joinDiscardError(&err)
-	cmd := r.generationCommand(ctx, transformConfinement(src, out.Path), ffmpegPath,
+	args := []string{
 		"-v", "error",
 		"-ss", strconv.FormatFloat(atSeconds, 'f', 3, 64),
-		"-protocol_whitelist", productionProtocolAllowlist,
+	}
+	args = append(args, inputProtocolArgs()...)
+	args = append(args,
 		"-i", src,
 		"-frames:v", "1",
 		"-vf", fmt.Sprintf("scale=%d:-2", width),
 		"-f", "image2",
 		"-y", "--", out.Path,
 	)
+	cmd := r.generationCommand(ctx, transformConfinement(src, out.Path), ffmpegPath, args...)
 	if detail, err := r.runDetail(ctx, cmd); err != nil {
 		return errors.Join(fmt.Errorf("ffmpeg frame grab: %s", detail), survivedError(err))
 	}
@@ -641,9 +644,8 @@ func (r *Runner) ExtractEmbeddedArtwork(ctx context.Context, src string, width i
 		return false, err
 	}
 	defer out.joinDiscardError(&err)
-	cmd := r.generationCommand(ctx, transformConfinement(src, out.Path), ffmpegPath,
-		"-v", "error",
-		"-protocol_whitelist", productionProtocolAllowlist,
+	args := append([]string{"-v", "error"}, inputProtocolArgs()...)
+	args = append(args,
 		"-i", src,
 		"-map", fmt.Sprintf("0:%d", streamIndex),
 		"-frames:v", "1",
@@ -651,6 +653,7 @@ func (r *Runner) ExtractEmbeddedArtwork(ctx context.Context, src string, width i
 		"-f", "image2",
 		"-y", "--", out.Path,
 	)
+	cmd := r.generationCommand(ctx, transformConfinement(src, out.Path), ffmpegPath, args...)
 	if detail, runErr := r.runDetail(ctx, cmd); runErr != nil {
 		err = runErr
 		return false, errors.Join(fmt.Errorf("ffmpeg embedded artwork: %s", detail), survivedError(runErr))
@@ -706,7 +709,7 @@ func (r *Runner) ScaleImage(ctx context.Context, src string, width int, dst stri
 	}
 	png := strings.EqualFold(filepath.Ext(dst), ".png")
 	convert := still.colour.converts() && !png
-	args := []string{"-v", "error", "-protocol_whitelist", productionProtocolAllowlist}
+	args := append([]string{"-v", "error"}, inputProtocolArgs()...)
 	if still.orientation != 0 {
 		args = append(args, "-noautorotate")
 	}
@@ -808,8 +811,8 @@ func (r *Runner) SpriteSheets(ctx context.Context, src string, intervalSeconds, 
 		return fmt.Errorf("ffmpeg is not available: %w", err)
 	}
 	run := func(pass spriteSheetPass) error {
-		args := append([]string{"-v", "error", "-protocol_whitelist", productionProtocolAllowlist},
-			spriteSheetDecodeArgs(pass)...)
+		args := append([]string{"-v", "error"}, inputProtocolArgs()...)
+		args = append(args, spriteSheetDecodeArgs(pass)...)
 		args = append(args,
 			"-i", src,
 			"-vf", spriteSheetFilter(intervalSeconds, tileWidth, columns, rows, frameCount),
@@ -906,9 +909,9 @@ func (r *Runner) SampleClip(ctx context.Context, src string, offsets []float64, 
 		if offset < 0 {
 			offset = 0
 		}
+		args = append(args, "-threads", "1")
+		args = append(args, inputProtocolArgs()...)
 		args = append(args,
-			"-threads", "1",
-			"-protocol_whitelist", productionProtocolAllowlist,
 			"-ss", fmt.Sprintf("%.3f", offset),
 			"-t", dur,
 			"-i", src,
@@ -1059,14 +1062,14 @@ func (r *Runner) LoudnessMeasure(ctx context.Context, src string) (integratedLUF
 	// Read-only job: ebur128 under the null muxer produces no media bytes — only
 	// the stderr summary parsed here — so only the source's directory needs to be
 	// reachable, exactly like the waveform/silence passes.
-	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath,
-		"-protocol_whitelist", productionProtocolAllowlist,
+	args := append(inputProtocolArgs(),
 		"-i", src,
 		"-map", "0:a:0",
 		"-af", "ebur128=peak=true:framelog=quiet",
 		"-f", "null",
 		"--", os.DevNull,
 	)
+	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath, args...)
 	// ebur128 prints its summary at the "info" log level, so -v error would
 	// suppress it; keep only the stderr tail where the summary appears. The tail
 	// buffer is self-bounding, so it runs under the supervisor via runWith (tree
@@ -1236,15 +1239,15 @@ func (r *Runner) WaveformAmplitudes(ctx context.Context, src string) ([]float64,
 	// metadata parsed here — so only the source's directory needs to be
 	// reachable. The shim always permits /dev/null writes (the null muxer's
 	// only output sink).
-	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath,
-		"-v", "error",
-		"-protocol_whitelist", productionProtocolAllowlist,
+	args := append([]string{"-v", "error"}, inputProtocolArgs()...)
+	args = append(args,
 		"-i", src,
 		"-map", "0:a:0",
 		"-af", filter,
 		"-f", "null",
 		"--", os.DevNull,
 	)
+	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath, args...)
 	stdout, stderr, err := r.run(ctx, cmd)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("ffmpeg waveform analysis: %s", captureDetail(stdout, stderr, err)), survivedError(err))
@@ -1311,14 +1314,14 @@ func (r *Runner) SilenceSpans(ctx context.Context, src string) ([][2]float64, er
 	// Read-only job: the null muxer produces no media bytes — only stderr events
 	// parsed here — so only the source's directory needs to be reachable, exactly
 	// like the waveform pass. The shim always permits /dev/null writes.
-	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath,
-		"-protocol_whitelist", productionProtocolAllowlist,
+	args := append(inputProtocolArgs(),
 		"-i", src,
 		"-map", "0:a:0",
 		"-af", filter,
 		"-f", "null",
 		"--", os.DevNull,
 	)
+	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath, args...)
 	// silencedetect prints its events at the "info" log level, so -v error would
 	// suppress them; the supervisor captures stderr where the events appear.
 	stdout, stderr, err := r.run(ctx, cmd)
@@ -1402,9 +1405,8 @@ func (r *Runner) ExtractSubtitleToWebVTT(ctx context.Context, src string, stream
 		return err
 	}
 	defer out.joinDiscardError(&err)
-	cmd := r.generationCommand(ctx, transformConfinement(src, out.Path), ffmpegPath,
-		"-v", "error",
-		"-protocol_whitelist", productionProtocolAllowlist,
+	args := append([]string{"-v", "error"}, inputProtocolArgs()...)
+	args = append(args,
 		"-i", src,
 		// Map exactly the requested subtitle stream by absolute index; drop
 		// everything else so the output is a pure WebVTT track.
@@ -1413,6 +1415,7 @@ func (r *Runner) ExtractSubtitleToWebVTT(ctx context.Context, src string, stream
 		"-f", "webvtt",
 		"-y", "--", out.Path,
 	)
+	cmd := r.generationCommand(ctx, transformConfinement(src, out.Path), ffmpegPath, args...)
 	if detail, err := r.runDetail(ctx, cmd); err != nil {
 		return errors.Join(fmt.Errorf("ffmpeg subtitle convert: %s", detail), survivedError(err))
 	}
@@ -1453,11 +1456,8 @@ func (r *Runner) ExtractSubtitlesToWebVTT(ctx context.Context, src string, outpu
 			out.joinDiscardError(&err)
 		}
 	}()
-	args := []string{
-		"-v", "error",
-		"-protocol_whitelist", productionProtocolAllowlist,
-		"-i", src,
-	}
+	args := append([]string{"-v", "error"}, inputProtocolArgs()...)
+	args = append(args, "-i", src)
 	paths := make([]string, 0, len(indices))
 	for _, streamIndex := range indices {
 		out, err := reserveOutput(outputs[streamIndex])
@@ -1545,8 +1545,8 @@ func (r *Runner) DecodeVerify(ctx context.Context, src string, durationSeconds i
 		if offset > 0 {
 			args = append(args, "-ss", strconv.Itoa(offset))
 		}
+		args = append(args, inputProtocolArgs()...)
 		args = append(args,
-			"-protocol_whitelist", productionProtocolAllowlist,
 			"-i", src,
 			"-t", strconv.Itoa(decodeVerifySampleSeconds),
 			"-f", "null",

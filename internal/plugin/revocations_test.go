@@ -104,9 +104,11 @@ func TestRevocationConsumerLifecycleAndRollback(t *testing.T) {
 		t.Fatalf("URL() = %q", consumer.URL())
 	}
 
+	allowLocalCtx := withAllowLocalRegistry(context.Background(), true)
+
 	// Fresh fetch caches v2.
 	served = v2
-	got, err := consumer.Check(context.Background())
+	got, err := consumer.Check(allowLocalCtx)
 	if err != nil || got.Stale || got.List.Version != 2 {
 		t.Fatalf("fresh Check = %#v, %v", got, err)
 	}
@@ -117,14 +119,14 @@ func TestRevocationConsumerLifecycleAndRollback(t *testing.T) {
 
 	// Rollback to v1 must return ErrRevocationRollback and fail closed, while keeping v2 cached.
 	served = v1
-	got, err = consumer.Check(context.Background())
+	got, err = consumer.Check(allowLocalCtx)
 	if !errors.Is(err, ErrRevocationRollback) || got.Stale || got.List.Version != 0 {
 		t.Fatalf("rollback Check = %#v, %v", got, err)
 	}
 
 	// Corrupt response must return ErrRevocationCorrupt and fail closed, while keeping v2 cached.
 	served = corrupt
-	got, err = consumer.Check(context.Background())
+	got, err = consumer.Check(allowLocalCtx)
 	if !errors.Is(err, ErrRevocationCorrupt) || got.Stale || got.List.Version != 0 {
 		t.Fatalf("corrupt Check = %#v, %v", got, err)
 	}
@@ -132,14 +134,14 @@ func TestRevocationConsumerLifecycleAndRollback(t *testing.T) {
 	// Same-version byte mismatch must fail closed with ErrRevocationCorrupt.
 	v2Mismatch := signedRevocationJSON(t, priv, "reg-1", 2, []string{"author-1", "author-3"})
 	served = v2Mismatch
-	got, err = consumer.Check(context.Background())
+	got, err = consumer.Check(allowLocalCtx)
 	if !errors.Is(err, ErrRevocationCorrupt) || got.Stale || got.List.Version != 0 {
 		t.Fatalf("same-version mismatch Check = %#v, %v", got, err)
 	}
 
 	// Unavailable (503) within 24h grace falls back to stale v2.
 	status = http.StatusServiceUnavailable
-	got, err = consumer.Check(context.Background())
+	got, err = consumer.Check(allowLocalCtx)
 	if !errors.Is(err, ErrRevocationUnavailable) || !got.Stale || got.List.Version != 2 {
 		t.Fatalf("unavailable Check = %#v, %v", got, err)
 	}
@@ -158,7 +160,7 @@ func TestRevocationConsumerLifecycleAndRollback(t *testing.T) {
 
 	// After 24h grace expires, both Check (503) and CachedOnly fail closed.
 	consumer.now = func() time.Time { return time.Now().Add(25 * time.Hour) }
-	got, err = consumer.Check(context.Background())
+	got, err = consumer.Check(allowLocalCtx)
 	if !errors.Is(err, ErrRevocationUnavailable) || got.Stale || got.List.Version != 0 {
 		t.Fatalf("expired unavailable Check = %#v, %v", got, err)
 	}
@@ -188,11 +190,12 @@ func TestRevocationNotFoundAfterCacheKeepsRevocations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := consumer.Check(context.Background()); err != nil {
+	allowLocalCtx := withAllowLocalRegistry(context.Background(), true)
+	if _, err := consumer.Check(allowLocalCtx); err != nil {
 		t.Fatal(err)
 	}
 	gone = true
-	got, err := consumer.Check(context.Background())
+	got, err := consumer.Check(allowLocalCtx)
 	// Install treats only the bare sentinel as an optional endpoint.
 	if err == errRevocationNotFound || !errors.Is(err, errRevocationNotFound) { //nolint:errorlint // identity is the contract
 		t.Fatalf("404 with a cache err = %v, want a blocking wrapped not-found", err)

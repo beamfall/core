@@ -283,6 +283,8 @@ package store
 // CORE-5034 adds 0198_library_watch_history, one defaulted integer column on
 // library read with the Library list and by one primary-key lookup per playback
 // report, off the entity-query hot path.
+// CORE-5153 adds 0199_library_follow_external_symlinks, one defaulted integer
+// column on library read with the Library list and once per scan; no index.
 // CORE-5068 adds 0200_device_oidc_subject_key on device for OIDC unlink
 // revocation, off the entity-query hot path.
 // CORE-5068 adds 0201_integration_session_hash, verified by session primary
@@ -296,4 +298,4 @@ package store
 // outside entity queries.
 // CORE-5048 adds 0205_media_fts_update_when, adding WHEN old.title <> new.title
 // to the media_fts_update trigger so unchanged title updates skip FTS5 rewrites.
-const schemaFreezeCatalogMigrations = 195
+const schemaFreezeCatalogMigrations = 196

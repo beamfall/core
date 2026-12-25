@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -203,4 +204,89 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestSealAndPurgePlaintextRejectInvalidMediaID(t *testing.T) {
+	svc := NewService(nil, nil, t.TempDir())
+	noopCheck := func(io.Reader) (bool, error) { return false, nil }
+	noopSeal := func(string, string) error { return nil }
+	for _, badID := range []store.MediaID{"", ".", "..", "a/b", `a\b`, "a\x00b"} {
+		if err := svc.SealMediaArtwork(badID, noopCheck, noopSeal); err == nil {
+			t.Fatalf("SealMediaArtwork(%q) succeeded, want error", badID)
+		}
+		if err := svc.PurgePlaintextMediaArtwork(badID, noopCheck); err == nil {
+			t.Fatalf("PurgePlaintextMediaArtwork(%q) succeeded, want error", badID)
+		}
+	}
+}
+
+func TestClearImportStagingAndDiscardUseOpenRoot(t *testing.T) {
+	outside := t.TempDir()
+	outsideSentinel := filepath.Join(outside, "keep.txt")
+	mustWrite(t, outsideSentinel, []byte("keep"))
+
+	svc := NewService(nil, nil, t.TempDir())
+	if err := os.MkdirAll(svc.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(svc.dir, ".imports")); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ClearImportStaging(); err != nil {
+		t.Fatalf("ClearImportStaging with symlink: %v", err)
+	}
+	if _, err := os.Stat(outsideSentinel); err != nil {
+		t.Fatalf("ClearImportStaging followed symlink and deleted outside sentinel: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(svc.dir, ".imports")); !os.IsNotExist(err) {
+		t.Fatalf(".imports symlink still present after ClearImportStaging: %v", err)
+	}
+
+	// Missing artwork root is a no-op for valid IDs, still rejects invalid IDs.
+	missingSvc := NewService(nil, nil, filepath.Join(t.TempDir(), "missing"))
+	if err := missingSvc.ClearImportStaging(); err != nil {
+		t.Fatalf("ClearImportStaging missing root: %v", err)
+	}
+	if err := missingSvc.DiscardArtworkPublications([]store.MediaID{"m1"}); err != nil {
+		t.Fatalf("DiscardArtworkPublications missing root: %v", err)
+	}
+	if err := missingSvc.DiscardArtworkPublications([]store.MediaID{"../escape"}); err == nil {
+		t.Fatal("DiscardArtworkPublications accepted invalid media id on missing root, want error")
+	}
+
+	// DiscardArtworkPublications removes selection dir symlink without following it.
+	const id store.MediaID = "m-discard"
+	mediaDir := filepath.Join(svc.dir, string(id))
+	if err := os.MkdirAll(mediaDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(mediaDir, selectionDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DiscardArtworkPublications([]store.MediaID{id}); err != nil {
+		t.Fatalf("DiscardArtworkPublications with symlink: %v", err)
+	}
+	if _, err := os.Stat(outsideSentinel); err != nil {
+		t.Fatalf("DiscardArtworkPublications followed symlink and deleted outside sentinel: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(mediaDir, selectionDir)); !os.IsNotExist(err) {
+		t.Fatalf("%s symlink still present after DiscardArtworkPublications: %v", selectionDir, err)
+	}
+	if err := svc.DiscardArtworkPublications([]store.MediaID{"../escape"}); err == nil {
+		t.Fatal("DiscardArtworkPublications accepted invalid media id, want error")
+	}
+
+	// regularFileHasHeader rejects a symlink inside mediaRoot.
+	if err := os.Symlink(outsideSentinel, filepath.Join(mediaDir, "poster.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	root, mediaRoot, err := svc.openMediaRoot(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	defer mediaRoot.Close()
+	if _, err := regularFileHasHeader(mediaRoot, "poster.jpg", func(io.Reader) (bool, error) { return true, nil }); err == nil {
+		t.Fatal("regularFileHasHeader accepted a symlink, want error")
+	}
 }

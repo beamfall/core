@@ -123,11 +123,6 @@
       "tier": "session"
     },
     {
-      "field": "auditlibrarydiskhygiene",
-      "effect": "read",
-      "tier": "session"
-    },
-    {
       "field": "backup",
       "effect": "write",
       "tier": "admin"
@@ -593,21 +588,6 @@
       "tier": "admin"
     },
     {
-      "field": "filemanagementpolicy",
-      "effect": "read",
-      "tier": "session"
-    },
-    {
-      "field": "fileplanapply",
-      "effect": "write",
-      "tier": "session"
-    },
-    {
-      "field": "fileplanpreview",
-      "effect": "read",
-      "tier": "session"
-    },
-    {
       "field": "fixmatch",
       "effect": "write",
       "tier": "session"
@@ -839,11 +819,6 @@
     },
     {
       "field": "libraryentities",
-      "effect": "read",
-      "tier": "session"
-    },
-    {
-      "field": "libraryfilemanagementpolicy",
       "effect": "read",
       "tier": "session"
     },
@@ -1148,16 +1123,6 @@
       "tier": "session"
     },
     {
-      "field": "parsefilenamesapply",
-      "effect": "write",
-      "tier": "session"
-    },
-    {
-      "field": "parsefilenamespreview",
-      "effect": "read",
-      "tier": "session"
-    },
-    {
       "field": "partyadd",
       "effect": "write",
       "tier": "session"
@@ -1408,11 +1373,6 @@
       "tier": "session"
     },
     {
-      "field": "profilepingrid",
-      "effect": "read",
-      "tier": "session"
-    },
-    {
       "field": "profiles",
       "effect": "read",
       "tier": "session"
@@ -1500,11 +1460,6 @@
     {
       "field": "queuesetshuffle",
       "effect": "write",
-      "tier": "session"
-    },
-    {
-      "field": "recentbatches",
-      "effect": "read",
       "tier": "session"
     },
     {
@@ -2008,11 +1963,6 @@
       "tier": "session"
     },
     {
-      "field": "setfilemanagementpolicy",
-      "effect": "write",
-      "tier": "session"
-    },
-    {
       "field": "setfoldermetadata",
       "effect": "write",
       "tier": "session"
@@ -2068,9 +2018,9 @@
       "tier": "admin"
     },
     {
-      "field": "setlibraryfilemanagementpolicy",
+      "field": "setlibraryfollowexternalsymlinks",
       "effect": "write",
-      "tier": "session"
+      "tier": "admin"
     },
     {
       "field": "setlibrarypreviewclips",
@@ -5049,100 +4999,6 @@
       ]
     },
     {
-      "field": "auditlibrarydiskhygiene",
-      "kind": "object",
-      "children": [
-        {
-          "name": "auditedAt",
-          "kind": "scalar"
-        },
-        {
-          "name": "duplicateCount",
-          "kind": "scalar"
-        },
-        {
-          "name": "findings",
-          "kind": "list",
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "category",
-                "kind": "scalar"
-              },
-              {
-                "name": "mediaID",
-                "kind": "scalar",
-                "optional": true
-              },
-              {
-                "name": "message",
-                "kind": "scalar"
-              },
-              {
-                "name": "path",
-                "kind": "scalar"
-              },
-              {
-                "name": "ruleID",
-                "kind": "scalar"
-              },
-              {
-                "name": "suggestedPath",
-                "kind": "scalar",
-                "optional": true
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "category",
-              "kind": "scalar"
-            },
-            {
-              "name": "mediaID",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "message",
-              "kind": "scalar"
-            },
-            {
-              "name": "path",
-              "kind": "scalar"
-            },
-            {
-              "name": "ruleID",
-              "kind": "scalar"
-            },
-            {
-              "name": "suggestedPath",
-              "kind": "scalar",
-              "optional": true
-            }
-          ]
-        },
-        {
-          "name": "libraryID",
-          "kind": "scalar"
-        },
-        {
-          "name": "nonStandardPathCount",
-          "kind": "scalar"
-        },
-        {
-          "name": "orphanSidecarCount",
-          "kind": "scalar"
-        },
-        {
-          "name": "tagDriftCount",
-          "kind": "scalar"
-        }
-      ]
-    },
-    {
       "field": "backup",
       "kind": "object",
       "children": [
@@ -5413,35 +5269,6 @@
         {
           "name": "kind",
           "kind": "scalar"
-        },
-        {
-          "name": "notRestored",
-          "kind": "list",
-          "optional": true,
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "path",
-                "kind": "scalar"
-              },
-              {
-                "name": "reason",
-                "kind": "scalar"
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "path",
-              "kind": "scalar"
-            },
-            {
-              "name": "reason",
-              "kind": "scalar"
-            }
-          ]
         }
       ]
     },
@@ -5648,35 +5475,6 @@
         {
           "name": "kind",
           "kind": "scalar"
-        },
-        {
-          "name": "notRestored",
-          "kind": "list",
-          "optional": true,
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "path",
-                "kind": "scalar"
-              },
-              {
-                "name": "reason",
-                "kind": "scalar"
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "path",
-              "kind": "scalar"
-            },
-            {
-              "name": "reason",
-              "kind": "scalar"
-            }
-          ]
         }
       ]
     },
@@ -5777,21 +5575,6 @@
         {
           "name": "affected",
           "kind": "scalar"
-        },
-        {
-          "name": "applied",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "queued",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "skipped",
-          "kind": "scalar",
-          "optional": true
         }
       ]
     },
@@ -5802,21 +5585,6 @@
         {
           "name": "affected",
           "kind": "scalar"
-        },
-        {
-          "name": "applied",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "queued",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "skipped",
-          "kind": "scalar",
-          "optional": true
         }
       ]
     },
@@ -5827,21 +5595,6 @@
         {
           "name": "affected",
           "kind": "scalar"
-        },
-        {
-          "name": "applied",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "queued",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "skipped",
-          "kind": "scalar",
-          "optional": true
         }
       ]
     },
@@ -5852,21 +5605,6 @@
         {
           "name": "affected",
           "kind": "scalar"
-        },
-        {
-          "name": "applied",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "queued",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "skipped",
-          "kind": "scalar",
-          "optional": true
         }
       ]
     },
@@ -5877,21 +5615,6 @@
         {
           "name": "affected",
           "kind": "scalar"
-        },
-        {
-          "name": "applied",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "queued",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "skipped",
-          "kind": "scalar",
-          "optional": true
         }
       ]
     },
@@ -5902,21 +5625,6 @@
         {
           "name": "affected",
           "kind": "scalar"
-        },
-        {
-          "name": "applied",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "queued",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "skipped",
-          "kind": "scalar",
-          "optional": true
         }
       ]
     },
@@ -5927,21 +5635,6 @@
         {
           "name": "affected",
           "kind": "scalar"
-        },
-        {
-          "name": "applied",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "queued",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "skipped",
-          "kind": "scalar",
-          "optional": true
         }
       ]
     },
@@ -5952,21 +5645,6 @@
         {
           "name": "affected",
           "kind": "scalar"
-        },
-        {
-          "name": "applied",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "queued",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "skipped",
-          "kind": "scalar",
-          "optional": true
         }
       ]
     },
@@ -5977,21 +5655,6 @@
         {
           "name": "affected",
           "kind": "scalar"
-        },
-        {
-          "name": "applied",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "queued",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "skipped",
-          "kind": "scalar",
-          "optional": true
         }
       ]
     },
@@ -6002,21 +5665,6 @@
         {
           "name": "affected",
           "kind": "scalar"
-        },
-        {
-          "name": "applied",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "queued",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "skipped",
-          "kind": "scalar",
-          "optional": true
         }
       ]
     },
@@ -6616,35 +6264,6 @@
         {
           "name": "kind",
           "kind": "scalar"
-        },
-        {
-          "name": "notRestored",
-          "kind": "list",
-          "optional": true,
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "path",
-                "kind": "scalar"
-              },
-              {
-                "name": "reason",
-                "kind": "scalar"
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "path",
-              "kind": "scalar"
-            },
-            {
-              "name": "reason",
-              "kind": "scalar"
-            }
-          ]
         }
       ]
     },
@@ -10554,297 +10173,8 @@
           "optional": true
         },
         {
-          "name": "fileManagementSpec",
-          "kind": "object",
-          "optional": true,
-          "nullable": true,
-          "children": [
-            {
-              "name": "capabilities",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "scalar"
-              }
-            },
-            {
-              "name": "companionSidecars",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "ext",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "group",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "readonly",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "ext",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "group",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "readonly",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "writable",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "folderUnitMode",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "hygieneRules",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "severity",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "severity",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "presets",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "folderUnit",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "template",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "folderUnit",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "template",
-                  "kind": "scalar"
-                }
-              ]
-            },
-            {
-              "name": "storageBacked",
-              "kind": "scalar"
-            },
-            {
-              "name": "tagWriteback",
-              "kind": "object",
-              "optional": true,
-              "nullable": true,
-              "children": [
-                {
-                  "name": "defaultMode",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "formats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "readonlyExtensions",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "sidecarFormats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "supported",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "writableFields",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                }
-              ]
-            },
-            {
-              "name": "tokens",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "category",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "example",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "token",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "category",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "example",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "token",
-                  "kind": "scalar"
-                }
-              ]
-            }
-          ]
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
         },
         {
           "name": "icon",
@@ -14950,345 +14280,6 @@
         {
           "name": "publicKey",
           "kind": "scalar"
-        }
-      ]
-    },
-    {
-      "field": "filemanagementpolicy",
-      "kind": "object",
-      "children": [
-        {
-          "name": "coupleSidecars",
-          "kind": "scalar"
-        },
-        {
-          "name": "customTemplate",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "defaultCollisionPolicy",
-          "kind": "scalar"
-        },
-        {
-          "name": "defaultPresetID",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "libraryID",
-          "kind": "scalar"
-        },
-        {
-          "name": "pruneEmptyDirs",
-          "kind": "scalar"
-        },
-        {
-          "name": "tagWritebackMode",
-          "kind": "scalar"
-        }
-      ]
-    },
-    {
-      "field": "fileplanapply",
-      "kind": "object",
-      "children": [
-        {
-          "name": "appliedCount",
-          "kind": "scalar"
-        },
-        {
-          "name": "batchID",
-          "kind": "scalar"
-        },
-        {
-          "name": "kind",
-          "kind": "scalar"
-        },
-        {
-          "name": "planHash",
-          "kind": "scalar"
-        },
-        {
-          "name": "reversible",
-          "kind": "scalar"
-        },
-        {
-          "name": "sidecarCount",
-          "kind": "scalar"
-        },
-        {
-          "name": "skippedCount",
-          "kind": "scalar"
-        }
-      ]
-    },
-    {
-      "field": "fileplanpreview",
-      "kind": "object",
-      "children": [
-        {
-          "name": "actions",
-          "kind": "list",
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "conflict",
-                "kind": "scalar"
-              },
-              {
-                "name": "conflictReason",
-                "kind": "scalar",
-                "optional": true
-              },
-              {
-                "name": "id",
-                "kind": "scalar"
-              },
-              {
-                "name": "kind",
-                "kind": "scalar"
-              },
-              {
-                "name": "mediaID",
-                "kind": "scalar",
-                "optional": true
-              },
-              {
-                "name": "newPath",
-                "kind": "scalar"
-              },
-              {
-                "name": "oldPath",
-                "kind": "scalar"
-              },
-              {
-                "name": "sidecarCount",
-                "kind": "scalar",
-                "optional": true
-              },
-              {
-                "name": "sidecars",
-                "kind": "list",
-                "optional": true,
-                "nullable": true,
-                "elem": {
-                  "kind": "scalar"
-                }
-              },
-              {
-                "name": "tagDiffs",
-                "kind": "list",
-                "optional": true,
-                "nullable": true,
-                "elem": {
-                  "kind": "object",
-                  "children": [
-                    {
-                      "name": "field",
-                      "kind": "scalar"
-                    },
-                    {
-                      "name": "newValue",
-                      "kind": "scalar"
-                    },
-                    {
-                      "name": "oldValue",
-                      "kind": "scalar"
-                    },
-                    {
-                      "name": "source",
-                      "kind": "scalar",
-                      "optional": true
-                    }
-                  ]
-                },
-                "children": [
-                  {
-                    "name": "field",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "newValue",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "oldValue",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "source",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              {
-                "name": "trashedPaths",
-                "kind": "list",
-                "optional": true,
-                "nullable": true,
-                "elem": {
-                  "kind": "scalar"
-                }
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "conflict",
-              "kind": "scalar"
-            },
-            {
-              "name": "conflictReason",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "id",
-              "kind": "scalar"
-            },
-            {
-              "name": "kind",
-              "kind": "scalar"
-            },
-            {
-              "name": "mediaID",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "newPath",
-              "kind": "scalar"
-            },
-            {
-              "name": "oldPath",
-              "kind": "scalar"
-            },
-            {
-              "name": "sidecarCount",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "sidecars",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "scalar"
-              }
-            },
-            {
-              "name": "tagDiffs",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "field",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "newValue",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "oldValue",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "source",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "field",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "newValue",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "oldValue",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "source",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "trashedPaths",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "scalar"
-              }
-            }
-          ]
-        },
-        {
-          "name": "collisionPolicy",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "hasConflicts",
-          "kind": "scalar"
-        },
-        {
-          "name": "kind",
-          "kind": "scalar"
-        },
-        {
-          "name": "libraryID",
-          "kind": "scalar"
-        },
-        {
-          "name": "planHash",
-          "kind": "scalar"
-        },
-        {
-          "name": "summary",
-          "kind": "object",
-          "children": [
-            {
-              "name": "conflictCount",
-              "kind": "scalar"
-            },
-            {
-              "name": "moveCount",
-              "kind": "scalar"
-            },
-            {
-              "name": "renameCount",
-              "kind": "scalar"
-            },
-            {
-              "name": "sidecarCount",
-              "kind": "scalar"
-            },
-            {
-              "name": "tagWriteCount",
-              "kind": "scalar"
-            },
-            {
-              "name": "totalActions",
-              "kind": "scalar"
-            }
-          ]
         }
       ]
     },
@@ -19891,297 +18882,8 @@
           "optional": true
         },
         {
-          "name": "fileManagementSpec",
-          "kind": "object",
-          "optional": true,
-          "nullable": true,
-          "children": [
-            {
-              "name": "capabilities",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "scalar"
-              }
-            },
-            {
-              "name": "companionSidecars",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "ext",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "group",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "readonly",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "ext",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "group",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "readonly",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "writable",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "folderUnitMode",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "hygieneRules",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "severity",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "severity",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "presets",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "folderUnit",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "template",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "folderUnit",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "template",
-                  "kind": "scalar"
-                }
-              ]
-            },
-            {
-              "name": "storageBacked",
-              "kind": "scalar"
-            },
-            {
-              "name": "tagWriteback",
-              "kind": "object",
-              "optional": true,
-              "nullable": true,
-              "children": [
-                {
-                  "name": "defaultMode",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "formats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "readonlyExtensions",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "sidecarFormats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "supported",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "writableFields",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                }
-              ]
-            },
-            {
-              "name": "tokens",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "category",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "example",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "token",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "category",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "example",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "token",
-                  "kind": "scalar"
-                }
-              ]
-            }
-          ]
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
         },
         {
           "name": "icon",
@@ -21209,42 +19911,6 @@
         },
         {
           "name": "total",
-          "kind": "scalar"
-        }
-      ]
-    },
-    {
-      "field": "libraryfilemanagementpolicy",
-      "kind": "object",
-      "children": [
-        {
-          "name": "coupleSidecars",
-          "kind": "scalar"
-        },
-        {
-          "name": "customTemplate",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "defaultCollisionPolicy",
-          "kind": "scalar"
-        },
-        {
-          "name": "defaultPresetID",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "libraryID",
-          "kind": "scalar"
-        },
-        {
-          "name": "pruneEmptyDirs",
-          "kind": "scalar"
-        },
-        {
-          "name": "tagWritebackMode",
           "kind": "scalar"
         }
       ]
@@ -28364,81 +27030,6 @@
                 "kind": "scalar"
               },
               {
-                "name": "diskTags",
-                "kind": "list",
-                "optional": true,
-                "nullable": true,
-                "elem": {
-                  "kind": "object",
-                  "children": [
-                    {
-                      "name": "catalogValue",
-                      "kind": "scalar"
-                    },
-                    {
-                      "name": "diskValue",
-                      "kind": "scalar"
-                    },
-                    {
-                      "name": "drifted",
-                      "kind": "scalar"
-                    },
-                    {
-                      "name": "field",
-                      "kind": "scalar"
-                    },
-                    {
-                      "name": "locked",
-                      "kind": "scalar",
-                      "optional": true
-                    },
-                    {
-                      "name": "source",
-                      "kind": "scalar",
-                      "optional": true
-                    },
-                    {
-                      "name": "writable",
-                      "kind": "scalar",
-                      "optional": true
-                    }
-                  ]
-                },
-                "children": [
-                  {
-                    "name": "catalogValue",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "diskValue",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "drifted",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "field",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "locked",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "source",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              {
                 "name": "fileName",
                 "kind": "scalar"
               },
@@ -28477,75 +27068,6 @@
               {
                 "name": "missingArtwork",
                 "kind": "scalar"
-              },
-              {
-                "name": "sidecars",
-                "kind": "list",
-                "optional": true,
-                "nullable": true,
-                "elem": {
-                  "kind": "object",
-                  "children": [
-                    {
-                      "name": "ext",
-                      "kind": "scalar"
-                    },
-                    {
-                      "name": "fileName",
-                      "kind": "scalar",
-                      "optional": true
-                    },
-                    {
-                      "name": "kind",
-                      "kind": "scalar",
-                      "optional": true
-                    },
-                    {
-                      "name": "relPath",
-                      "kind": "scalar"
-                    },
-                    {
-                      "name": "sizeBytes",
-                      "kind": "scalar",
-                      "optional": true
-                    },
-                    {
-                      "name": "writable",
-                      "kind": "scalar",
-                      "optional": true
-                    }
-                  ]
-                },
-                "children": [
-                  {
-                    "name": "ext",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "fileName",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "kind",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "relPath",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "sizeBytes",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
               },
               {
                 "name": "sizeBytes",
@@ -28656,81 +27178,6 @@
               "kind": "scalar"
             },
             {
-              "name": "diskTags",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "catalogValue",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "diskValue",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "drifted",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "field",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "locked",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "source",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "catalogValue",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "diskValue",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "drifted",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "field",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "locked",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "source",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "writable",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
               "name": "fileName",
               "kind": "scalar"
             },
@@ -28769,75 +27216,6 @@
             {
               "name": "missingArtwork",
               "kind": "scalar"
-            },
-            {
-              "name": "sidecars",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "ext",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "fileName",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "kind",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "relPath",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "sizeBytes",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "ext",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "fileName",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "kind",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "relPath",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "sizeBytes",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "writable",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
             },
             {
               "name": "sizeBytes",
@@ -29922,35 +28300,6 @@
         {
           "name": "kind",
           "kind": "scalar"
-        },
-        {
-          "name": "notRestored",
-          "kind": "list",
-          "optional": true,
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "path",
-                "kind": "scalar"
-              },
-              {
-                "name": "reason",
-                "kind": "scalar"
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "path",
-              "kind": "scalar"
-            },
-            {
-              "name": "reason",
-              "kind": "scalar"
-            }
-          ]
         }
       ]
     },
@@ -29969,35 +28318,6 @@
         {
           "name": "kind",
           "kind": "scalar"
-        },
-        {
-          "name": "notRestored",
-          "kind": "list",
-          "optional": true,
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "path",
-                "kind": "scalar"
-              },
-              {
-                "name": "reason",
-                "kind": "scalar"
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "path",
-              "kind": "scalar"
-            },
-            {
-              "name": "reason",
-              "kind": "scalar"
-            }
-          ]
         }
       ]
     },
@@ -35687,35 +34007,6 @@
         {
           "name": "kind",
           "kind": "scalar"
-        },
-        {
-          "name": "notRestored",
-          "kind": "list",
-          "optional": true,
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "path",
-                "kind": "scalar"
-              },
-              {
-                "name": "reason",
-                "kind": "scalar"
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "path",
-              "kind": "scalar"
-            },
-            {
-              "name": "reason",
-              "kind": "scalar"
-            }
-          ]
         }
       ]
     },
@@ -35737,208 +34028,6 @@
         },
         {
           "name": "title",
-          "kind": "scalar"
-        }
-      ]
-    },
-    {
-      "field": "parsefilenamesapply",
-      "kind": "object",
-      "children": [
-        {
-          "name": "batchID",
-          "kind": "scalar"
-        },
-        {
-          "name": "lockedCount",
-          "kind": "scalar"
-        },
-        {
-          "name": "updatedCount",
-          "kind": "scalar"
-        }
-      ]
-    },
-    {
-      "field": "parsefilenamespreview",
-      "kind": "object",
-      "children": [
-        {
-          "name": "ambiguousCount",
-          "kind": "scalar"
-        },
-        {
-          "name": "libraryID",
-          "kind": "scalar"
-        },
-        {
-          "name": "mask",
-          "kind": "scalar"
-        },
-        {
-          "name": "matchedCount",
-          "kind": "scalar"
-        },
-        {
-          "name": "rows",
-          "kind": "list",
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "ambiguous",
-                "kind": "scalar"
-              },
-              {
-                "name": "fields",
-                "kind": "list",
-                "nullable": true,
-                "elem": {
-                  "kind": "object",
-                  "children": [
-                    {
-                      "name": "existingValue",
-                      "kind": "scalar",
-                      "optional": true
-                    },
-                    {
-                      "name": "field",
-                      "kind": "scalar"
-                    },
-                    {
-                      "name": "locked",
-                      "kind": "scalar",
-                      "optional": true
-                    },
-                    {
-                      "name": "value",
-                      "kind": "scalar"
-                    }
-                  ]
-                },
-                "children": [
-                  {
-                    "name": "existingValue",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "field",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "locked",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "value",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              {
-                "name": "fileName",
-                "kind": "scalar"
-              },
-              {
-                "name": "filePath",
-                "kind": "scalar"
-              },
-              {
-                "name": "matched",
-                "kind": "scalar"
-              },
-              {
-                "name": "mediaID",
-                "kind": "scalar"
-              },
-              {
-                "name": "reason",
-                "kind": "scalar",
-                "optional": true
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "ambiguous",
-              "kind": "scalar"
-            },
-            {
-              "name": "fields",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "existingValue",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "field",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "locked",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "value",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "existingValue",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "field",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "locked",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "value",
-                  "kind": "scalar"
-                }
-              ]
-            },
-            {
-              "name": "fileName",
-              "kind": "scalar"
-            },
-            {
-              "name": "filePath",
-              "kind": "scalar"
-            },
-            {
-              "name": "matched",
-              "kind": "scalar"
-            },
-            {
-              "name": "mediaID",
-              "kind": "scalar"
-            },
-            {
-              "name": "reason",
-              "kind": "scalar",
-              "optional": true
-            }
-          ]
-        },
-        {
-          "name": "unmatchedCount",
           "kind": "scalar"
         }
       ]
@@ -59686,6 +57775,10 @@
             "kind": "object",
             "children": [
               {
+                "name": "allowLocal",
+                "kind": "scalar"
+              },
+              {
                 "name": "allowThirdParty",
                 "kind": "scalar"
               },
@@ -59787,6 +57880,10 @@
             ]
           },
           "children": [
+            {
+              "name": "allowLocal",
+              "kind": "scalar"
+            },
             {
               "name": "allowThirdParty",
               "kind": "scalar"
@@ -61811,24 +59908,6 @@
       ]
     },
     {
-      "field": "profilepingrid",
-      "kind": "object",
-      "children": [
-        {
-          "name": "positions",
-          "kind": "list",
-          "nullable": true,
-          "elem": {
-            "kind": "list",
-            "nullable": true,
-            "elem": {
-              "kind": "scalar"
-            }
-          }
-        }
-      ]
-    },
-    {
       "field": "profiles",
       "kind": "object",
       "children": [
@@ -62113,21 +60192,6 @@
         {
           "name": "affected",
           "kind": "scalar"
-        },
-        {
-          "name": "applied",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "queued",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "skipped",
-          "kind": "scalar",
-          "optional": true
         }
       ]
     },
@@ -63635,48 +61699,6 @@
       ]
     },
     {
-      "field": "recentbatches",
-      "kind": "object",
-      "children": [
-        {
-          "name": "affected",
-          "kind": "scalar"
-        },
-        {
-          "name": "batchID",
-          "kind": "scalar"
-        },
-        {
-          "name": "createdAt",
-          "kind": "scalar"
-        },
-        {
-          "name": "kind",
-          "kind": "scalar"
-        },
-        {
-          "name": "libraryID",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "reversible",
-          "kind": "scalar"
-        },
-        {
-          "name": "summary",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "undoneAt",
-          "kind": "scalar",
-          "optional": true,
-          "nullable": true
-        }
-      ]
-    },
-    {
       "field": "recordengagement",
       "kind": "object",
       "children": [
@@ -64936,35 +62958,6 @@
         {
           "name": "kind",
           "kind": "scalar"
-        },
-        {
-          "name": "notRestored",
-          "kind": "list",
-          "optional": true,
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "path",
-                "kind": "scalar"
-              },
-              {
-                "name": "reason",
-                "kind": "scalar"
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "path",
-              "kind": "scalar"
-            },
-            {
-              "name": "reason",
-              "kind": "scalar"
-            }
-          ]
         }
       ]
     },
@@ -76872,42 +74865,6 @@
       ]
     },
     {
-      "field": "setfilemanagementpolicy",
-      "kind": "object",
-      "children": [
-        {
-          "name": "coupleSidecars",
-          "kind": "scalar"
-        },
-        {
-          "name": "customTemplate",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "defaultCollisionPolicy",
-          "kind": "scalar"
-        },
-        {
-          "name": "defaultPresetID",
-          "kind": "scalar",
-          "optional": true
-        },
-        {
-          "name": "libraryID",
-          "kind": "scalar"
-        },
-        {
-          "name": "pruneEmptyDirs",
-          "kind": "scalar"
-        },
-        {
-          "name": "tagWritebackMode",
-          "kind": "scalar"
-        }
-      ]
-    },
-    {
       "field": "setfoldermetadata",
       "kind": "object",
       "children": [
@@ -77576,297 +75533,8 @@
           "optional": true
         },
         {
-          "name": "fileManagementSpec",
-          "kind": "object",
-          "optional": true,
-          "nullable": true,
-          "children": [
-            {
-              "name": "capabilities",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "scalar"
-              }
-            },
-            {
-              "name": "companionSidecars",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "ext",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "group",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "readonly",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "ext",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "group",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "readonly",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "writable",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "folderUnitMode",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "hygieneRules",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "severity",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "severity",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "presets",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "folderUnit",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "template",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "folderUnit",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "template",
-                  "kind": "scalar"
-                }
-              ]
-            },
-            {
-              "name": "storageBacked",
-              "kind": "scalar"
-            },
-            {
-              "name": "tagWriteback",
-              "kind": "object",
-              "optional": true,
-              "nullable": true,
-              "children": [
-                {
-                  "name": "defaultMode",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "formats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "readonlyExtensions",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "sidecarFormats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "supported",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "writableFields",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                }
-              ]
-            },
-            {
-              "name": "tokens",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "category",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "example",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "token",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "category",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "example",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "token",
-                  "kind": "scalar"
-                }
-              ]
-            }
-          ]
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
         },
         {
           "name": "icon",
@@ -77983,37 +75651,150 @@
       ]
     },
     {
-      "field": "setlibraryfilemanagementpolicy",
+      "field": "setlibraryfollowexternalsymlinks",
       "kind": "object",
       "children": [
         {
-          "name": "coupleSidecars",
+          "name": "capabilities",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "custodial",
           "kind": "scalar"
         },
         {
-          "name": "customTemplate",
+          "name": "defaultIcon",
           "kind": "scalar",
           "optional": true
         },
         {
-          "name": "defaultCollisionPolicy",
+          "name": "encrypted",
           "kind": "scalar"
         },
         {
-          "name": "defaultPresetID",
+          "name": "familyScope",
           "kind": "scalar",
           "optional": true
         },
         {
-          "name": "libraryID",
+          "name": "followExternalSymlinks",
           "kind": "scalar"
         },
         {
-          "name": "pruneEmptyDirs",
+          "name": "icon",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "iconChoice",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "id",
           "kind": "scalar"
         },
         {
-          "name": "tagWritebackMode",
+          "name": "mediaClasses",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "pluginID",
+          "kind": "scalar",
+          "nullable": true
+        },
+        {
+          "name": "presentation",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "defaultIcon",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "interactiveSidecars",
+              "kind": "list",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "playsAlone",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "resumeMedia",
+              "kind": "scalar",
+              "optional": true,
+              "nullable": true
+            },
+            {
+              "name": "selectPlays",
+              "kind": "scalar",
+              "optional": true
+            }
+          ]
+        },
+        {
+          "name": "previewClips",
+          "kind": "scalar"
+        },
+        {
+          "name": "restricted",
+          "kind": "scalar"
+        },
+        {
+          "name": "roots",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "showOnHome",
+          "kind": "scalar"
+        },
+        {
+          "name": "sourceHealth",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "lastSuccessAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "watchHistory",
           "kind": "scalar"
         }
       ]
@@ -78050,297 +75831,8 @@
           "optional": true
         },
         {
-          "name": "fileManagementSpec",
-          "kind": "object",
-          "optional": true,
-          "nullable": true,
-          "children": [
-            {
-              "name": "capabilities",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "scalar"
-              }
-            },
-            {
-              "name": "companionSidecars",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "ext",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "group",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "readonly",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "ext",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "group",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "readonly",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "writable",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "folderUnitMode",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "hygieneRules",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "severity",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "severity",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "presets",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "folderUnit",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "template",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "folderUnit",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "template",
-                  "kind": "scalar"
-                }
-              ]
-            },
-            {
-              "name": "storageBacked",
-              "kind": "scalar"
-            },
-            {
-              "name": "tagWriteback",
-              "kind": "object",
-              "optional": true,
-              "nullable": true,
-              "children": [
-                {
-                  "name": "defaultMode",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "formats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "readonlyExtensions",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "sidecarFormats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "supported",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "writableFields",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                }
-              ]
-            },
-            {
-              "name": "tokens",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "category",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "example",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "token",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "category",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "example",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "token",
-                  "kind": "scalar"
-                }
-              ]
-            }
-          ]
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
         },
         {
           "name": "icon",
@@ -78488,297 +75980,8 @@
           "optional": true
         },
         {
-          "name": "fileManagementSpec",
-          "kind": "object",
-          "optional": true,
-          "nullable": true,
-          "children": [
-            {
-              "name": "capabilities",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "scalar"
-              }
-            },
-            {
-              "name": "companionSidecars",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "ext",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "group",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "readonly",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "ext",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "group",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "readonly",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "writable",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "folderUnitMode",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "hygieneRules",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "severity",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "severity",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "presets",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "folderUnit",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "template",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "folderUnit",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "template",
-                  "kind": "scalar"
-                }
-              ]
-            },
-            {
-              "name": "storageBacked",
-              "kind": "scalar"
-            },
-            {
-              "name": "tagWriteback",
-              "kind": "object",
-              "optional": true,
-              "nullable": true,
-              "children": [
-                {
-                  "name": "defaultMode",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "formats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "readonlyExtensions",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "sidecarFormats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "supported",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "writableFields",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                }
-              ]
-            },
-            {
-              "name": "tokens",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "category",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "example",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "token",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "category",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "example",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "token",
-                  "kind": "scalar"
-                }
-              ]
-            }
-          ]
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
         },
         {
           "name": "icon",
@@ -78926,297 +76129,8 @@
           "optional": true
         },
         {
-          "name": "fileManagementSpec",
-          "kind": "object",
-          "optional": true,
-          "nullable": true,
-          "children": [
-            {
-              "name": "capabilities",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "scalar"
-              }
-            },
-            {
-              "name": "companionSidecars",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "ext",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "group",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "readonly",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "ext",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "group",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "readonly",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "writable",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "folderUnitMode",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "hygieneRules",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "severity",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "severity",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "presets",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "folderUnit",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "template",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "folderUnit",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "template",
-                  "kind": "scalar"
-                }
-              ]
-            },
-            {
-              "name": "storageBacked",
-              "kind": "scalar"
-            },
-            {
-              "name": "tagWriteback",
-              "kind": "object",
-              "optional": true,
-              "nullable": true,
-              "children": [
-                {
-                  "name": "defaultMode",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "formats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "readonlyExtensions",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "sidecarFormats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "supported",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "writableFields",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                }
-              ]
-            },
-            {
-              "name": "tokens",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "category",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "example",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "token",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "category",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "example",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "token",
-                  "kind": "scalar"
-                }
-              ]
-            }
-          ]
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
         },
         {
           "name": "icon",
@@ -79364,297 +76278,8 @@
           "optional": true
         },
         {
-          "name": "fileManagementSpec",
-          "kind": "object",
-          "optional": true,
-          "nullable": true,
-          "children": [
-            {
-              "name": "capabilities",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "scalar"
-              }
-            },
-            {
-              "name": "companionSidecars",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "ext",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "group",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "readonly",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "ext",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "group",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "readonly",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "writable",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "folderUnitMode",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "hygieneRules",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "severity",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "severity",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "presets",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "folderUnit",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "template",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "folderUnit",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "template",
-                  "kind": "scalar"
-                }
-              ]
-            },
-            {
-              "name": "storageBacked",
-              "kind": "scalar"
-            },
-            {
-              "name": "tagWriteback",
-              "kind": "object",
-              "optional": true,
-              "nullable": true,
-              "children": [
-                {
-                  "name": "defaultMode",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "formats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "readonlyExtensions",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "sidecarFormats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "supported",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "writableFields",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                }
-              ]
-            },
-            {
-              "name": "tokens",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "category",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "example",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "token",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "category",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "example",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "token",
-                  "kind": "scalar"
-                }
-              ]
-            }
-          ]
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
         },
         {
           "name": "icon",
@@ -79802,297 +76427,8 @@
           "optional": true
         },
         {
-          "name": "fileManagementSpec",
-          "kind": "object",
-          "optional": true,
-          "nullable": true,
-          "children": [
-            {
-              "name": "capabilities",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "scalar"
-              }
-            },
-            {
-              "name": "companionSidecars",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "ext",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "group",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "readonly",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "writable",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "ext",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "group",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "readonly",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "writable",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "folderUnitMode",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
-              "name": "hygieneRules",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "severity",
-                    "kind": "scalar",
-                    "optional": true
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "severity",
-                  "kind": "scalar",
-                  "optional": true
-                }
-              ]
-            },
-            {
-              "name": "presets",
-              "kind": "list",
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "description",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "folderUnit",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "id",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "template",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "description",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "folderUnit",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "id",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "template",
-                  "kind": "scalar"
-                }
-              ]
-            },
-            {
-              "name": "storageBacked",
-              "kind": "scalar"
-            },
-            {
-              "name": "tagWriteback",
-              "kind": "object",
-              "optional": true,
-              "nullable": true,
-              "children": [
-                {
-                  "name": "defaultMode",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "formats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "readonlyExtensions",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "sidecarFormats",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                },
-                {
-                  "name": "supported",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "writableFields",
-                  "kind": "list",
-                  "optional": true,
-                  "nullable": true,
-                  "elem": {
-                    "kind": "scalar"
-                  }
-                }
-              ]
-            },
-            {
-              "name": "tokens",
-              "kind": "list",
-              "optional": true,
-              "nullable": true,
-              "elem": {
-                "kind": "object",
-                "children": [
-                  {
-                    "name": "category",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "example",
-                    "kind": "scalar",
-                    "optional": true
-                  },
-                  {
-                    "name": "label",
-                    "kind": "scalar"
-                  },
-                  {
-                    "name": "token",
-                    "kind": "scalar"
-                  }
-                ]
-              },
-              "children": [
-                {
-                  "name": "category",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "example",
-                  "kind": "scalar",
-                  "optional": true
-                },
-                {
-                  "name": "label",
-                  "kind": "scalar"
-                },
-                {
-                  "name": "token",
-                  "kind": "scalar"
-                }
-              ]
-            }
-          ]
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
         },
         {
           "name": "icon",
@@ -87305,6 +83641,10 @@
             "kind": "object",
             "children": [
               {
+                "name": "allowLocal",
+                "kind": "scalar"
+              },
+              {
                 "name": "allowThirdParty",
                 "kind": "scalar"
               },
@@ -87406,6 +83746,10 @@
             ]
           },
           "children": [
+            {
+              "name": "allowLocal",
+              "kind": "scalar"
+            },
             {
               "name": "allowThirdParty",
               "kind": "scalar"
@@ -89791,35 +86135,6 @@
         {
           "name": "kind",
           "kind": "scalar"
-        },
-        {
-          "name": "notRestored",
-          "kind": "list",
-          "optional": true,
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "path",
-                "kind": "scalar"
-              },
-              {
-                "name": "reason",
-                "kind": "scalar"
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "path",
-              "kind": "scalar"
-            },
-            {
-              "name": "reason",
-              "kind": "scalar"
-            }
-          ]
         }
       ]
     },
@@ -91704,35 +88019,6 @@
         {
           "name": "kind",
           "kind": "scalar"
-        },
-        {
-          "name": "notRestored",
-          "kind": "list",
-          "optional": true,
-          "nullable": true,
-          "elem": {
-            "kind": "object",
-            "children": [
-              {
-                "name": "path",
-                "kind": "scalar"
-              },
-              {
-                "name": "reason",
-                "kind": "scalar"
-              }
-            ]
-          },
-          "children": [
-            {
-              "name": "path",
-              "kind": "scalar"
-            },
-            {
-              "name": "reason",
-              "kind": "scalar"
-            }
-          ]
         }
       ]
     },
@@ -98492,6 +94778,10 @@
       },
       {
         "field": "setlibrarybacking",
+        "effect": "write"
+      },
+      {
+        "field": "setlibraryfollowexternalsymlinks",
         "effect": "write"
       },
       {

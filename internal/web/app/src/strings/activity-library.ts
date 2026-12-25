@@ -11,6 +11,8 @@ export const activityLibraryStrings = {
     activityEventLibraryPreviewClips: "{actor} changed preview clips for {target}",
     activityEventLibraryFilePolicy: "{actor} changed the file management settings of {target}",
     activityEventLibraryWatchHistory: "{actor} changed whether {target} keeps watch history",
+    activityEventLibraryFollowExternalSymlinks:
+      "{actor} changed whether {target} follows external symlinks",
     activityEventLibraryShowOnHome: "{actor} changed whether {target} shows on Home",
     activityEventMediaTrash: "{actor} moved {target} to Trash",
     activityEventMediaRestore: "{actor} restored {target} from Trash",
@@ -44,6 +46,8 @@ export const activityLibraryStrings = {
       "{actor} a modifié les paramètres de gestion des fichiers de {target}",
     activityEventLibraryWatchHistory:
       "{actor} a modifié la conservation de l’historique de {target}",
+    activityEventLibraryFollowExternalSymlinks:
+      "{actor} a modifié le suivi des liens symboliques externes de {target}",
     activityEventLibraryShowOnHome: "{actor} a modifié l’affichage de {target} sur l’accueil",
     activityEventMediaTrash: "{actor} a mis {target} à la corbeille",
     activityEventMediaRestore: "{actor} a restauré {target} depuis la corbeille",
@@ -77,6 +81,8 @@ export const activityLibraryStrings = {
     activityEventLibraryFilePolicy: "{actor} hat die Dateiverwaltung für {target} geändert",
     activityEventLibraryWatchHistory:
       "{actor} hat geändert, ob für {target} ein Wiedergabeverlauf geführt wird",
+    activityEventLibraryFollowExternalSymlinks:
+      "{actor} hat geändert, ob {target} externen Symlinks folgt",
     activityEventLibraryShowOnHome:
       "{actor} hat geändert, ob {target} auf der Startseite erscheint",
     activityEventMediaTrash: "{actor} hat {target} in den Papierkorb verschoben",
@@ -111,6 +117,8 @@ export const activityLibraryStrings = {
     activityEventLibraryFilePolicy: "{actor} cambió la gestión de archivos de {target}",
     activityEventLibraryWatchHistory:
       "{actor} cambió si {target} guarda el historial de reproducción",
+    activityEventLibraryFollowExternalSymlinks:
+      "{actor} cambió si {target} sigue enlaces simbólicos externos",
     activityEventLibraryShowOnHome: "{actor} cambió si {target} aparece en Inicio",
     activityEventMediaTrash: "{actor} movió {target} a la papelera",
     activityEventMediaRestore: "{actor} restauró {target} desde la papelera",
@@ -143,6 +151,8 @@ export const activityLibraryStrings = {
     activityEventLibraryFilePolicy: "{actor} alterou o gerenciamento de arquivos de {target}",
     activityEventLibraryWatchHistory:
       "{actor} alterou se {target} mantém o histórico de reprodução",
+    activityEventLibraryFollowExternalSymlinks:
+      "{actor} alterou se {target} segue links simbólicos externos",
     activityEventLibraryShowOnHome: "{actor} alterou se {target} aparece no Início",
     activityEventMediaTrash: "{actor} moveu {target} para a lixeira",
     activityEventMediaRestore: "{actor} restaurou {target} da lixeira",

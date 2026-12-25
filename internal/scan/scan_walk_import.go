@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -82,7 +81,13 @@ func (s *scanWalkState) deferUnprobedTags(task *workerTask) (bool, error) {
 			return false, err
 		}
 		if live == previous {
-			if info, err := os.Stat(live); err == nil && info.Mode().IsRegular() {
+			roots, rootErr := libraryRootsWithFallback(s.ctx, s.st, s.req.LibraryID, s.req.Root)
+			if rootErr != nil {
+				s.keepPresentFailed.Store(true)
+				return false, rootErr
+			}
+			if f, err := openRegularScanFileInRoots(roots, s.approvedDirs, live); err == nil {
+				_ = f.Close()
 				return false, nil
 			}
 		}
@@ -885,6 +890,12 @@ func (s *scanWalkState) hydrateUnchanged(media store.Media, path, fingerprint st
 		if cached.succeeded {
 			return s.hydrateMetadata(media, path, fingerprint, cached.value.Tags, true, false)
 		}
+		f, openErr := openRegularScanFileInRoot(s.req.Root, s.approvedDirs, path)
+		if openErr != nil {
+			slog.Warn("scan: metadata backfill file could not be verified, skipping hydration", "path", path, "error", openErr.Error())
+			return s.refreshSidecars(media.ID, media.Class, path, fingerprint)
+		}
+		_ = f.Close()
 		probeCtx, probeCancel := context.WithTimeout(s.ctx, probeTimeout)
 		probe, probeErr := s.prober.Probe(probeCtx, path)
 		probeCancel()

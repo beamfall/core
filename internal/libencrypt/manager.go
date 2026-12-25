@@ -478,6 +478,9 @@ func passphraseDEK(bundle keyBundle, passphrase string) ([]byte, error) {
 		Threads: bundle.Argon2Threads,
 		KeyLen:  bundle.Argon2KeyLen,
 	}
+	if !saneArgon2Params(bundle.PassphraseSalt, params) {
+		return nil, errors.New("libencrypt: invalid passphrase kdf parameters")
+	}
 	ppKey := derivePassphraseKey(passphrase, bundle.PassphraseSalt, params)
 	defer zero(ppKey)
 	return aeadUnwrap(ppKey, bundle.DEKUnderPassphrase)

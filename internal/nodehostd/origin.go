@@ -151,7 +151,7 @@ func muxConfig() *yamux.Config {
 	return c
 }
 
-func (h *Hub) serve(conn *tls.Conn, leaf *x509.Certificate, build string) {
+func (h *Hub) serve(conn *tls.Conn, leaf *x509.Certificate, build string, onAdmitted func()) {
 	id, err := h.Authorize(leaf, build)
 	if err != nil || id == "" {
 		return
@@ -171,6 +171,9 @@ func (h *Hub) serve(conn *tls.Conn, leaf *x509.Certificate, build string) {
 	p := &peer{build: build, slots: make(chan struct{}, 4), items: make(map[string]Item)}
 	h.peers[id] = p
 	h.mu.Unlock()
+	if onAdmitted != nil {
+		onAdmitted()
+	}
 	defer func() { h.mu.Lock(); delete(h.peers, id); h.mu.Unlock() }()
 	p.current = func() bool { now, err := h.Authorize(leaf, build); return err == nil && id == now }
 	if !h.receiveIndex(conn, id, p) {

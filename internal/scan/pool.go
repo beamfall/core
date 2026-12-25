@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"reflect"
 	"sync"
 	"time"
 
@@ -58,9 +59,11 @@ func scanWorkers(gov WorkerGovernor) int {
 // frame-grabbing are per-worker transients, so peak memory is bounded by the
 // governor's worker budget, never by library size.
 type workerTask struct {
-	path    string
-	info    fileStat
-	dropped bool
+	path         string
+	scanRoot     string
+	approvedDirs *approvedScanDirs
+	info         fileStat
+	dropped      bool
 
 	// Filled by the worker; the consumer must not read them before done closes.
 	stored        store.StoredFingerprint
@@ -136,12 +139,18 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 			t.err = err
 			return
 		}
-		info, err := os.Stat(primary)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			t.err = err
+		roots, rootErr := libraryRootsWithFallback(ctx, st, libraryID, t.scanRoot)
+		if rootErr != nil {
+			t.err = rootErr
 			return
 		}
-		statMatches = err == nil && info.Mode().IsRegular()
+		f, openErr := openRegularScanFileInRoots(roots, t.approvedDirs, primary)
+		if openErr == nil {
+			_ = f.Close()
+			statMatches = true
+		} else {
+			statMatches = false
+		}
 	}
 	// Size and mtime alone are reused only while the recorded device, inode
 	// and ctime still match: a replacement written with the same size and
@@ -161,7 +170,7 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 		t.err = errors.Join(errCatalogLookup, err)
 		return
 	}
-	fingerprint, err := hashScanFile(ctx, t.path, t.legacyComparison(ctx, libStored, reservations[t.path]))
+	fingerprint, err := hashScanFileInRoot(ctx, t.scanRoot, t.approvedDirs, t.path, t.legacyComparison(ctx, libStored, reservations[t.path]))
 	if err != nil {
 		t.err = err
 		return
@@ -190,7 +199,7 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 		// any file at a new path is, so path-tracking metadata sees the move.
 		t.relinkFrom = moved.Path
 	}
-	oshash, err := OSHash(t.path)
+	oshash, err := osHashInRoot(t.scanRoot, t.approvedDirs, t.path)
 	if err != nil {
 		t.err = err
 		return
@@ -203,7 +212,7 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 		// Best-effort, like the probe fallback: a failed grab (no FFmpeg,
 		// corrupt frame) leaves phash empty for a later scan — the store never
 		// overwrites a stored phash with "".
-		if phash, phashErr := PHash(ctx, grabber, t.path, t.probe.value.DurationSeconds); phashErr == nil {
+		if phash, phashErr := pHashInRoot(ctx, t.scanRoot, t.approvedDirs, grabber, t.path, t.probe.value.DurationSeconds); phashErr == nil {
 			t.phash = phash
 		} else {
 			slog.Debug("scan: perceptual hash failed", "path", t.path, "error", phashErr.Error())
@@ -244,7 +253,7 @@ func (t *workerTask) movedFile(ctx context.Context, libraryID store.LibraryID, s
 // hashImage fills phash from a still image's own pixels in pure Go, no FFmpeg
 // needed (CORE-0308); an undecodable container leaves it empty.
 func (t *workerTask) hashImage(ctx context.Context) {
-	if phash, err := ImagePHash(ctx, t.path); err == nil {
+	if phash, err := imagePHashInRoot(ctx, t.scanRoot, t.approvedDirs, t.path); err == nil {
 		t.phash = phash
 	} else {
 		slog.Debug("scan: image perceptual hash failed", "path", t.path, "error", err.Error())
@@ -259,6 +268,25 @@ var scanHashSlot = make(chan struct{}, 1)
 var onScanHashWait func(path string)
 
 func hashScanFile(ctx context.Context, path string, check store.SampleFingerprintCheck) (string, error) {
+	return hashScanFileInRoot(ctx, "", nil, path, check)
+}
+
+func hashScanFileInRoot(ctx context.Context, rootDir string, approved *approvedScanDirs, path string, check store.SampleFingerprintCheck) (string, error) {
+	if rootDir == "" {
+		return hashScanFileWithOpener(ctx, path, check, nil)
+	}
+	return hashScanFileWithOpener(ctx, path, check, func() (store.SampleFile, error) {
+		return openRegularScanFileInRoot(rootDir, approved, path)
+	})
+}
+
+func hashScanFileInRoots(ctx context.Context, roots []string, approved *approvedScanDirs, path string, check store.SampleFingerprintCheck) (string, error) {
+	return hashScanFileWithOpener(ctx, path, check, func() (store.SampleFile, error) {
+		return openRegularScanFileInRoots(roots, approved, path)
+	})
+}
+
+func hashScanFileWithOpener(ctx context.Context, path string, check store.SampleFingerprintCheck, open func() (store.SampleFile, error)) (string, error) {
 	done := ctx.Done()
 	select {
 	case scanHashSlot <- struct{}{}:
@@ -275,7 +303,15 @@ func hashScanFile(ctx context.Context, path string, check store.SampleFingerprin
 		}
 	}
 	defer func() { <-scanHashSlot }()
-	fingerprint, err := sampleScanFile(ctx, path, check)
+	var (
+		fingerprint string
+		err         error
+	)
+	if open != nil && reflect.ValueOf(sampleScanFile).Pointer() == reflect.ValueOf(store.SampleMediaFileContentChecked).Pointer() {
+		fingerprint, err = store.SampleMediaFileContentFrom(ctx, path, open, check)
+	} else {
+		fingerprint, err = sampleScanFile(ctx, path, check)
+	}
 	if err != nil && ctx.Err() == nil {
 		slog.Warn("scan: file sample could not be verified", "path", path, "error", err.Error())
 		return "", errUnstableSample
@@ -288,6 +324,17 @@ func hashScanFile(ctx context.Context, path string, check store.SampleFingerprin
 func (t *workerTask) probeFile(ctx context.Context, prober Prober) {
 	if prober == nil || imageClassForPath(t.path) {
 		return
+	}
+	// Re-verify root confinement immediately before ffprobe execve; a small
+	// check-to-execve residual window remains because cross-platform ffprobe
+	// accepts a filesystem path rather than a Go file descriptor.
+	if t.scanRoot != "" {
+		f, err := openRegularScanFileInRoot(t.scanRoot, t.approvedDirs, t.path)
+		if err != nil {
+			slog.Warn("scan: probe refused outside approved root", "path", t.path, "error", err.Error())
+			return
+		}
+		_ = f.Close()
 	}
 	probeCtx, probeCancel := context.WithTimeout(ctx, probeTimeout)
 	probe, probeErr := prober.Probe(probeCtx, t.path)
@@ -325,6 +372,20 @@ func runScanPipeline(
 	consume func(*workerTask) error,
 	skipOrPropagate func(string, error) error,
 ) error {
+	return runScanPipelineWithSymlinks(ctx, root, false, ignores, workers, admit, fill, consume, skipOrPropagate)
+}
+
+func runScanPipelineWithSymlinks(
+	ctx context.Context,
+	root string,
+	followExternalSymlinks bool,
+	ignores *scanIgnores,
+	workers int,
+	admit func(string, fs.DirEntry, error) (*workerTask, error),
+	fill func(context.Context, *workerTask),
+	consume func(*workerTask) error,
+	skipOrPropagate func(string, error) error,
+) error {
 	pipeCtx, stop := context.WithCancel(ctx)
 	defer stop()
 
@@ -354,7 +415,7 @@ func runScanPipeline(
 	go func() {
 		defer close(ordered)
 		defer close(work)
-		walkDone <- walkScanTree(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		walkDone <- walkScanTreeWithIgnores(root, followExternalSymlinks, ignores, func(path string, entry fs.DirEntry, walkErr error) error {
 			if err := pipeCtx.Err(); err != nil {
 				return err
 			}

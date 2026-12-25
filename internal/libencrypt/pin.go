@@ -111,10 +111,14 @@ const (
 // saneParams reports whether the stored KDF parameters and salt are within the
 // bounds above (the argon2 minimum memory is 8 KiB per thread).
 func (e pinEnrollment) saneParams() bool {
-	return len(e.Salt) == saltLen && e.Argon2KeyLen == dekLen &&
-		e.Argon2Time >= 1 && e.Argon2Time <= pinMaxArgon2Time &&
-		e.Argon2Threads >= 1 && e.Argon2Threads <= pinMaxArgon2Threads &&
-		e.Argon2Memory >= 8*uint32(e.Argon2Threads) && e.Argon2Memory <= pinMaxArgon2Memory
+	return saneArgon2Params(e.Salt, e.params())
+}
+
+func saneArgon2Params(salt []byte, p Argon2Params) bool {
+	return len(salt) == saltLen && p.KeyLen == dekLen &&
+		p.Time >= 1 && p.Time <= pinMaxArgon2Time &&
+		p.Threads >= 1 && p.Threads <= pinMaxArgon2Threads &&
+		p.Memory >= 8*uint32(p.Threads) && p.Memory <= pinMaxArgon2Memory
 }
 
 func (e pinEnrollment) params() Argon2Params {

@@ -248,15 +248,37 @@ func (p OutboundPolicy) AllowsLocal(raw string) bool {
 }
 
 // IsForbiddenLocalOutboundIP rejects link-local/cloud-metadata, unspecified,
-// and multicast IP addresses even for operator-approved local/LAN origins.
+// multicast, and canonical non-routable/special-purpose IP ranges even for
+// operator-approved local/LAN origins.
 func IsForbiddenLocalOutboundIP(ip net.IP) bool {
 	if ip == nil {
 		return true
 	}
-	if addr, ok := netip.AddrFromSlice(ip); ok && cloudMetadataIPv6Prefix.Contains(addr.Unmap()) {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
 		return true
 	}
-	return ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+	addr = addr.WithZone("").Unmap()
+	if !addr.IsValid() || addr.IsUnspecified() ||
+		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
+		addr.IsInterfaceLocalMulticast() || addr.IsMulticast() {
+		return true
+	}
+	if cloudMetadataIPv6Prefix.Contains(addr) ||
+		thisNetworkPrefix.Contains(addr) ||
+		sharedPrefix.Contains(addr) ||
+		ipv6SiteLocalPrefix.Contains(addr) {
+		return true
+	}
+	if ipv4CompatiblePrefix.Contains(addr) && !addr.IsLoopback() {
+		return true
+	}
+	for _, prefix := range registryNeverRoutablePrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 // NormalizeOutboundOrigin validates and canonicalizes one declared origin.

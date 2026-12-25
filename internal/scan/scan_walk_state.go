@@ -29,6 +29,7 @@ type scanWalkState struct {
 	st  *store.Store
 	// minFileBytes is the Library's minimum file size; zero keeps every size.
 	minFileBytes       int64
+	approvedDirs       *approvedScanDirs
 	prober             Prober
 	grabber            FrameGrabber
 	parser             FilenameParser
@@ -276,9 +277,11 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	// Match the catalog writer's millisecond rounding, including pre-epoch mtimes.
 	mtime := time.UnixMilli(info.ModTime().UnixNano() / int64(time.Millisecond))
 	return &workerTask{
-		path: path,
-		info: fileStat{size: info.Size(), modTime: mtime, identity: identity},
-		done: make(chan struct{}),
+		path:         path,
+		scanRoot:     s.req.Root,
+		approvedDirs: s.approvedDirs,
+		info:         fileStat{size: info.Size(), modTime: mtime, identity: identity},
+		done:         make(chan struct{}),
 	}, nil
 }
 
@@ -335,6 +338,15 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 		return
 	}
 	defer s.releaseBudget()
+	// Confine downstream file reads (hash/probe/phash/oshash) to the approved
+	// library root or verified external folders so a post-listing folder swap
+	// to an external symlink cannot be read when FollowExternalSymlinks is off.
+	if f, err := openRegularScanFileInRoot(s.req.Root, s.approvedDirs, task.path); err != nil {
+		task.err = err
+		return
+	} else {
+		_ = f.Close()
+	}
 	task.fill(ctx, s.req.LibraryID, s.st, s.prober, s.grabber, s.legacyReservations, s.tagHydrationMarker != "")
 	verified := task.err == nil
 	if task.err == errUnstableSample {
@@ -401,7 +413,13 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 	if class := localMetadataClass(task.path, task.probe); task.err == nil && class != "" {
 		if !task.fastPath || imageClassForPath(task.path) || (s.localBackfill && lacks.LocalExtraction) {
 			task.localEligible = true
-			task.local, task.localClean = extractLocalMetadataChecked(ctx, class, s.req.Root, task.path, s.localExtractors)
+			if f, err := openRegularScanFileInRoot(s.req.Root, s.approvedDirs, task.path); err != nil {
+				slog.Debug("scan: skipping local metadata extraction for unverified file", "path", task.path, "error", err.Error())
+				task.localClean = false
+			} else {
+				_ = f.Close()
+				task.local, task.localClean = extractLocalMetadataChecked(ctx, class, s.req.Root, task.path, s.localExtractors)
+			}
 		}
 	}
 }

@@ -176,6 +176,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"LibraryBrowse":                           {},
 	"LibraryFolder":                           {},
 	"LibraryEntities":                         {},
+	"LibraryFollowExternalSymlinks":           {},
 	"LibraryHealthApplies":                    {},
 	"LibraryHealthBulkItems":                  {},
 	"LibraryHealthCounts":                     {},

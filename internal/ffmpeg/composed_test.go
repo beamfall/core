@@ -44,8 +44,9 @@ func TestComposedHLSArgsGraphics(t *testing.T) {
 
 func TestComposedHLSArgsTimedText(t *testing.T) {
 	args := composedHLSArgs("/lib/song.ogg", "/cache/precompute:m1:fp:composed/composed", ComposedPicture{TimedTextPath: "/cache/precompute:m1:fp:composed/composed/picture.ass"}, Rendition{})
-	if got := strings.Join(args[2:6], " "); got != "-f lavfi -i color=c=black:s=960x540:r=30" {
-		t.Fatalf("canvas input = %q", got)
+	wantCanvas := append(syntheticInputArgs(), "-f", "lavfi", "-i", "color=c=black:s=960x540:r=30")
+	if !slices.Equal(args[2:2+len(wantCanvas)], wantCanvas) {
+		t.Fatalf("canvas input = %q, want %q", args[2:2+len(wantCanvas)], wantCanvas)
 	}
 	if got, want := argAfter(args, "-vf"), `ass=filename=/cache/precompute\\:m1\\:fp\\:composed/composed/picture.ass,format=yuv420p`; got != want {
 		t.Fatalf("-vf = %q\nwant %q", got, want)

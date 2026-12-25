@@ -709,6 +709,13 @@ func (s *Service) removeOrphanTrickplaySheets(fingerprint string, expected []str
 // stageSheets has FFmpeg write a public Library's sprite sheets into the stage
 // directory and returns their names and the tile height.
 func (s *Service) stageSheets(ctx context.Context, publication *assetPublication, src string, interval, frames int) ([]string, int, error) {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("trickplay source %s is not a regular file", src)
+	}
 	stagePath := filepath.Join(publication.root.Name(), publication.stageDir)
 	if err := s.gen.SpriteSheets(ctx, src, interval, TileWidth, SheetColumns, SheetRows, frames, filepath.Join(stagePath, sheetPattern)); err != nil {
 		return nil, 0, err

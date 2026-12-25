@@ -1960,6 +1960,11 @@
     "tier": "session"
   },
   {
+    "field": "setlibraryfollowexternalsymlinks",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "setlibrarypreviewclips",
     "effect": "write",
     "tier": "admin"

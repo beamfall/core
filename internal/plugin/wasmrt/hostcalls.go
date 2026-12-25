@@ -1,16 +1,20 @@
 package wasmrt
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -813,10 +817,14 @@ func handleHostHTTPRequest(ctx context.Context, inv *invocationContext, payload 
 		StatusCode: resp.StatusCode,
 		Headers:    respHeaders,
 	}
-	if utf8.Valid(resp.Body) {
-		out.Body = scrubSecretStrings(string(resp.Body), injectedSecrets)
-	} else if len(resp.Body) > 0 {
-		out.BodyBase64 = base64.StdEncoding.EncodeToString(resp.Body)
+	body := resp.Body
+	if len(injectedSecrets) > 0 && len(body) > 0 {
+		body = scrubSecretBytes(body, injectedSecrets)
+	}
+	if utf8.Valid(body) {
+		out.Body = string(body)
+	} else if len(body) > 0 {
+		out.BodyBase64 = base64.StdEncoding.EncodeToString(body)
 	}
 	return out, nil
 }
@@ -844,15 +852,119 @@ func validateSecretRef(raw string) (string, error) {
 	return ref, nil
 }
 
-func scrubSecretStrings(text string, secrets []string) string {
-	out := text
-	for _, s := range secrets {
-		if s == "" {
+func lowerASCIIHex(c byte) byte {
+	if c >= 'A' && c <= 'F' {
+		return c + ('a' - 'A')
+	}
+	return c
+}
+
+func lowerPercentEncoding(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			b.WriteByte('%')
+			b.WriteByte(lowerASCIIHex(s[i+1]))
+			b.WriteByte(lowerASCIIHex(s[i+2]))
+			i += 2
 			continue
 		}
-		out = strings.ReplaceAll(out, s, "[REDACTED]")
-		if escaped := url.QueryEscape(s); escaped != s {
-			out = strings.ReplaceAll(out, escaped, "[REDACTED]")
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func secretVariants(s string) [][]byte {
+	if s == "" {
+		return nil
+	}
+	seen := map[string]struct{}{s: {}}
+	variants := [][]byte{[]byte(s)}
+	add := func(v string) {
+		if v == "" {
+			return
+		}
+		if _, ok := seen[v]; !ok {
+			seen[v] = struct{}{}
+			variants = append(variants, []byte(v))
+		}
+	}
+	q := url.QueryEscape(s)
+	p := url.PathEscape(s)
+	add(q)
+	add(p)
+	add(lowerPercentEncoding(q))
+	add(lowerPercentEncoding(p))
+
+	htmlEsc := html.EscapeString(s)
+	add(htmlEsc)
+	add(strings.ReplaceAll(htmlEsc, "&#39;", "&#x27;"))
+	add(strings.ReplaceAll(htmlEsc, "&#39;", "&apos;"))
+	add(strings.ReplaceAll(htmlEsc, "&#34;", "&quot;"))
+	add(strings.ReplaceAll(htmlEsc, "&#34;", "&#x22;"))
+	add(strings.NewReplacer("&#39;", "&#x27;", "&#34;", "&quot;").Replace(htmlEsc))
+	add(strings.NewReplacer("&#39;", "&apos;", "&#34;", "&#x22;").Replace(htmlEsc))
+	if strings.ContainsAny(s, `'"`) {
+		add(strings.ReplaceAll(s, `'`, "&#x27;"))
+		add(strings.ReplaceAll(s, `"`, "&#34;"))
+		add(strings.NewReplacer(`'`, "&#x27;", `"`, "&#34;").Replace(s))
+	}
+
+	if rawJSON, err := json.Marshal(s); err == nil && len(rawJSON) >= 2 {
+		add(string(rawJSON[1 : len(rawJSON)-1]))
+	}
+
+	// Guard encoded variants against short-secret false-positive corruption.
+	if len(s) >= 4 {
+		dq := url.QueryEscape(q)
+		dp := url.PathEscape(p)
+		add(dq)
+		add(dp)
+		add(lowerPercentEncoding(dq))
+		add(lowerPercentEncoding(dp))
+
+		raw := []byte(s)
+		add(base64.StdEncoding.EncodeToString(raw))
+		add(base64.RawStdEncoding.EncodeToString(raw))
+		add(base64.URLEncoding.EncodeToString(raw))
+		add(base64.RawURLEncoding.EncodeToString(raw))
+
+		hexLower := hex.EncodeToString(raw)
+		add(hexLower)
+		add(strings.ToUpper(hexLower))
+	}
+
+	// Replace longest variants first so shorter forms (e.g. raw base64 or
+	// single percent-encoding) do not leave trailing padding or escape prefixes.
+	sort.SliceStable(variants, func(i, j int) bool {
+		return len(variants[i]) > len(variants[j])
+	})
+	return variants
+}
+
+func scrubSecretBytes(data []byte, secrets []string) []byte {
+	if len(data) == 0 || len(secrets) == 0 {
+		return data
+	}
+	out := data
+	redacted := []byte("[REDACTED]")
+	for _, s := range secrets {
+		for _, variant := range secretVariants(s) {
+			out = bytes.ReplaceAll(out, variant, redacted)
+		}
+	}
+	return out
+}
+
+func scrubSecretStrings(text string, secrets []string) string {
+	if text == "" || len(secrets) == 0 {
+		return text
+	}
+	out := text
+	for _, s := range secrets {
+		for _, variant := range secretVariants(s) {
+			out = strings.ReplaceAll(out, string(variant), "[REDACTED]")
 		}
 	}
 	return out

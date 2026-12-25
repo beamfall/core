@@ -301,10 +301,39 @@ func captureDetail(stdout, stderr []byte, err error) string {
 // local output (pipe/file) muxer.
 const productionProtocolAllowlist = "file"
 
-// inputProtocolArgs returns the least-privilege protocol-allowlist input option
-// that MUST precede each -i (and the ffprobe input path). Keeping it a helper
-// gives one source of truth for the allowlist and lets a guard test assert every
-// input-reading spawn carries it.
+// productionFormatAllowlist is the least-privilege set of FFmpeg input
+// demuxers for single-resource local media, subtitle, and image processing.
+// Multi-file/playlist/concat/subfile demuxers (hls, dash, webm_dash_manifest,
+// concat, subfile, image2, image2pipe) are explicitly excluded so a crafted
+// local file cannot trigger secondary file reads or playlist traversal.
+const productionFormatAllowlist = "" +
+	// Video / container formats
+	"mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,asf,flv,mpeg,mpegts,mpegtsraw,mpegvideo,mxf,ogg,rm,dv,wtv,3dostr,flic,gif,hevc,h264,av1,rawvideo,yuv4mpegpipe," +
+	// Audio formats
+	"mp3,flac,wav,aac,ac3,eac3,dts,dtshd,aiff,caf,ape,wv,mpc,mpc8,tak,dsf,amr,amrnb,amrwb,au,alaw,mulaw,f32be,f32le,f64be,f64le,s16be,s16le,s24be,s24le,s32be,s32le,u8,tta,opus,mlp,truehd,spdif,aa,aax,cdg," +
+	// Subtitle formats
+	"srt,ass,webvtt,subviewer,subviewer1,microdvd,jacosub,sami,realtext,stl,sup,vplayer,pjs,mpl2,lrc,scc,ttml," +
+	// Single-image formats
+	"png_pipe,jpeg_pipe,mjpeg,jpeg_mpf,webp_pipe,webp_anim,bmp_pipe,tiff_pipe,gif_pipe,apng,ico,psd_pipe,svg_pipe,jpegxl_pipe,jpegxl_anim"
+
+// inputProtocolArgs returns the least-privilege format- and protocol-allowlist
+// input options that MUST precede each -i (and the ffprobe input path). Keeping
+// it a helper gives one source of truth for the allowlists and lets a guard test
+// assert every input-reading spawn carries them.
 func inputProtocolArgs() []string {
-	return []string{"-protocol_whitelist", productionProtocolAllowlist}
+	return []string{
+		"-format_whitelist", productionFormatAllowlist,
+		"-protocol_whitelist", productionProtocolAllowlist,
+	}
+}
+
+// syntheticInputArgs returns least-privilege input options strictly for
+// internal synthetic lavfi sources. Production media inputs must use
+// inputProtocolArgs(), which excludes lavfi so a media input can never invoke
+// virtual filtergraphs.
+func syntheticInputArgs() []string {
+	return []string{
+		"-format_whitelist", "lavfi",
+		"-protocol_whitelist", productionProtocolAllowlist,
+	}
 }

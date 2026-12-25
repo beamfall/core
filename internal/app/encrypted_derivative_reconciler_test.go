@@ -159,8 +159,8 @@ func TestEncryptedLibraryUnsealPurgesUploadedArtworkPreviews(t *testing.T) {
 				}
 				err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher)
 				var removalErr *fs.PathError
-				if !errors.Is(err, fs.ErrPermission) || !errors.As(err, &removalErr) || removalErr.Path != preview {
-					t.Fatalf("unseal = %v, want permission error removing %s", err, preview)
+				if !errors.Is(err, fs.ErrPermission) || !errors.As(err, &removalErr) || (removalErr.Path != preview && removalErr.Path != filepath.Base(previewDir)) {
+					t.Fatalf("unseal = %v, want permission error removing %s (or %s)", err, preview, filepath.Base(previewDir))
 				}
 				if st.EncryptedLibraryDBRegistered(libraryID) {
 					t.Fatal("Library registered despite failed preview removal")

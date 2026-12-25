@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"net"
 	"reflect"
 	"testing"
 )
@@ -171,6 +172,25 @@ func TestOutboundPolicyLocalOriginsAndForbiddenIPs(t *testing.T) {
 	} {
 		if _, err := NormalizeLocalOutboundOrigin(bad); err == nil {
 			t.Fatalf("NormalizeLocalOutboundOrigin(%q) accepted forbidden EC2 metadata IPv6 origin", bad)
+		}
+	}
+
+	for _, forbidden := range []string{
+		"fd00:ec2::254",
+		"0.1.2.3",
+		"::7f00:1",
+		"64:ff9b::127.0.0.1",
+		"100.64.0.1",
+		"fec0::1",
+		"240.0.0.1",
+	} {
+		if !IsForbiddenLocalOutboundIP(net.ParseIP(forbidden)) {
+			t.Errorf("IsForbiddenLocalOutboundIP(%s) = false, want true", forbidden)
+		}
+	}
+	for _, allowed := range []string{"127.0.0.1", "192.168.1.50", "10.0.0.1", "::1", "fd00::10"} {
+		if IsForbiddenLocalOutboundIP(net.ParseIP(allowed)) {
+			t.Errorf("IsForbiddenLocalOutboundIP(%s) = true, want false", allowed)
 		}
 	}
 }

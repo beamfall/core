@@ -33,6 +33,7 @@ type PluginRegistrySourceInfo struct {
 	ChecksVersion   string                  `json:"checksVersion,omitempty"`
 	AllowThirdParty bool                    `json:"allowThirdParty"`
 	AllowUnsigned   bool                    `json:"allowUnsigned"`
+	AllowLocal      bool                    `json:"allowLocal"`
 	Official        bool                    `json:"official"`
 	Enabled         bool                    `json:"enabled"`
 }
@@ -116,6 +117,7 @@ func (h *Handler) registryConfigInfo(mgr *plugin.AddonManager, cfg plugin.Regist
 			ChecksVersion:   r.ChecksVersion,
 			AllowThirdParty: r.AllowThirdParty,
 			AllowUnsigned:   r.AllowUnsigned,
+			AllowLocal:      r.AllowLocal,
 			Official:        mgr.IsOfficialRegistry(r),
 			Enabled:         r.Enabled,
 		})
@@ -149,7 +151,12 @@ func (h *Handler) fetchPluginRegistryKeys(ctx context.Context, req request) ([]P
 	if rawURL == "" {
 		return nil, clientError("url is required")
 	}
-	keys, err := mgr.FetchRegistryKeys(ctx, rawURL)
+	v := newVars(req)
+	allowLocal, _ := v.Bool("allowLocal")
+	if err := v.Err(); err != nil {
+		return nil, err
+	}
+	keys, err := mgr.FetchRegistryKeysWithOptions(ctx, rawURL, allowLocal)
 	if err != nil {
 		return nil, pluginCatalogClientError(err)
 	}
@@ -225,13 +232,17 @@ func (h *Handler) setPluginRegistries(ctx context.Context, scope auth.Scope, req
 		if !ok {
 			return PluginRegistryConfigInfo{}, clientError("registries must be a list")
 		}
+		existingAllowLocal := make(map[string]bool, len(cfg.Registries))
+		for _, r := range cfg.Registries {
+			existingAllowLocal[r.ID] = r.AllowLocal
+		}
 		parsedRegs := make([]plugin.RegistrySource, 0, len(items))
 		for _, rawItem := range items {
 			obj, ok := rawItem.(map[string]any)
 			if !ok {
 				return PluginRegistryConfigInfo{}, clientError("each registry entry must be an object")
 			}
-			src, err := parseRegistrySourceVar(obj)
+			src, err := parseRegistrySourceVar(obj, existingAllowLocal)
 			if err != nil {
 				return PluginRegistryConfigInfo{}, err
 			}
@@ -278,7 +289,7 @@ func parseRegistryKeyVar(raw any, fieldName string) (map[string]string, error) {
 	return keys, nil
 }
 
-func parseRegistrySourceVar(obj map[string]any) (plugin.RegistrySource, error) {
+func parseRegistrySourceVar(obj map[string]any, existingAllowLocal map[string]bool) (plugin.RegistrySource, error) {
 	strField := func(key string) string {
 		s, _ := obj[key].(string)
 		return strings.TrimSpace(s)
@@ -298,8 +309,17 @@ func parseRegistrySourceVar(obj map[string]any) (plugin.RegistrySource, error) {
 	if err != nil {
 		return plugin.RegistrySource{}, err
 	}
+	id := strField("id")
+	allowLocal := existingAllowLocal[id]
+	if raw, present := obj["allowLocal"]; present && raw != nil {
+		b, ok := raw.(bool)
+		if !ok {
+			return plugin.RegistrySource{}, clientError("allowLocal must be a boolean")
+		}
+		allowLocal = b
+	}
 	return plugin.RegistrySource{
-		ID:              strField("id"),
+		ID:              id,
 		Name:            strField("name"),
 		BaseURL:         strField("baseURL"),
 		CatalogURL:      strField("catalogURL"),
@@ -309,6 +329,7 @@ func parseRegistrySourceVar(obj map[string]any) (plugin.RegistrySource, error) {
 		ChecksVersion:   strField("checksVersion"),
 		AllowThirdParty: boolField("allowThirdParty", false),
 		AllowUnsigned:   boolField("allowUnsigned", false),
+		AllowLocal:      allowLocal,
 		Enabled:         boolField("enabled", true),
 	}, nil
 }

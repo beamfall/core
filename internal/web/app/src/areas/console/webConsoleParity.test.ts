@@ -51,6 +51,8 @@ const WEB_PARITY_GAPS = [
   "scrobblestatus",
   "setlibraryaiindexing",
   "setlibrarybacking",
+  // Wire 3.58.0 (CORE-5153) added the admin mutation; the web console has no toggle yet.
+  "setlibraryfollowexternalsymlinks",
   "setqbittorrentingest",
   "setqualitypolicy",
   "setscrobbleeligibility",

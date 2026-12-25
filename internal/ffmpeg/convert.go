@@ -279,7 +279,8 @@ func (r *Runner) ConvertWithProgress(ctx context.Context, src, dst string, profi
 	if onProgress != nil {
 		args = append(args, "-progress", "pipe:1")
 	}
-	args = append(args, "-protocol_whitelist", productionProtocolAllowlist, "-i", src)
+	args = append(args, inputProtocolArgs()...)
+	args = append(args, "-i", src)
 	args = append(args, profile.encodeArgs()...)
 	// The temp file carries no extension, so FFmpeg cannot infer the muxer from
 	// it; -f names the container explicitly. mp4/m4a both mux as "mp4".
