@@ -218,6 +218,39 @@ func TestImportCollectionMemberListedTwiceKeepsFirstPosition(t *testing.T) {
 	assertCollections(t, st, "library-local", "Weekend: Alpha, Beta")
 }
 
+// Importing again never restores a Collection from the trash, and says so.
+func TestImportCollectionMembersIntoTrashedCollection(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	seedMembers(t, st, "library-local", "Alpha", "Beta")
+	run := func() string {
+		return runMemberImport(t, st, map[string][]migrate.ForeignItem{"alice": {
+			member("/films/Alpha.mkv", "Weekend", 0), member("/films/Beta.mkv", "Favorites", 0),
+		}}, collectionsOnly, nil).Progress.Message
+	}
+	if message := run(); strings.Contains(message, "trash") {
+		t.Fatalf("first import = %q, want no word of the trash", message)
+	}
+	collections, err := st.Collections(ctx, "library-local", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(collections, func(c store.Collection) bool { return c.Name == "Weekend" })
+	if i < 0 {
+		t.Fatalf("Collections = %+v, want Weekend", collections)
+	}
+	if _, err := st.TrashCollection(ctx, collections[i].ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if message := run(); !strings.Contains(message, "; 1 collections are in the trash") {
+		t.Fatalf("second import = %q, want one Collection reported in the trash", message)
+	}
+	visible, err := st.Collections(ctx, "library-local", false)
+	if err != nil || len(visible) != len(collections)-1 {
+		t.Fatalf("Collections = %+v, %v; want Weekend left in the trash", visible, err)
+	}
+}
+
 // plainCipher stands in for an Encrypted Library's cipher: it only moves files.
 type plainCipher struct{}
 

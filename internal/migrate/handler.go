@@ -247,6 +247,10 @@ type Result struct {
 	// current-member snapshot contained one or more unresolved members. The
 	// all-or-nothing policy writes no partial collection for these inputs.
 	SmartCollectionsIncomplete int
+	// CollectionsTrashed counts imported collections that already exist in the
+	// trash. An import never restores what was deleted, so they stay there, and
+	// the report says so.
+	CollectionsTrashed int
 	// PathCollisions records each case where N distinct source paths rewrote onto
 	// one Beamfall path. Their state merged additively under §2.4;
 	// each collision becomes its own explicit report line so the union is never
@@ -495,6 +499,13 @@ func (r Result) incompleteSmartCollectionWarning() string {
 	return fmt.Sprintf("%d smart collections skipped — one or more current members were unmatched", r.SmartCollectionsIncomplete)
 }
 
+func (r Result) trashedCollectionWarning() string {
+	if r.CollectionsTrashed <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d collections are in the trash — restore them to see the imported members", r.CollectionsTrashed)
+}
+
 // pathCollisionWarnings renders one contract line per N-source→1-Beamfall-path
 // collision. The wording is a fixed, parseable line distinct from
 // the match-rate number so the operator sees the additive union explicitly ("2
@@ -687,8 +698,12 @@ func Handler(st Store, resolver SourceResolver, opts ...HandlerOption) jobs.Hand
 					continue
 				}
 				if !payload.DryRun {
-					if err := applySmartCollection(ctx, st, itemPayload, item.SmartCollection, memberIDs, now); err != nil {
+					trashed, err := applySmartCollection(ctx, st, itemPayload, item.SmartCollection, memberIDs, now)
+					if err != nil {
 						return jobs.Result{}, fmt.Errorf("migrate: apply smart collection %q: %w", item.SmartCollection.Name, err)
+					}
+					if trashed {
+						result.CollectionsTrashed++
 					}
 				}
 				result.PerCategory[CategoryCollections] += len(memberIDs)
@@ -870,9 +885,11 @@ func Handler(st Store, resolver SourceResolver, opts ...HandlerOption) jobs.Hand
 			if err := plays.apply(ctx, st, payload, string(job.ID)); err != nil {
 				return jobs.Result{}, fmt.Errorf("migrate: apply plays: %w", err)
 			}
-			if err := collections.apply(ctx, st, payload, now); err != nil {
+			trashed, err := collections.apply(ctx, st, payload, now)
+			if err != nil {
 				return jobs.Result{}, fmt.Errorf("migrate: apply %w", err)
 			}
+			result.CollectionsTrashed += trashed
 		}
 		if categories[CategoryItemState] && !payload.DryRun {
 			if _, err := st.ReplayItemStateImports(ctx, now); err != nil {
@@ -1051,13 +1068,15 @@ func importedCollectionID(payload Payload, sourceIdentity string) store.Collecti
 	return store.CollectionID(fmt.Sprintf("collection-import-%x", sum[:16]))
 }
 
-func applySmartCollection(ctx context.Context, st Store, payload Payload, collection SmartCollection, members []store.MediaID, now time.Time) error {
-	_, err := st.ImportCollectionSnapshot(ctx, store.Collection{
+// applySmartCollection writes the snapshot and reports whether its Collection is
+// in the trash.
+func applySmartCollection(ctx context.Context, st Store, payload Payload, collection SmartCollection, members []store.MediaID, now time.Time) (bool, error) {
+	written, err := st.ImportCollectionSnapshot(ctx, store.Collection{
 		ID:        importedCollectionID(payload, collection.Identity),
 		LibraryID: store.LibraryID(payload.LibraryID),
 		Name:      collection.Name,
 	}, members, now)
-	return err
+	return written.TrashedAt != nil, err
 }
 
 func matchCollectionMember(ctx context.Context, st Store, item ForeignItem, cfg handlerConfig, targetLibrary store.LibraryID) (store.MediaID, bool, string, string, *pathmap.Mapping, error) {
@@ -1515,6 +1534,9 @@ func recordFinalProgress(ctx context.Context, st Store, job store.Job, result Re
 		message += "; " + warning
 	}
 	if warning := result.incompleteSmartCollectionWarning(); warning != "" {
+		message += "; " + warning
+	}
+	if warning := result.trashedCollectionWarning(); warning != "" {
 		message += "; " + warning
 	}
 	for _, line := range result.pathCollisionWarnings() {

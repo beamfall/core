@@ -40,9 +40,22 @@ source lists more than once in a collection SHALL be one member, at the first po
 ### Requirement: Importing a static collection again is additive
 
 Importing a static collection again SHALL reuse the Collection the first import created, SHALL add
-only the members it lacks, at the end, and SHALL NOT rename it, reorder it or remove members.
+only the members it lacks, at the end, and SHALL NOT rename it, reorder it, remove members or restore it
+from the trash. Collections of one importer with the same name in the same Library SHALL be one
+Collection, wherever the source was read from. An imported Collection SHALL be a household Collection,
+visible to every Profile with its Library.
 
 #### Scenario: The same source imported twice
 
 - **WHEN** the same source is imported a second time
 - **THEN** no Collection or membership is added or changed
+
+#### Scenario: A second source with the same name
+
+- **WHEN** the same importer reads another source that has a collection of the same name
+- **THEN** its members are added to the existing Collection
+
+#### Scenario: A Collection in the trash
+
+- **WHEN** a source is imported again and its Collection is in the trash
+- **THEN** the Collection stays in the trash and the import report says so

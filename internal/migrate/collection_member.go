@@ -97,8 +97,11 @@ func (c *collectionMembers) add(ctx context.Context, st Store, item ForeignItem,
 // apply writes each Collection with its members in position order; members that
 // share a position keep the order the source listed them in. The Collection ID
 // is derived from the source and name, so a repeated import finds the same
-// Collection and only adds members it lacks.
-func (c *collectionMembers) apply(ctx context.Context, st Store, payload Payload, now time.Time) error {
+// Collection and only adds members it lacks. The ID leaves out where the source
+// was read from, which changes with each export, so sources of one importer that
+// share a name share a Collection. It returns how many are in the trash.
+func (c *collectionMembers) apply(ctx context.Context, st Store, payload Payload, now time.Time) (int, error) {
+	trashed := 0
 	for _, collection := range c.order {
 		places := c.places[collection]
 		slices.SortStableFunc(places, func(a, b collectionPlace) int { return a.position - b.position })
@@ -108,15 +111,19 @@ func (c *collectionMembers) apply(ctx context.Context, st Store, payload Payload
 		}
 		owned := payload
 		owned.LibraryID = string(collection.libraryID)
-		if _, err := st.ImportCollectionSnapshot(ctx, store.Collection{
+		written, err := st.ImportCollectionSnapshot(ctx, store.Collection{
 			ID:        importedCollectionID(owned, staticCollectionIdentity+collection.name),
 			LibraryID: collection.libraryID,
 			Name:      collection.name,
-		}, members, now); err != nil {
-			return fmt.Errorf("collection %q: %w", collection.name, err)
+		}, members, now)
+		if err != nil {
+			return 0, fmt.Errorf("collection %q: %w", collection.name, err)
+		}
+		if written.TrashedAt != nil {
+			trashed++
 		}
 	}
-	return nil
+	return trashed, nil
 }
 
 func collectionName(item ForeignItem) string {
