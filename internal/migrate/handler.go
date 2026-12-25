@@ -424,11 +424,7 @@ func (r Result) categoryReport(categories map[string]bool) string {
 			continue
 		}
 		if cat == CategoryCollections && categories[cat] {
-			if r.SmartCollectionsStatic > 0 || r.SmartCollectionsIncomplete > 0 || r.PerCategory[cat] > 0 {
-				parts = append(parts, fmt.Sprintf("%s=%d", cat, r.PerCategory[cat]))
-			} else {
-				parts = append(parts, fmt.Sprintf("%s=not yet importable", cat))
-			}
+			parts = append(parts, fmt.Sprintf("%s=%d", cat, r.PerCategory[cat]))
 			continue
 		}
 		if n, ok := r.PerCategory[cat]; ok && n > 0 {
@@ -573,6 +569,10 @@ func Handler(st Store, resolver SourceResolver, opts ...HandlerOption) jobs.Hand
 		// total is applied once (idempotent re-run — ADR-0037 §2.4 / §2.5). A
 		// file-keyed item (watch-state) applies inline as before.
 		plays := newPlayTally()
+		// Collection memberships are applied together after the walk, because a
+		// collection's members and their order are only known once every item
+		// has been matched.
+		collections := newCollectionMembers()
 		// pathMappings records each path-MATCHED item's (source path → Beamfall
 		// path) so an N-source→1-Beamfall-path collision is reported explicitly
 		// after the run rather than merging silently.
@@ -737,6 +737,14 @@ func Handler(st Store, resolver SourceResolver, opts ...HandlerOption) jobs.Hand
 				result.recordDryRunItem(i+1, dryRunWouldApply, reportMatchDisposition(method), "")
 				continue
 			}
+			if categories[CategoryCollections] {
+				// Every source user reports the library-wide collections: match
+				// and count each membership once (CORE-5105).
+				if first, repeated := collections.firstRow(item, i); repeated {
+					result.repeatDryRunItem(i+1, first+1)
+					continue
+				}
+			}
 			// Identity-resolution chain per ADR-0037 §2.3: external-ID before path.
 			// External IDs (TMDB/TVDB/MusicBrainz) are the most durable key — a
 			// file can move but its external ID stays constant — so they are tried
@@ -837,6 +845,15 @@ func Handler(st Store, resolver SourceResolver, opts ...HandlerOption) jobs.Hand
 			for _, cat := range applied {
 				result.PerCategory[cat]++
 			}
+			if categories[CategoryCollections] {
+				added, err := collections.add(ctx, st, item, mediaID)
+				if err != nil {
+					return jobs.Result{}, fmt.Errorf("migrate: collection member %q: %w", item.Path, err)
+				}
+				if added {
+					result.PerCategory[CategoryCollections]++
+				}
+			}
 			result.Matched++
 			result.MatchStrategy[matchMethod]++
 			result.recordDryRunItem(i+1, dryRunWouldApply, reportMatchDisposition(matchMethod), "")
@@ -852,6 +869,9 @@ func Handler(st Store, resolver SourceResolver, opts ...HandlerOption) jobs.Hand
 		if !payload.DryRun {
 			if err := plays.apply(ctx, st, payload, string(job.ID)); err != nil {
 				return jobs.Result{}, fmt.Errorf("migrate: apply plays: %w", err)
+			}
+			if err := collections.apply(ctx, st, payload, now); err != nil {
+				return jobs.Result{}, fmt.Errorf("migrate: apply %w", err)
 			}
 		}
 		if categories[CategoryItemState] && !payload.DryRun {
@@ -956,10 +976,10 @@ func matchByFilename(ctx context.Context, st Store, path string) (store.MediaID,
 // applyItem applies one identity-matched item's admitted state append-only
 // and pins path matches. Feed-scoped item-state is handled before
 // the match chain because it replays through the subscription/GUID ledger rather
-// than through a filesystem path. v1 carries watch-state; ratings/collections/
-// subscriptions/item-state are recorded as admitted categories but have no apply
-// path yet (their store projections are MIG-2/plugin scope), so an item that
-// carries only those is matched and pinned but writes no engagement. It returns
+// than through a filesystem path. Collection memberships are applied by the
+// caller after the walk. Ratings are an admitted category with no apply path yet,
+// so an item that carries only those is matched and pinned but writes no
+// engagement. It returns
 // the admitted categories the item carried and whether Beamfall's newer target
 // state caused the watch-state write to be skipped.
 func applyItem(ctx context.Context, st Store, resumePolicy ResumePolicyResolver, payload Payload, categories map[string]bool, runID, matchMethod string, mediaID store.MediaID, fingerprint string, item ForeignItem) ([]string, bool, error) {

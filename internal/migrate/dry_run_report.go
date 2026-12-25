@@ -37,6 +37,17 @@ func (r *Result) recordDryRunItem(index int, disposition, matchDisposition, reas
 	})
 }
 
+// repeatDryRunItem gives row index the disposition of row first, which stated
+// the same thing.
+func (r *Result) repeatDryRunItem(index, first int) {
+	if !r.dryRun {
+		return
+	}
+	item := r.dryRunItems[first-1]
+	item.Index = index
+	r.dryRunItems = append(r.dryRunItems, item)
+}
+
 func (r Result) dryRunItemReport() (string, error) {
 	if !r.dryRun {
 		return "", nil
