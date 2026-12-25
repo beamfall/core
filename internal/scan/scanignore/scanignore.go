@@ -52,14 +52,38 @@ type rule struct {
 // should live only as long as one walk: a rules file edited later is read by
 // the next walk's Matcher. It is safe for concurrent use.
 type Matcher struct {
-	root  string
-	mu    sync.Mutex
-	rules map[string][]rule
+	root         string
+	mu           sync.Mutex
+	rules        map[string][]rule
+	externalDirs map[string]string
 }
 
 // New returns a Matcher for the Library root.
 func New(root string) *Matcher {
-	return &Matcher{root: filepath.Clean(root), rules: map[string][]rule{}}
+	return &Matcher{
+		root:         filepath.Clean(root),
+		rules:        map[string][]rule{},
+		externalDirs: map[string]string{},
+	}
+}
+
+// AllowExternalDir records that the scan walk verified and approved the
+// symlinked directory at virtualPath pointing to the resolved realDir. Rules
+// files under virtualPath are then opened through realDir while still
+// rejecting symlinked rules files.
+func (m *Matcher) AllowExternalDir(virtualPath, realDir string) {
+	v := filepath.Clean(virtualPath)
+	r := filepath.Clean(realDir)
+	if v == "" || r == "" {
+		return
+	}
+	m.mu.Lock()
+	if m.externalDirs == nil {
+		m.externalDirs = map[string]string{}
+	}
+	m.externalDirs[v] = r
+	delete(m.rules, v)
+	m.mu.Unlock()
 }
 
 // Skip reports whether the walk leaves out the entry at path; for a folder
@@ -128,12 +152,49 @@ func (m *Matcher) rulesFor(dir string) []rule {
 	return combined
 }
 
-func (m *Matcher) readRules(dir string) []rule {
+func (m *Matcher) resolveRootFor(dir string) (string, string, bool) {
+	m.mu.Lock()
+	var bestVirtual, bestReal string
+	for virtual, real := range m.externalDirs {
+		if !withinBase(dir, virtual) {
+			continue
+		}
+		if len(virtual) > len(bestVirtual) {
+			bestVirtual, bestReal = virtual, real
+		}
+	}
+	m.mu.Unlock()
+	if bestVirtual != "" {
+		relDir, err := filepath.Rel(bestVirtual, dir)
+		if err == nil && relDir != ".." && !strings.HasPrefix(relDir, ".."+string(filepath.Separator)) {
+			return bestReal, relDir, true
+		}
+		return "", "", false
+	}
 	relDir, err := filepath.Rel(m.root, dir)
 	if err != nil || relDir == ".." || strings.HasPrefix(relDir, ".."+string(filepath.Separator)) {
+		return "", "", false
+	}
+	return m.root, relDir, true
+}
+
+func withinBase(path, base string) bool {
+	if path == base {
+		return true
+	}
+	prefix := base
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+	return strings.HasPrefix(path, prefix)
+}
+
+func (m *Matcher) readRules(dir string) []rule {
+	openBase, relDir, ok := m.resolveRootFor(dir)
+	if !ok {
 		return nil
 	}
-	root, err := os.OpenRoot(m.root)
+	root, err := os.OpenRoot(openBase)
 	if err != nil {
 		return nil
 	}

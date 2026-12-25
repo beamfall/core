@@ -1288,3 +1288,29 @@ func TestResolveArtifactURLPinsOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestConfiguredRegistryAllowsLocalCanonicalizesDefaultPorts(t *testing.T) {
+	cfg := RegistryConfig{
+		SchemaVersion: 1,
+		Registries: []RegistrySource{
+			{ID: "lan-http", BaseURL: "http://192.168.1.10", Enabled: true, AllowLocal: true},
+			{ID: "lan-https", BaseURL: "https://192.168.1.20:443", Enabled: true, AllowLocal: true},
+			{ID: "lan-disabled", BaseURL: "http://192.168.1.30", Enabled: false, AllowLocal: true},
+		},
+	}
+	if !configuredRegistryAllowsLocal(cfg, "http://192.168.1.10:80/keys.json") {
+		t.Fatal("expected http://192.168.1.10:80 to match http://192.168.1.10")
+	}
+	if !configuredRegistryAllowsLocal(cfg, "https://192.168.1.20/keys.json") {
+		t.Fatal("expected https://192.168.1.20 to match https://192.168.1.20:443")
+	}
+	if configuredRegistryAllowsLocal(cfg, "http://192.168.1.10:8080/keys.json") {
+		t.Fatal("expected non-default port :8080 to be rejected")
+	}
+	if configuredRegistryAllowsLocal(cfg, "https://192.168.1.10/keys.json") {
+		t.Fatal("expected scheme mismatch to be rejected")
+	}
+	if configuredRegistryAllowsLocal(cfg, "http://192.168.1.30:80/keys.json") {
+		t.Fatal("expected disabled registry to be rejected")
+	}
+}

@@ -229,12 +229,10 @@ func localAccessRevoked(prev, next RegistryConfig) bool {
 }
 
 func configuredRegistryAllowsLocal(cfg RegistryConfig, targetURL string) bool {
-	target, err := url.Parse(strings.TrimSpace(targetURL))
-	if err != nil || target.Host == "" {
+	targetScheme, targetHost, ok := canonicalRegistryOrigin(targetURL)
+	if !ok {
 		return false
 	}
-	targetScheme := strings.ToLower(target.Scheme)
-	targetHost := strings.ToLower(target.Host)
 	for _, r := range cfg.Registries {
 		if !r.Enabled || !r.AllowLocal {
 			continue
@@ -243,8 +241,8 @@ func configuredRegistryAllowsLocal(cfg RegistryConfig, targetURL string) bool {
 			if raw == "" {
 				continue
 			}
-			u, parseErr := url.Parse(strings.TrimSpace(raw))
-			if parseErr == nil && strings.ToLower(u.Scheme) == targetScheme && strings.ToLower(u.Host) == targetHost {
+			scheme, host, rawOK := canonicalRegistryOrigin(raw)
+			if rawOK && scheme == targetScheme && host == targetHost {
 				return true
 			}
 		}

@@ -23,6 +23,7 @@ type symlinkWalk struct {
 	fn             fs.WalkDirFunc
 	rootReal       string
 	followExternal bool
+	onApprovedDir  func(virtualPath, realDir string)
 	realRoots      []string
 	seen           map[dirIdentity]bool
 }
@@ -33,35 +34,165 @@ type symlinkWalk struct {
 // Library root is skipped unless followExternal is enabled. A link whose
 // target is already listed (the root, an ancestor, a folder reached through
 // another link) is skipped, which is what ends a symlink loop. A platform
-// without device/inode identities follows no links.
+// without device/inode identities follows no links. Ordinary directories are
+// descended via os.Root so a folder swapped to a symlink between ReadDir and
+// descent cannot escape the approved root (CORE-5153).
 func walkScanTree(root string, fn fs.WalkDirFunc) error {
 	return walkScanTreeWithOptions(root, false, fn)
 }
 
 func walkScanTreeWithOptions(root string, followExternal bool, fn fs.WalkDirFunc) error {
+	return walkScanTreeWithIgnores(root, followExternal, nil, fn)
+}
+
+func walkScanTreeWithIgnores(root string, followExternal bool, ignores *scanIgnores, fn fs.WalkDirFunc) error {
+	root = filepath.Clean(root)
+	var onApproved func(virtualPath, realDir string)
+	if ignores != nil && ignores.matcher != nil {
+		onApproved = ignores.matcher.AllowExternalDir
+	}
 	rootReal, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		rootReal = filepath.Clean(root)
+		info, lstatErr := os.Lstat(root)
+		if lstatErr != nil {
+			err = fn(root, nil, lstatErr)
+		} else {
+			err = fn(root, fs.FileInfoToDirEntry(info), err)
+		}
+		if errors.Is(err, fs.SkipAll) || errors.Is(err, fs.SkipDir) {
+			return nil
+		}
+		return err
+	}
+	rootInfo, statErr := os.Stat(rootReal)
+	if statErr != nil {
+		err = fn(root, nil, statErr)
+		if errors.Is(err, fs.SkipAll) || errors.Is(err, fs.SkipDir) {
+			return nil
+		}
+		return err
+	}
+	if !rootInfo.IsDir() {
+		err = fn(root, fs.FileInfoToDirEntry(rootInfo), nil)
+		if errors.Is(err, fs.SkipAll) || errors.Is(err, fs.SkipDir) {
+			return nil
+		}
+		return err
 	}
 	w := &symlinkWalk{
 		fn:             fn,
 		rootReal:       rootReal,
 		followExternal: followExternal,
+		onApprovedDir:  onApproved,
 		seen:           map[dirIdentity]bool{},
 	}
-	if info, err := os.Stat(root); err == nil {
-		w.remember(root, info)
+	w.remember(rootReal, rootInfo)
+	err = w.walkRoot(root, rootReal, rootInfo)
+	if errors.Is(err, fs.SkipAll) {
+		return nil
 	}
-	return w.walk(root)
+	return err
 }
 
-func (w *symlinkWalk) walk(root string) error {
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.Type()&fs.ModeSymlink == 0 {
-			return w.fn(path, entry, err)
-		}
-		return w.follow(path)
+func (w *symlinkWalk) walkRoot(virtualRoot, realRoot string, expectedInfo fs.FileInfo) error {
+	dirRoot, err := os.OpenRoot(realRoot)
+	if err != nil {
+		return w.fn(virtualRoot, fs.FileInfoToDirEntry(expectedInfo), err)
+	}
+	defer func() { _ = dirRoot.Close() }()
+	dirFile, err := dirRoot.Open(".")
+	if err != nil {
+		return skipDirIsDone(w.fn(virtualRoot, fs.FileInfoToDirEntry(expectedInfo), err))
+	}
+	opened, err := dirFile.Stat()
+	if err != nil || !opened.IsDir() || !os.SameFile(expectedInfo, opened) {
+		_ = dirFile.Close()
+		return nil
+	}
+	entry := fs.FileInfoToDirEntry(opened)
+	if err := w.fn(virtualRoot, entry, nil); err != nil {
+		_ = dirFile.Close()
+		return skipDirIsDone(err)
+	}
+	children, readErr := dirFile.ReadDir(-1)
+	_ = dirFile.Close()
+	if readErr != nil {
+		return skipDirIsDone(w.fn(virtualRoot, entry, readErr))
+	}
+	return w.walkChildren(dirRoot, virtualRoot, ".", children)
+}
+
+func (w *symlinkWalk) walkChildren(dirRoot *os.Root, dirVirtual, relDir string, children []fs.DirEntry) error {
+	slices.SortFunc(children, func(a, b fs.DirEntry) int {
+		return strings.Compare(a.Name(), b.Name())
 	})
+	for _, child := range children {
+		name := child.Name()
+		childVirtual := filepath.Join(dirVirtual, name)
+		childRel := name
+		if relDir != "." {
+			childRel = filepath.Join(relDir, name)
+		}
+		info, err := dirRoot.Lstat(childRel)
+		if err != nil {
+			if callErr := w.fn(childVirtual, child, err); callErr != nil {
+				if errors.Is(callErr, fs.SkipDir) {
+					continue
+				}
+				return callErr
+			}
+			continue
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			if err := w.follow(childVirtual); err != nil {
+				return err
+			}
+			continue
+		}
+		if !info.IsDir() {
+			if callErr := w.fn(childVirtual, fs.FileInfoToDirEntry(info), nil); callErr != nil {
+				if errors.Is(callErr, fs.SkipDir) {
+					return nil
+				}
+				return callErr
+			}
+			continue
+		}
+		if err := w.descendDir(dirRoot, childVirtual, childRel, info); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *symlinkWalk) descendDir(dirRoot *os.Root, childVirtual, childRel string, info fs.FileInfo) error {
+	// Call fn before opening the directory so fs.SkipDir (e.g. excluded folders
+	// or folders before a resume checkpoint) never opens an unreadable directory.
+	entry := fs.FileInfoToDirEntry(info)
+	if err := w.fn(childVirtual, entry, nil); err != nil {
+		return skipDirIsDone(err)
+	}
+	dirFile, err := dirRoot.Open(childRel)
+	if err != nil {
+		// If the folder was swapped for a symlink between Lstat and Open,
+		// os.Root refuses to follow it; delegate to follow() so policy applies.
+		if linfo, lerr := dirRoot.Lstat(childRel); lerr == nil && linfo.Mode()&fs.ModeSymlink != 0 {
+			return w.follow(childVirtual)
+		}
+		return skipDirIsDone(w.fn(childVirtual, entry, err))
+	}
+	opened, err := dirFile.Stat()
+	if err != nil || !opened.IsDir() || !os.SameFile(info, opened) {
+		_ = dirFile.Close()
+		slog.Debug("scan: skipping directory changed before open", "path", childVirtual)
+		return nil
+	}
+	children, readErr := dirFile.ReadDir(-1)
+	_ = dirFile.Close()
+	if readErr != nil {
+		return skipDirIsDone(w.fn(childVirtual, fs.FileInfoToDirEntry(opened), readErr))
+	}
+	return w.walkChildren(dirRoot, childVirtual, childRel, children)
 }
 
 // follow walks the folder behind the symlink at path, unless the target is
@@ -97,6 +228,21 @@ func (w *symlinkWalk) follow(path string) error {
 		_ = dirFile.Close()
 		return nil
 	}
+	targetRoot, err := os.OpenRoot(real)
+	if err != nil {
+		_ = dirFile.Close()
+		return skipDirIsDone(w.fn(path, fs.FileInfoToDirEntry(opened), err))
+	}
+	defer func() { _ = targetRoot.Close() }()
+	targetInfo, err := targetRoot.Stat(".")
+	if err != nil || !targetInfo.IsDir() || !os.SameFile(opened, targetInfo) {
+		_ = dirFile.Close()
+		slog.Debug("scan: skipping symlinked folder changed before root open", "path", path, "target", real)
+		return nil
+	}
+	if w.onApprovedDir != nil {
+		w.onApprovedDir(path, real)
+	}
 	entry := fs.FileInfoToDirEntry(opened)
 	if err := w.fn(path, entry, nil); err != nil {
 		_ = dirFile.Close()
@@ -107,15 +253,7 @@ func (w *symlinkWalk) follow(path string) error {
 	if readErr != nil {
 		return skipDirIsDone(w.fn(path, entry, readErr))
 	}
-	slices.SortFunc(children, func(a, b fs.DirEntry) int {
-		return strings.Compare(a.Name(), b.Name())
-	})
-	for _, child := range children {
-		if err := w.walk(filepath.Join(path, child.Name())); err != nil {
-			return err
-		}
-	}
-	return nil
+	return w.walkChildren(targetRoot, path, ".", children)
 }
 
 // openVerifiedDir opens the directory at real only if real itself is a

@@ -244,6 +244,14 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 	// reaches new work, and on a large slow share that walk alone outlasted
 	// the budget, so every run yielded at its first checkpoint and a scan
 	// advanced by a few files per attempt (CORE-2353).
+	// Always re-read the live Library policy on each job claim so disabling
+	// FollowExternalSymlinks revokes access even for a scan queued or resumed
+	// while it was enabled (CORE-5153).
+	liveFollow, err := st.LibraryFollowExternalSymlinks(ctx, req.LibraryID)
+	if err != nil {
+		return jobs.Result{}, err
+	}
+	req.FollowExternalSymlinks = liveFollow
 	var workStarted time.Time
 	tally := newIdentifyTally(checkpoint.Unidentified)
 	result, err := scanFromCheckpoint(withIdentifyTally(ctx, tally), st, prober, grabber, parsers, interactiveSidecarExts, identifier, localExtractors, metadataHydrators, gov, imageDeriver, req, checkpoint, scanStarted, func(checkpoint jobCheckpoint, progress store.JobProgress) error {

@@ -6,7 +6,10 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/beamfall/core/internal/jobs"
+	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
 
@@ -122,6 +125,47 @@ func TestScanJobRoundTripsFollowExternalSymlinksAndHonorsLibrarySetting(t *testi
 	want := []string{filepath.Join(root, "Show", "External", "Outside.mp4"), insideFile}
 	if got := importedPaths(res); !slices.Equal(got, want) {
 		t.Fatalf("imported %q, want %q", got, want)
+	}
+
+	// Queued job with stale FollowExternalSymlinks=true must respect live policy
+	// once an admin disables FollowExternalSymlinks before the job runs.
+	st2 := storetest.Open(t)
+	if err := st2.SetLibraryFollowExternalSymlinks(ctx, "library-local", false); err != nil {
+		t.Fatalf("SetLibraryFollowExternalSymlinks(false): %v", err)
+	}
+	staleJob, err := NewJob(JobRequest{ID: "job-stale", LibraryID: "library-local", Root: root, FollowExternalSymlinks: true})
+	if err != nil {
+		t.Fatalf("NewJob stale: %v", err)
+	}
+	if _, err := st2.EnqueueJob(ctx, staleJob); err != nil {
+		t.Fatalf("EnqueueJob stale: %v", err)
+	}
+	registry := jobs.NewRegistry(st2, "worker")
+	registry.Register(JobKind, Handler(st2, nil, nil, nil, nil, nil))
+	if _, err := registry.RunOne(ctx, nil, time.Now().UTC()); err != nil {
+		t.Fatalf("RunOne(staleJob): %v", err)
+	}
+	media, err := st2.LibraryVisibleMedia(ctx, store.LibraryFilter{AllLibraries: true}, "library-local")
+	if err != nil {
+		t.Fatalf("LibraryVisibleMedia: %v", err)
+	}
+	var gotPaths []string
+	for _, m := range media {
+		if m.ID == "media-alpha" {
+			continue
+		}
+		files, err := st2.MediaFilesForMedia(ctx, m.ID, store.LibraryFilter{AllLibraries: true})
+		if err != nil {
+			t.Fatalf("MediaFilesForMedia(%s): %v", m.ID, err)
+		}
+		for _, f := range files {
+			if f.Path == insideFile || f.Path == filepath.Join(root, "Show", "External", "Outside.mp4") {
+				gotPaths = append(gotPaths, f.Path)
+			}
+		}
+	}
+	if wantPaths := []string{insideFile}; !slices.Equal(gotPaths, wantPaths) {
+		t.Fatalf("stale job imported %q after revocation, want %q", gotPaths, wantPaths)
 	}
 }
 

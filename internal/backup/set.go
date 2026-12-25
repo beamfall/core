@@ -344,16 +344,16 @@ func writeDirectoryTarWithHooks(ctx context.Context, dst io.Writer, sourceDir st
 			_ = tw.Close()
 			return fmt.Errorf("backup: archive exceeds %d entry limit", maxExtractTarEntries)
 		}
-		if entry.info.Mode().IsRegular() && entry.file == nil {
-			if _, err := snapshot.prepareEntry(ctx, entry, hooks, false); err != nil {
-				_ = tw.Close()
-				return err
-			}
-		}
 		if entry.info.Mode().IsRegular() {
 			if entry.info.Size() < 0 || entry.info.Size() > maxExtractTarBytes-totalBytes {
 				_ = tw.Close()
 				return fmt.Errorf("backup: archive exceeds %d byte backup limit", maxExtractTarBytes)
+			}
+			if entry.file == nil {
+				if _, err := snapshot.prepareEntry(ctx, entry, hooks, false); err != nil {
+					_ = tw.Close()
+					return err
+				}
 			}
 		}
 		if want, ok := snapshot.expected[entry.name]; ok && entry.digest != want.digest {
@@ -447,6 +447,7 @@ func extractDirectoryTarWithOptions(ctx context.Context, src io.Reader, destDir 
 	tr := tar.NewReader(src)
 	var entryCount int
 	var totalBytes int64
+	createdDirs := map[string]struct{}{".": {}}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -468,7 +469,10 @@ func extractDirectoryTarWithOptions(ctx context.Context, src io.Reader, destDir 
 		}
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := destRoot.MkdirAll(path, 0o700); err != nil {
+			if err := mkdirAllCounted(destRoot, filepath.Dir(path), createdDirs, &entryCount, maxEntries, enforceLimits); err != nil {
+				return err
+			}
+			if err := ensureArchiveDir(destRoot, path, createdDirs); err != nil {
 				return err
 			}
 		case tar.TypeReg:
@@ -478,7 +482,7 @@ func extractDirectoryTarWithOptions(ctx context.Context, src io.Reader, destDir 
 			if enforceLimits && header.Size > maxBytes-totalBytes {
 				return fmt.Errorf("backup: archive exceeds %d byte extraction limit", maxBytes)
 			}
-			if err := destRoot.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			if err := mkdirAllCounted(destRoot, filepath.Dir(path), createdDirs, &entryCount, maxEntries, enforceLimits); err != nil {
 				return err
 			}
 			file, err := destRoot.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -505,6 +509,73 @@ func extractDirectoryTarWithOptions(ctx context.Context, src io.Reader, destDir 
 			return fmt.Errorf("backup: unsupported archive entry type for %q", header.Name)
 		}
 	}
+}
+
+func mkdirAllCounted(destRoot *os.Root, dir string, createdDirs map[string]struct{}, entryCount *int, maxEntries int, enforceLimits bool) error {
+	clean := filepath.Clean(dir)
+	if clean == "." || clean == "" {
+		return nil
+	}
+	if _, ok := createdDirs[clean]; ok {
+		return nil
+	}
+	var current string
+	for _, part := range strings.Split(clean, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		if current == "" {
+			current = part
+		} else {
+			current = filepath.Join(current, part)
+		}
+		if _, ok := createdDirs[current]; ok {
+			continue
+		}
+		info, err := destRoot.Lstat(current)
+		if err == nil {
+			if !info.IsDir() {
+				return fmt.Errorf("backup: archive parent path %q is not a directory", current)
+			}
+			createdDirs[current] = struct{}{}
+			continue
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		*entryCount++
+		if enforceLimits && *entryCount > maxEntries {
+			return fmt.Errorf("backup: archive exceeds %d entry limit", maxEntries)
+		}
+		if err := destRoot.Mkdir(current, 0o700); err != nil {
+			return err
+		}
+		createdDirs[current] = struct{}{}
+	}
+	return nil
+}
+
+func ensureArchiveDir(destRoot *os.Root, path string, createdDirs map[string]struct{}) error {
+	clean := filepath.Clean(path)
+	if _, ok := createdDirs[clean]; ok {
+		return nil
+	}
+	info, err := destRoot.Lstat(clean)
+	if err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("backup: archive directory path %q is not a directory", clean)
+		}
+		createdDirs[clean] = struct{}{}
+		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := destRoot.Mkdir(clean, 0o700); err != nil {
+		return err
+	}
+	createdDirs[clean] = struct{}{}
+	return nil
 }
 
 func confinedArchivePath(root, name string) (string, error) {

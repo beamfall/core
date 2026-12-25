@@ -92,3 +92,110 @@ func TestWalkScanTreeFollowsVerifiedSymlinkAndSkipsExternal(t *testing.T) {
 		t.Fatalf("followExternal=true visited = %v, want %v", got, want)
 	}
 }
+
+func TestWalkScanTreeDescendDirRejectsSymlinkSwap(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.mp4"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	swapped := filepath.Join(root, "shows")
+	if err := os.Mkdir(swapped, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(swapped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace the directory with a symlink to outside AFTER Lstat returned a dir.
+	if err := os.Remove(swapped); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, swapped); err != nil {
+		t.Fatal(err)
+	}
+
+	dirRoot, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dirRoot.Close() }()
+
+	var visited []string
+	w := &symlinkWalk{
+		fn: func(path string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(root, path)
+			visited = append(visited, rel)
+			return nil
+		},
+		rootReal:       root,
+		followExternal: false,
+		seen:           map[dirIdentity]bool{},
+	}
+	if err := w.descendDir(dirRoot, swapped, "shows", info); err != nil {
+		t.Fatalf("descendDir returned error: %v", err)
+	}
+	for _, p := range visited {
+		if p != "shows" {
+			t.Fatalf("descendDir followed swapped external symlink, visited = %v", visited)
+		}
+	}
+}
+
+func TestWalkScanTreeWithIgnoresReadsApprovedExternalIgnoreRules(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, ".beamfallignore"), []byte("ignored.mp4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "ignored.mp4"), []byte("skip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "kept.mp4"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(outside, "nested")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(t.TempDir(), "rules")
+	if err := os.WriteFile(secret, []byte("nested-kept.mp4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Symlinked .beamfallignore must still be rejected.
+	if err := os.Symlink(secret, filepath.Join(nested, ".beamfallignore")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "nested-kept.mp4"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "ext")); err != nil {
+		t.Fatal(err)
+	}
+
+	ignores := newScanIgnores(root)
+	var visited []string
+	err := walkScanTreeWithIgnores(root, true, &ignores, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if skip, skipErr := ignores.skip(path, entry); skip {
+			return skipErr
+		}
+		if entry.Type().IsRegular() && filepath.Ext(path) == ".mp4" {
+			rel, _ := filepath.Rel(root, path)
+			visited = append(visited, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"ext/kept.mp4", "ext/nested/nested-kept.mp4"}
+	if !slices.Equal(visited, want) {
+		t.Fatalf("visited = %v, want %v", visited, want)
+	}
+}

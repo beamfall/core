@@ -566,3 +566,68 @@ func TestExtractDirectoryTarEnforcesEntryAndByteCaps(t *testing.T) {
 		}
 	})
 }
+
+func TestExtractDirectoryTarCountsImplicitParentDirs(t *testing.T) {
+	prevEntries, prevBytes := maxExtractTarEntries, maxExtractTarBytes
+	maxExtractTarEntries, maxExtractTarBytes = 3, 1024
+	t.Cleanup(func() {
+		maxExtractTarEntries, maxExtractTarBytes = prevEntries, prevBytes
+	})
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	// 1 file header + 3 implicit parents (a, a/b, a/b/c) = 4 entries > limit 3.
+	if err := tw.WriteHeader(&tar.Header{Name: "a/b/c/file.txt", Typeflag: tar.TypeReg, Mode: 0o600, Size: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	if err := extractDirectoryTar(context.Background(), bytes.NewReader(buf.Bytes()), dest); err == nil || !strings.Contains(err.Error(), "entry limit") {
+		t.Fatalf("extractDirectoryTar error = %v, want entry limit error counting implicit parent dirs", err)
+	}
+
+	// 1 file header + 2 implicit parents (a, a/b) = 3 entries <= limit 3.
+	var okBuf bytes.Buffer
+	twOK := tar.NewWriter(&okBuf)
+	if err := twOK.WriteHeader(&tar.Header{Name: "a/b/file.txt", Typeflag: tar.TypeReg, Mode: 0o600, Size: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := twOK.Close(); err != nil {
+		t.Fatal(err)
+	}
+	destOK := t.TempDir()
+	if err := extractDirectoryTar(context.Background(), bytes.NewReader(okBuf.Bytes()), destOK); err != nil {
+		t.Fatalf("extractDirectoryTar within entry limit failed: %v", err)
+	}
+}
+
+func TestWriteDirectoryTarRejectsOversizedFileBeforePrepareEntry(t *testing.T) {
+	prevEntries, prevBytes := maxExtractTarEntries, maxExtractTarBytes
+	maxExtractTarEntries, maxExtractTarBytes = 10, 8
+	t.Cleanup(func() {
+		maxExtractTarEntries, maxExtractTarBytes = prevEntries, prevBytes
+	})
+
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "big.bin"), []byte("0123456789abcdef"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hashed := false
+	hooks := &directoryArchiveHooks{
+		reachStage: func(stage archiveStage, name string) {
+			if stage == archiveStageHashed && name == "big.bin" {
+				hashed = true
+			}
+		},
+	}
+	var buf bytes.Buffer
+	err := writeDirectoryTarWithHooks(context.Background(), &buf, src, hooks)
+	if err == nil || !strings.Contains(err.Error(), "byte backup limit") {
+		t.Fatalf("writeDirectoryTarWithHooks error = %v, want byte backup limit error", err)
+	}
+	if hashed {
+		t.Fatal("oversized file was read/hashed before byte budget check rejected it")
+	}
+}

@@ -205,3 +205,29 @@ func TestScaleArtworkRejectsHLSPlaylistDisguisedAsJPEG(t *testing.T) {
 		t.Fatalf("ScaleArtwork failed for an unexpected reason: %v", err)
 	}
 }
+
+// TestProductionInputWhitelistAlwaysIncludesFormatAllowlist prevents new or
+// edited ffmpeg callers from passing bare -protocol_whitelist without
+// -format_whitelist (CORE-5153).
+func TestProductionInputWhitelistAlwaysIncludesFormatAllowlist(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		if name == "supervisor.go" || name == "artwork_memory.go" {
+			continue
+		}
+		data, err := os.ReadFile(name) // #nosec G304 -- reading package source files
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), `"-protocol_whitelist", productionProtocolAllowlist`) {
+			t.Errorf("%s passes bare productionProtocolAllowlist; use inputProtocolArgs()", name)
+		}
+	}
+}

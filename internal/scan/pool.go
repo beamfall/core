@@ -367,7 +367,7 @@ func runScanPipelineWithSymlinks(
 	go func() {
 		defer close(ordered)
 		defer close(work)
-		walkDone <- walkScanTreeWithOptions(root, followExternalSymlinks, func(path string, entry fs.DirEntry, walkErr error) error {
+		walkDone <- walkScanTreeWithIgnores(root, followExternalSymlinks, ignores, func(path string, entry fs.DirEntry, walkErr error) error {
 			if err := pipeCtx.Err(); err != nil {
 				return err
 			}
