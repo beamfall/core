@@ -398,6 +398,12 @@ func (s *Service) hintTargets(pluginID string, bundle plugin.Bundle, searched pl
 		// whole containers, so it reaches no scraper but the searched one.
 		if parsed.Sequence == "" && parsed.AbsoluteOrdinal == 0 || hint.Source != string(sdk.ParseHintSourceNFO) {
 			for _, scraper := range bundle.Scrapers {
+				// A scraper that knows only containers would cost the item the
+				// per-item detail the searched one looks up, and take an item's
+				// own ID for a container's.
+				if searched.ItemLookupTemplate != "" && scraper.ItemLookupTemplate == "" {
+					continue
+				}
 				if scraper.ID != searched.ID && s.resolvesHints(pluginID, scraper, impliedClass(searched)) {
 					scrapers = append(scrapers, scraper)
 				}

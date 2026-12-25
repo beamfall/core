@@ -267,6 +267,33 @@ func TestAutoIdentifyItemNFOHintStaysWithSearchedScraper(t *testing.T) {
 	}
 }
 
+// A search scraper that looks up each item's own detail is not displaced by one
+// that knows only containers, whether or not the item is numbered: the ID may be
+// the item's own, and the item would lose its detail.
+func TestAutoIdentifyHintKeepsPerItemScraper(t *testing.T) {
+	t.Parallel()
+	for _, source := range []sdk.ParseHintSource{sdk.ParseHintSourceNFO, sdk.ParseHintSourceFilename} {
+		engine := &hintEngine{records: map[string]scrape.Result{"9001": {Fields: map[string]any{"title": "Unrelated"}}}}
+		bundles := resolverBundle()
+		bundles["demo"].Scrapers[0].ItemLookupTemplate = "/record/{id}/{sequence}/{index}"
+		pins := &recordingPins{}
+		service := identify.NewService(engine, bundles, &fakeStore{})
+		service.RegisterScorer("demo", titleScorer{}, 0.75)
+		service.SetAutoStores(&fakeQueue{}, pins)
+		parsed := hintedParse("")
+		parsed.ProviderIDs = map[string]string{"tvdb": "9001"}
+		parsed.HintSource = source
+
+		outcome, err := service.AutoIdentify(context.Background(), "media-item", "demo", "sha256:item", parsed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome.Applied || engine.searches != 1 || len(engine.lookups) != 0 || len(pins.set) != 0 {
+			t.Fatalf("%s: outcome = %#v after lookups %v, pins %v; want the search to decide", source, outcome, engine.lookups, pins.set)
+		}
+	}
+}
+
 type fixedProviderIDs []identify.ProviderIDHints
 
 func (f fixedProviderIDs) MediaProviderIDs(context.Context, store.MediaID, string, identify.ParsedMedia) ([]identify.ProviderIDHints, error) {

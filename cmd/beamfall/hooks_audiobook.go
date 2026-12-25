@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/beamfall/core/internal/app"
 	"github.com/beamfall/core/internal/identify"
@@ -23,21 +27,86 @@ func (audiobookScanParser) ReadsEmbeddedTags() {}
 // carries. The scorer weighs a labelled credit in the candidate's summary, but
 // the scraper maps the author to its own field, so without this a book with
 // the right title by somebody else would score as a full match (CORE-5110).
+// It also holds back what the plugin's scorer lets through on a title alone, a
+// shared first name or a longer title: a book is applied without review only
+// when its author and its whole title agree.
 type bookCandidateScorers struct{}
 
 func (bookCandidateScorers) ScorerFor(_ context.Context, request identify.CandidateScoring) identify.MatchScorer {
 	author := strings.Join(strings.Fields(resultText(request.Fields["media.author"])), " ")
-	if author == "" {
-		return nil
-	}
 	return creditedBookScorer{author: author}
 }
 
 type creditedBookScorer struct{ author string }
 
 func (s creditedBookScorer) Score(candidate sdk.Candidate, parsed sdk.ParsedMedia) float64 {
-	candidate.Summary = "Author: " + s.author + "\n" + candidate.Summary
-	return tagFolderPlugin.NewScorer().Score(candidate, parsed)
+	if s.author != "" {
+		candidate.Summary = "Author: " + s.author + "\n" + candidate.Summary
+	}
+	score := tagFolderPlugin.NewScorer().Score(candidate, parsed)
+	if !sameBookAuthor(parsed.Hints["author"], s.author) || !sameBookTitle(parsed.Title, candidate.Title) {
+		return min(score, tagFolderPlugin.AutoApplyThreshold-0.01)
+	}
+	return score
+}
+
+// bookEditionNotes is what a title may add without naming another book:
+// anything in brackets, and which edition or reading it is.
+var bookEditionNotes = regexp.MustCompile(`(?i)[(\[][^)\]]*[)\]]|\b(?:un)?abridged\b|\b(?:deluxe|anniversary|special) edition\b`)
+
+// sameBookTitle reports whether two titles have the same words once edition
+// notes are gone; "Dune Messiah" is not an edition of "Dune".
+func sameBookTitle(a, b string) bool {
+	wordsA := lowerWords(bookEditionNotes.ReplaceAllString(a, " "))
+	return len(wordsA) > 0 && slices.Equal(wordsA, lowerWords(bookEditionNotes.ReplaceAllString(b, " ")))
+}
+
+// sameBookAuthor reports whether one of the names in stated is credited: its
+// surname is, and so is its first initial when both sides give a first name.
+// A name may be written "First Last" or "Last, First".
+func sameBookAuthor(stated, credited string) bool {
+	for _, name := range bookAuthorNames(stated) {
+		for _, credit := range bookAuthorNames(credited) {
+			if name[len(name)-1] != credit[len(credit)-1] {
+				continue
+			}
+			if len(name) == 1 || len(credit) == 1 || firstRune(name[0]) == firstRune(credit[0]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// bookAuthorNames splits a credit into names, each as its words with the
+// surname last.
+func bookAuthorNames(credit string) [][]string {
+	var names [][]string
+	for _, person := range strings.FieldsFunc(strings.ReplaceAll(credit, " and ", ";"), func(r rune) bool {
+		return r == ';' || r == '&' || r == '/'
+	}) {
+		parts := strings.Split(person, ",")
+		if len(parts) == 2 && (len(lowerWords(parts[0])) == 1 || len(lowerWords(parts[1])) == 1) {
+			parts = []string{parts[1] + " " + parts[0]}
+		}
+		for _, part := range parts {
+			if words := lowerWords(part); len(words) > 0 {
+				names = append(names, words)
+			}
+		}
+	}
+	return names
+}
+
+func lowerWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
+	})
+}
+
+func firstRune(word string) rune {
+	r, _ := utf8.DecodeRuneInString(word)
+	return r
 }
 
 // bookIDProviders are the plugin's search hints that name a provider's record.

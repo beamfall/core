@@ -192,6 +192,40 @@ func TestAudiobookScanIdentifiesClearMatchesOnly(t *testing.T) {
 	}
 }
 
+// CORE-5110: a title alone, a shared first name, a relative or a longer title is
+// not a clear match, so the book is left for review; how a name is written or an
+// edition note does not stand in the way of one.
+func TestAudiobookScanLeavesDoubtfulMatchesForReview(t *testing.T) {
+	tags := func(title, author string) map[string]string {
+		return map[string]string{"album": title, "album_artist": author}
+	}
+	for _, tc := range []struct {
+		name          string
+		tags          map[string]string
+		title, author string
+		applied       bool
+	}{
+		{"no author on disk", nil, "A Wizard of Earthsea", "Someone Else", false},
+		{"no author in the record", earthseaTags, "A Wizard of Earthsea", "", false},
+		{"shared first name", tags("The Return", "John Smith"), "The Return", "John Grisham", false},
+		{"shared first name, surname first", tags("The Return", "Smith, John"), "The Return", "John Grisham", false},
+		{"shared surname", tags("Dune", "Frank Herbert"), "Dune", "Brian Herbert", false},
+		{"a sequel", tags("Dune", "Frank Herbert"), "Dune Messiah", "Frank Herbert", false},
+		{"edition note", tags("Dune", "Frank Herbert"), "Dune (Unabridged)", "Frank Herbert", true},
+		{"surname first", tags("Dune", "Herbert, Frank"), "Dune", "Frank Herbert", true},
+		{"one of two authors", tags("Good Omens", "Terry Pratchett, Neil Gaiman"), "Good Omens", "Neil Gaiman & Terry Pratchett", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := earthsea("1", tc.author)
+			record["collectionName"] = tc.title
+			outcome, media, unmatched := identifyScannedBook(t, &bookCatalog{search: []map[string]any{record}}, tc.tags, "x/A Wizard of Earthsea", "")
+			if outcome.Applied != tc.applied || unmatched == tc.applied {
+				t.Fatalf("outcome = %+v, unmatched = %v, title %q; want applied %v, else queued", outcome, unmatched, media.Title, tc.applied)
+			}
+		})
+	}
+}
+
 // CORE-5110: an ISBN or ASIN in the tags, a sidecar or the folder name is
 // resolved to the provider's own record, applied through that provider's
 // scraper with no search, and recorded under that record's ID.
