@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -596,5 +597,41 @@ func TestSmartCollectionSourceItemsUsesSavedExpression(t *testing.T) {
 
 	if got, want := sourceItemIDs(items), []MediaID{"media-alpha"}; !equalMediaIDs(got, want) {
 		t.Fatalf("smart collection rail = %v, want %v", got, want)
+	}
+}
+
+// Trashing a Collection leaves its children listed, so they stay editable. Only
+// a move still needs a live parent.
+func TestUpdateChildOfTrashedCollection(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	now := time.Unix(100, 0).UTC()
+	parent, err := st.CreateCollection(ctx, Collection{LibraryID: "library-local", Name: "Parent"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := st.CreateCollection(ctx, Collection{LibraryID: "library-local", ParentID: parent.ID, Name: "Child"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateCollection(ctx, Collection{LibraryID: "library-local", Name: "Other"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.TrashCollection(ctx, parent.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := st.Collections(ctx, "library-local", false)
+	if err != nil || !slices.ContainsFunc(listed, func(c Collection) bool { return c.ID == child.ID }) {
+		t.Fatalf("child is not listed: %+v, %v", listed, err)
+	}
+
+	name := "Renamed"
+	updated, err := st.UpdateCollection(ctx, child.ID, CollectionPatch{Name: &name}, now)
+	if err != nil || updated.Name != name || updated.ParentID != parent.ID {
+		t.Fatalf("rename = %+v, %v", updated, err)
+	}
+	if _, err := st.UpdateCollection(ctx, other.ID, CollectionPatch{ParentID: &parent.ID}, now); !errors.Is(err, ErrCollectionNotFound) {
+		t.Fatalf("move under a trashed Collection err = %v, want ErrCollectionNotFound", err)
 	}
 }
