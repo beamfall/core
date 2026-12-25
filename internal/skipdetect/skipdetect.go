@@ -363,7 +363,7 @@ func (s *Service) importChapters(ctx context.Context, id store.MediaID, path str
 }
 
 // dropStaleChapterSegments removes the segments an earlier read of the chapters
-// imported when they no longer name one of those kinds, so a scene once taken for
+// imported when they no longer name one of those kinds, so a chapter once taken for
 // an intro or credits stops being offered as skippable.
 func (s *Service) dropStaleChapterSegments(ctx context.Context, id store.MediaID, chapters []ffmpeg.Chapter) error {
 	named := map[string]bool{}
@@ -1318,7 +1318,7 @@ func ceilDiv(a, b int) int {
 // the matched phrases are generic English cues an authoring tool stamps on a
 // chapter, NOT domain vocabulary. "recap" and "previously on" both map to
 // recap; "intro"/"opening"/"theme" to intro; "credits"/"ending" to credits.
-// Words are matched whole, so a scene called "Defending the Bridge" or
+// Words are matched whole, so a chapter called "Defending the Bridge" or
 // "Introducing Ada" is not offered as skippable credits or intro; digits and
 // punctuation separate words, so "Intro2" still names an intro. The other
 // languages' forms of "introduction" are those the cue "intro" stands for.

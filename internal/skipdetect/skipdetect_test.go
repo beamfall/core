@@ -288,7 +288,7 @@ func TestChapterImportEmitsDetected(t *testing.T) {
 	}
 }
 
-// TestChapterTitleCuesAreWordBounded keeps ordinary scene names, which only
+// TestChapterTitleCuesAreWordBounded keeps ordinary chapter names, which only
 // contain a cue inside a longer word, from becoming auto-skipped segments.
 func TestChapterTitleCuesAreWordBounded(t *testing.T) {
 	for title, want := range map[string]string{
