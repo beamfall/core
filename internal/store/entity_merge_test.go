@@ -182,6 +182,51 @@ func TestMergeEntitiesUndoFullyReverses(t *testing.T) {
 	}
 }
 
+// TestMergeEntitiesUndoSkipsPurgedEnds: a Media or Entity purged after the
+// merge has no relation to restore, and must not block the rest of the undo.
+func TestMergeEntitiesUndoSkipsPurgedEnds(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	all := LibraryFilter{AllLibraries: true}
+
+	for _, id := range []EntityID{"winner", "loser", "purged"} {
+		if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []EntityRelation{
+		{FromEntityID: "winner", Name: "linked", ToMediaID: "media-alpha"},
+		{FromEntityID: "loser", Name: "linked", ToMediaID: "media-alpha"},
+		{FromEntityID: "loser", Name: "linked", ToMediaID: "media-archive"},
+		{FromEntityID: "loser", Name: "friend", ToEntityID: "purged"},
+		{FromEntityID: "purged", Name: "child", ToEntityID: "loser"},
+	} {
+		if err := st.UpsertEntityRelation(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch, err := st.MergeEntities(ctx, "winner", "loser", all, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`DELETE FROM media WHERE id = 'media-archive'`,
+		`DELETE FROM entity WHERE id = 'purged'`,
+	} {
+		if _, err := st.catalogW.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.UndoBatch(ctx, batch.ID, all, time.Now().UTC()); err != nil {
+		t.Fatalf("UndoBatch: %v", err)
+	}
+	for _, id := range []EntityID{"winner", "loser"} {
+		if got := mediaIDsForEntity(t, st, id); len(got) != 1 || got[0] != "media-alpha" {
+			t.Fatalf("%s media = %v, want only media-alpha", id, got)
+		}
+	}
+}
+
 // TestAuditUndoEntityMergePreservesThirdParty pins CORE-0743: when the loser's
 // first relation points at an unrelated Entity T, Undo must still reverse only
 // the loser/winner pair (the winner is journaled, not inferred) and leave every
