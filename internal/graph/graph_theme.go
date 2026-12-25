@@ -131,7 +131,29 @@ func themeInfo(t store.Theme, serverLayers []string, selectedID string) (ThemeIn
 	}, nil
 }
 
-// themes lists the session Profile's stored themes, oldest first.
+// PluginSkinIDPrefix namespaces read-only theme skins provided by active .bfp plugins.
+const PluginSkinIDPrefix = "bfp:"
+
+// PluginSkinEntry is one active .bfp plugin skin converted to a Schema v3 theme document.
+type PluginSkinEntry struct {
+	ID       string
+	Document string
+}
+
+// SetPluginSkinSource wires the provider of active, read-only .bfp plugin skins.
+func (h *Handler) SetPluginSkinSource(fn func(ctx context.Context) ([]PluginSkinEntry, error)) {
+	h.pluginSkinSource = fn
+}
+
+func (h *Handler) pluginSkins(ctx context.Context) ([]PluginSkinEntry, error) {
+	if h.pluginSkinSource == nil {
+		return nil, nil
+	}
+	return h.pluginSkinSource(ctx)
+}
+
+// themes lists the session Profile's stored themes, oldest first, followed by
+// active read-only .bfp plugin skins.
 func (h *Handler) themes(ctx context.Context, scope auth.Scope) ([]ThemeInfo, error) {
 	serverLayers, _, _, err := h.serverThemeLayers(ctx)
 	if err != nil {
@@ -141,17 +163,44 @@ func (h *Handler) themes(ctx context.Context, scope auth.Scope) ([]ThemeInfo, er
 	if err != nil {
 		return nil, err
 	}
-	selected, _, err := h.store.SelectedTheme(ctx, scope.ProfileID)
+	selected, hasCustomSelected, err := h.store.SelectedTheme(ctx, scope.ProfileID)
 	if err != nil {
 		return nil, err
 	}
+	currentPreset := ""
+	if !hasCustomSelected {
+		currentPreset, err = h.store.ClientPref(ctx, scope.ProfileID, themePresetPrefKey)
+		if err != nil {
+			return nil, err
+		}
+	}
 	infos := make([]ThemeInfo, 0, len(stored))
+	seen := make(map[string]bool, len(stored))
 	for _, t := range stored {
 		info, err := themeInfo(t, serverLayers, selected.ID)
 		if err != nil {
 			return nil, err
 		}
+		seen[info.ThemeID] = true
 		infos = append(infos, info)
+	}
+	if skins, skinErr := h.pluginSkins(ctx); skinErr == nil {
+		for _, skin := range skins {
+			if !strings.HasPrefix(skin.ID, PluginSkinIDPrefix) || seen[skin.ID] {
+				continue
+			}
+			result, resErr := resolveThemeLayers(append(append([]string(nil), serverLayers...), skin.Document))
+			if resErr != nil {
+				continue
+			}
+			seen[skin.ID] = true
+			infos = append(infos, ThemeInfo{
+				ThemeID:  skin.ID,
+				Document: skin.Document,
+				Selected: !hasCustomSelected && currentPreset == skin.ID,
+				Repairs:  themeRepairInfos(result.Repairs),
+			})
+		}
 	}
 	return infos, nil
 }
@@ -161,7 +210,11 @@ func (h *Handler) themes(ctx context.Context, scope auth.Scope) ([]ThemeInfo, er
 // reason; contrast failures are stored as authored and reported as repairs.
 // Managed Profiles may author and pick themes (D6: display, not content).
 func (h *Handler) saveTheme(ctx context.Context, scope auth.Scope, req request) (ThemeInfo, error) {
-	saved, err := h.store.SaveTheme(ctx, scope.ProfileID, trimmedVariable(req, "themeID"), stringVar(req, "document"), time.Now().UTC())
+	themeID := trimmedVariable(req, "themeID")
+	if strings.HasPrefix(themeID, PluginSkinIDPrefix) {
+		return ThemeInfo{}, store.ValidationError("plugin skins are read-only")
+	}
+	saved, err := h.store.SaveTheme(ctx, scope.ProfileID, themeID, stringVar(req, "document"), time.Now().UTC())
 	if err != nil {
 		return ThemeInfo{}, err
 	}
@@ -180,6 +233,9 @@ func (h *Handler) saveTheme(ctx context.Context, scope auth.Scope, req request) 
 // selection when it named that theme.
 func (h *Handler) deleteTheme(ctx context.Context, scope auth.Scope, req request) (bool, error) {
 	themeID := trimmedVariable(req, "themeID")
+	if strings.HasPrefix(themeID, PluginSkinIDPrefix) {
+		return false, store.ValidationError("plugin skins are read-only")
+	}
 	if err := h.store.DeleteTheme(ctx, scope.ProfileID, themeID); err != nil {
 		return false, err
 	}
@@ -248,6 +304,15 @@ func (h *Handler) profileThemeLayers(ctx context.Context, scope auth.Scope) (lay
 		}
 		if layer, known := theme.PresetLayer(preset); known {
 			layers = append(layers, layer)
+		} else if strings.HasPrefix(preset, PluginSkinIDPrefix) {
+			if skins, skinErr := h.pluginSkins(ctx); skinErr == nil {
+				for _, skin := range skins {
+					if skin.ID == preset && validThemeDocument(skin.Document) {
+						layers = append(layers, skin.Document)
+						break
+					}
+				}
+			}
 		}
 	}
 	accent, err := h.store.ClientPref(ctx, scope.ProfileID, themeAccentPrefKey)

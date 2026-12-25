@@ -617,6 +617,8 @@ type Handler struct {
 	// Integration Plugin. Nil (the default) leaves the playback
 	// path unchanged — the plugin is off.
 	watchedObserver WatchedObserver
+	// pluginSkinSource supplies active, read-only .bfp plugin skins (bfp:<plugin>:<skin>).
+	pluginSkinSource func(ctx context.Context) ([]PluginSkinEntry, error)
 	// outboundMetadata resolves richer outbound audio metadata for a watched
 	// audio Media (ADR-0098 area 7). Nil (the default) → no enrichment.
 	outboundMetadata OutboundMetadataResolver

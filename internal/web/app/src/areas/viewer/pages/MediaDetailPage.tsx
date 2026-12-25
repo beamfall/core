@@ -8,12 +8,15 @@ import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { isAuthRejection } from "@/lib/api";
+import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { local, useDirectory } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import { fetchSourceItems, fetchSubscriptionEntries, fetchSubscriptionFollow } from "@/lib/graphql";
+import { fetchPluginSurfaces, isPluginSurfaceAllowedForHost } from "@/lib/graphql/pluginSurfaces";
 import type {
   EntityFieldInfo,
   GenericMediaInfo,
+  PluginSurfaceDescriptor,
   SourceItem,
   SubscriptionEntry,
 } from "@/lib/graphql/types";
@@ -48,6 +51,7 @@ import {
   versionFileFacts,
 } from "../components/MediaTrackPickers";
 import { NotAvailable } from "../components/NotAvailable";
+import { PluginSurfaceRenderer } from "../components/PluginSurfaceRenderer";
 import { PosterGlyph } from "../components/PosterGlyph";
 import { PosterPickerDialog } from "../components/PosterPickerDialog";
 import { RefreshMetadataButton } from "../components/RefreshMetadataButton";
@@ -189,8 +193,26 @@ export function MediaDetailPage({
         ? "missing"
         : detailStatus;
   const [attempt, setAttempt] = useState(0);
+  const [entityDetailSurfaces, setEntityDetailSurfaces] = useState<PluginSurfaceDescriptor[]>([]);
   const recoveryEpoch = useServerRecoveryEpoch();
   const seenRecoveryEpochRef = useRef(recoveryEpoch);
+
+  useEffect(() => {
+    let alive = true;
+    const appStore = isBeamfallAppStoreHost();
+    void fetchPluginSurfaces("entity-detail", locale)
+      .then((surfaces) => {
+        if (alive) {
+          setEntityDetailSurfaces(
+            surfaces.filter((s) => isPluginSurfaceAllowedForHost(s, appStore)),
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [locale]);
 
   useEffect(() => {
     if (seenRecoveryEpochRef.current === recoveryEpoch) return;
@@ -1187,6 +1209,17 @@ export function MediaDetailPage({
           exclude={context.items}
         />
       )}
+      {media &&
+        mediaId &&
+        !shared?.external &&
+        entityDetailSurfaces.map((s) => (
+          <PluginSurfaceRenderer
+            key={`${s.pluginID}:${s.surfaceID}:${mediaId}`}
+            surface={s}
+            mediaID={mediaId}
+            showWorkflowLink
+          />
+        ))}
       {shared?.external?.rows}
     </article>
   );

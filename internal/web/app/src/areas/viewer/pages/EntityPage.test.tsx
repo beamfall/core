@@ -14,7 +14,9 @@ import {
   fetchSubscriptionFollow,
   setFollow,
 } from "@/lib/graphql";
+import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { fetchMediaRows, type MediaRow } from "@/lib/graphql/browse";
+import { fetchPluginSurfaces, queryPluginSurface } from "@/lib/graphql/pluginSurfaces";
 import type { EntityInfo, Layout, Section, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { clearViewerCache, readViewerCache, writeViewerCache } from "@/lib/viewerCache";
@@ -54,6 +56,16 @@ vi.mock("@/lib/graphql", () => ({
 vi.mock("@/lib/graphql/browse", () => ({
   fetchMediaRow: vi.fn().mockResolvedValue(null),
   fetchMediaRows: vi.fn(),
+}));
+vi.mock("@/lib/graphql/pluginSurfaces", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/graphql/pluginSurfaces")>()),
+  fetchPluginSurfaces: vi.fn(async () => []),
+  queryPluginSurface: vi.fn(async () => ({ items: [] })),
+  invokePluginSurfaceAction: vi.fn(async () => ({ ok: true })),
+}));
+vi.mock("@/lib/beamfallHost", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/beamfallHost")>()),
+  isBeamfallAppStoreHost: vi.fn(() => false),
 }));
 vi.mock("@/lib/session", () => ({
   useSession: () => ({ manifest: { layouts: mocks.layouts }, revealed: mocks.revealed }),
@@ -2530,5 +2542,54 @@ describe("EntityPage two-pane master-detail browse", () => {
     expect(cards[2].querySelector("img")).toBeNull();
     expect(cards[2].querySelector('[data-glyph="audio"]')).not.toBeNull();
     expect(cards[2].querySelector('[data-glyph="film"]')).toBeNull();
+  });
+
+  it("renders allowed entity-detail plugin surfaces with entityID and suppresses blocked ones on App Store hosts", async () => {
+    vi.mocked(isBeamfallAppStoreHost).mockReturnValue(true);
+    vi.mocked(fetchPluginSurfaces).mockResolvedValue([
+      {
+        pluginID: "firstparty",
+        surfaceID: "allowed-entity",
+        placement: "entity-detail",
+        title: "Allowed entity panel",
+        healthy: true,
+        adminOnly: false,
+        searchable: false,
+        officialSigned: true,
+        pluginProvenance: "First-Party",
+        pluginTrustState: "Trusted",
+      },
+      {
+        pluginID: "adult",
+        surfaceID: "blocked-entity",
+        placement: "entity-detail",
+        title: "Blocked entity panel",
+        healthy: true,
+        adminOnly: false,
+        searchable: false,
+        officialSigned: false,
+      },
+    ]);
+    vi.mocked(queryPluginSurface).mockResolvedValue({
+      items: [{ id: "er1", title: "Entity companion item" }],
+    });
+    vi.mocked(fetchEntity).mockResolvedValue(entity);
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([]);
+
+    renderEntity();
+
+    expect(await screen.findByText("Entity companion item")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Blocked entity panel" })).toBeNull();
+    expect(fetchPluginSurfaces).toHaveBeenCalledWith("entity-detail", expect.any(String));
+    expect(queryPluginSurface).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pluginID: "firstparty",
+        surfaceID: "allowed-entity",
+        entityID: "e1",
+      }),
+    );
+
+    vi.mocked(isBeamfallAppStoreHost).mockReturnValue(false);
+    vi.mocked(fetchPluginSurfaces).mockResolvedValue([]);
   });
 });
