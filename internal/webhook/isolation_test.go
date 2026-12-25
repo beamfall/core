@@ -55,7 +55,6 @@ func TestDeadEndpointDoesNotDelayHealthyEndpoint(t *testing.T) {
 	releaseDead := make(chan struct{})
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(releaseDead) }) }
-	t.Cleanup(release)
 	var deadMu sync.Mutex
 	var deadAttempts []string
 
@@ -76,7 +75,10 @@ func TestDeadEndpointDoesNotDelayHealthyEndpoint(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
-	defer deadSrv.Close()
+	// Register Close before release/startEmitter cleanups (t.Cleanup runs LIFO),
+	// so the emitter stops and the handler unblocks before Close waits.
+	t.Cleanup(deadSrv.Close)
+	t.Cleanup(release)
 
 	var healthyMu sync.Mutex
 	var healthyIDs []string
@@ -86,7 +88,7 @@ func TestDeadEndpointDoesNotDelayHealthyEndpoint(t *testing.T) {
 		healthyMu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer healthySrv.Close()
+	t.Cleanup(healthySrv.Close)
 
 	dl, err := OpenDeadLetter(filepath.Join(t.TempDir(), "state.json"))
 	if err != nil {
@@ -518,21 +520,29 @@ func TestFullEndpointQueueDoesNotBlockHealthyEndpoint(t *testing.T) {
 		t.Fatal("dead worker never entered Do")
 	}
 
-	// Fill dead's bounded queue plus 5 overflow notifications; notify must not block.
+	// Wait for healthy to receive n-0 before sending further notifications.
+	waitUntil(t, 5*time.Second, "healthy receives n-0", func() bool {
+		doer.mu.Lock()
+		defer doer.mu.Unlock()
+		return len(doer.healthyIDs) == 1
+	})
+
+	// Fill dead's bounded queue plus 5 overflow notifications; wait for healthy
+	// after each send so the test never depends on healthy's scheduling speed.
 	const overflow = 5
 	extra := defaultEndpointQueueCap + overflow
 	for i := 1; i <= extra; i++ {
 		if err := em.notify(context.Background(), Notification{ID: fmt.Sprintf("n-%d", i), Kind: KindProfileSwitched}); err != nil {
 			t.Fatalf("notify n-%d: %v", i, err)
 		}
+		wantCount := i + 1
+		waitUntil(t, 5*time.Second, fmt.Sprintf("healthy receives n-%d", i), func() bool {
+			doer.mu.Lock()
+			defer doer.mu.Unlock()
+			return len(doer.healthyIDs) == wantCount
+		})
 	}
 
-	total := extra + 1
-	waitUntil(t, 5*time.Second, "healthy receives all notifications", func() bool {
-		doer.mu.Lock()
-		defer doer.mu.Unlock()
-		return len(doer.healthyIDs) == total
-	})
 	doer.mu.Lock()
 	gotIDs := append([]string(nil), doer.healthyIDs...)
 	doer.mu.Unlock()
@@ -682,5 +692,376 @@ func TestSetEndpointsLiveIsolationAndIdempotentClose(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not exit after concurrent Close calls")
+	}
+}
+
+func TestNewEndpointPersistsTailCursorAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	dl, err := OpenDeadLetter(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deadEntered := make(chan struct{}, 1)
+	stopDead := make(chan struct{})
+	var stopDeadOnce sync.Once
+	stop := func() { stopDeadOnce.Do(func() { close(stopDead) }) }
+	deadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case deadEntered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-stopDead:
+		}
+	}))
+	t.Cleanup(deadSrv.Close)
+	t.Cleanup(stop)
+
+	var healthyMu sync.Mutex
+	var healthyIDs []string
+	healthySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		healthyMu.Lock()
+		healthyIDs = append(healthyIDs, r.Header.Get(EventIDHeader))
+		healthyMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(healthySrv.Close)
+
+	var lateMu sync.Mutex
+	var lateIDs []string
+	lateSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lateMu.Lock()
+		lateIDs = append(lateIDs, r.Header.Get(EventIDHeader))
+		lateMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(lateSrv.Close)
+
+	events := &fixedEvents{events: []store.OutboxEvent{
+		mediaEvent(1, store.MediaEventCreated),
+		mediaEvent(2, store.MediaEventCreated),
+		mediaEvent(3, store.MediaEventCreated),
+	}}
+	first := newEmitter(t, Config{
+		Endpoints: []Endpoint{
+			{ID: "dead", URL: deadSrv.URL, Secret: []byte("s1")},
+			{ID: "healthy", URL: healthySrv.URL, Secret: []byte("s2")},
+		},
+		MaxAttempts:  3,
+		PollInterval: 5 * time.Millisecond,
+	}, events, http.DefaultClient, dl)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		first.Run(ctx)
+	}()
+
+	select {
+	case <-deadEntered:
+	case <-time.After(5 * time.Second):
+		cancel()
+		stop()
+		<-done
+		t.Fatal("dead endpoint never entered handler")
+	}
+	waitUntil(t, 5*time.Second, "healthy finishes events 1..3", func() bool {
+		return dl.EndpointCursor("healthy") == 3
+	})
+
+	// Add a brand-new endpoint while dead is at 0 and healthy is at 3.
+	if err := first.SetEndpoints([]Endpoint{
+		{ID: "dead", URL: deadSrv.URL, Secret: []byte("s1")},
+		{ID: "healthy", URL: healthySrv.URL, Secret: []byte("s2")},
+		{ID: "late", URL: lateSrv.URL, Secret: []byte("s3")},
+	}); err != nil {
+		t.Fatalf("SetEndpoints: %v", err)
+	}
+	if got := dl.EndpointCursor("late"); got != 3 {
+		t.Fatalf("late cursor immediately after SetEndpoints = %d, want 3", got)
+	}
+	if got := dl.Cursor(); got != 0 {
+		t.Fatalf("global cursor = %d while dead is at 0, want 0", got)
+	}
+
+	// Restart before any new event arrives.
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first emitter did not exit")
+	}
+
+	reopened, err := OpenDeadLetter(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.EndpointCursor("late"); got != 3 {
+		t.Fatalf("reopened late cursor = %d, want 3", got)
+	}
+	if got := reopened.Cursor(); got != 0 {
+		t.Fatalf("reopened global cursor = %d, want 0", got)
+	}
+
+	var recoveredDeadMu sync.Mutex
+	var recoveredDeadIDs []string
+	recoveredDeadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recoveredDeadMu.Lock()
+		recoveredDeadIDs = append(recoveredDeadIDs, r.Header.Get(EventIDHeader))
+		recoveredDeadMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(recoveredDeadSrv.Close)
+
+	healthyMu.Lock()
+	healthyBefore := len(healthyIDs)
+	healthyMu.Unlock()
+
+	second := newEmitter(t, Config{
+		Endpoints: []Endpoint{
+			{ID: "dead", URL: recoveredDeadSrv.URL, Secret: []byte("s1")},
+			{ID: "healthy", URL: healthySrv.URL, Secret: []byte("s2")},
+			{ID: "late", URL: lateSrv.URL, Secret: []byte("s3")},
+		},
+		MaxAttempts:  3,
+		PollInterval: 5 * time.Millisecond,
+	}, events, http.DefaultClient, reopened)
+	_, done2 := startEmitter(t, second)
+
+	waitUntil(t, 5*time.Second, "recovered dead catches up events 1..3", func() bool {
+		return reopened.EndpointCursor("dead") == 3 && reopened.Cursor() == 3
+	})
+	time.Sleep(25 * time.Millisecond)
+
+	lateMu.Lock()
+	gotLateBefore := append([]string(nil), lateIDs...)
+	lateMu.Unlock()
+	if len(gotLateBefore) != 0 {
+		t.Fatalf("late replayed old events after restart: %v", gotLateBefore)
+	}
+	healthyMu.Lock()
+	gotHealthyRedeliver := len(healthyIDs) - healthyBefore
+	healthyMu.Unlock()
+	if gotHealthyRedeliver != 0 {
+		t.Fatalf("healthy redelivered %d events after restart", gotHealthyRedeliver)
+	}
+	recoveredDeadMu.Lock()
+	gotDead := append([]string(nil), recoveredDeadIDs...)
+	recoveredDeadMu.Unlock()
+	if !slices.Equal(gotDead, []string{"1", "2", "3"}) {
+		t.Fatalf("recovered dead = %v, want [1 2 3]", gotDead)
+	}
+
+	// New event 4 must reach all three endpoints.
+	events.mu.Lock()
+	events.events = append(events.events, mediaEvent(4, store.MediaEventCreated))
+	events.mu.Unlock()
+	waitUntil(t, 5*time.Second, "late receives new event 4", func() bool {
+		return reopened.EndpointCursor("late") == 4 && reopened.EndpointCursor("healthy") == 4 && reopened.EndpointCursor("dead") == 4
+	})
+	lateMu.Lock()
+	gotLateAfter := append([]string(nil), lateIDs...)
+	lateMu.Unlock()
+	if !slices.Equal(gotLateAfter, []string{"4"}) {
+		t.Fatalf("late after event 4 = %v, want [4]", gotLateAfter)
+	}
+
+	second.Close()
+	select {
+	case <-done2:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second emitter did not exit")
+	}
+}
+
+type activitySyncCatalog struct {
+	syncFakeCatalog
+	mu       sync.Mutex
+	activity []store.ActivityEntry
+	profiles map[store.ProfileID]store.Profile
+}
+
+func (c *activitySyncCatalog) Profile(_ context.Context, id store.ProfileID) (store.Profile, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, ok := c.profiles[id]
+	if !ok {
+		return store.Profile{}, errors.New("not found")
+	}
+	return p, nil
+}
+
+func (c *activitySyncCatalog) ActivityEntriesAfter(_ context.Context, afterID int64, _ []string, limit int) ([]store.ActivityEntry, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []store.ActivityEntry
+	for _, entry := range c.activity {
+		if entry.ID > afterID && len(out) < limit {
+			out = append(out, entry)
+		}
+	}
+	return out, nil
+}
+
+func TestActivityAlertsSurviveRestartAndLiveEdit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	dl, err := OpenDeadLetter(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dl.SetSeeded(true); err != nil {
+		t.Fatal(err)
+	}
+
+	catalog := &activitySyncCatalog{
+		syncFakeCatalog: syncFakeCatalog{primed: make(chan struct{})},
+		profiles:        map[store.ProfileID]store.Profile{"p1": {ID: "p1", Name: "Ada"}},
+		activity: []store.ActivityEntry{
+			{ID: 1, Action: store.ActivityProfileSwitch, TargetType: "profile", TargetID: "p1"},
+			{ID: 2, Action: store.ActivityProfileSwitch, TargetType: "profile", TargetID: "p1"},
+		},
+	}
+
+	deadEntered := make(chan struct{}, 1)
+	stopDead := make(chan struct{})
+	var stopDeadOnce sync.Once
+	stop := func() { stopDeadOnce.Do(func() { close(stopDead) }) }
+	deadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case deadEntered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-stopDead:
+		}
+	}))
+	t.Cleanup(deadSrv.Close)
+	t.Cleanup(stop)
+
+	var healthyMu sync.Mutex
+	var healthyIDs []string
+	healthySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		healthyMu.Lock()
+		healthyIDs = append(healthyIDs, r.Header.Get(EventIDHeader))
+		healthyMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(healthySrv.Close)
+
+	first := newEmitter(t, Config{
+		Endpoints: []Endpoint{
+			{ID: "dead", URL: deadSrv.URL, Secret: []byte("s1"), EventKinds: []string{KindProfileSwitched}},
+			{ID: "healthy", URL: healthySrv.URL, Secret: []byte("s2"), EventKinds: []string{KindProfileSwitched}},
+		},
+		MaxAttempts:  3,
+		PollInterval: 5 * time.Millisecond,
+	}, &fixedEvents{}, http.DefaultClient, dl)
+	first.EnableDerivation(DeriveOptions{Catalog: catalog})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		first.Run(ctx)
+	}()
+
+	select {
+	case <-deadEntered:
+	case <-time.After(5 * time.Second):
+		cancel()
+		stop()
+		<-done
+		t.Fatal("dead endpoint never received activity-1")
+	}
+	waitUntil(t, 5*time.Second, "healthy finishes activity 1 and 2", func() bool {
+		return dl.EndpointActivityCursor("healthy") == 2
+	})
+	if got := dl.EndpointActivityCursor("dead"); got != 0 {
+		t.Fatalf("dead activity cursor = %d while blocked, want 0", got)
+	}
+	if got := dl.ActivityCursor(); got != 0 {
+		t.Fatalf("shared activity cursor = %d while dead is blocked, want 0", got)
+	}
+
+	// Shut down and reopen before dead completes activity 1 and 2.
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first emitter did not exit")
+	}
+
+	reopened, err := OpenDeadLetter(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recoveredDeadMu sync.Mutex
+	var recoveredDeadIDs []string
+	recoveredDeadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recoveredDeadMu.Lock()
+		recoveredDeadIDs = append(recoveredDeadIDs, r.Header.Get(EventIDHeader))
+		recoveredDeadMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(recoveredDeadSrv.Close)
+
+	healthyMu.Lock()
+	healthyBefore := len(healthyIDs)
+	healthyMu.Unlock()
+
+	second := newEmitter(t, Config{
+		Endpoints: []Endpoint{
+			{ID: "dead", URL: deadSrv.URL, Secret: []byte("s1"), EventKinds: []string{KindProfileSwitched}},
+			{ID: "healthy", URL: healthySrv.URL, Secret: []byte("s2"), EventKinds: []string{KindProfileSwitched}},
+		},
+		MaxAttempts:  3,
+		PollInterval: 5 * time.Millisecond,
+	}, &fixedEvents{}, http.DefaultClient, reopened)
+	second.EnableDerivation(DeriveOptions{Catalog: catalog})
+	_, done2 := startEmitter(t, second)
+
+	// Wait for dead to block on activity-1 again after restart, then live-edit
+	// dead's URL to the healthy recovery server: neither row may be lost.
+	select {
+	case <-deadEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dead endpoint did not retry activity-1 after restart")
+	}
+	if err := second.SetEndpoints([]Endpoint{
+		{ID: "dead", URL: recoveredDeadSrv.URL, Secret: []byte("s1"), EventKinds: []string{KindProfileSwitched}},
+		{ID: "healthy", URL: healthySrv.URL, Secret: []byte("s2"), EventKinds: []string{KindProfileSwitched}},
+	}); err != nil {
+		t.Fatalf("SetEndpoints: %v", err)
+	}
+
+	waitUntil(t, 5*time.Second, "recovered dead completes activity 1 and 2", func() bool {
+		return reopened.EndpointActivityCursor("dead") == 2 && reopened.ActivityCursor() == 2
+	})
+	time.Sleep(25 * time.Millisecond)
+
+	recoveredDeadMu.Lock()
+	gotDead := append([]string(nil), recoveredDeadIDs...)
+	recoveredDeadMu.Unlock()
+	if !slices.Equal(gotDead, []string{"activity-1", "activity-2"}) {
+		t.Fatalf("recovered dead activity ids = %v, want [activity-1 activity-2]", gotDead)
+	}
+	healthyMu.Lock()
+	gotHealthyAfter := len(healthyIDs) - healthyBefore
+	healthyMu.Unlock()
+	if gotHealthyAfter != 0 {
+		t.Fatalf("healthy received %d duplicate activity alerts after restart", gotHealthyAfter)
+	}
+
+	second.Close()
+	select {
+	case <-done2:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second emitter did not exit")
 	}
 }

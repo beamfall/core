@@ -187,14 +187,30 @@ type EndpointCursorStore interface {
 	SetEndpointCursor(endpointID string, cursor, globalMin int64) error
 }
 
+// EndpointActivityCursorStore persists per-endpoint activity-log cursors so
+// activity alerts survive restarts and endpoint edits independently per endpoint.
+type EndpointActivityCursorStore interface {
+	EndpointActivityCursor(endpointID string) int64
+	SetEndpointActivityCursor(endpointID string, cursor, globalMin int64) error
+}
+
 type endpointWorker struct {
-	ep        Endpoint
-	ctx       context.Context
-	cancel    context.CancelFunc
-	wakeCh    chan struct{}
-	notifCh   chan Notification
-	cursor    atomic.Int64
-	targetSeq atomic.Int64
+	ep               Endpoint
+	ctx              context.Context
+	cancel           context.CancelFunc
+	wakeCh           chan struct{}
+	notifCh          chan Notification
+	cursor           atomic.Int64
+	targetSeq        atomic.Int64
+	activityCursor   atomic.Int64
+	targetActivityID atomic.Int64
+}
+
+type pendingWorkerStart struct {
+	w          *endpointWorker
+	persist    bool
+	initCur    int64
+	initActCur int64
 }
 
 // DeadLetter is one exhausted delivery: which endpoint, which event, why, and
@@ -223,14 +239,15 @@ type DeliveryRecorder interface {
 // human-meaningful events in DerivedKinds and renders them per endpoint
 // format. Its endpoints can be replaced while it runs (SetEndpoints).
 type Emitter struct {
-	cfg        Config
-	events     EventStore
-	deadLetter DeadLetterSink
-	cursor     CursorStore
-	epCursor   EndpointCursorStore
-	logger     *slog.Logger
-	now        func() time.Time
-	sleep      func(ctx context.Context, d time.Duration) error
+	cfg         Config
+	events      EventStore
+	deadLetter  DeadLetterSink
+	cursor      CursorStore
+	epCursor    EndpointCursorStore
+	epActCursor EndpointActivityCursorStore
+	logger      *slog.Logger
+	now         func() time.Time
+	sleep       func(ctx context.Context, d time.Duration) error
 
 	// mu guards cfg.Endpoints, clients, worker pool state, and scan/endpoint cursors.
 	mu sync.RWMutex
@@ -239,15 +256,17 @@ type Emitter struct {
 	// injected is the caller's client, used for every endpoint when set.
 	injected Doer
 	// workers holds one bounded worker per active enabled endpoint while Run is active.
-	workers    map[string]*endpointWorker
-	epCursors  map[string]int64
-	scanCursor int64
-	running    bool
-	closed     bool
-	runCtx     context.Context
-	runCancel  context.CancelFunc
-	runDone    chan struct{}
-	wg         sync.WaitGroup
+	workers            map[string]*endpointWorker
+	epCursors          map[string]int64
+	epActivityCursors  map[string]int64
+	scanCursor         int64
+	scanActivityCursor int64
+	running            bool
+	closed             bool
+	runCtx             context.Context
+	runCancel          context.CancelFunc
+	runDone            chan struct{}
+	wg                 sync.WaitGroup
 
 	derive     *deriver
 	deliveries DeliveryRecorder
@@ -291,18 +310,20 @@ func buildEmitter(cfg Config, events EventStore, client Doer, deadLetter DeadLet
 		cfg.PollInterval = defaultPollInterval
 	}
 	e := &Emitter{
-		cfg:        cfg,
-		events:     events,
-		injected:   client,
-		deadLetter: deadLetter,
-		cursor:     cursorStore(deadLetter),
-		epCursor:   endpointCursorStore(deadLetter),
-		logger:     logger,
-		now:        time.Now,
-		sleep:      sleepCtx,
-		mailer:     smtpMailer{},
-		formatters: cfg.Formatters,
-		epCursors:  make(map[string]int64),
+		cfg:               cfg,
+		events:            events,
+		injected:          client,
+		deadLetter:        deadLetter,
+		cursor:            cursorStore(deadLetter),
+		epCursor:          endpointCursorStore(deadLetter),
+		epActCursor:       endpointActivityCursorStore(deadLetter),
+		logger:            logger,
+		now:               time.Now,
+		sleep:             sleepCtx,
+		mailer:            smtpMailer{},
+		formatters:        cfg.Formatters,
+		epCursors:         make(map[string]int64),
+		epActivityCursors: make(map[string]int64),
 	}
 	e.deliveries, _ = deadLetter.(DeliveryRecorder)
 	if err := e.SetEndpoints(cfg.Endpoints); err != nil {
@@ -332,6 +353,7 @@ func (e *Emitter) SetEndpoints(endpoints []Endpoint) error {
 				"endpoint", ep.ID)
 		}
 	}
+	var starts []pendingWorkerStart
 	e.mu.Lock()
 	e.cfg.Endpoints = installed
 	e.clients = clients
@@ -339,10 +361,11 @@ func (e *Emitter) SetEndpoints(endpoints []Endpoint) error {
 		if e.derive != nil && !e.derive.state.Seeded() {
 			e.stopRemovedOrChangedWorkersLocked()
 		} else {
-			e.reconcileWorkersLocked()
+			starts = e.reconcileWorkersLocked()
 		}
 	}
 	e.mu.Unlock()
+	e.launchWorkers(starts)
 	if pruner, ok := e.epCursor.(interface{ PruneEndpointCursors(map[string]bool) error }); ok {
 		keep := make(map[string]bool, len(installed))
 		for _, ep := range installed {
@@ -509,11 +532,13 @@ func (e *Emitter) Run(ctx context.Context) {
 	if runCtx.Err() != nil {
 		return
 	}
+	var starts []pendingWorkerStart
 	e.mu.Lock()
 	if e.derive == nil || e.derive.state.Seeded() {
-		e.reconcileWorkersLocked()
+		starts = e.reconcileWorkersLocked()
 	}
 	e.mu.Unlock()
+	e.launchWorkers(starts)
 
 	ticker := time.NewTicker(e.cfg.PollInterval)
 	defer ticker.Stop()
@@ -551,13 +576,19 @@ func (e *Emitter) Close() {
 	e.flushState()
 }
 
-// initRunState loads persisted per-endpoint cursors for the initial enabled
-// endpoint set and computes the coordinator scanCursor floor.
+// initRunState loads persisted per-endpoint outbox and activity cursors for the
+// initial enabled endpoint set and computes coordinator scan floors.
 func (e *Emitter) initRunState() {
 	base := e.currentCursor()
+	var baseAct int64
+	if e.derive != nil {
+		baseAct = e.derive.state.ActivityCursor()
+	}
 	eps := e.endpoints()
 	loaded := make(map[string]int64, len(eps))
+	loadedAct := make(map[string]int64, len(eps))
 	scan := base
+	scanAct := baseAct
 	for _, ep := range eps {
 		if ep.Disabled {
 			continue
@@ -567,11 +598,22 @@ func (e *Emitter) initRunState() {
 		if c > scan {
 			scan = c
 		}
+		if e.derive != nil {
+			ac := e.loadEndpointActivityCursor(ep.ID, baseAct)
+			loadedAct[ep.ID] = ac
+			if ac > scanAct {
+				scanAct = ac
+			}
+		}
 	}
 	e.mu.Lock()
 	e.epCursors = loaded
+	e.epActivityCursors = loadedAct
 	if scan > e.scanCursor {
 		e.scanCursor = scan
+	}
+	if scanAct > e.scanActivityCursor {
+		e.scanActivityCursor = scanAct
 	}
 	e.mu.Unlock()
 }
@@ -583,9 +625,16 @@ func (e *Emitter) loadEndpointCursor(endpointID string, fallback int64) int64 {
 	return fallback
 }
 
+func (e *Emitter) loadEndpointActivityCursor(endpointID string, fallback int64) int64 {
+	if e.epActCursor != nil {
+		return e.epActCursor.EndpointActivityCursor(endpointID)
+	}
+	return fallback
+}
+
 // asyncTick runs one coordinator poll: seed (when needed), scan the outbox
-// once to advance scanCursor and wake workers, then derive playback and
-// activity events into per-endpoint bounded queues.
+// once to advance scanCursor and wake workers, then derive playback events and
+// scan activity rows to wake per-endpoint workers.
 func (e *Emitter) asyncTick(ctx context.Context) error {
 	defer e.flushState()
 	if !e.anyEnabled() {
@@ -604,8 +653,9 @@ func (e *Emitter) asyncTick(ctx context.Context) error {
 		}
 	}
 	e.mu.Lock()
-	e.reconcileWorkersLocked()
+	starts := e.reconcileWorkersLocked()
 	e.mu.Unlock()
+	e.launchWorkers(starts)
 
 	if err := e.scanOutboxAndWake(ctx); err != nil {
 		return err
@@ -616,7 +666,7 @@ func (e *Emitter) asyncTick(ctx context.Context) error {
 	if err := e.derive.playback(ctx, e); err != nil {
 		return err
 	}
-	return e.derive.activity(ctx, e)
+	return e.scanActivityAndWake(ctx)
 }
 
 func (e *Emitter) scanOutboxAndWake(ctx context.Context) error {
@@ -656,14 +706,55 @@ func (e *Emitter) scanOutboxAndWake(ctx context.Context) error {
 	return nil
 }
 
+func (e *Emitter) scanActivityAndWake(ctx context.Context) error {
+	for {
+		e.mu.RLock()
+		scan := e.scanActivityCursor
+		e.mu.RUnlock()
+		entries, err := e.derive.catalog.ActivityEntriesAfter(ctx, scan, activityActions, activityBatch)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			return err
+		}
+		if len(entries) == 0 {
+			break
+		}
+		lastID := entries[len(entries)-1].ID
+		e.mu.Lock()
+		if lastID > e.scanActivityCursor {
+			e.scanActivityCursor = lastID
+		}
+		target := e.scanActivityCursor
+		workers := e.activeWorkersLocked()
+		e.mu.Unlock()
+		for _, w := range workers {
+			setTargetActivityAndWake(w, target)
+		}
+		if len(entries) < activityBatch {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	e.wakeLaggingWorkers()
+	return nil
+}
+
 func (e *Emitter) wakeLaggingWorkers() {
 	e.mu.RLock()
 	target := e.scanCursor
+	actTarget := e.scanActivityCursor
 	workers := e.activeWorkersLocked()
 	e.mu.RUnlock()
 	for _, w := range workers {
 		if w.cursor.Load() < target {
 			setTargetAndWake(w, target)
+		}
+		if e.derive != nil && w.activityCursor.Load() < actTarget {
+			setTargetActivityAndWake(w, actTarget)
 		}
 	}
 }
@@ -680,6 +771,16 @@ func setTargetAndWake(w *endpointWorker, target int64) {
 	for {
 		cur := w.targetSeq.Load()
 		if target <= cur || w.targetSeq.CompareAndSwap(cur, target) {
+			break
+		}
+	}
+	wakeWorker(w)
+}
+
+func setTargetActivityAndWake(w *endpointWorker, target int64) {
+	for {
+		cur := w.targetActivityID.Load()
+		if target <= cur || w.targetActivityID.CompareAndSwap(cur, target) {
 			break
 		}
 	}
@@ -706,9 +807,9 @@ func endpointWorkerEqual(a, b Endpoint) bool {
 		a.Username == b.Username
 }
 
-func (e *Emitter) reconcileWorkersLocked() {
+func (e *Emitter) reconcileWorkersLocked() []pendingWorkerStart {
 	if !e.running || e.closed || e.runCtx == nil || e.runCtx.Err() != nil {
-		return
+		return nil
 	}
 	if e.workers == nil {
 		e.workers = make(map[string]*endpointWorker)
@@ -716,26 +817,34 @@ func (e *Emitter) reconcileWorkersLocked() {
 	if e.epCursors == nil {
 		e.epCursors = make(map[string]int64)
 	}
+	if e.epActivityCursors == nil {
+		e.epActivityCursors = make(map[string]int64)
+	}
 	desired := make(map[string]Endpoint, len(e.cfg.Endpoints))
 	for _, ep := range e.cfg.Endpoints {
 		if !ep.Disabled {
 			desired[ep.ID] = ep
 		}
 	}
+	replaced := make(map[string]*endpointWorker)
 	for id, w := range e.workers {
 		ep, ok := desired[id]
 		if !ok {
 			w.cancel()
 			delete(e.workers, id)
 			delete(e.epCursors, id)
+			delete(e.epActivityCursors, id)
 			continue
 		}
 		if !endpointWorkerEqual(w.ep, ep) {
 			e.epCursors[id] = w.cursor.Load()
+			e.epActivityCursors[id] = w.activityCursor.Load()
+			replaced[id] = w
 			w.cancel()
 			delete(e.workers, id)
 		}
 	}
+	var starts []pendingWorkerStart
 	for _, ep := range e.cfg.Endpoints {
 		if ep.Disabled {
 			continue
@@ -744,9 +853,17 @@ func (e *Emitter) reconcileWorkersLocked() {
 			continue
 		}
 		initCur, known := e.epCursors[ep.ID]
+		initActCur, knownAct := e.epActivityCursors[ep.ID]
+		persist := false
 		if !known {
 			initCur = e.scanCursor
 			e.epCursors[ep.ID] = initCur
+			persist = true
+		}
+		if !knownAct {
+			initActCur = e.scanActivityCursor
+			e.epActivityCursors[ep.ID] = initActCur
+			persist = true
 		}
 		wCtx, wCancel := context.WithCancel(e.runCtx)
 		w := &endpointWorker{
@@ -758,12 +875,59 @@ func (e *Emitter) reconcileWorkersLocked() {
 		}
 		w.cursor.Store(initCur)
 		w.targetSeq.Store(e.scanCursor)
-		if initCur < e.scanCursor {
+		w.activityCursor.Store(initActCur)
+		w.targetActivityID.Store(e.scanActivityCursor)
+		if old, ok := replaced[ep.ID]; ok {
+			transferQueuedNotifications(old, w)
+		}
+		if initCur < e.scanCursor || (e.derive != nil && initActCur < e.scanActivityCursor) || len(w.notifCh) > 0 {
 			wakeWorker(w)
 		}
 		e.workers[ep.ID] = w
 		e.wg.Add(1)
-		go e.runWorker(w)
+		starts = append(starts, pendingWorkerStart{
+			w:          w,
+			persist:    persist,
+			initCur:    initCur,
+			initActCur: initActCur,
+		})
+	}
+	return starts
+}
+
+func transferQueuedNotifications(oldW, newW *endpointWorker) {
+	for {
+		select {
+		case n := <-oldW.notifCh:
+			if !newW.ep.matches(n.Kind) {
+				continue
+			}
+			select {
+			case newW.notifCh <- n:
+			default:
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
+func (e *Emitter) launchWorkers(starts []pendingWorkerStart) {
+	for _, s := range starts {
+		if s.persist {
+			if e.epCursor != nil {
+				if err := e.epCursor.SetEndpointCursor(s.w.ep.ID, s.initCur, 0); err != nil {
+					e.logger.Error("webhook cursor write failed", "endpoint", s.w.ep.ID, "error", ErrCursorDiagnostic)
+				}
+			}
+			if e.derive != nil && e.epActCursor != nil {
+				if err := e.epActCursor.SetEndpointActivityCursor(s.w.ep.ID, s.initActCur, 0); err != nil {
+					e.logger.Error("webhook activity cursor write failed", "endpoint", s.w.ep.ID, "error", ErrCursorDiagnostic)
+				}
+			}
+		}
+		go e.runWorker(s.w)
 	}
 }
 
@@ -784,8 +948,10 @@ func (e *Emitter) stopRemovedOrChangedWorkersLocked() {
 			delete(e.workers, id)
 			if !ok {
 				delete(e.epCursors, id)
+				delete(e.epActivityCursors, id)
 			} else {
 				e.epCursors[id] = w.cursor.Load()
+				e.epActivityCursors[id] = w.activityCursor.Load()
 			}
 		}
 	}
@@ -826,6 +992,21 @@ func (e *Emitter) runWorker(w *endpointWorker) {
 				continue
 			}
 		}
+		if w.ctx.Err() != nil {
+			return
+		}
+		if e.derive != nil && w.activityCursor.Load() < w.targetActivityID.Load() {
+			didWork = true
+			if !e.processWorkerActivity(w) {
+				e.flushState()
+				select {
+				case <-w.ctx.Done():
+					return
+				case <-w.wakeCh:
+				}
+				continue
+			}
+		}
 		if !didWork {
 			e.flushState()
 			select {
@@ -856,10 +1037,7 @@ func (e *Emitter) processWorkerOutbox(w *endpointWorker) bool {
 		return false
 	}
 	if len(events) == 0 {
-		if w.targetSeq.Load() > cursor {
-			return false
-		}
-		return true
+		return w.targetSeq.Load() <= cursor
 	}
 	for _, event := range events {
 		if w.ctx.Err() != nil {
@@ -877,6 +1055,56 @@ func (e *Emitter) processWorkerOutbox(w *endpointWorker) bool {
 		w.cursor.Store(event.Seq)
 		// Interleave one queued derived notification between outbox events so
 		// a large backlog never starves playback/activity alerts for this endpoint.
+		select {
+		case n := <-w.notifCh:
+			if w.ctx.Err() != nil {
+				return false
+			}
+			e.deliverWorkerNotification(w, n)
+		default:
+		}
+	}
+	return true
+}
+
+func (e *Emitter) processWorkerActivity(w *endpointWorker) bool {
+	cursor := w.activityCursor.Load()
+	entries, err := e.derive.catalog.ActivityEntriesAfter(w.ctx, cursor, activityActions, activityBatch)
+	if err != nil {
+		if w.ctx.Err() == nil {
+			e.logger.Error("webhook activity read failed", "endpoint", w.ep.ID, "error", err)
+		}
+		return false
+	}
+	if len(entries) == 0 {
+		return w.targetActivityID.Load() <= cursor
+	}
+	for _, entry := range entries {
+		if w.ctx.Err() != nil {
+			return false
+		}
+		if kind, ok := activityKinds[entry.Action]; ok && w.ep.matches(kind) {
+			n, emit, err := e.derive.activityEvent(w.ctx, kind, entry)
+			if err != nil {
+				if w.ctx.Err() == nil {
+					e.logger.Error("webhook activity derive failed", "endpoint", w.ep.ID, "error", err)
+				}
+				return false
+			}
+			if emit {
+				n = e.withArtwork(w.ctx, n, []Endpoint{w.ep})
+				if err := e.deliverNotification(w.ctx, w.ep, n); err != nil {
+					return false
+				}
+			}
+		}
+		if err := e.persistEndpointActivityCursor(w.ep.ID, entry.ID); err != nil {
+			if w.ctx.Err() == nil {
+				e.logger.Error("webhook activity cursor write failed", "endpoint", w.ep.ID, "error", err)
+			}
+			return false
+		}
+		w.activityCursor.Store(entry.ID)
 		select {
 		case n := <-w.notifCh:
 			if w.ctx.Err() != nil {
@@ -968,15 +1196,78 @@ func (e *Emitter) persistEndpointCursor(endpointID string, seq int64) error {
 	return nil
 }
 
+func (e *Emitter) minActiveActivityCursorLocked(overrideID string, overrideIDVal int64) int64 {
+	found := false
+	var minCur int64
+	for _, ep := range e.cfg.Endpoints {
+		if ep.Disabled {
+			continue
+		}
+		var c int64
+		if ep.ID == overrideID {
+			c = overrideIDVal
+		} else if w, ok := e.workers[ep.ID]; ok {
+			c = w.activityCursor.Load()
+		} else if v, ok := e.epActivityCursors[ep.ID]; ok {
+			c = v
+		}
+		if !found || c < minCur {
+			minCur = c
+			found = true
+		}
+	}
+	if !found {
+		return e.scanActivityCursor
+	}
+	return minCur
+}
+
+func (e *Emitter) persistEndpointActivityCursor(endpointID string, id int64) error {
+	e.mu.RLock()
+	if cur, ok := e.epActivityCursors[endpointID]; ok && id <= cur {
+		e.mu.RUnlock()
+		return nil
+	}
+	minCursor := e.minActiveActivityCursorLocked(endpointID, id)
+	e.mu.RUnlock()
+
+	if e.epActCursor != nil {
+		if err := e.epActCursor.SetEndpointActivityCursor(endpointID, id, minCursor); err != nil {
+			return ErrCursorDiagnostic
+		}
+	} else if e.derive != nil && minCursor > 0 {
+		if err := e.derive.state.SetActivityCursor(minCursor); err != nil {
+			return ErrCursorDiagnostic
+		}
+	}
+
+	e.mu.Lock()
+	if e.epActivityCursors == nil {
+		e.epActivityCursors = make(map[string]int64)
+	}
+	if id > e.epActivityCursors[endpointID] {
+		e.epActivityCursors[endpointID] = id
+	}
+	e.mu.Unlock()
+	return nil
+}
+
 func (e *Emitter) applySeedCursor(next int64) error {
 	if e.cursor != nil {
 		if err := e.cursor.SetCursor(next); err != nil {
 			return ErrCursorDiagnostic
 		}
 	}
+	var actTail int64
+	if e.derive != nil {
+		actTail = e.derive.state.ActivityCursor()
+	}
 	e.mu.Lock()
 	if next > e.scanCursor {
 		e.scanCursor = next
+	}
+	if actTail > e.scanActivityCursor {
+		e.scanActivityCursor = actTail
 	}
 	var ids []string
 	for _, ep := range e.cfg.Endpoints {
@@ -990,6 +1281,12 @@ func (e *Emitter) applySeedCursor(next int64) error {
 		if e.epCursors[ep.ID] < next {
 			e.epCursors[ep.ID] = next
 		}
+		if e.epActivityCursors == nil {
+			e.epActivityCursors = make(map[string]int64)
+		}
+		if e.epActivityCursors[ep.ID] < actTail {
+			e.epActivityCursors[ep.ID] = actTail
+		}
 		if w, ok := e.workers[ep.ID]; ok {
 			if w.cursor.Load() < next {
 				w.cursor.Store(next)
@@ -997,12 +1294,25 @@ func (e *Emitter) applySeedCursor(next int64) error {
 			if w.targetSeq.Load() < next {
 				w.targetSeq.Store(next)
 			}
+			if w.activityCursor.Load() < actTail {
+				w.activityCursor.Store(actTail)
+			}
+			if w.targetActivityID.Load() < actTail {
+				w.targetActivityID.Store(actTail)
+			}
 		}
 	}
 	e.mu.Unlock()
 	if e.epCursor != nil {
 		for _, id := range ids {
 			if err := e.epCursor.SetEndpointCursor(id, next, next); err != nil {
+				return ErrCursorDiagnostic
+			}
+		}
+	}
+	if e.derive != nil && e.epActCursor != nil {
+		for _, id := range ids {
+			if err := e.epActCursor.SetEndpointActivityCursor(id, actTail, actTail); err != nil {
 				return ErrCursorDiagnostic
 			}
 		}
@@ -1121,6 +1431,11 @@ func cursorStore(deadLetter DeadLetterSink) CursorStore {
 
 func endpointCursorStore(deadLetter DeadLetterSink) EndpointCursorStore {
 	cursor, _ := deadLetter.(EndpointCursorStore)
+	return cursor
+}
+
+func endpointActivityCursorStore(deadLetter DeadLetterSink) EndpointActivityCursorStore {
+	cursor, _ := deadLetter.(EndpointActivityCursorStore)
 	return cursor
 }
 

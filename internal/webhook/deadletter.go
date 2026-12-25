@@ -54,10 +54,11 @@ type FileDeadLetter struct {
 // deadLetterState is the persisted form: a version stamp plus the bounded
 // feed, newest last.
 type deadLetterState struct {
-	Version         int              `json:"version"`
-	Cursor          int64            `json:"cursor,omitempty"`
-	EndpointCursors map[string]int64 `json:"endpoint_cursors,omitempty"`
-	Entries         []DeadLetter     `json:"entries"`
+	Version                 int              `json:"version"`
+	Cursor                  int64            `json:"cursor,omitempty"`
+	EndpointCursors         map[string]int64 `json:"endpoint_cursors,omitempty"`
+	EndpointActivityCursors map[string]int64 `json:"endpoint_activity_cursors,omitempty"`
+	Entries                 []DeadLetter     `json:"entries"`
 	// ActivityCursor is the last activity-log id the emitter derived events
 	// from; Seeded records that both cursors were moved to the tail when the
 	// first endpoint was enabled, so a restart does not replay history.
@@ -151,7 +152,7 @@ func (dl *FileDeadLetter) SetEndpointCursor(endpointID string, cursor, globalMin
 func (dl *FileDeadLetter) PruneEndpointCursors(keep map[string]bool) error {
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
-	if len(dl.state.EndpointCursors) == 0 {
+	if len(dl.state.EndpointCursors) == 0 && len(dl.state.EndpointActivityCursors) == 0 {
 		return nil
 	}
 	changed := false
@@ -161,11 +162,55 @@ func (dl *FileDeadLetter) PruneEndpointCursors(keep map[string]bool) error {
 			changed = true
 		}
 	}
+	for id := range dl.state.EndpointActivityCursors {
+		if !keep[id] {
+			delete(dl.state.EndpointActivityCursors, id)
+			changed = true
+		}
+	}
 	if !changed {
 		return nil
 	}
 	if len(dl.state.EndpointCursors) == 0 {
 		dl.state.EndpointCursors = nil
+	}
+	if len(dl.state.EndpointActivityCursors) == 0 {
+		dl.state.EndpointActivityCursors = nil
+	}
+	return dl.persistLocked()
+}
+
+// EndpointActivityCursor returns the last completed activity-log ID for
+// endpointID, falling back to the shared ActivityCursor when unset.
+func (dl *FileDeadLetter) EndpointActivityCursor(endpointID string) int64 {
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	if cursor, ok := dl.state.EndpointActivityCursors[endpointID]; ok {
+		return cursor
+	}
+	return dl.state.ActivityCursor
+}
+
+// SetEndpointActivityCursor advances endpointID's activity cursor (never
+// backwards) and optionally advances the shared ActivityCursor floor to
+// globalMin in one atomic write.
+func (dl *FileDeadLetter) SetEndpointActivityCursor(endpointID string, cursor, globalMin int64) error {
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	changed := false
+	if dl.state.EndpointActivityCursors == nil {
+		dl.state.EndpointActivityCursors = make(map[string]int64)
+	}
+	if cur, ok := dl.state.EndpointActivityCursors[endpointID]; !ok || cursor > cur {
+		dl.state.EndpointActivityCursors[endpointID] = cursor
+		changed = true
+	}
+	if globalMin > dl.state.ActivityCursor {
+		dl.state.ActivityCursor = globalMin
+		changed = true
+	}
+	if !changed {
+		return nil
 	}
 	return dl.persistLocked()
 }
