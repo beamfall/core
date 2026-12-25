@@ -432,7 +432,8 @@ func withDevices(devices, more []int64) []int64 {
 // recorded drives. It drops the ones a drive had before a restart, once none of
 // its files carries them, and marks the drives with no more files to reach. The
 // files say nothing of a drive that this scan missed, or whose record another
-// scan has changed.
+// scan has changed. Nor do they of the number that a drive has now: another scan
+// may have recorded it and be about to catalog the first file with it.
 func (s *scanWalkState) finishMounts(files []catalogedFile) error {
 	recorded := s.mounts.recorded
 	carried := map[string][]int64{}
@@ -466,9 +467,12 @@ func (s *scanWalkState) finishMounts(files []catalogedFile) error {
 			record.Scanned = true
 		}
 		if devices := carried[mount]; len(devices) > 0 && len(record.Devices) > 1 {
-			record.Devices = slices.DeleteFunc(slices.Clone(record.Devices), func(device int64) bool {
-				return !slices.Contains(devices, device)
-			})
+			// The number comes first: it is the drive's if that is there afterwards.
+			if now, err := folderDevice(mount); err == nil && mountPresent(mount, record.Filesystem) {
+				record.Devices = slices.DeleteFunc(slices.Clone(record.Devices), func(device int64) bool {
+					return device != now && !slices.Contains(devices, device)
+				})
+			}
 		}
 		finished[mount] = record
 	}
