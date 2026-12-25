@@ -292,7 +292,7 @@ func TestChapterImportEmitsDetected(t *testing.T) {
 func TestChapterTitleCuesAreWordBounded(t *testing.T) {
 	for title, want := range map[string]string{
 		"Recap": "recap", "Previously on...": "recap",
-		"Intro": "intro", "Intro2": "intro", "Introduction": "intro", "Introducción": "intro", "OPENING": "intro", "Opening Credits": "intro", "Main Theme": "intro",
+		"Intro": "intro", "Intro2": "intro", "Introduction": "intro", "Introducción": "intro", "Introduccio\u0301n": "intro", "Introdução": "intro", "Introduc\u0327a\u0303o": "intro", "OPENING": "intro", "Opening Credits": "intro", "Main Theme": "intro",
 		"End Credits": "credits", "end_credits": "credits", "EndCredits": "credits", "Credits": "credits", "Ending": "credits",
 		"Defending the Bridge": "", "Sending for Help": "", "A Happy Spending Spree": "", "Introducing Ada": "",
 		"Reopening the Case": "", "The Recapture": "", "Chapter 1": "", "": "",
@@ -300,6 +300,33 @@ func TestChapterTitleCuesAreWordBounded(t *testing.T) {
 		if got := kindFromChapterTitle(title); got != want {
 			t.Errorf("kindFromChapterTitle(%q) = %q, want %q", title, got, want)
 		}
+	}
+}
+
+// TestChapterImportDropsSegmentsNoLongerNamed: a segment imported from a title
+// that names no segment goes on the next sweep; the ones still named stay.
+func TestChapterImportDropsSegmentsNoLongerNamed(t *testing.T) {
+	st := storetest.Open(t)
+	media, path := seedVideo(t, st, "library-local", "stale-chapter", 1800)
+	enable(t, st, "library-local")
+	ctx := context.Background()
+	if _, err := st.ReplaceDetectedSegment(ctx, media.ID, "credits", 600, 900, MethodChapterImport, 1, store.FlavorNone, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	det := &fakeDetector{chaptersByPath: map[string][]ffmpeg.Chapter{path: {
+		{StartSeconds: 0, EndSeconds: 60, Title: "Intro"},
+		{StartSeconds: 600, EndSeconds: 900, Title: "Defending the Bridge"},
+	}}}
+	svc := &Service{store: st, detector: det, now: fixedClock()}
+	if err := svc.DetectForMedia(ctx, media.ID); err != nil {
+		t.Fatalf("DetectForMedia: %v", err)
+	}
+	markers := markersOf(t, st, media.ID)
+	if credits, ok := segmentOfKind(markers, "credits"); ok {
+		t.Fatalf("credits = %+v, want none", credits)
+	}
+	if _, ok := segmentOfKind(markers, "intro"); !ok {
+		t.Fatal("the named intro is missing")
 	}
 }
 

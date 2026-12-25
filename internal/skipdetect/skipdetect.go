@@ -341,6 +341,9 @@ func (s *Service) importChapters(ctx context.Context, id store.MediaID, path str
 	}
 	written := map[string]bool{}
 	var errs []error
+	if err := s.dropStaleChapterSegments(ctx, id, chapters); err != nil {
+		errs = append(errs, err)
+	}
 	for _, chapter := range chapters {
 		kind := kindFromChapterTitle(chapter.Title)
 		if kind == "" || written[kind] {
@@ -357,6 +360,28 @@ func (s *Service) importChapters(ctx context.Context, id store.MediaID, path str
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// dropStaleChapterSegments removes the segments an earlier read of the chapters
+// imported when they no longer name one of those kinds, so a scene once taken for
+// an intro or credits stops being offered as skippable.
+func (s *Service) dropStaleChapterSegments(ctx context.Context, id store.MediaID, chapters []ffmpeg.Chapter) error {
+	named := map[string]bool{}
+	for _, chapter := range chapters {
+		if chapter.EndSeconds > chapter.StartSeconds {
+			named[kindFromChapterTitle(chapter.Title)] = true
+		}
+	}
+	existing, err := s.store.MarkersForMedia(ctx, id, serverFilter)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(existing, func(m store.Marker) bool {
+		return m.Method == MethodChapterImport && m.Provenance == store.ProvenanceDetected && !named[m.SegmentKind]
+	}) {
+		return nil
+	}
+	return s.store.ReplaceDetectedMarkers(ctx, id, MethodChapterImport, nil, serverFilter, s.now())
 }
 
 // fingerprintSiblings compares this Media's candidate intro/credits regions to
@@ -1296,14 +1321,22 @@ func ceilDiv(a, b int) int {
 // punctuation separate words, so "Intro2" still names an intro. The other
 // languages' forms of "introduction" are those the cue "intro" stands for.
 func kindFromChapterTitle(title string) string {
-	words := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) })
+	// Accents are dropped only when written as separate marks, so both spellings
+	// of "introducción" are cues.
+	plain := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, title)
+	words := strings.FieldsFunc(plain, func(r rune) bool { return !unicode.IsLetter(r) })
 	named := func(cues ...string) bool {
 		return slices.ContainsFunc(words, func(word string) bool { return slices.Contains(cues, word) })
 	}
 	switch {
 	case named("recap"), strings.Contains(" "+strings.Join(words, " ")+" ", " previously on "):
 		return "recap"
-	case named("intro", "introduction", "introducción", "introdução", "introduzione", "introduktion", "opening", "theme"):
+	case named("intro", "introduction", "introducción", "introduccion", "introdução", "introducao", "introduzione", "introduktion", "opening", "theme"):
 		return "intro"
 	case named("credits", "endcredits", "ending"):
 		return "credits"
