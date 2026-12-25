@@ -186,6 +186,9 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			// A file written to during the wait is still growing: the walk
 			// leaves it out, so the total does too.
 			for _, path := range unsettled {
+				if err := ctx.Err(); err != nil {
+					return Result{}, err
+				}
 				info, err := os.Stat(path)
 				if err == nil && state.isSupportedMediaFile(path, info) && now().Sub(info.ModTime()) >= stabilityWindow {
 					state.result.totalFiles++
