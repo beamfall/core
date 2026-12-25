@@ -33,9 +33,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/beamfall/core/internal/store"
@@ -154,6 +156,10 @@ const (
 	// outboxBatchLimit bounds one poll read so a cold start far behind the tail
 	// catches up in bounded steps (mirrors the SSE surface's eventBatchLimit).
 	outboxBatchLimit = 256
+	// defaultEndpointQueueCap bounds pending derived notifications per endpoint
+	// worker so a slow or dead endpoint never grows memory without limit or
+	// blocks healthy endpoints and the playback snapshot loop.
+	defaultEndpointQueueCap = 64
 )
 
 // Doer is the HTTP client seam (interface at the consumer). *http.Client
@@ -172,6 +178,44 @@ type DeadLetterSink interface {
 type CursorStore interface {
 	Cursor() int64
 	SetCursor(cursor int64) error
+}
+
+// EndpointCursorStore persists per-endpoint outbox cursors so retries or
+// timeouts on one endpoint never hold back cursor advancement for others.
+type EndpointCursorStore interface {
+	EndpointCursor(endpointID string) int64
+	SetEndpointCursor(endpointID string, cursor, globalMin int64) error
+}
+
+// EndpointActivityCursorStore persists per-endpoint activity-log cursors so
+// activity alerts survive restarts and endpoint edits independently per endpoint.
+type EndpointActivityCursorStore interface {
+	EndpointActivityCursor(endpointID string) int64
+	SetEndpointActivityCursor(endpointID string, cursor, globalMin int64) error
+}
+
+type endpointWorker struct {
+	ep               Endpoint
+	ctx              context.Context
+	parentCtx        context.Context
+	cancel           context.CancelFunc
+	done             chan struct{}
+	prevDone         <-chan struct{}
+	wakeCh           chan struct{}
+	notifCh          chan Notification
+	handoff          []Notification
+	replacedBy       *endpointWorker
+	cursor           atomic.Int64
+	targetSeq        atomic.Int64
+	activityCursor   atomic.Int64
+	targetActivityID atomic.Int64
+}
+
+type pendingWorkerStart struct {
+	w          *endpointWorker
+	persist    bool
+	initCur    int64
+	initActCur int64
 }
 
 // DeadLetter is one exhausted delivery: which endpoint, which event, why, and
@@ -200,20 +244,34 @@ type DeliveryRecorder interface {
 // human-meaningful events in DerivedKinds and renders them per endpoint
 // format. Its endpoints can be replaced while it runs (SetEndpoints).
 type Emitter struct {
-	cfg        Config
-	events     EventStore
-	deadLetter DeadLetterSink
-	cursor     CursorStore
-	logger     *slog.Logger
-	now        func() time.Time
-	sleep      func(ctx context.Context, d time.Duration) error
+	cfg         Config
+	events      EventStore
+	deadLetter  DeadLetterSink
+	cursor      CursorStore
+	epCursor    EndpointCursorStore
+	epActCursor EndpointActivityCursorStore
+	logger      *slog.Logger
+	now         func() time.Time
+	sleep       func(ctx context.Context, d time.Duration) error
 
-	// mu guards cfg.Endpoints and clients, which SetEndpoints swaps.
+	// mu guards cfg.Endpoints, clients, worker pool state, and scan/endpoint cursors.
 	mu sync.RWMutex
 	// clients holds one delivery client per endpoint, by Endpoint.ID.
 	clients map[string]endpointClient
 	// injected is the caller's client, used for every endpoint when set.
 	injected Doer
+	// workers holds one bounded worker per active enabled endpoint while Run is active.
+	workers            map[string]*endpointWorker
+	epCursors          map[string]int64
+	epActivityCursors  map[string]int64
+	scanCursor         int64
+	scanActivityCursor int64
+	running            bool
+	closed             bool
+	runCtx             context.Context
+	runCancel          context.CancelFunc
+	runDone            chan struct{}
+	wg                 sync.WaitGroup
 
 	derive     *deriver
 	deliveries DeliveryRecorder
@@ -257,16 +315,20 @@ func buildEmitter(cfg Config, events EventStore, client Doer, deadLetter DeadLet
 		cfg.PollInterval = defaultPollInterval
 	}
 	e := &Emitter{
-		cfg:        cfg,
-		events:     events,
-		injected:   client,
-		deadLetter: deadLetter,
-		cursor:     cursorStore(deadLetter),
-		logger:     logger,
-		now:        time.Now,
-		sleep:      sleepCtx,
-		mailer:     smtpMailer{},
-		formatters: cfg.Formatters,
+		cfg:               cfg,
+		events:            events,
+		injected:          client,
+		deadLetter:        deadLetter,
+		cursor:            cursorStore(deadLetter),
+		epCursor:          endpointCursorStore(deadLetter),
+		epActCursor:       endpointActivityCursorStore(deadLetter),
+		logger:            logger,
+		now:               time.Now,
+		sleep:             sleepCtx,
+		mailer:            smtpMailer{},
+		formatters:        cfg.Formatters,
+		epCursors:         make(map[string]int64),
+		epActivityCursors: make(map[string]int64),
 	}
 	e.deliveries, _ = deadLetter.(DeliveryRecorder)
 	if err := e.SetEndpoints(cfg.Endpoints); err != nil {
@@ -296,10 +358,28 @@ func (e *Emitter) SetEndpoints(endpoints []Endpoint) error {
 				"endpoint", ep.ID)
 		}
 	}
+	var starts []pendingWorkerStart
 	e.mu.Lock()
 	e.cfg.Endpoints = installed
 	e.clients = clients
+	if e.running && !e.closed {
+		if e.derive != nil && !e.derive.state.Seeded() {
+			e.stopRemovedOrChangedWorkersLocked()
+		} else {
+			starts = e.reconcileWorkersLocked()
+		}
+	}
 	e.mu.Unlock()
+	e.launchWorkers(starts)
+	if pruner, ok := e.epCursor.(interface{ PruneEndpointCursors(map[string]bool) error }); ok {
+		keep := make(map[string]bool, len(installed))
+		for _, ep := range installed {
+			keep[ep.ID] = true
+		}
+		if err := pruner.PruneEndpointCursors(keep); err != nil {
+			e.logger.Error("webhook endpoint cursor prune failed", "error", ErrCursorDiagnostic)
+		}
+	}
 	return nil
 }
 
@@ -419,24 +499,60 @@ func spineKindShape(kind string) bool {
 	return true
 }
 
-// Run drives the emitter until ctx is canceled. Each tick drains the outbox
-// from the cursor, delivering each new event to every matching endpoint, and
-// then, when a Catalog is wired, derives playback and activity events. It is
-// started as a long-lived goroutine by the app (like the HLS session manager),
-// not the job substrate — webhook retry is per (event, endpoint) and must not
-// be conflated with job-level retry.
+// Run drives the emitter until ctx is canceled or Close is called. Each tick
+// scans the outbox once for new events, wakes independent per-endpoint workers
+// (preserving FIFO order per endpoint so a slow or failing endpoint never
+// delays healthy ones), and derives playback and activity events without
+// blocking on endpoint retries or timeouts. It waits for all workers to exit
+// before returning.
 func (e *Emitter) Run(ctx context.Context) {
+	e.mu.Lock()
+	if e.closed || e.running {
+		e.mu.Unlock()
+		return
+	}
+	runCtx, runCancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	e.running = true
+	e.runCtx = runCtx
+	e.runCancel = runCancel
+	e.runDone = done
+	e.workers = make(map[string]*endpointWorker)
+	e.mu.Unlock()
+
+	defer func() {
+		e.mu.Lock()
+		e.running = false
+		e.runCancel = nil
+		e.runCtx = nil
+		e.stopAllWorkersLocked()
+		e.mu.Unlock()
+		e.wg.Wait()
+		e.flushState()
+		runCancel()
+		close(done)
+	}()
+
+	e.initRunState()
+	if runCtx.Err() != nil {
+		return
+	}
+	var starts []pendingWorkerStart
+	e.mu.Lock()
+	if e.derive == nil || e.derive.state.Seeded() {
+		starts = e.reconcileWorkersLocked()
+	}
+	e.mu.Unlock()
+	e.launchWorkers(starts)
+
 	ticker := time.NewTicker(e.cfg.PollInterval)
 	defer ticker.Stop()
-	cursor := e.currentCursor()
 	for {
 		select {
-		case <-ctx.Done():
+		case <-runCtx.Done():
 			return
 		case <-ticker.C:
-			next, err := e.tick(ctx, cursor)
-			cursor = next
-			if err != nil {
+			if err := e.asyncTick(runCtx); err != nil {
 				if errors.Is(err, context.Canceled) {
 					return
 				}
@@ -444,6 +560,884 @@ func (e *Emitter) Run(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// Close stops the emitter and waits for all endpoint worker goroutines to exit.
+// It is safe to call multiple times or before Run.
+func (e *Emitter) Close() {
+	e.mu.Lock()
+	e.closed = true
+	cancel := e.runCancel
+	done := e.runDone
+	e.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+		return
+	}
+	e.wg.Wait()
+	e.flushState()
+}
+
+// initRunState loads persisted per-endpoint outbox and activity cursors for the
+// initial enabled endpoint set and computes coordinator scan floors.
+func (e *Emitter) initRunState() {
+	base := e.currentCursor()
+	var baseAct int64
+	if e.derive != nil {
+		baseAct = e.derive.state.ActivityCursor()
+	}
+	eps := e.endpoints()
+	loaded := make(map[string]int64, len(eps))
+	loadedAct := make(map[string]int64, len(eps))
+	scan := base
+	scanAct := baseAct
+	for _, ep := range eps {
+		if ep.Disabled {
+			continue
+		}
+		c := e.loadEndpointCursor(ep.ID, base)
+		loaded[ep.ID] = c
+		if c > scan {
+			scan = c
+		}
+		if e.derive != nil {
+			ac := e.loadEndpointActivityCursor(ep.ID, baseAct)
+			loadedAct[ep.ID] = ac
+			if ac > scanAct {
+				scanAct = ac
+			}
+		}
+	}
+	e.mu.Lock()
+	e.epCursors = loaded
+	e.epActivityCursors = loadedAct
+	if scan > e.scanCursor {
+		e.scanCursor = scan
+	}
+	if scanAct > e.scanActivityCursor {
+		e.scanActivityCursor = scanAct
+	}
+	e.mu.Unlock()
+}
+
+func (e *Emitter) loadEndpointCursor(endpointID string, fallback int64) int64 {
+	if e.epCursor != nil {
+		return e.epCursor.EndpointCursor(endpointID)
+	}
+	return fallback
+}
+
+func (e *Emitter) loadEndpointActivityCursor(endpointID string, fallback int64) int64 {
+	if e.epActCursor != nil {
+		return e.epActCursor.EndpointActivityCursor(endpointID)
+	}
+	return fallback
+}
+
+// asyncTick runs one coordinator poll: seed (when needed), scan the outbox
+// once to advance scanCursor and wake workers, then derive playback events and
+// scan activity rows to wake per-endpoint workers.
+func (e *Emitter) asyncTick(ctx context.Context) error {
+	defer e.flushState()
+	if !e.anyEnabled() {
+		if e.derive != nil {
+			e.derive.idle()
+		}
+		return nil
+	}
+	if e.derive != nil {
+		if seeded, next, err := e.derive.seed(ctx, e.minActiveCursor()); err != nil {
+			return err
+		} else if seeded {
+			if err := e.applySeedCursor(next); err != nil {
+				return err
+			}
+		}
+	}
+	e.mu.Lock()
+	starts := e.reconcileWorkersLocked()
+	e.mu.Unlock()
+	e.launchWorkers(starts)
+
+	if err := e.scanOutboxAndWake(ctx); err != nil {
+		return err
+	}
+	if e.derive == nil {
+		return nil
+	}
+	if err := e.derive.playback(ctx, e); err != nil {
+		return err
+	}
+	return e.scanActivityAndWake(ctx)
+}
+
+func (e *Emitter) scanOutboxAndWake(ctx context.Context) error {
+	for {
+		e.mu.RLock()
+		scan := e.scanCursor
+		e.mu.RUnlock()
+		events, err := e.events.ReadEventOutbox(ctx, scan, outboxBatchLimit)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			return ErrOutboxDiagnostic
+		}
+		if len(events) == 0 {
+			break
+		}
+		lastSeq := events[len(events)-1].Seq
+		e.mu.Lock()
+		if lastSeq > e.scanCursor {
+			e.scanCursor = lastSeq
+		}
+		target := e.scanCursor
+		workers := e.activeWorkersLocked()
+		e.mu.Unlock()
+		for _, w := range workers {
+			setTargetAndWake(w, target)
+		}
+		if len(events) < outboxBatchLimit {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	e.wakeLaggingWorkers()
+	return nil
+}
+
+func (e *Emitter) scanActivityAndWake(ctx context.Context) error {
+	for {
+		e.mu.RLock()
+		scan := e.scanActivityCursor
+		e.mu.RUnlock()
+		entries, err := e.derive.catalog.ActivityEntriesAfter(ctx, scan, activityActions, activityBatch)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			return err
+		}
+		if len(entries) == 0 {
+			break
+		}
+		lastID := entries[len(entries)-1].ID
+		e.mu.Lock()
+		if lastID > e.scanActivityCursor {
+			e.scanActivityCursor = lastID
+		}
+		target := e.scanActivityCursor
+		workers := e.activeWorkersLocked()
+		e.mu.Unlock()
+		for _, w := range workers {
+			setTargetActivityAndWake(w, target)
+		}
+		if len(entries) < activityBatch {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	e.wakeLaggingWorkers()
+	return nil
+}
+
+func (e *Emitter) wakeLaggingWorkers() {
+	e.mu.RLock()
+	target := e.scanCursor
+	actTarget := e.scanActivityCursor
+	workers := e.activeWorkersLocked()
+	e.mu.RUnlock()
+	for _, w := range workers {
+		if w.cursor.Load() < target {
+			setTargetAndWake(w, target)
+		}
+		if e.derive != nil && w.activityCursor.Load() < actTarget {
+			setTargetActivityAndWake(w, actTarget)
+		}
+	}
+}
+
+func (e *Emitter) activeWorkersLocked() []*endpointWorker {
+	out := make([]*endpointWorker, 0, len(e.workers))
+	for _, w := range e.workers {
+		out = append(out, w)
+	}
+	return out
+}
+
+func setTargetAndWake(w *endpointWorker, target int64) {
+	for {
+		cur := w.targetSeq.Load()
+		if target <= cur || w.targetSeq.CompareAndSwap(cur, target) {
+			break
+		}
+	}
+	wakeWorker(w)
+}
+
+func setTargetActivityAndWake(w *endpointWorker, target int64) {
+	for {
+		cur := w.targetActivityID.Load()
+		if target <= cur || w.targetActivityID.CompareAndSwap(cur, target) {
+			break
+		}
+	}
+	wakeWorker(w)
+}
+
+func wakeWorker(w *endpointWorker) {
+	select {
+	case w.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func endpointWorkerEqual(a, b Endpoint) bool {
+	return a.ID == b.ID &&
+		a.URL == b.URL &&
+		a.AllowPrivateNetwork == b.AllowPrivateNetwork &&
+		bytes.Equal(a.Secret, b.Secret) &&
+		slices.Equal(a.EventKinds, b.EventKinds) &&
+		a.format() == b.format() &&
+		a.Disabled == b.Disabled &&
+		a.From == b.From &&
+		slices.Equal(a.To, b.To) &&
+		a.Username == b.Username
+}
+
+func (e *Emitter) reconcileWorkersLocked() []pendingWorkerStart {
+	if !e.running || e.closed || e.runCtx == nil || e.runCtx.Err() != nil {
+		return nil
+	}
+	if e.workers == nil {
+		e.workers = make(map[string]*endpointWorker)
+	}
+	if e.epCursors == nil {
+		e.epCursors = make(map[string]int64)
+	}
+	if e.epActivityCursors == nil {
+		e.epActivityCursors = make(map[string]int64)
+	}
+	desired := make(map[string]Endpoint, len(e.cfg.Endpoints))
+	for _, ep := range e.cfg.Endpoints {
+		if !ep.Disabled {
+			desired[ep.ID] = ep
+		}
+	}
+	replaced := make(map[string]*endpointWorker)
+	for id, w := range e.workers {
+		ep, ok := desired[id]
+		if !ok {
+			w.cancel()
+			delete(e.workers, id)
+			delete(e.epCursors, id)
+			delete(e.epActivityCursors, id)
+			continue
+		}
+		if !endpointWorkerEqual(w.ep, ep) {
+			e.epCursors[id] = w.cursor.Load()
+			e.epActivityCursors[id] = w.activityCursor.Load()
+			replaced[id] = w
+			w.cancel()
+			delete(e.workers, id)
+		}
+	}
+	var starts []pendingWorkerStart
+	for _, ep := range e.cfg.Endpoints {
+		if ep.Disabled {
+			continue
+		}
+		if _, ok := e.workers[ep.ID]; ok {
+			continue
+		}
+		initCur, known := e.epCursors[ep.ID]
+		initActCur, knownAct := e.epActivityCursors[ep.ID]
+		persist := false
+		if !known {
+			initCur = e.scanCursor
+			e.epCursors[ep.ID] = initCur
+			persist = true
+		}
+		if !knownAct {
+			initActCur = e.scanActivityCursor
+			e.epActivityCursors[ep.ID] = initActCur
+			persist = true
+		}
+		wCtx, wCancel := context.WithCancel(e.runCtx)
+		w := &endpointWorker{
+			ep:        ep,
+			ctx:       wCtx,
+			parentCtx: e.runCtx,
+			cancel:    wCancel,
+			done:      make(chan struct{}),
+			wakeCh:    make(chan struct{}, 1),
+			notifCh:   make(chan Notification, defaultEndpointQueueCap),
+		}
+		w.cursor.Store(initCur)
+		w.targetSeq.Store(e.scanCursor)
+		w.activityCursor.Store(initActCur)
+		w.targetActivityID.Store(e.scanActivityCursor)
+		if old, ok := replaced[ep.ID]; ok {
+			old.replacedBy = w
+			w.prevDone = old.done
+			transferQueuedNotifications(old, w)
+		}
+		if initCur < e.scanCursor || (e.derive != nil && initActCur < e.scanActivityCursor) || len(w.notifCh) > 0 || len(w.handoff) > 0 {
+			wakeWorker(w)
+		}
+		e.workers[ep.ID] = w
+		e.wg.Add(1)
+		starts = append(starts, pendingWorkerStart{
+			w:          w,
+			persist:    persist,
+			initCur:    initCur,
+			initActCur: initActCur,
+		})
+	}
+	return starts
+}
+
+func transferQueuedNotifications(oldW, newW *endpointWorker) {
+	for _, n := range oldW.handoff {
+		if newW.ep.matches(n.Kind) && len(newW.handoff) < defaultEndpointQueueCap {
+			newW.handoff = append(newW.handoff, n)
+		}
+	}
+	oldW.handoff = nil
+	for {
+		select {
+		case n := <-oldW.notifCh:
+			if !newW.ep.matches(n.Kind) {
+				continue
+			}
+			select {
+			case newW.notifCh <- n:
+			default:
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
+func (e *Emitter) launchWorkers(starts []pendingWorkerStart) {
+	for _, s := range starts {
+		if s.persist {
+			if e.epCursor != nil {
+				if err := e.epCursor.SetEndpointCursor(s.w.ep.ID, s.initCur, 0); err != nil {
+					e.logger.Error("webhook cursor write failed", "endpoint", s.w.ep.ID, "error", ErrCursorDiagnostic)
+				}
+			}
+			if e.derive != nil && e.epActCursor != nil {
+				if err := e.epActCursor.SetEndpointActivityCursor(s.w.ep.ID, s.initActCur, 0); err != nil {
+					e.logger.Error("webhook activity cursor write failed", "endpoint", s.w.ep.ID, "error", ErrCursorDiagnostic)
+				}
+			}
+		}
+		go e.runWorker(s.w)
+	}
+}
+
+func (e *Emitter) stopRemovedOrChangedWorkersLocked() {
+	if e.workers == nil {
+		return
+	}
+	desired := make(map[string]Endpoint, len(e.cfg.Endpoints))
+	for _, ep := range e.cfg.Endpoints {
+		if !ep.Disabled {
+			desired[ep.ID] = ep
+		}
+	}
+	for id, w := range e.workers {
+		ep, ok := desired[id]
+		if !ok || !endpointWorkerEqual(w.ep, ep) {
+			w.cancel()
+			delete(e.workers, id)
+			if !ok {
+				delete(e.epCursors, id)
+				delete(e.epActivityCursors, id)
+			} else {
+				e.epCursors[id] = w.cursor.Load()
+				e.epActivityCursors[id] = w.activityCursor.Load()
+			}
+		}
+	}
+}
+
+func (e *Emitter) stopAllWorkersLocked() {
+	for id, w := range e.workers {
+		w.cancel()
+		delete(e.workers, id)
+	}
+}
+
+func (e *Emitter) runWorker(w *endpointWorker) {
+	defer func() {
+		close(w.done)
+		e.wg.Done()
+	}()
+	// Wait for any replaced predecessor to finish canceling and handing off
+	// its in-flight notification before sending later queued alerts, without
+	// blocking SetEndpoints or other endpoints.
+	if w.prevDone != nil {
+		select {
+		case <-w.prevDone:
+		case <-w.parentCtx.Done():
+			return
+		}
+	}
+	for {
+		if w.ctx.Err() != nil {
+			return
+		}
+		didWork := false
+		if n, ok := e.nextWorkerNotification(w); ok {
+			didWork = true
+			e.deliverWorkerNotification(w, n)
+		}
+		if w.ctx.Err() != nil {
+			return
+		}
+		if w.cursor.Load() < w.targetSeq.Load() {
+			didWork = true
+			if !e.processWorkerOutbox(w) {
+				e.flushState()
+				select {
+				case <-w.ctx.Done():
+					return
+				case <-w.wakeCh:
+				}
+				continue
+			}
+		}
+		if w.ctx.Err() != nil {
+			return
+		}
+		if e.derive != nil && w.activityCursor.Load() < w.targetActivityID.Load() {
+			didWork = true
+			if !e.processWorkerActivity(w) {
+				e.flushState()
+				select {
+				case <-w.ctx.Done():
+					return
+				case <-w.wakeCh:
+				}
+				continue
+			}
+		}
+		if !didWork {
+			e.flushState()
+			select {
+			case <-w.ctx.Done():
+				return
+			case <-w.wakeCh:
+			}
+		}
+	}
+}
+
+func (e *Emitter) nextWorkerNotification(w *endpointWorker) (Notification, bool) {
+	e.mu.Lock()
+	if len(w.handoff) > 0 {
+		n := w.handoff[0]
+		w.handoff[0] = Notification{}
+		w.handoff = w.handoff[1:]
+		if len(w.handoff) == 0 {
+			w.handoff = nil
+		}
+		e.mu.Unlock()
+		return n, true
+	}
+	e.mu.Unlock()
+	select {
+	case n := <-w.notifCh:
+		return n, true
+	default:
+		return Notification{}, false
+	}
+}
+
+func (e *Emitter) handoffNotification(w *endpointWorker, n Notification) {
+	var dropEP *Endpoint
+	e.mu.Lock()
+	if e.running && !e.closed && e.runCtx != nil && e.runCtx.Err() == nil {
+		live := e.workers[w.ep.ID]
+		target := w.replacedBy
+		for target != nil && target.replacedBy != nil {
+			target = target.replacedBy
+		}
+		if target != nil && target == live && target.ctx.Err() == nil && target.ep.matches(n.Kind) {
+			if len(target.handoff) < defaultEndpointQueueCap {
+				target.handoff = append(target.handoff, n)
+				wakeWorker(target)
+			} else {
+				epCopy := target.ep
+				dropEP = &epCopy
+			}
+		}
+	}
+	e.mu.Unlock()
+	if dropEP != nil {
+		e.dropFullQueueNotification(*dropEP, n)
+	}
+}
+
+func (e *Emitter) deliverWorkerNotification(w *endpointWorker, n Notification) {
+	if w.ctx.Err() != nil {
+		e.handoffNotification(w, n)
+		return
+	}
+	err := e.deliverNotification(w.ctx, w.ep, n)
+	if err == nil {
+		return
+	}
+	if w.ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		e.handoffNotification(w, n)
+		return
+	}
+	e.logger.Error("webhook notification delivery failed", "endpoint", w.ep.ID, "event_kind", n.Kind, "error", err)
+}
+
+func (e *Emitter) processWorkerOutbox(w *endpointWorker) bool {
+	cursor := w.cursor.Load()
+	events, err := e.events.ReadEventOutbox(w.ctx, cursor, outboxBatchLimit)
+	if err != nil {
+		if w.ctx.Err() == nil {
+			e.logger.Error("webhook outbox read failed", "endpoint", w.ep.ID, "error", ErrOutboxDiagnostic)
+		}
+		return false
+	}
+	if len(events) == 0 {
+		return w.targetSeq.Load() <= cursor
+	}
+	var pendingSeq int64
+	flushPending := func() bool {
+		if pendingSeq == 0 {
+			return true
+		}
+		if err := e.persistEndpointCursor(w.ep.ID, pendingSeq); err != nil {
+			if w.ctx.Err() == nil {
+				e.logger.Error("webhook cursor write failed", "endpoint", w.ep.ID, "error", err)
+			}
+			return false
+		}
+		w.cursor.Store(pendingSeq)
+		pendingSeq = 0
+		return true
+	}
+	for _, event := range events {
+		if w.ctx.Err() != nil {
+			_ = flushPending()
+			return false
+		}
+		delivered, err := e.deliverToEndpoint(w.ctx, w.ep, event)
+		if err != nil {
+			_ = flushPending()
+			return false
+		}
+		if !delivered {
+			pendingSeq = event.Seq
+			continue
+		}
+		if err := e.persistEndpointCursor(w.ep.ID, event.Seq); err != nil {
+			if w.ctx.Err() == nil {
+				e.logger.Error("webhook cursor write failed", "endpoint", w.ep.ID, "error", err)
+			}
+			return false
+		}
+		w.cursor.Store(event.Seq)
+		pendingSeq = 0
+		// Interleave one queued derived notification between outbox events so
+		// a large backlog never starves playback/activity alerts for this endpoint.
+		if n, ok := e.nextWorkerNotification(w); ok {
+			e.deliverWorkerNotification(w, n)
+		}
+	}
+	return flushPending()
+}
+
+func (e *Emitter) processWorkerActivity(w *endpointWorker) bool {
+	cursor := w.activityCursor.Load()
+	entries, err := e.derive.catalog.ActivityEntriesAfter(w.ctx, cursor, activityActions, activityBatch)
+	if err != nil {
+		if w.ctx.Err() == nil {
+			e.logger.Error("webhook activity read failed", "endpoint", w.ep.ID, "error", err)
+		}
+		return false
+	}
+	if len(entries) == 0 {
+		return w.targetActivityID.Load() <= cursor
+	}
+	var pendingID int64
+	flushPending := func() bool {
+		if pendingID == 0 {
+			return true
+		}
+		if err := e.persistEndpointActivityCursor(w.ep.ID, pendingID); err != nil {
+			if w.ctx.Err() == nil {
+				e.logger.Error("webhook activity cursor write failed", "endpoint", w.ep.ID, "error", err)
+			}
+			return false
+		}
+		w.activityCursor.Store(pendingID)
+		pendingID = 0
+		return true
+	}
+	for _, entry := range entries {
+		if w.ctx.Err() != nil {
+			_ = flushPending()
+			return false
+		}
+		delivered := false
+		if kind, ok := activityKinds[entry.Action]; ok && w.ep.matches(kind) {
+			n, emit, err := e.derive.activityEvent(w.ctx, kind, entry)
+			if err != nil {
+				if w.ctx.Err() == nil {
+					e.logger.Error("webhook activity derive failed", "endpoint", w.ep.ID, "error", err)
+				}
+				_ = flushPending()
+				return false
+			}
+			if emit {
+				delivered = true
+				n = e.withArtwork(w.ctx, n, []Endpoint{w.ep})
+				if err := e.deliverNotification(w.ctx, w.ep, n); err != nil {
+					_ = flushPending()
+					return false
+				}
+			}
+		}
+		if !delivered {
+			pendingID = entry.ID
+			continue
+		}
+		if err := e.persistEndpointActivityCursor(w.ep.ID, entry.ID); err != nil {
+			if w.ctx.Err() == nil {
+				e.logger.Error("webhook activity cursor write failed", "endpoint", w.ep.ID, "error", err)
+			}
+			return false
+		}
+		w.activityCursor.Store(entry.ID)
+		pendingID = 0
+		if n, ok := e.nextWorkerNotification(w); ok {
+			e.deliverWorkerNotification(w, n)
+		}
+	}
+	return flushPending()
+}
+
+func (e *Emitter) deliverToEndpoint(ctx context.Context, ep Endpoint, event store.OutboxEvent) (bool, error) {
+	delivered := false
+	if ep.matches(event.Kind) {
+		delivered = true
+		if err := e.deliverTo(ctx, ep, event, wireBody(event)); err != nil {
+			return delivered, err
+		}
+	}
+	if e.derive == nil || event.Kind != store.MediaEventCreated || !ep.matches(KindMediaAdded) {
+		return delivered, nil
+	}
+	n, ok, err := e.derive.mediaAdded(ctx, event)
+	if err != nil || !ok {
+		return delivered, err
+	}
+	delivered = true
+	n = e.withArtwork(ctx, n, []Endpoint{ep})
+	return delivered, e.deliverNotification(ctx, ep, n)
+}
+
+func (e *Emitter) minActiveCursor() int64 {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.minActiveCursorLocked("", 0)
+}
+
+func (e *Emitter) minActiveCursorLocked(overrideID string, overrideSeq int64) int64 {
+	found := false
+	var minCur int64
+	for _, ep := range e.cfg.Endpoints {
+		if ep.Disabled {
+			continue
+		}
+		var c int64
+		if ep.ID == overrideID {
+			c = overrideSeq
+		} else if w, ok := e.workers[ep.ID]; ok {
+			c = w.cursor.Load()
+		} else if v, ok := e.epCursors[ep.ID]; ok {
+			c = v
+		}
+		if !found || c < minCur {
+			minCur = c
+			found = true
+		}
+	}
+	if !found {
+		return e.scanCursor
+	}
+	return minCur
+}
+
+func (e *Emitter) persistEndpointCursor(endpointID string, seq int64) error {
+	e.mu.RLock()
+	if cur, ok := e.epCursors[endpointID]; ok && seq <= cur {
+		e.mu.RUnlock()
+		return nil
+	}
+	minCursor := e.minActiveCursorLocked(endpointID, seq)
+	e.mu.RUnlock()
+
+	if e.epCursor != nil {
+		if err := e.epCursor.SetEndpointCursor(endpointID, seq, minCursor); err != nil {
+			return ErrCursorDiagnostic
+		}
+	} else if e.cursor != nil && minCursor > 0 {
+		if err := e.cursor.SetCursor(minCursor); err != nil {
+			return ErrCursorDiagnostic
+		}
+	}
+
+	e.mu.Lock()
+	if e.epCursors == nil {
+		e.epCursors = make(map[string]int64)
+	}
+	if seq > e.epCursors[endpointID] {
+		e.epCursors[endpointID] = seq
+	}
+	e.mu.Unlock()
+	return nil
+}
+
+func (e *Emitter) minActiveActivityCursorLocked(overrideID string, overrideIDVal int64) int64 {
+	found := false
+	var minCur int64
+	for _, ep := range e.cfg.Endpoints {
+		if ep.Disabled {
+			continue
+		}
+		var c int64
+		if ep.ID == overrideID {
+			c = overrideIDVal
+		} else if w, ok := e.workers[ep.ID]; ok {
+			c = w.activityCursor.Load()
+		} else if v, ok := e.epActivityCursors[ep.ID]; ok {
+			c = v
+		}
+		if !found || c < minCur {
+			minCur = c
+			found = true
+		}
+	}
+	if !found {
+		return e.scanActivityCursor
+	}
+	return minCur
+}
+
+func (e *Emitter) persistEndpointActivityCursor(endpointID string, id int64) error {
+	e.mu.RLock()
+	if cur, ok := e.epActivityCursors[endpointID]; ok && id <= cur {
+		e.mu.RUnlock()
+		return nil
+	}
+	minCursor := e.minActiveActivityCursorLocked(endpointID, id)
+	e.mu.RUnlock()
+
+	if e.epActCursor != nil {
+		if err := e.epActCursor.SetEndpointActivityCursor(endpointID, id, minCursor); err != nil {
+			return ErrCursorDiagnostic
+		}
+	} else if e.derive != nil && minCursor > 0 {
+		if err := e.derive.state.SetActivityCursor(minCursor); err != nil {
+			return ErrCursorDiagnostic
+		}
+	}
+
+	e.mu.Lock()
+	if e.epActivityCursors == nil {
+		e.epActivityCursors = make(map[string]int64)
+	}
+	if id > e.epActivityCursors[endpointID] {
+		e.epActivityCursors[endpointID] = id
+	}
+	e.mu.Unlock()
+	return nil
+}
+
+func (e *Emitter) applySeedCursor(next int64) error {
+	if e.cursor != nil {
+		if err := e.cursor.SetCursor(next); err != nil {
+			return ErrCursorDiagnostic
+		}
+	}
+	var actTail int64
+	if e.derive != nil {
+		actTail = e.derive.state.ActivityCursor()
+	}
+	e.mu.Lock()
+	if next > e.scanCursor {
+		e.scanCursor = next
+	}
+	if actTail > e.scanActivityCursor {
+		e.scanActivityCursor = actTail
+	}
+	var ids []string
+	for _, ep := range e.cfg.Endpoints {
+		if ep.Disabled {
+			continue
+		}
+		ids = append(ids, ep.ID)
+		if e.epCursors == nil {
+			e.epCursors = make(map[string]int64)
+		}
+		if e.epCursors[ep.ID] < next {
+			e.epCursors[ep.ID] = next
+		}
+		if e.epActivityCursors == nil {
+			e.epActivityCursors = make(map[string]int64)
+		}
+		if e.epActivityCursors[ep.ID] < actTail {
+			e.epActivityCursors[ep.ID] = actTail
+		}
+		if w, ok := e.workers[ep.ID]; ok {
+			if w.cursor.Load() < next {
+				w.cursor.Store(next)
+			}
+			if w.targetSeq.Load() < next {
+				w.targetSeq.Store(next)
+			}
+			if w.activityCursor.Load() < actTail {
+				w.activityCursor.Store(actTail)
+			}
+			if w.targetActivityID.Load() < actTail {
+				w.targetActivityID.Store(actTail)
+			}
+		}
+	}
+	e.mu.Unlock()
+	if e.epCursor != nil {
+		for _, id := range ids {
+			if err := e.epCursor.SetEndpointCursor(id, next, next); err != nil {
+				return ErrCursorDiagnostic
+			}
+		}
+	}
+	if e.derive != nil && e.epActCursor != nil {
+		for _, id := range ids {
+			if err := e.epActCursor.SetEndpointActivityCursor(id, actTail, actTail); err != nil {
+				return ErrCursorDiagnostic
+			}
+		}
+	}
+	return nil
 }
 
 // tick runs one poll: outbox, then derived playback and activity events.
@@ -555,6 +1549,16 @@ func cursorStore(deadLetter DeadLetterSink) CursorStore {
 	return cursor
 }
 
+func endpointCursorStore(deadLetter DeadLetterSink) EndpointCursorStore {
+	cursor, _ := deadLetter.(EndpointCursorStore)
+	return cursor
+}
+
+func endpointActivityCursorStore(deadLetter DeadLetterSink) EndpointActivityCursorStore {
+	cursor, _ := deadLetter.(EndpointActivityCursorStore)
+	return cursor
+}
+
 // deliver offers one spine event to every enabled endpoint whose filter
 // accepts it, then any derived event it implies (a new Media is media.added).
 func (e *Emitter) deliver(ctx context.Context, event store.OutboxEvent) error {
@@ -587,7 +1591,23 @@ func (e *Emitter) deliverTo(ctx context.Context, ep Endpoint, event store.Outbox
 }
 
 // notify offers one derived event to every enabled endpoint that receives it.
+// When Run is active, delivery is dispatched non-blockingly to each endpoint's
+// bounded worker queue so retries or timeouts on one endpoint never delay
+// healthy endpoints or block the playback snapshot loop.
 func (e *Emitter) notify(ctx context.Context, n Notification) error {
+	e.mu.RLock()
+	if e.running {
+		var workerTargets []*endpointWorker
+		for _, w := range e.workers {
+			if !w.ep.Disabled && w.ep.matches(n.Kind) {
+				workerTargets = append(workerTargets, w)
+			}
+		}
+		e.mu.RUnlock()
+		return e.enqueueNotification(ctx, n, workerTargets)
+	}
+	e.mu.RUnlock()
+
 	var targets []Endpoint
 	for _, ep := range e.endpoints() {
 		if !ep.Disabled && ep.matches(n.Kind) {
@@ -604,6 +1624,61 @@ func (e *Emitter) notify(ctx context.Context, n Notification) error {
 		}
 	}
 	return nil
+}
+
+func (e *Emitter) enqueueNotification(ctx context.Context, n Notification, targets []*endpointWorker) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	eps := make([]Endpoint, len(targets))
+	for i, w := range targets {
+		eps[i] = w.ep
+	}
+	n = e.withArtwork(ctx, n, eps)
+	for _, w := range targets {
+		if w.ctx.Err() != nil {
+			continue
+		}
+		select {
+		case w.notifCh <- n:
+			wakeWorker(w)
+		default:
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if w.ctx.Err() != nil {
+				continue
+			}
+			e.dropFullQueueNotification(w.ep, n)
+		}
+	}
+	return nil
+}
+
+func (e *Emitter) dropFullQueueNotification(ep Endpoint, n Notification) {
+	now := e.now()
+	e.logger.Warn("webhook endpoint queue full, dead-lettering notification",
+		"endpoint", ep.ID, "event_kind", n.Kind, "event_id", n.ID)
+	e.recordDelivery(ep, n.Kind, OutcomeFailed, 0, 0, now, false)
+	if e.deadLetter == nil {
+		return
+	}
+	if err := e.deadLetter.Record(DeadLetter{
+		EndpointID: ep.ID,
+		EventKind:  n.Kind,
+		LastError:  ErrQueueFullDiagnostic.Error(),
+		Payload:    json.RawMessage(genericNotificationBody(n)),
+		At:         now.UTC(),
+	}); err != nil {
+		redactedCause := err.Error()
+		if len(ep.Secret) > 0 {
+			redactedCause = strings.ReplaceAll(redactedCause, string(ep.Secret), "[REDACTED]")
+		}
+		e.logger.Error("webhook dead-letter write failed", "endpoint", ep.ID, "event_kind", n.Kind, "error", redactedCause)
+	}
 }
 
 // withArtwork loads the Media's artwork once when an endpoint format can
