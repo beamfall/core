@@ -578,11 +578,11 @@ func TestScanRecordsMountOfFilesItDoesNotImport(t *testing.T) {
 // walkOnly runs the walk of a scan that imports nothing.
 func (f *driveFixture) walkOnly() {
 	f.t.Helper()
-	state := scanWalkState{ctx: context.Background(), st: f.st, req: f.req, scanStarted: time.Now(), ignores: newScanIgnores(f.root)}
+	state := scanWalkState{ctx: context.Background(), st: f.st, req: f.req, scanStarted: time.Now(), ignores: newScanIgnores(f.req.Root)}
 	if err := state.loadMounts(); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := walkScanTree(f.root, func(path string, entry os.DirEntry, err error) error {
+	if err := walkScanTree(f.req.Root, func(path string, entry os.DirEntry, err error) error {
 		_, admitErr := state.admitEntry(path, entry, err)
 		return admitErr
 	}); err != nil {
@@ -1650,6 +1650,54 @@ func TestScanForgetsOldDeviceNumbers(t *testing.T) {
 	f.drives[f.path("nas")] = fakeDrive{903, drive}
 	f.scan()
 	want(903)
+}
+
+// A scan of folder a has recorded the drive's new number, and no file with it
+// yet, when one of folder b finishes.
+func TestScanKeepsDeviceNumberAnotherScanRecorded(t *testing.T) {
+	files := []string{"a/nas/1.mp4", "a/nas/2.mp4", "b/z.mp4"}
+	for name, leaves := range map[string]bool{"drive there": false, "drive gone": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newDriveFixture(t)
+			f.mount("a/nas", fakeDrive{901, drive})
+			f.write(files...)
+			f.scan()
+			in := func(folder string) *driveFixture {
+				other := *f
+				other.req.Root = f.path(folder)
+				return &other
+			}
+			want := func(devices ...int64) {
+				t.Helper()
+				mounts, err := f.st.LibraryScanMounts(context.Background(), f.req.LibraryID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := mounts[f.path("a/nas")].Devices; !slices.Equal(got, devices) {
+					t.Fatalf("device numbers = %v, want %v", got, devices)
+				}
+			}
+			f.drives[f.path("a/nas")] = fakeDrive{905, drive}
+			in("a").walkOnly()
+			want(901, 905)
+			if leaves {
+				f.unmount("a/nas")
+			}
+			in("b").scan()
+			want(901, 905)
+			f.recordAs("a/nas/", 905) // The first scan catalogs its files, and stops.
+			if !leaves {
+				in("b").scan()
+				want(905)
+				f.unmount("a/nas")
+			}
+			f.drives[f.root] = fakeDrive{905, otherDrive} // A restart passes the number on.
+			for range 2 {
+				f.scan()
+				f.wantPresent(files...)
+			}
+		})
+	}
 }
 
 // A scan of another folder of the Library can find another drive at the mount
