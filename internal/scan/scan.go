@@ -291,10 +291,40 @@ var sampleScanFile = store.SampleMediaFileContentChecked
 // pass so its still-streaming bytes are never fingerprinted or probed. The
 // next scan picks it up once it has settled — safe because the scan Schedule
 // is the correctness backstop, so a skipped-too-eagerly file is
-// never lost, only deferred. Five seconds comfortably outlasts the Watcher's
-// debounce quiet period (the cheap accelerator) while staying short enough
-// that a freshly finished copy is imported on the next pass.
+// never lost, only deferred. The Watcher and a finished download ask for a scan
+// well inside this window, so a scan first waits out the rest of it
+// (waitForSettling): a freshly finished copy is imported on this pass, and only
+// a file still growing is left for a later one.
 const stabilityWindow = 5 * time.Second
+
+// settleSleep waits out part of the stability window; tests replace it.
+var settleSleep = func(ctx context.Context, wait time.Duration) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// waitForSettling waits, for at most one stabilityWindow, until every file
+// modified at one of modTimes would have settled, and reports whether it
+// waited. A time ahead of the clock is not waited for.
+func waitForSettling(ctx context.Context, modTimes []time.Time) (bool, error) {
+	start := now()
+	var wait time.Duration
+	for _, modTime := range modTimes {
+		if need := stabilityWindow - start.Sub(modTime); need <= stabilityWindow {
+			wait = max(wait, need)
+		}
+	}
+	if wait <= 0 {
+		return false, nil
+	}
+	return true, settleSleep(ctx, wait)
+}
 
 // probeTimeout is the per-file ffprobe budget. A single hung probe
 // must not stall the scan job indefinitely; 30 s covers pathological containers

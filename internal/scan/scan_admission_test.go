@@ -263,6 +263,10 @@ func checkLabelledRecovery(t *testing.T, mode string) {
 	}
 	added := writeScanFile(t, root, "Light (2026) - A.mp4", []byte("new encoding"))
 	if mode == "unstable anchor" {
+		// The anchor keeps changing, so waiting does not settle it.
+		sleep := settleSleep
+		settleSleep = func(context.Context, time.Duration) error { return nil }
+		defer func() { settleSleep = sleep }()
 		recent := time.Now()
 		if err := os.Chtimes(path, recent, recent); err != nil {
 			t.Fatal(err)

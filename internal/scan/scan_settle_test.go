@@ -1,0 +1,67 @@
+package scan
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/beamfall/core/internal/store/storetest"
+)
+
+// A scan asked for the moment a copy finishes imports that copy: it waits out
+// the stability window instead of leaving the file to the next scheduled scan.
+// A file that changed again during the wait is still being written and stays out,
+// and a modification time ahead of the clock does not hold the scan.
+func TestScanWaitsForAJustWrittenFile(t *testing.T) {
+	root := t.TempDir()
+	clock := time.Now()
+	written := func(name string, at time.Time) string {
+		path := writeScanFile(t, root, name, []byte(name))
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	written("finished.mp4", clock.Add(-100*time.Millisecond))
+	growing := written("growing.mp4", clock.Add(-time.Second))
+	written("ahead.mp4", clock.Add(time.Hour))
+
+	originalNow, originalSleep := now, settleSleep
+	t.Cleanup(func() { now, settleSleep = originalNow, originalSleep })
+	now = func() time.Time { return clock }
+	var waited []time.Duration
+	settleSleep = func(_ context.Context, wait time.Duration) error {
+		waited = append(waited, wait)
+		clock = clock.Add(wait)
+		return os.Chtimes(growing, clock, clock)
+	}
+
+	result, err := Scan(context.Background(), storetest.Open(t), nil, nil, nil, nil, nil, Request{LibraryID: "library-local", Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 || filepath.Base(result.Files[0].Path) != "finished.mp4" {
+		t.Fatalf("imported %+v, want finished.mp4 only", result.Files)
+	}
+	if result.totalFiles != 1 || result.FilesSeen != 1 {
+		t.Fatalf("progress = %d of %d files, want 1 of 1", result.FilesSeen, result.totalFiles)
+	}
+	if len(waited) != 1 || waited[0] != stabilityWindow-100*time.Millisecond {
+		t.Fatalf("waited %v, want one wait of %v", waited, stabilityWindow-100*time.Millisecond)
+	}
+}
+
+// A cancelled scan stops waiting, and settled files cost no wait.
+func TestScanSettleWaitIsCancelable(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := waitForSettling(ctx, []time.Time{time.Now()}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if waited, err := waitForSettling(ctx, []time.Time{time.Now().Add(-time.Hour), time.Now().Add(time.Hour)}); waited || err != nil {
+		t.Fatalf("settled or future files waited: %v, %v", waited, err)
+	}
+}
