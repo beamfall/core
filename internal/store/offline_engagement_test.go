@@ -125,19 +125,167 @@ func TestOfflineEngagementCompletionIsStickyAndCountsOnce(t *testing.T) {
 	if !progress.Watched || progress.PositionSeconds != 0 || progress.PlayCount != 1 {
 		t.Fatalf("after older completion: %+v, want watched, position 0, one play", progress)
 	}
-	// A later partial offline play leaves it watched and uncounted.
+	// A later partial offline play leaves it watched and uncounted, and keeps
+	// where it stopped (CORE-5144).
 	out, err = st.ApplyOfflineEngagementEvent(ctx, offlineEvent("profile-default", "evt-partial", 300, false, now.Add(-time.Second)))
 	if err != nil || out.Duplicate || out.BecameWatched {
 		t.Fatalf("partial on watched = %+v, %v", out, err)
 	}
-	// Crossing the threshold without the completed flag on watched Media
-	// counts nothing either.
-	if _, err := st.ApplyOfflineEngagementEvent(ctx, offlineEvent("profile-default", "evt-past", 990, false, now.Add(-time.Millisecond))); err != nil {
+	if again := mustProgress(t, st, "profile-default"); !again.Watched || again.PlayCount != 1 || again.PositionSeconds != 300 {
+		t.Fatalf("unfinished rewatch = %+v, want watched, one play, position 300", again)
+	}
+	// Crossing the threshold finishes the rewatch without the completed flag.
+	out, err = st.ApplyOfflineEngagementEvent(ctx, offlineEvent("profile-default", "evt-past", 990, false, now.Add(-time.Millisecond)))
+	if err != nil || !out.BecameWatched {
+		t.Fatalf("finished rewatch = %+v, %v; want a counted play", out, err)
+	}
+	if again := mustProgress(t, st, "profile-default"); !again.Watched || again.PlayCount != 2 || again.PositionSeconds != 0 {
+		t.Fatalf("finished rewatch = %+v, want watched, two plays, position 0", again)
+	}
+}
+
+// replayOffline applies events in order and returns the progress they leave.
+func replayOffline(t *testing.T, st *Store, events ...OfflineEngagementEvent) PlaybackProgress {
+	t.Helper()
+	for _, ev := range events {
+		if _, err := st.ApplyOfflineEngagementEvent(context.Background(), ev); err != nil {
+			t.Fatalf("%s: %v", ev.EventID, err)
+		}
+	}
+	return mustProgress(t, st, "profile-default")
+}
+
+func assertPlays(t *testing.T, when string, got PlaybackProgress, plays, position int) {
+	t.Helper()
+	if !got.Watched || got.PlayCount != plays || got.PositionSeconds != position {
+		t.Fatalf("%s: watched=%v plays=%d position=%d; want watched, %d plays, position %d",
+			when, got.Watched, got.PlayCount, got.PositionSeconds, plays, position)
+	}
+}
+
+// assertRebuildKeeps replays the engagement log and requires the same row.
+func assertRebuildKeeps(t *testing.T, st *Store) {
+	t.Helper()
+	before := mustProgress(t, st, "profile-default")
+	if err := st.rebuildEngagementProjections(context.Background()); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	if after := mustProgress(t, st, "profile-default"); after != before {
+		t.Fatalf("rebuild changed progress: %+v, want %+v", after, before)
+	}
+}
+
+// CORE-5144: a title finished twice offline is two plays, with or without a
+// report of the rewatch between them, and resending the backlog adds none.
+func TestOfflineEngagementCountsEachOfflineFinish(t *testing.T) {
+	now := time.Now()
+	first := offlineEvent("profile-default", "evt-first", 1000, true, now.Add(-5*time.Hour))
+	restart := offlineEvent("profile-default", "evt-restart", 200, false, now.Add(-4*time.Hour))
+	second := offlineEvent("profile-default", "evt-second", 1000, true, now.Add(-3*time.Hour))
+	for name, backlog := range map[string][]OfflineEngagementEvent{
+		"finishes only":  {first, second},
+		"with a restart": {first, restart, second},
+		// Another Device's older finish can sync after a newer one.
+		"newest first": {second, first},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := openSeeded(t)
+			progress := replayOffline(t, st, backlog...)
+			assertPlays(t, "replayed", progress, 2, 0)
+			if want := second.PlayedAt.UnixMilli(); progress.EventTimeMS != want {
+				t.Fatalf("event time = %d, want the later finish %d", progress.EventTimeMS, want)
+			}
+			for _, ev := range backlog {
+				if out, err := st.ApplyOfflineEngagementEvent(t.Context(), ev); err != nil || !out.Duplicate || out.BecameWatched {
+					t.Fatalf("resent %s = %+v, %v; want duplicate", ev.EventID, out, err)
+				}
+			}
+			if again := mustProgress(t, st, "profile-default"); again != progress {
+				t.Fatalf("resend changed progress: %+v, want %+v", again, progress)
+			}
+			assertRebuildKeeps(t, st)
+		})
+	}
+}
+
+// Two offline finishes are two plays even when a newer online position is
+// stored, and a last-played time never moves back.
+func TestOfflineEngagementFinishesOlderThanOnlinePosition(t *testing.T) {
+	st := openSeeded(t)
+	now := time.Now()
+	if err := st.UpsertPlaybackProgress(t.Context(), PlaybackProgress{
+		ProfileID: "profile-default", MediaID: "media-alpha", PositionSeconds: 200, DurationSeconds: 1000,
+		EventTimeMS: now.Add(-time.Minute).UnixMilli(),
+	}, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
 		t.Fatal(err)
 	}
-	if again := mustProgress(t, st, "profile-default"); !again.Watched || again.PlayCount != 1 || again.PositionSeconds != 0 {
-		t.Fatalf("watched Media changed: %+v", again)
+	progress := replayOffline(t, st,
+		offlineEvent("profile-default", "evt-first", 1000, true, now.Add(-3*time.Hour)),
+		offlineEvent("profile-default", "evt-second", 1000, true, now.Add(-2*time.Hour)))
+	assertPlays(t, "older finishes", progress, 2, 0)
+	assertRebuildKeeps(t, st)
+}
+
+// A finish the server already knows about is not a second play: one reported
+// online, marked by hand, or resent by a Device that came back under a new ID.
+func TestOfflineEngagementKnownFinishIsNotCountedAgain(t *testing.T) {
+	playedAt := time.Now().Add(-time.Hour)
+	finish := offlineEvent("profile-default", "evt-finish", 1000, true, playedAt)
+	otherDevice := finish
+	otherDevice.Progress.DeviceID = "device-restored"
+	for name, known := range map[string]func(*testing.T, *Store){
+		"online finish": func(t *testing.T, st *Store) {
+			if err := st.UpsertPlaybackProgress(t.Context(), PlaybackProgress{
+				ProfileID: "profile-default", MediaID: "media-alpha", PositionSeconds: 1000, DurationSeconds: 1000,
+			}, true, ResumePolicy{Class: MediaClassVideo}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"marked watched": func(t *testing.T, st *Store) {
+			if _, err := st.SetItemWatched(t.Context(), "profile-default", ItemTarget{MediaID: "media-alpha"}, true, LibraryFilter{AllLibraries: true}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"same play from a restored device": func(t *testing.T, st *Store) { replayOffline(t, st, otherDevice) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := openSeeded(t)
+			known(t, st)
+			out, err := st.ApplyOfflineEngagementEvent(t.Context(), finish)
+			if err != nil || out.Duplicate || out.BecameWatched {
+				t.Fatalf("known finish = %+v, %v; want applied with no play", out, err)
+			}
+			assertPlays(t, name, mustProgress(t, st, "profile-default"), 1, 0)
+			// A later offline finish is a new play.
+			later := offlineEvent("profile-default", "evt-later", 1000, true, time.Now().Add(time.Hour))
+			assertPlays(t, "later finish", replayOffline(t, st, later), 2, 0)
+			assertRebuildKeeps(t, st)
+		})
 	}
+}
+
+// CORE-5144: a rewatch left unfinished offline keeps the title watched and its
+// plays, and stores where it stopped when that is the latest position.
+func TestOfflineEngagementUnfinishedRewatchKeepsPositionAndCompletion(t *testing.T) {
+	st := openSeeded(t)
+	now := time.Now()
+	finish := offlineEvent("profile-default", "evt-finish", 1000, true, now.Add(-5*time.Hour))
+	rewatch := offlineEvent("profile-default", "evt-rewatch", 400, false, now.Add(-3*time.Hour))
+	progress := replayOffline(t, st, finish, rewatch)
+	assertPlays(t, "unfinished rewatch", progress, 1, 400)
+	if progress.EventTimeMS != rewatch.PlayedAt.UnixMilli() {
+		t.Fatalf("event time = %d, want the rewatch's %d", progress.EventTimeMS, rewatch.PlayedAt.UnixMilli())
+	}
+	if again := replayOffline(t, st, finish, rewatch); again != progress {
+		t.Fatalf("resend changed progress: %+v, want %+v", again, progress)
+	}
+	// An older rewatch, and an older finish from another Device, leave the
+	// latest position alone; the finish is still a play.
+	assertPlays(t, "older rewatch", replayOffline(t, st, offlineEvent("profile-default", "evt-old", 700, false, now.Add(-4*time.Hour))), 1, 400)
+	assertPlays(t, "older finish", replayOffline(t, st, offlineEvent("profile-default", "evt-older-finish", 1000, true, now.Add(-6*time.Hour))), 2, 400)
+	assertRebuildKeeps(t, st)
+	assertPlays(t, "finished rewatch", replayOffline(t, st, offlineEvent("profile-default", "evt-done", 1000, true, now.Add(-time.Hour))), 3, 0)
+	assertRebuildKeeps(t, st)
 }
 
 func TestOfflineEngagementThresholdMarksWatched(t *testing.T) {

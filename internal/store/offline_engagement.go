@@ -26,8 +26,9 @@ type OfflineEngagementEvent struct {
 }
 
 // OfflineEngagementOutcome reports what one replayed event did. Duplicate is
-// true when the event was already applied; BecameWatched when this event moved
-// the Media from unwatched to watched (a play was counted). Erased is true
+// true when the event was already applied; BecameWatched when this event
+// finished the Media and a play was counted, whether it was unwatched before or
+// this finished a rewatch (CORE-5144). Erased is true
 // when the event was ignored because the history it belongs to was erased at
 // or after the instant it was played (CORE-3838); nothing is recorded for it.
 // HistoryOff is true when the Media's Library keeps no watch history (CORE-5034);
@@ -48,8 +49,11 @@ type OfflineEngagementOutcome struct {
 // Merge rules (ADR-0157 B7): the position follows latest-timestamp-wins through
 // the ordinary event-time guard; a completed event (or one past the class
 // threshold) marks the Media watched whatever its timestamp; no offline event
-// un-completes watched Media; a play counts on the unwatched-to-watched
-// transition only.
+// un-completes watched Media. Each finish is one play session and counts one
+// play, unless the server already has that finish (offlineFinishKnownTx). An
+// unfinished rewatch of watched Media keeps it watched and its plays, and
+// stores where it stopped as the resume position when that is the latest
+// position (CORE-5144).
 func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngagementEvent) (OfflineEngagementOutcome, error) {
 	if err := s.guardAuthority(serverrole.FaceEngagement); err != nil {
 		return OfflineEngagementOutcome{}, err
@@ -75,7 +79,8 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	// overflow past the bound below.
 	now := s.serverNow().UnixMilli()
 	playedAt := ev.PlayedAt.UnixMilli()
-	if playedAt > now {
+	clamped := playedAt > now
+	if clamped {
 		// A fast device clock must not freeze the position ahead of the server.
 		playedAt = now
 	}
@@ -144,18 +149,44 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return OfflineEngagementOutcome{}, err
 	}
-	if priorWatched != 0 {
-		// Completion is sticky: an offline event never un-completes watched
-		// Media and a repeat completion changes nothing, so only the ledger row
-		// is kept.
-		return OfflineEngagementOutcome{}, tx.Commit()
-	}
 	priorTime := int64(0)
 	if hasPrior {
 		priorTime, err = priorPositionTimeMS(ctx, tx, progress.ProfileID, progress.MediaID, priorEventTime, priorChannel != 0)
 		if err != nil {
 			return OfflineEngagementOutcome{}, err
 		}
+	}
+	if priorWatched != 0 {
+		// Completion is sticky: an offline event never un-completes watched
+		// Media. What it can add is a play, a later position, or neither, and
+		// then only the ledger row is kept.
+		if event.Watched {
+			known, err := offlineFinishKnownTx(ctx, tx, progress, playedAt, clamped)
+			if err != nil {
+				return OfflineEngagementOutcome{}, err
+			}
+			if known {
+				return OfflineEngagementOutcome{}, tx.Commit()
+			}
+		}
+		if priorTime > playedAt {
+			if !event.Watched {
+				return OfflineEngagementOutcome{}, tx.Commit()
+			}
+			// An older finish is a play, but leaves the latest position alone.
+			event.EventTimeMS = nil
+		}
+		event.Rewatch = true
+		if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
+			return OfflineEngagementOutcome{}, err
+		}
+		if err := applyPlaybackProjectionEvent(ctx, tx, event); err != nil {
+			return OfflineEngagementOutcome{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return OfflineEngagementOutcome{}, err
+		}
+		return OfflineEngagementOutcome{BecameWatched: event.Watched}, nil
 	}
 	if hasPrior && !event.Watched && priorTime > playedAt {
 		// Latest timestamp wins: a stale offline position changes nothing, not
@@ -179,6 +210,35 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 		return OfflineEngagementOutcome{}, err
 	}
 	return OfflineEngagementOutcome{BecameWatched: event.Watched}, nil
+}
+
+// offlineFinishKnownTx reports whether the server already holds the play an
+// offline finish at playedAt belongs to, for Media that is watched. Offline
+// finishes are separate plays of their own, in whatever order Devices deliver
+// them, except one at the same instant: that is one play resent by a Device
+// that came back under another ID. A finish reported online, or marked by hand,
+// at or after playedAt may be this very play (the report arrived but its answer
+// did not, or the viewer marked it before the Device synced), so it is not
+// counted again. clamped says playedAt is the server's clock and not the
+// Device's, which makes an equal instant meaningless.
+func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProgress, playedAt int64, clamped bool) (bool, error) {
+	var known bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM engagement_event e
+			LEFT JOIN offline_engagement_event o
+			  ON o.profile_id = e.profile_id AND o.media_id = e.media_id
+			  AND o.event_id = json_extract(e.payload, '$.playbackId')
+			WHERE e.profile_id = ? AND e.media_id = ? AND e.kind = ?
+			  AND json_extract(e.payload, '$.operation') IN (?, ?)
+			  AND json_extract(e.payload, '$.watched') = 1
+			  AND CASE WHEN o.event_id IS NULL THEN e.occurred_at_ms >= ?
+			      ELSE NOT ? AND o.played_at_ms = ? END
+		)
+	`, progress.ProfileID, progress.MediaID, playbackProjectionEventKind,
+		playbackProjectionOperationProgress, playbackProjectionOperationMark,
+		playedAt, clamped, playedAt).Scan(&known)
+	return known, err
 }
 
 // priorPositionTimeMS is when the stored position was set: its event time, or,

@@ -58,6 +58,11 @@ type playbackProjectionEvent struct {
 	PlaybackID string `json:"playbackId,omitempty"`
 	Paused     *bool  `json:"paused,omitempty"`
 	PlayedMS   *int64 `json:"playedMs,omitempty"`
+	// Rewatch marks an offline play of Media that was already watched when it
+	// was replayed (CORE-5144, applyRewatchProjectionEvent). Watched then says
+	// whether the rewatch finished, and a nil EventTimeMS that a later position
+	// is stored.
+	Rewatch bool `json:"rewatch,omitempty"`
 }
 
 func appendPlaybackProjectionEvent(ctx context.Context, tx *sql.Tx, event playbackProjectionEvent) error {
@@ -169,6 +174,9 @@ const reportedLastPlayed = `
 // player's heartbeat) leaves a removal in place. A partial Channel play leaves
 // a resume point from direct playback alone (ADR-0214 B).
 func applyProgressProjectionEvent(ctx context.Context, tx *sql.Tx, event playbackProjectionEvent) error {
+	if event.Rewatch {
+		return applyRewatchProjectionEvent(ctx, tx, event)
+	}
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO playback_progress(profile_id, media_id, position_seconds, duration_seconds, watched, updated_at_ms, play_count, last_played_at_ms, provenance, occurred_at_ms, import_run_id, import_importer_id, import_match_method, event_time_ms, channel_context)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -192,6 +200,33 @@ func applyProgressProjectionEvent(ctx context.Context, tx *sql.Tx, event playbac
 		event.Provenance, event.OccurredAtMS, nullString(event.ImportRunID),
 		nullString(event.ImportImporterID), nullString(event.ImportMatch), event.EventTimeMS,
 		boolToInt(event.ChannelContext), event.ExplicitCount, event.ExplicitCount)
+	return err
+}
+
+// applyRewatchProjectionEvent applies an offline play of watched Media. The
+// Media stays watched. A finished rewatch adds one play, and never moves the
+// last-played time back; a rewatch no later position supersedes sets the resume
+// position, which a finish clears.
+func applyRewatchProjectionEvent(ctx context.Context, tx *sql.Tx, event playbackProjectionEvent) error {
+	if event.Watched {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE playback_progress
+			SET play_count = play_count + 1,
+			    last_played_at_ms = MAX(COALESCE(last_played_at_ms, 0), ?)
+			WHERE profile_id = ? AND media_id = ?
+		`, event.UpdatedAtMS, event.ProfileID, event.MediaID); err != nil {
+			return err
+		}
+	}
+	if event.EventTimeMS == nil {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `
+		UPDATE playback_progress
+		SET position_seconds = ?, duration_seconds = ?, updated_at_ms = ?, event_time_ms = ?,
+		    channel_context = 0, continue_hidden = 0
+		WHERE profile_id = ? AND media_id = ?
+	`, event.PositionSeconds, event.DurationSeconds, event.UpdatedAtMS, *event.EventTimeMS, event.ProfileID, event.MediaID)
 	return err
 }
 
