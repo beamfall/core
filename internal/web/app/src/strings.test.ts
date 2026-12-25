@@ -22,15 +22,15 @@ const SHIPPED = new Set(
 // After a catalog change (or a merge conflict in these constants: take either side), run
 // `npm run strings:rerecord` (CORE-2455). It rewrites only the BASE_* constants below from the
 // current catalogs, then runs this file.
-const BASE_SERIALIZED_LENGTH = 1_654_344;
-const BASE_REGISTRY_SHA256 = "b56164dbaaae3801a57909c0b1cfd37abacd02ea0473546ee571546ac957ed14";
+const BASE_SERIALIZED_LENGTH = 1_654_358;
+const BASE_REGISTRY_SHA256 = "3170e57e30849e0c1967bdb9597e38dc4afd9f8374505f8a349de295b3782073";
 const BASE_KEY_ORDER_SHA256 = "a8fb53dc16eafb82698b6d1cace80db62b8e6342f88827bb4084dffef1c77721";
 const BASE_PLACEHOLDER_SHA256 = "d42a72d14ef580e651512667a215d00ee992defdd22e7848b8b53e0649a4726a";
 const BASE_CATALOGS = {
   en: {
     partialCount: 5_730,
-    partialSha256: "fffbb1cd8122fa9cbae09a858cea854fa13e3723f7c35d20c0e2253314277a77",
-    resolvedSha256: "2e95da21ff8730010ae6deae45a28f86de8774894addb90a6a3f56679a20a567",
+    partialSha256: "ba7573e5e10f763bc7774c21fa7ac3c60ea093862be0c8732188cefbdb8a1841",
+    resolvedSha256: "0f1f129bf36375e0261c60e5f7bc46fcc7c75f12605cc3d9ced2043f0d7b4d5d",
   },
   fr: {
     partialCount: 5_730,

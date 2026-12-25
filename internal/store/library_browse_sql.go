@@ -150,6 +150,8 @@ func (s *Store) libraryBrowseSQLLocked(ctx context.Context, filter LibraryFilter
 	return result, true, nil
 }
 
+// libraryHasSortTitlesSQL reads the few sort titles first. CROSS JOIN keeps that
+// order: left to choose, SQLite reads every Media and looks up its sort title.
 func libraryHasSortTitlesSQL(ctx context.Context, reader *sql.DB, visible []LibraryID) (bool, error) {
 	args := make([]any, len(visible))
 	for i, id := range visible {
@@ -160,7 +162,7 @@ func libraryHasSortTitlesSQL(ctx context.Context, reader *sql.DB, visible []Libr
 	err := reader.QueryRowContext(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM media_sort_title st
-			JOIN media m ON m.id = st.media_id
+			CROSS JOIN media m ON m.id = st.media_id
 			WHERE m.library_id IN (`+sqlPlaceholders(len(visible))+`) AND st.sort_title <> ''
 		)`, args...).Scan(&exists)
 	return exists, err

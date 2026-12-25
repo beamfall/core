@@ -226,20 +226,27 @@ func (s *Store) upsertEntity(ctx context.Context, entity Entity, keepTitle bool)
 }
 
 func (s *Store) upsertEntityTx(ctx context.Context, tx *sql.Tx, entity Entity, keepTitle bool) (string, error) {
-	titleUpdate := "excluded.title"
-	if keepTitle {
-		titleUpdate = "entity.title"
-	}
-	if _, err := tx.ExecContext(ctx, `
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO entity(id, library_id, kind, title) VALUES (?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-		  library_id = excluded.library_id,
-		  kind = excluded.kind,
-		  title = `+titleUpdate+`
-	`, entity.ID, entity.LibraryID, entity.Kind, entity.Title); err != nil {
+		ON CONFLICT(id) DO NOTHING
+	`, entity.ID, entity.LibraryID, entity.Kind, entity.Title)
+	if err != nil {
 		return "", err
 	}
-	if keepTitle {
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	existed := inserted == 0
+	if existed {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE entity SET library_id = ?, kind = ?, title = CASE WHEN ? THEN title ELSE ? END
+			WHERE id = ?
+		`, entity.LibraryID, entity.Kind, keepTitle, entity.Title, entity.ID); err != nil {
+			return "", err
+		}
+	}
+	if keepTitle && existed {
 		// The search document and title fold below index the stored title.
 		if err := tx.QueryRowContext(ctx, `SELECT title FROM entity WHERE id = ?`, entity.ID).Scan(&entity.Title); err != nil {
 			return "", err
@@ -277,9 +284,13 @@ func (s *Store) upsertEntityTx(ctx context.Context, tx *sql.Tx, entity Entity, k
 	// trigger): replace the entity's search document with its title plus the
 	// registered-Searchable field values. Only kinds that opted into
 	// FullTextSearchable carry an FTS row (the KIND-level seam); a non-opted
-	// kind is delete-only so it never surfaces in SearchEntities.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM entity_fts WHERE entity_id = ?`, entity.ID); err != nil {
-		return "", err
+	// kind is delete-only so it never surfaces in SearchEntities. A new Entity
+	// has no row to replace, and entity_id is UNINDEXED: looking for one reads
+	// the whole index, which made a first scan quadratic in its Entities.
+	if existed {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM entity_fts WHERE entity_id = ?`, entity.ID); err != nil {
+			return "", err
+		}
 	}
 	if s.entityKindFullTextSearchableLocked(entity.Kind) {
 		if _, err := tx.ExecContext(ctx, `
@@ -658,6 +669,26 @@ func (s *Store) replaceMediaRelations(ctx context.Context, mediaID MediaID, rela
 	return tx.Commit()
 }
 
+// deleteWrittenMediaRelationSQL deletes one Media's rows of one relation and
+// writer from source Entities of one Kind. EXISTS starts from the Media's own
+// rows; an IN over the Kind would read every Entity of it for each Media.
+const deleteWrittenMediaRelationSQL = `
+	DELETE FROM entity_relation
+	WHERE to_media_id = ? AND relation = ? AND writer = ?
+	  AND EXISTS (SELECT 1 FROM entity WHERE entity.id = entity_relation.from_entity_id AND entity.kind = ?)`
+
+// The renumbering of one ordered row, by the target it has. Each names its
+// target column with "=", which the partial unique indexes need; "IS ?" on
+// both columns reads the whole table.
+const (
+	renumberEntityRelationSQL = `
+	UPDATE entity_relation SET sort_order = ?
+	WHERE from_entity_id = ? AND relation = ? AND to_entity_id = ?`
+	renumberMediaRelationSQL = `
+	UPDATE entity_relation SET sort_order = ?
+	WHERE from_entity_id = ? AND relation = ? AND to_media_id = ?`
+)
+
 // RemoveWrittenMediaRelations deletes one Media's Media-target rows that
 // writer owns, under each relation from a source Entity of that relation's
 // Kind, in one transaction. Rows an operator or another writer owns, other
@@ -692,11 +723,7 @@ func (s *Store) RemoveWrittenMediaRelations(ctx context.Context, mediaID MediaID
 	}
 	defer tx.Rollback()
 	for _, relation := range relations {
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM entity_relation
-			WHERE to_media_id = ? AND relation = ? AND writer = ?
-			  AND from_entity_id IN (SELECT id FROM entity WHERE kind = ?)
-		`, mediaID, relation.Name, writer, relation.Kind); err != nil {
+		if _, err := tx.ExecContext(ctx, deleteWrittenMediaRelationSQL, mediaID, relation.Name, writer, relation.Kind); err != nil {
 			return err
 		}
 	}
@@ -2283,11 +2310,11 @@ func (s *Store) PlaceEntityRelation(ctx context.Context, relation EntityRelation
 		if row.sortOrder.Valid && row.sortOrder.Int64 == slots[i] {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE entity_relation SET sort_order = ?
-			WHERE from_entity_id = ? AND relation = ?
-			  AND to_entity_id IS ? AND to_media_id IS ?
-		`, slots[i], relation.FromEntityID, relation.Name, row.toEntity, row.toMedia); err != nil {
+		renumberSQL, targetID := renumberMediaRelationSQL, row.toMedia
+		if row.toEntity.Valid {
+			renumberSQL, targetID = renumberEntityRelationSQL, row.toEntity
+		}
+		if _, err := tx.ExecContext(ctx, renumberSQL, slots[i], relation.FromEntityID, relation.Name, targetID); err != nil {
 			return err
 		}
 	}

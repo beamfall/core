@@ -250,3 +250,21 @@ func postRetentionMutationErrors(t *testing.T, h *Handler, query string, vars ma
 	}
 	return resp.Errors
 }
+
+// TestRetentionRuleCreateHonoursEnabled: enabled: false creates a rule that does
+// not run, and an omitted enabled keeps creating a running one.
+func TestRetentionRuleCreateHonoursEnabled(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	openManagerAdminSession(t, st)
+	for name, want := range map[string]bool{"Draft": false, "Running": true} {
+		vars := map[string]any{"name": name, "sourceExpr": `{"kind":"all-items"}`, "targetLibraryID": "library-local"}
+		if !want {
+			vars["enabled"] = false
+		}
+		created := postRetentionMutation(t, handler, `mutation { createRetentionRule { id enabled } }`, vars, "createRetentionRule")
+		if created["enabled"] != want {
+			t.Errorf("%s: enabled = %v, want %v", name, created["enabled"], want)
+		}
+	}
+}

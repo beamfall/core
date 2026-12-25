@@ -5,6 +5,7 @@ import { composeStories, type Meta, type ReactRenderer } from "@storybook/react-
 import { act, cleanup, render } from "@testing-library/react";
 import type { ComposedStoryFn, Store_CSFExports } from "storybook/internal/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetRescansForTest } from "@/components/beamfall/LibraryRescan";
 import { expectNoAxeViolations, expectNoPositiveTabindex } from "@/test/axe";
 import preview from "../../../.storybook/preview";
 
@@ -18,6 +19,8 @@ const storyModules = import.meta.glob<StoryModule>("../../**/*.stories.tsx", {
 
 afterEach(() => {
   cleanup();
+  // The rescan story starts a poll that would outlive this file's document.
+  resetRescansForTest();
   vi.restoreAllMocks();
 });
 

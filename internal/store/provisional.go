@@ -91,6 +91,11 @@ func provisionalFingerprint(mediaID MediaID) string {
 // never persisted in plaintext and never reachable by a client.
 type ProvisionalMedia struct {
 	LibraryID LibraryID
+	// MediaID, when non-empty, binds the provisional file to an existing
+	// catalogued Media (for example an adopted download whose file later went
+	// missing) that already carries the matching ProvisionalExternalIDScheme
+	// key. When empty, the Media ID is derived from (LibraryID, GUID).
+	MediaID MediaID
 	// GUID is the feed entry's identity External ID; it keys the
 	// durable Media ID so resume/queue refs survive promotion.
 	GUID  string
@@ -179,7 +184,10 @@ func (s *Store) RegisterProvisionalMedia(ctx context.Context, p ProvisionalMedia
 	if p.Class == "" {
 		p.Class = MediaClassAudio
 	}
-	mediaID = provisionalMediaID(p.LibraryID, p.GUID)
+	mediaID = p.MediaID
+	if mediaID == "" {
+		mediaID = provisionalMediaID(p.LibraryID, p.GUID)
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -262,6 +270,9 @@ func (s *Store) RegisterProvisionalMedia(ctx context.Context, p ProvisionalMedia
 		return mediaID, "", nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return "", "", err
+	}
+	if p.MediaID != "" {
+		return "", "", ErrProvisionalRegistrationConflict
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class, mutated_by, extra)

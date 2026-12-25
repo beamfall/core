@@ -17,6 +17,7 @@ func TestRetentionRuleSweepGraceKeepAndActivity(t *testing.T) {
 	media := importRetentionMedia(t, st, library.ID, "keep", "Keep Candidate")
 
 	rule, err := st.CreateRetentionRule(ctx, RetentionRule{
+		Enabled:             true,
 		Name:                "Leaving soon",
 		SourceExpr:          `{"kind":"all-items"}`,
 		TargetLibraryID:     library.ID,
@@ -74,6 +75,7 @@ func TestRetentionRuleCandidateResetsWhenLeavingSource(t *testing.T) {
 	media := importRetentionMedia(t, st, library.ID, "reset", "Reset Candidate")
 
 	rule, err := st.CreateRetentionRule(ctx, RetentionRule{
+		Enabled:             true,
 		SourceExpr:          `{"kind":"all-items"}`,
 		TargetLibraryID:     library.ID,
 		GraceDays:           2,
@@ -113,6 +115,7 @@ func TestRetentionRuleTrashDisabledRequiresConfirmation(t *testing.T) {
 	library := createRetentionLibrary(t, st, "Retention Disabled")
 	media := importRetentionMedia(t, st, library.ID, "disabled", "Disabled Candidate")
 	if _, err := st.CreateRetentionRule(ctx, RetentionRule{
+		Enabled:             true,
 		SourceExpr:          `{"kind":"all-items"}`,
 		TargetLibraryID:     library.ID,
 		GraceDays:           1,
@@ -139,6 +142,7 @@ func TestRetentionRulePagesFullSourceMembership(t *testing.T) {
 		last = importRetentionMedia(t, st, library.ID, fmt.Sprintf("p%03d", i), fmt.Sprintf("Page Candidate %03d", i))
 	}
 	if _, err := st.CreateRetentionRule(ctx, RetentionRule{
+		Enabled:             true,
 		SourceExpr:          `{"kind":"all-items"}`,
 		TargetLibraryID:     library.ID,
 		GraceDays:           1,
@@ -181,6 +185,7 @@ func TestRetentionCandidateHoldObjectAuthorization(t *testing.T) {
 	crossMedia := importRetentionMedia(t, st, other.ID, "holdcross", "Cross Candidate")
 
 	rule, err := st.CreateRetentionRule(ctx, RetentionRule{
+		Enabled:             true,
 		SourceExpr:          `{"kind":"all-items"}`,
 		TargetLibraryID:     library.ID,
 		GraceDays:           2,
@@ -239,6 +244,7 @@ func TestRetentionCandidateHoldObjectAuthorization(t *testing.T) {
 	// Visible media in the target Library but outside the rule's source set is
 	// a non-candidate: refused without creating state.
 	narrow, err := st.CreateRetentionRule(ctx, RetentionRule{
+		Enabled:             true,
 		SourceExpr:          `{"kind":"watched-by-any-profile","value":"any"}`,
 		TargetLibraryID:     library.ID,
 		GraceDays:           2,
@@ -293,6 +299,7 @@ func TestRetentionKeepPerProfileIndependenceAndMyDataDelete(t *testing.T) {
 	media := importRetentionMedia(t, st, library.ID, "keep2", "Two Profile Keep")
 
 	rule, err := st.CreateRetentionRule(ctx, RetentionRule{
+		Enabled:             true,
 		SourceExpr:          `{"kind":"all-items"}`,
 		TargetLibraryID:     library.ID,
 		GraceDays:           2,
@@ -376,6 +383,40 @@ func TestRetentionKeepDoesNotBlockManagerTrash(t *testing.T) {
 	}
 }
 
+// A rule whose Library has been purged can no longer run. It must not stop the
+// household's other rules.
+func TestRetentionRuleFailureDoesNotStopLaterRules(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	now := time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC)
+	gone := createRetentionLibrary(t, st, "Retention Gone")
+	kept := createRetentionLibrary(t, st, "Retention Kept")
+	media := importRetentionMedia(t, st, kept.ID, "later-rule", "Later Rule Candidate")
+	for _, id := range []LibraryID{gone.ID, kept.ID} {
+		if _, err := st.CreateRetentionRule(ctx, RetentionRule{
+			SourceExpr: `{"kind":"all-items"}`, TargetLibraryID: id, GraceDays: 1, RevealedAtAuthoring: true, Enabled: true,
+		}, now); err != nil {
+			t.Fatalf("CreateRetentionRule: %v", err)
+		}
+	}
+	if _, _, err := st.ApplyRetentionRules(ctx, now); err != nil {
+		t.Fatalf("seed candidates: %v", err)
+	}
+	if err := st.DeleteLibrary(ctx, gone.ID); err != nil {
+		t.Fatalf("DeleteLibrary: %v", err)
+	}
+	if _, err := st.PurgeLibrary(ctx, gone.ID); err != nil {
+		t.Fatalf("PurgeLibrary: %v", err)
+	}
+	trashed, skipped, err := st.ApplyRetentionRules(ctx, now.Add(2*24*time.Hour))
+	if err == nil || skipped || trashed != 1 {
+		t.Fatalf("ApplyRetentionRules trashed=%d skipped=%v err=%v, want the later rule to trash 1 and the broken one reported", trashed, skipped, err)
+	}
+	if _, err := st.Media(ctx, media.ID, LibraryFilter{AllowedIDs: []LibraryID{kept.ID}, Revealed: true}); err == nil {
+		t.Fatal("the later rule's candidate is still visible")
+	}
+}
+
 func createRetentionLibrary(t *testing.T, st *Store, title string) Library {
 	t.Helper()
 	library, err := st.CreateLibrary(context.Background(), title, false, "", "profile-default")
@@ -405,4 +446,34 @@ func importRetentionMedia(t *testing.T, st *Store, libraryID LibraryID, fp, titl
 
 func strPtr(value string) *string {
 	return &value
+}
+
+// A rule created disabled must stay disabled: it may not trash anything until an
+// admin enables it.
+func TestRetentionRuleCreatedDisabledDoesNotRun(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	now := time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC)
+	library := createRetentionLibrary(t, st, "Retention Draft")
+	importRetentionMedia(t, st, library.ID, "draft", "Draft Candidate")
+	rule, err := st.CreateRetentionRule(ctx, RetentionRule{
+		SourceExpr: `{"kind":"all-items"}`, TargetLibraryID: library.ID, GraceDays: 1, RevealedAtAuthoring: true,
+	}, now)
+	if err != nil || rule.Enabled {
+		t.Fatalf("CreateRetentionRule = %+v, %v, want a disabled rule", rule, err)
+	}
+	sweep := func(at time.Time, want int) {
+		t.Helper()
+		if trashed, skipped, err := st.ApplyRetentionRules(ctx, at); err != nil || skipped || trashed != want {
+			t.Fatalf("ApplyRetentionRules trashed=%d skipped=%v err=%v, want %d", trashed, skipped, err, want)
+		}
+	}
+	sweep(now, 0)
+	sweep(now.Add(2*24*time.Hour), 0)
+	enabled := true
+	if _, err := st.UpdateRetentionRule(ctx, rule.ID, RetentionRulePatch{Enabled: &enabled}, now); err != nil {
+		t.Fatalf("UpdateRetentionRule: %v", err)
+	}
+	sweep(now.Add(2*24*time.Hour), 0)
+	sweep(now.Add(3*24*time.Hour), 1)
 }

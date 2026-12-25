@@ -76,12 +76,15 @@ jobs:
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
           cat "$SCALE_TIMINGS" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+      # The 1m tier has a million files; the upload action runs out of memory listing them.
+      - name: Pack the corpus
+        run: tar -C "$(dirname "$SCALE_OUTPUT")" -czf "$SCALE_OUTPUT.tar.gz" "$(basename "$SCALE_OUTPUT")"
       - name: Upload corpus and timings
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scale-fixture-v${{ steps.version.outputs.value }}-${{ env.SCALE_TIER }}-${{ env.SCALE_PROFILE }}-${{ env.SCALE_SEED }}
           path: |
-            ${{ env.SCALE_OUTPUT }}
+            ${{ env.SCALE_OUTPUT }}.tar.gz
             ${{ env.SCALE_TIMINGS }}
           if-no-files-found: error
           retention-days: 7

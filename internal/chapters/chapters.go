@@ -64,7 +64,7 @@ func ParseDocument(body []byte) []Chapter {
 }
 
 var (
-	noteStamp = regexp.MustCompile(`^[\s(\[]*((?:\d{1,2}:)?\d{1,2}:\d{2})[)\]]?\s*(?:[-–—:|.]\s*)?(\S.*)$`)
+	noteStamp = regexp.MustCompile(`^[\s(\[]*(\d{1,2}:\d{1,2}:\d{2}|\d{1,3}:\d{2})[)\]]?\s*(?:[-–—:|.]\s*)?(\S.*)$`)
 	breakTag  = regexp.MustCompile(`(?i)<\s*(?:br|/p|/div|/li|p|li)\b[^>]*>`)
 	anyTag    = regexp.MustCompile(`<[^>]*>`)
 )
@@ -131,8 +131,8 @@ func seconds(raw json.RawMessage) (float64, bool) {
 	return v, true
 }
 
-// clock parses [h:]m:ss into seconds; minutes and seconds past the hour field
-// must be under 60.
+// clock parses [h:]m:ss into seconds; minutes and seconds past the first field
+// must be under 60. Without an hour field the minutes count on past 99.
 func clock(stamp string) (float64, bool) {
 	parts := strings.Split(stamp, ":")
 	total := 0

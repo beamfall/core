@@ -188,7 +188,11 @@ func parseBulkEditFields(req request) ([]store.MediaField, error) {
 			}
 			field.Number = n
 		case store.EntityFieldFlag:
-			field.Flag, _ = obj["value"].(bool)
+			flag, err := flagValue(obj["value"])
+			if err != nil {
+				return nil, clientError("field " + name + " requires a true or false value")
+			}
+			field.Flag = flag
 		case store.EntityFieldDate:
 			t, err := dateValue(obj["value"])
 			if err != nil {
@@ -213,6 +217,18 @@ func numberValue(value any) (float64, error) {
 		return strconv.ParseFloat(strings.TrimSpace(v), 64)
 	}
 	return 0, clientError("not a number")
+}
+
+// flagValue accepts a boolean or the "true"/"false" text this API returns for a
+// flag field's value, which the item editor sends back.
+func flagValue(value any) (bool, error) {
+	switch v := value.(type) {
+	case bool:
+		return v, nil
+	case string:
+		return strconv.ParseBool(strings.ToLower(strings.TrimSpace(v)))
+	}
+	return false, clientError("not a flag")
 }
 
 func dateValue(value any) (time.Time, error) {

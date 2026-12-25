@@ -173,9 +173,11 @@ describe("PlayerTransport", () => {
     // Route detail lives in the Info overlay, not under the title (CORE-2011).
     expect(screen.queryByText("Direct play")).not.toBeInTheDocument();
     const seek = screen.getByRole("slider", { name: "Playback position" }).closest(".bf-scrub-row");
-    const row = screen.getByRole("button", { name: "Back 10s" }).closest(".bf-transport-row");
+    const row = screen
+      .getByRole("button", { name: "Back 10 seconds" })
+      .closest(".bf-transport-row");
     const primary = screen
-      .getByRole("button", { name: "Back 10s" })
+      .getByRole("button", { name: "Back 10 seconds" })
       .closest<HTMLElement>(".bf-primary-controls");
 
     if (!seek || !row || !primary) throw new Error("player hierarchy groups are missing");
@@ -341,8 +343,8 @@ describe("PlayerTransport", () => {
     expect(dispatchKey("?", { shiftKey: true }).defaultPrevented).toBe(true);
     const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
     expect(sheet).toHaveTextContent("Back or forward 10 seconds");
-    expect(sheet).toHaveTextContent("Back 15s");
-    expect(sheet).toHaveTextContent("Forward 30s");
+    expect(sheet).toHaveTextContent("Back 15 seconds");
+    expect(sheet).toHaveTextContent("Forward 30 seconds");
     expect(screen.getByTestId("stage")).toContainElement(sheet);
     await waitFor(() => expect(onMenuOpenChange).toHaveBeenLastCalledWith(true));
 
@@ -770,10 +772,10 @@ describe("PlayerTransport", () => {
     expect(video.currentTime).toBe(130);
     dispatchKey("ArrowLeft");
     expect(video.currentTime).toBe(115);
-    fireEvent.click(screen.getByRole("button", { name: "Forward 30s" }));
+    fireEvent.click(screen.getByRole("button", { name: "Forward 30 seconds" }));
     expect(video.currentTime).toBe(145);
     expect(takeViewerSeek(video)).toBe(145);
-    fireEvent.click(screen.getByRole("button", { name: "Back 15s" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back 15 seconds" }));
     expect(video.currentTime).toBe(130);
   });
 
@@ -1433,7 +1435,7 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
 
     expect(screen.queryByRole("menu", { name: "Skip back interval" })).toBeNull();
 
-    await user.hover(screen.getByRole("button", { name: "Back 10s" }));
+    await user.hover(screen.getByRole("button", { name: "Back 10 seconds" }));
     const backPill = await screen.findByRole("menu", { name: "Skip back interval" });
     expect(backPill).toBeVisible();
     for (const seconds of ["10", "15", "30", "45", "60"]) {
@@ -1441,7 +1443,7 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
     }
 
     await user.click(within(backPill).getByRole("menuitemradio", { name: "30s" }));
-    const backButton = screen.getByRole("button", { name: "Back 30s" });
+    const backButton = screen.getByRole("button", { name: "Back 30 seconds" });
     expect(backButton.querySelector(".bf-seek-amount")).toHaveTextContent("30");
 
     // Clicking Skip Back skips by the newly selected 30s immediately.
@@ -1454,12 +1456,12 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
     expect(time).toBe(40);
 
     // Hovering Skip Forward and picking 45s updates live skip & double-tap gesture.
-    await user.hover(screen.getByRole("button", { name: "Forward 10s" }));
+    await user.hover(screen.getByRole("button", { name: "Forward 10 seconds" }));
     const forwardPill = await screen.findByRole("menu", { name: "Skip forward interval" });
     expect(forwardPill).toBeVisible();
     await user.click(within(forwardPill).getByRole("menuitemradio", { name: "45s" }));
     expect(
-      screen.getByRole("button", { name: "Forward 45s" }).querySelector(".bf-seek-amount"),
+      screen.getByRole("button", { name: "Forward 45 seconds" }).querySelector(".bf-seek-amount"),
     ).toHaveTextContent("45");
 
     const stage = screen.getByTestId("stage");
@@ -1474,13 +1476,13 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
     // Persists per profile across remount/reload, while another profile keeps defaults.
     first.unmount();
     const second = render(<Harness extra={{ profileID: "profile-a" }} />);
-    expect(screen.getByRole("button", { name: "Back 30s" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Forward 45s" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back 30 seconds" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Forward 45 seconds" })).toBeInTheDocument();
     second.unmount();
 
     render(<Harness extra={{ profileID: "profile-b" }} />);
-    expect(screen.getByRole("button", { name: "Back 10s" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Forward 10s" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back 10 seconds" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Forward 10 seconds" })).toBeInTheDocument();
   });
 
   it("keeps Tab moving between primary transport buttons and opens skip interval options via ArrowUp", async () => {
@@ -1488,8 +1490,8 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
     render(<Harness extra={{ profileID: "profile-tab" }} />);
 
     const play = screen.getByRole("button", { name: "Play" });
-    const back = screen.getByRole("button", { name: "Back 10s" });
-    const forward = screen.getByRole("button", { name: "Forward 10s" });
+    const back = screen.getByRole("button", { name: "Back 10 seconds" });
+    const forward = screen.getByRole("button", { name: "Forward 10 seconds" });
 
     play.focus();
     expect(play).toHaveFocus();
@@ -1514,7 +1516,7 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
     expect(within(forwardPill).getByRole("menuitemradio", { name: "15s" })).toHaveFocus();
     await user.keyboard("{Enter}");
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Forward 15s" })).toHaveFocus();
+      expect(screen.getByRole("button", { name: "Forward 15 seconds" })).toHaveFocus();
     });
   });
 
@@ -1860,7 +1862,7 @@ describe("PlayerTransport gapless Web Audio playback", () => {
       extra: { audioStage: true, skipForward: 15 },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Forward 15s" }));
+    fireEvent.click(screen.getByRole("button", { name: "Forward 15 seconds" }));
 
     expect(pauseGapless).toHaveBeenCalledWith(video, "m2");
     expect(video.currentTime).toBe(55);

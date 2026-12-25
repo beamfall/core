@@ -145,6 +145,8 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	})
 	ignores := newScanIgnores(req.Root)
 	if state.result.totalFiles == 0 {
+		var unsettled []string
+		var unsettledTimes []time.Time
 		// Only media-named regular files are stat'ed: on a slow share a stat
 		// of every sidecar and folder costs as much as the listing itself.
 		err := walkScanTree(req.Root, func(path string, entry fs.DirEntry, err error) error {
@@ -163,13 +165,35 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 				return nil
 			}
 			info, err := entry.Info()
-			if err == nil && state.isSupportedMediaFile(path, info) && now().Sub(info.ModTime()) >= stabilityWindow {
-				state.result.totalFiles++
+			if err == nil && state.isSupportedMediaFile(path, info) {
+				if settledAt(info.ModTime()) {
+					state.result.totalFiles++
+				} else {
+					unsettled = append(unsettled, path)
+					unsettledTimes = append(unsettledTimes, info.ModTime())
+				}
 			}
 			return nil
 		})
 		if err != nil {
 			return Result{}, err
+		}
+		waited, err := waitForSettling(ctx, unsettledTimes)
+		if err != nil {
+			return Result{}, err
+		}
+		if waited {
+			// A file written to during the wait is still growing: the walk
+			// leaves it out, so the total does too.
+			for _, path := range unsettled {
+				if err := ctx.Err(); err != nil {
+					return Result{}, err
+				}
+				info, err := os.Stat(path)
+				if err == nil && state.isSupportedMediaFile(path, info) && settledAt(info.ModTime()) {
+					state.result.totalFiles++
+				}
+			}
 		}
 	}
 

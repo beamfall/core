@@ -268,6 +268,16 @@ func enqueueAndWake(ctx context.Context, st *store.Store, wake *jobWake, job sto
 	return created, err
 }
 
+// enqueueForChangeAndWake is enqueueAndWake for a scan asked for because files
+// changed, which a scan already under way may have walked past.
+func enqueueForChangeAndWake(ctx context.Context, st *store.Store, wake *jobWake, job store.Job) (store.Job, error) {
+	created, err := st.EnqueueJobForChange(ctx, job)
+	if err == nil {
+		wake.notify()
+	}
+	return created, err
+}
+
 var (
 	listenTCP                                 = net.Listen
 	assertIntegrationHostPermissionVocabulary = integrationhost.AssertPermissionVocabularyInSync
@@ -3876,7 +3886,7 @@ func v1ScanEnqueuer(st *store.Store, wake *jobWake) server.V1ScanEnqueuer {
 		if err != nil {
 			return "", err
 		}
-		created, err := enqueueAndWake(ctx, st, wake, job)
+		created, err := enqueueForChangeAndWake(ctx, st, wake, job)
 		if err != nil {
 			return "", err
 		}
@@ -3947,7 +3957,7 @@ func rootContains(root, path string) bool {
 func enqueueScanJob(ctx context.Context, st *store.Store, logger *slog.Logger, wake *jobWake, libraryID store.LibraryID, root string) {
 	job, err := newScanJob(libraryID, root, time.Now().UTC())
 	if err == nil {
-		_, err = enqueueAndWake(ctx, st, wake, job)
+		_, err = enqueueForChangeAndWake(ctx, st, wake, job)
 	}
 	if err != nil {
 		logger.Warn("scan enqueue failed", "library", string(libraryID), "root", root, "error", err)

@@ -48,6 +48,15 @@ func TestHomeStudioGraphRoundTrip(t *testing.T) {
 	if errs, _ := schema["errors"].([]any); len(errs) != 0 {
 		t.Fatalf("homeFilterSchema errors: %#v", errs)
 	}
+	schemaFields, ok := schema["data"].(map[string]any)["homeFilterSchema"].(map[string]any)["fields"].([]any)
+	if !ok || len(schemaFields) == 0 {
+		t.Fatalf("expected non-empty homeFilterSchema.fields, got %#v", schema["data"])
+	}
+	for _, rawField := range schemaFields {
+		if field, ok := rawField.(map[string]any); ok && field["key"] == "addedAt" {
+			t.Fatalf("homeFilterSchema.fields must not advertise unworkable addedAt field: %#v", schemaFields)
+		}
+	}
 
 	// 3. saveHomeConfig with a custom rules shelf
 	cfg := map[string]any{

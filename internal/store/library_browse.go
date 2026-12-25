@@ -461,7 +461,7 @@ func (s *Store) libraryBrowse(ctx context.Context, filter LibraryFilter, query L
 		result.Items = make([]SourceItem, len(page))
 		for i, c := range page {
 			result.Items[i] = c.item
-			if key := strings.ToLower(c.titleKey()); query.needsBrowseTitleKey() && key != strings.ToLower(c.item.Title) {
+			if key := browseSortKey(c.titleKey()); query.needsBrowseTitleKey() && key != strings.ToLower(c.item.Title) {
 				result.Items[i].BrowseTitleKey = key
 			}
 		}
@@ -696,7 +696,7 @@ func libraryBrowseReleaseDates(ctx context.Context, reader *sql.DB, visible []Li
 		if err := rows.Scan(&id, &ms); err != nil {
 			return err
 		}
-		if day := millisToTime(ms).UTC(); day.Year() > 0 {
+		if day := millisToDate(ms); day.Year() > 0 {
 			byMedia[id] = int64(day.Year())*10000 + int64(day.Month())*100 + int64(day.Day())
 		}
 		return nil
@@ -1075,12 +1075,24 @@ func sortLibraryBrowse(candidates []libraryBrowseCandidate, query LibraryBrowseQ
 	})
 }
 
+// browseSortKey folds the case of A to Z only, as SQLite's NOCASE does. The SQL
+// path sorts with NOCASE to stay on the title index, and a filter that needs
+// this path must not reorder the page it narrows.
+func browseSortKey(value string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, value)
+}
+
 // libraryBrowseByTitle is the title-then-id order every browse sort falls
 // back to: the lower-cased title key, then the Media ID.
 func libraryBrowseByTitle(candidates []libraryBrowseCandidate) func(a, b libraryBrowseCandidate) int {
 	titles := make(map[MediaID]string, len(candidates))
 	for _, c := range candidates {
-		titles[c.item.ID] = strings.ToLower(c.titleKey())
+		titles[c.item.ID] = browseSortKey(c.titleKey())
 	}
 	return func(a, b libraryBrowseCandidate) int {
 		if cmp := strings.Compare(titles[a.item.ID], titles[b.item.ID]); cmp != 0 {
@@ -1235,7 +1247,7 @@ func libraryBrowseTextFields(ctx context.Context, reader *sql.DB, visible []Libr
 					return err
 				}
 				if i, ok := at[id]; ok {
-					candidates[i].fields[key] = strings.ToLower(strings.TrimSpace(value))
+					candidates[i].fields[key] = browseSortKey(strings.TrimSpace(value))
 				}
 				return nil
 			})
@@ -1272,7 +1284,7 @@ func libraryBrowseTextFields(ctx context.Context, reader *sql.DB, visible []Libr
 func sortLibraryBrowseField(candidates []libraryBrowseCandidate, descending bool, byTitle func(a, b libraryBrowseCandidate) int) {
 	keys := make(map[MediaID]string, len(candidates))
 	for _, c := range candidates {
-		keys[c.item.ID] = strings.ToLower(c.field)
+		keys[c.item.ID] = browseSortKey(c.field)
 	}
 	slices.SortFunc(candidates, func(a, b libraryBrowseCandidate) int {
 		ka, kb := keys[a.item.ID], keys[b.item.ID]

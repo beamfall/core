@@ -20,6 +20,9 @@ const ReasonFeedStreamUnavailable = "feed-stream-unavailable"
 // ever reaches a client, a log line or an error string. AuthRef names the
 // Subscription's secure-store credential ("" for public feeds).
 type FeedStream struct {
+	// MediaID names the catalogued Media when it differs from the ID derived
+	// from (LibraryID, Key), such as an adopted download whose file went missing.
+	MediaID   store.MediaID
 	LibraryID store.LibraryID
 	// Key is the registration identity, store.SubscriptionEntryStreamKey; the
 	// registered Media ID is store.ProvisionalMediaID(LibraryID, Key).
@@ -103,6 +106,7 @@ func (s *Service) feedStreamDecision(ctx context.Context, scope auth.Scope, medi
 		entry, sub, found, lookupErr := s.feedEntries.SubscriptionEntryForMedia(ctx, media.ID)
 		if lookupErr == nil && found && entry.EnclosureURL != "" {
 			stream = FeedStream{
+				MediaID:   media.ID,
 				LibraryID: sub.LibraryID,
 				Key:       store.SubscriptionEntryStreamKey(sub.ID, entry.GUID),
 				OriginURL: entry.EnclosureURL,
