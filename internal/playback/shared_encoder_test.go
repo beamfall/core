@@ -215,6 +215,15 @@ func TestSharedEncoderLeaderWithFollowerNotPreempted(t *testing.T) {
 	s.mu.Lock()
 	s.sessions[leader.key] = leader
 	s.sessions[follower.key] = follower
+	// Remove synthetic sessions before newTestSessions's Close() cleanup runs,
+	// even if an assertion fails early; Close() otherwise waits forever on the
+	// synthetic unclosed run channels.
+	t.Cleanup(func() {
+		s.mu.Lock()
+		delete(s.sessions, leader.key)
+		delete(s.sessions, follower.key)
+		s.mu.Unlock()
+	})
 	s.reserveEncoderLocked(leader)
 	s.registerSharedLeaderLocked(leader, rung)
 	s.attachSharedGroupLocked(follower, rung, 1)
@@ -228,10 +237,6 @@ func TestSharedEncoderLeaderWithFollowerNotPreempted(t *testing.T) {
 	// Once the follower detaches, the solo idle leader becomes preemptable.
 	s.detachFromSharedGroupLocked(follower)
 	victim := s.preemptableLocked(newcomer, PriorityForeground, now)
-	// Clear synthetic sessions before t.Cleanup calls Close(), which would
-	// otherwise wait forever on the synthetic unclosed run channels.
-	delete(s.sessions, leader.key)
-	delete(s.sessions, follower.key)
 	s.mu.Unlock()
 	if victim != leader {
 		t.Fatalf("preemptableLocked after follower detached = %v, want leader", victim)
