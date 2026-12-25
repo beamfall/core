@@ -8,7 +8,7 @@ Unlinking an OIDC subject revokes the Devices enrolled through it. Devices enrol
 
 ## What changes
 
-The owner chose to revoke every such Device and its sessions once, at upgrade (migration 0200). Their users sign in again, including users whose subject was never unlinked. Leaving them for manual revocation was rejected.
+The owner chose to revoke every such Device and its sessions once, at upgrade (migration 0202). Their users sign in again, including users whose subject was never unlinked. Leaving them for manual revocation was rejected.
 
 ## Impact
 

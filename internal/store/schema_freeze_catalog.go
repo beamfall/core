@@ -283,17 +283,17 @@ package store
 // CORE-5034 adds 0198_library_watch_history, one defaulted integer column on
 // library read with the Library list and by one primary-key lookup per playback
 // report, off the entity-query hot path.
-// CORE-5068 adds 0199_device_oidc_subject_key on device for OIDC unlink
+// CORE-5068 adds 0200_device_oidc_subject_key on device for OIDC unlink
 // revocation, off the entity-query hot path.
-// CORE-5068 adds 0200_integration_session_hash, verified by session primary
+// CORE-5068 adds 0201_integration_session_hash, verified by session primary
 // key only during compatibility authentication, outside entity queries.
-// CORE-5068 adds 0201_revoke_unattributed_oidc_devices, a one-time data
+// CORE-5068 adds 0202_revoke_unattributed_oidc_devices, a one-time data
 // revocation with no schema or query change.
-// ADR-0258 adds 0202_file_management: library_file_policy, op_batch_path_item,
+// ADR-0258 adds 0203_file_management: library_file_policy, op_batch_path_item,
 // and two defaulted tag-writeback tracking columns on media_file, all off the
 // entity-query hot path.
-// CORE-5053 adds 0203_offline_pack_lease_meter on download grants only,
+// CORE-5053 adds 0204_offline_pack_lease_meter on download grants only,
 // outside entity queries.
-// CORE-5048 adds 0204_media_fts_update_when, adding WHEN old.title <> new.title
+// CORE-5048 adds 0205_media_fts_update_when, adding WHEN old.title <> new.title
 // to the media_fts_update trigger so unchanged title updates skip FTS5 rewrites.
 const schemaFreezeCatalogMigrations = 195

@@ -197,7 +197,7 @@ func TestIntegrationSessionMigrationPreservesLegacyRows(t *testing.T) {
 		VALUES ('legacy-offer', 'legacy-session', 'legacy-device', 'legacy-profile', 'legacy-media', 0, 2, 1);`); err != nil {
 		t.Fatal(err)
 	}
-	preHash := migrationsBefore(t, catalogMigrations, "migrate/catalog", "0199")
+	preHash := migrationsBefore(t, catalogMigrations, "migrate/catalog", "0200")
 	if err := migrate(ctx, slog.Default(), db, dbPath, "catalog", preHash, "migrate/catalog", backupDir); err != nil {
 		t.Fatal(err)
 	}
