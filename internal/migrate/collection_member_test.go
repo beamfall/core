@@ -222,7 +222,7 @@ func TestImportCollectionMemberListedTwiceKeepsFirstPosition(t *testing.T) {
 type plainCipher struct{}
 
 func (plainCipher) UnsealDBFile(_ context.Context, _ store.LibraryID, sealed, working string) error {
-	data, err := os.ReadFile(sealed)
+	data, err := os.ReadFile(sealed) //nolint:gosec // G304: a path the store made in the test directory.
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -232,7 +232,7 @@ func (plainCipher) UnsealDBFile(_ context.Context, _ store.LibraryID, sealed, wo
 	if err := os.MkdirAll(filepath.Dir(working), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(working, data, 0o600)
+	return os.WriteFile(working, data, 0o600) //nolint:gosec // G703: a path the store made in the test directory.
 }
 
 func (c plainCipher) SealDBFile(ctx context.Context, id store.LibraryID, working, sealed string) error {

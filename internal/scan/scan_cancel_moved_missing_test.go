@@ -78,7 +78,9 @@ func TestRescanCancelledAnywhereCountsMovedAndMissing(t *testing.T) {
 					if result.interrupted != nil {
 						cp = *result.interrupted
 					}
-					st.Close()
+					if err := st.Close(); err != nil {
+						t.Fatal(err)
+					}
 					st = storetest.OpenAt(t, dir)
 					if result, err = scan(t.Context(), st, req, &cp, started); err != nil {
 						t.Fatal(err)
@@ -87,7 +89,9 @@ func TestRescanCancelledAnywhereCountsMovedAndMissing(t *testing.T) {
 				if got := counts(result); got != want {
 					t.Errorf("cancel at %d: seen/added/changed/imported/missing = %v, want %v", at, got, want)
 				}
-				st.Close()
+				if err := st.Close(); err != nil {
+					t.Fatal(err)
+				}
 			}
 		})
 	}
