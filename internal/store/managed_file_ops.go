@@ -2707,36 +2707,42 @@ func restoredMediaRowMatchesDisk(ctx context.Context, libraryRoot *os.Root, orig
 	if libraryRoot == nil {
 		return false
 	}
-	rel := originalRel
-	if len(row.path) > len(aliasPath) {
-		rel = filepath.Join(originalRel, row.path[len(aliasPath)+1:])
-	}
+	matches, err := mediaRowMatchesFile(ctx, libraryRoot, filepath.Join(originalRel, row.path[min(len(aliasPath), len(row.path)):]), row)
+	return err == nil && matches
+}
+
+// mediaRowMatchesFile compares the bytes of the file at rel with row. An error
+// means that they could not be compared.
+func mediaRowMatchesFile(ctx context.Context, libraryRoot *os.Root, rel string, row managedMediaRow) (bool, error) {
 	if err := managedParentsAreDirectories(libraryRoot, rel); err != nil {
-		return false
+		return false, err
 	}
 	info, err := libraryRoot.Lstat(rel)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
+	if err != nil {
+		return false, err
 	}
 	file, err := libraryRoot.Open(rel)
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer file.Close()
 	openedInfo, err := file.Stat()
-	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
-		return false
+	if err != nil {
+		return false, err
 	}
+	if !info.Mode().IsRegular() || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+		return false, errManagedPathIdentity
+	}
+	var fingerprint string
 	switch {
 	case strings.HasPrefix(row.fingerprint, "sample1:"):
-		fp, err := SampleMediaFileContentAt(ctx, file, openedInfo.Size())
-		return err == nil && fp == row.fingerprint
+		fingerprint, err = SampleMediaFileContentAt(ctx, file, openedInfo.Size())
 	case strings.HasPrefix(row.fingerprint, "sha256:"):
-		fp, err := HashMediaFileContentReader(ctx, file)
-		return err == nil && fp == row.fingerprint
+		fingerprint, err = HashMediaFileContentReader(ctx, file)
 	default:
-		return false
+		err = errors.ErrUnsupported
 	}
+	return err == nil && fingerprint == row.fingerprint, err
 }
 
 // restoreManagedMediaAliasesTx brings back deleted rows across all root alias

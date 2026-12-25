@@ -489,8 +489,8 @@ func mediaAtPathsTx(ctx context.Context, tx *sql.Tx, paths []string) ([]MediaID,
 
 // markStaleTarget marks the live rows at to missing, whichever way they spell
 // their root: the move that from came by found nothing there on disk.
-func (p *libraryPlaces) markStaleTarget(ctx context.Context, tx *sql.Tx, from, to ownedPath, foldFrom, foldTo bool, now time.Time) error {
-	moving, err := p.liveFingerprints(ctx, tx, from, "file", foldFrom)
+func (p *libraryPlaces) markStaleTarget(ctx context.Context, tx *sql.Tx, from []string, to ownedPath, foldFrom, foldTo bool, now time.Time) error {
+	moving, err := liveFingerprints(ctx, tx, from, "file", foldFrom)
 	if err != nil {
 		return err
 	}
@@ -502,9 +502,78 @@ func (p *libraryPlaces) markStaleTarget(ctx context.Context, tx *sql.Tx, from, t
 	return nil
 }
 
-func (p *libraryPlaces) liveFingerprints(ctx context.Context, tx *sql.Tx, own ownedPath, kind string, foldCase bool) (map[string]bool, error) {
+// clearFoundTarget readies the paths at to for the live rows at from, whose files
+// an undo found back there already. Another live row at such a path is stale, and
+// is marked missing, only when the bytes there are of the row that returns and not
+// of it. Otherwise free is false and no row changes.
+func (p *libraryPlaces) clearFoundTarget(ctx context.Context, tx *sql.Tx, from []string, to ownedPath, kind string, foldFrom, foldTo bool, now time.Time) (free bool, err error) {
+	moving, returning := map[string]bool{}, map[string][]managedMediaRow{}
+	for _, base := range from {
+		rows, err := managedMediaRows(ctx, tx, base, kind, foldFrom, `missing_at_ms IS NULL`)
+		if err != nil {
+			return false, err
+		}
+		for _, row := range rows {
+			key := nameKey(row.path[len(base):], foldTo, foldTo)
+			moving[row.fingerprint] = true
+			returning[key] = append(returning[key], row)
+		}
+	}
+	if len(moving) == 0 {
+		return true, nil
+	}
+	realRoot := p.roots[to.root].real
+	rel, err := managedRootRelative(realRoot, to.real)
+	if err != nil {
+		return false, err
+	}
+	var root *os.Root
+	defer func() {
+		if root != nil {
+			_ = root.Close()
+		}
+	}()
+	var stale []string
+	for _, base := range p.spellings(to) {
+		rows, err := managedMediaRows(ctx, tx, base, kind, foldTo, `missing_at_ms IS NULL`)
+		if err != nil {
+			return false, err
+		}
+		for _, row := range rows {
+			below := row.path[len(base):]
+			back := returning[nameKey(below, foldTo, foldTo)]
+			if moving[row.fingerprint] || len(back) == 0 {
+				continue
+			}
+			if root == nil {
+				if root, err = os.OpenRoot(realRoot); err != nil {
+					return false, err
+				}
+			}
+			isBack := slices.ContainsFunc(back, func(row managedMediaRow) bool {
+				matches, err := mediaRowMatchesFile(ctx, root, filepath.Join(rel, below), row)
+				return err == nil && matches
+			})
+			if !isBack {
+				return false, ctx.Err()
+			}
+			if matches, err := mediaRowMatchesFile(ctx, root, filepath.Join(rel, below), row); err != nil || matches {
+				return false, ctx.Err()
+			}
+			stale = append(stale, row.path)
+		}
+	}
+	for _, path := range stale {
+		if err := markStaleManagedMediaMissingTx(ctx, tx, path, "file", foldTo, now, moving); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func liveFingerprints(ctx context.Context, tx *sql.Tx, paths []string, kind string, foldCase bool) (map[string]bool, error) {
 	found := map[string]bool{}
-	for _, path := range p.spellings(own) {
+	for _, path := range paths {
 		rows, err := managedMediaRows(ctx, tx, path, kind, foldCase, `missing_at_ms IS NULL`)
 		if err != nil {
 			return nil, err
@@ -521,7 +590,7 @@ func (p *libraryPlaces) liveFingerprints(ctx context.Context, tx *sql.Tx, own ow
 // Without vacant, something was at to before, so the rows there may be of files
 // that are on disk, and stay.
 func (p *libraryPlaces) repointManagedMedia(ctx context.Context, tx *sql.Tx, from, to ownedPath, kind string, foldFrom, foldTo, vacant bool, now time.Time) ([]string, error) {
-	moving, err := p.liveFingerprints(ctx, tx, from, kind, foldFrom)
+	moving, err := liveFingerprints(ctx, tx, p.spellings(from), kind, foldFrom)
 	if err != nil {
 		return nil, err
 	}

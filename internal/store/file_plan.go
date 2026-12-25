@@ -1987,7 +1987,7 @@ func (s *Store) FilePlanApply(
 					}
 				}
 				moved.add(om.oldPath, om.newPath, plan.foldsCase[filepath.Dir(om.oldPath)], om.companions)
-				if err := places.markStaleTarget(ctx, tx, src, dst, s.managedPathFoldsCase(om.oldPath), s.managedPathFoldsCase(om.newPath), now); err != nil {
+				if err := places.markStaleTarget(ctx, tx, places.spellings(src), dst, s.managedPathFoldsCase(om.oldPath), s.managedPathFoldsCase(om.newPath), now); err != nil {
 					rollbackAll()
 					return BulkOpBatch{}, nil, err
 				}

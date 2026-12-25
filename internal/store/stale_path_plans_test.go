@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -122,70 +123,142 @@ func TestPlanAndUndoOntoExternallyDeletedPath(t *testing.T) {
 	}
 }
 
-// TestUndoOfFileMovedBackByHand: the bytes at the old path tell whether the
-// other file listed there is gone or is the one on disk.
-func TestUndoOfFileMovedBackByHand(t *testing.T) {
-	for _, own := range []bool{false, true} {
-		t.Run(fmt.Sprintf("listed file is there %v", own), func(t *testing.T) {
-			st, root, filter := setupManagedStalePathTest(t)
-			source, target := filepath.Join(root, "in", "a.mkv"), filepath.Join(root, "out", "a.mkv")
-			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
-				t.Fatal(err)
-			}
-			list := func(title, body string, fingerprint func(string) (string, error)) string {
-				t.Helper()
-				sample := filepath.Join(t.TempDir(), "a.mkv")
-				if err := os.WriteFile(sample, []byte(body), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				imp := versionImport("library-local", source, title)
-				var err error
-				if imp.ContentFingerprint, err = fingerprint(sample); err != nil {
-					t.Fatal(err)
-				}
-				if _, _, err := st.ImportMediaFile(t.Context(), imp); err != nil {
-					t.Fatal(err)
-				}
-				return imp.ContentFingerprint
-			}
-			if err := os.MkdirAll(filepath.Dir(source), 0o750); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(source, []byte("moved"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			sampled := func(path string) (string, error) {
-				return SampleMediaFileContentChecked(t.Context(), path, nil)
-			}
-			moved := list("Moved", "moved", sampled)
-			batch := applyStaleTestPlan(t, st, FilePlanRequest{Kind: FilePlanMove, Paths: []string{source}, DestinationFolder: filepath.Dir(target)}, filter)
-			assertMediaFileState(t, st, moved, target, false)
+// listTestFile lists a file with these bytes at path, whatever is on disk there.
+func listTestFile(t *testing.T, st *Store, path, body string, fingerprint func(string) (string, error)) string {
+	t.Helper()
+	sample := filepath.Join(t.TempDir(), "sample")
+	if err := os.WriteFile(sample, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	imp := versionImport("library-local", path, filepath.Base(path)+" "+body)
+	var err error
+	if imp.ContentFingerprint, err = fingerprint(sample); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ImportMediaFile(t.Context(), imp); err != nil {
+		t.Fatal(err)
+	}
+	return imp.ContentFingerprint
+}
 
-			body := "gone"
-			if own {
-				body = "moved"
-			}
-			there := list("There", body, HashMediaFileContent)
-			if err := os.Rename(target, source); err != nil {
+// TestUndoOfMoveUndoneByHand: the bytes at an old path tell whether the other
+// file listed there is gone or is the one on disk.
+func TestUndoOfMoveUndoneByHand(t *testing.T) {
+	sampled := func(path string) (string, error) {
+		return SampleMediaFileContentChecked(t.Context(), path, nil)
+	}
+	for _, kind := range []string{"file", "folder"} {
+		for _, own := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, listed file is there %v", kind, own), func(t *testing.T) {
+				st, root, filter := setupManagedStalePathTest(t)
+				source, target := filepath.Join(root, "in", "set"), filepath.Join(root, "out", "set")
+				req := FilePlanRequest{Kind: FilePlanMove, Paths: []string{source}, DestinationFolder: filepath.Dir(target)}
+				names := []string{"a.mkv", "b.mkv"}
+				from, to, made := source, target, filepath.Dir(target)
+				if kind == "file" {
+					names = names[:1]
+					from, to, made = filepath.Join(source, "a.mkv"), filepath.Join(target, "a.mkv"), target
+					req.Paths, req.DestinationFolder = []string{from}, target
+				}
+				for _, dir := range []string{source, made} {
+					if err := os.MkdirAll(dir, 0o750); err != nil {
+						t.Fatal(err)
+					}
+				}
+				moved := map[string]string{}
+				for _, name := range names {
+					path := filepath.Join(source, name)
+					if err := os.WriteFile(path, []byte("moved "+name), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					moved[name] = listTestFile(t, st, path, "moved "+name, sampled)
+				}
+				batch := applyStaleTestPlan(t, st, req, filter)
+
+				body := "gone"
+				if own {
+					body = "moved a.mkv"
+				}
+				there := listTestFile(t, st, filepath.Join(source, "a.mkv"), body, HashMediaFileContent)
+				// No file comes back to this path, so the undo has no say in it.
+				beside := listTestFile(t, st, filepath.Join(source, "c.mkv"), "beside", HashMediaFileContent)
+				if err := os.Rename(to, from); err != nil {
+					t.Fatal(err)
+				}
+				undone, err := st.UndoBatch(t.Context(), batch.ID, filter, time.Now().UTC())
+				if err != nil {
+					t.Fatalf("UndoBatch: %v", err)
+				}
+				var problems []UndoProblem
+				listed := source
+				if own {
+					problems, listed = []UndoProblem{{Path: from, Reason: undoUnlistedReason}}, target
+				}
+				if !slices.Equal(undone.NotRestored, problems) {
+					t.Errorf("not restored: %+v, want %+v", undone.NotRestored, problems)
+				}
+				for name, fingerprint := range moved {
+					assertMediaFileState(t, st, fingerprint, filepath.Join(listed, name), false)
+				}
+				assertMediaFileState(t, st, there, filepath.Join(source, "a.mkv"), !own)
+				assertMediaFileState(t, st, beside, filepath.Join(source, "c.mkv"), false)
+			})
+		}
+	}
+}
+
+// TestUndoWhenTheTargetLibraryIsGone: the row of a moved file outlives the
+// folder it is in being taken out of its Library, and goes back with the file.
+func TestUndoWhenTheTargetLibraryIsGone(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("Library deleted %v", deleted), func(t *testing.T) {
+			st, root, filter := setupManagedStalePathTest(t)
+			second, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
 				t.Fatal(err)
 			}
-			undone, err := st.UndoBatch(t.Context(), batch.ID, filter, time.Now().UTC())
+			library, err := st.CreateLibrary(t.Context(), "Second", false, "", "profile-default")
 			if err != nil {
-				t.Fatalf("UndoBatch: %v", err)
+				t.Fatal(err)
 			}
-			if own {
-				if len(undone.NotRestored) != 1 || undone.NotRestored[0] != (UndoProblem{Path: source, Reason: undoUnlistedReason}) {
-					t.Errorf("not restored: %+v", undone.NotRestored)
+			if err := st.SetLibraryRoots(t.Context(), library.ID, []string{second}); err != nil {
+				t.Fatal(err)
+			}
+			source, target := filepath.Join(root, "a.mkv"), filepath.Join(second, "a.mkv")
+			moving := writeStaleTestFile(t, st, source, "Moving")
+			batch := applyStaleTestPlan(t, st, FilePlanRequest{
+				Kind: FilePlanMove, Paths: []string{source}, DestinationLibrary: library.ID, DestinationFolder: second,
+			}, filter)
+			gone := staleTestFile(t, st, source, "Gone")
+			if deleted {
+				err = st.DeleteLibrary(t.Context(), library.ID)
+			} else {
+				err = st.SetLibraryRoots(t.Context(), library.ID, []string{t.TempDir()})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			undone, err := st.UndoBatch(t.Context(), batch.ID, filter, time.Now().UTC())
+			if deleted {
+				if err == nil || !strings.Contains(err.Error(), "batch touches a hidden library") {
+					t.Fatalf("undone = %+v, %v; want a refusal", undone, err)
 				}
-				assertMediaFileState(t, st, moved, target, false)
-				assertMediaFileState(t, st, there, source, false)
+				if _, err := os.Stat(target); err != nil {
+					t.Error(err)
+				}
+				assertMediaFileState(t, st, moving.ContentFingerprint, target, false)
+				assertMediaFileState(t, st, gone.ContentFingerprint, source, false)
 				return
 			}
-			if len(undone.NotRestored) != 0 {
-				t.Errorf("not restored: %+v", undone.NotRestored)
+			if err != nil || len(undone.NotRestored) != 0 {
+				t.Fatalf("undone = %+v, %v", undone, err)
 			}
-			assertMediaFileState(t, st, moved, source, false)
-			assertMediaFileState(t, st, there, source, true)
+			if _, err := os.Stat(source); err != nil {
+				t.Error(err)
+			}
+			assertMediaFileState(t, st, moving.ContentFingerprint, source, false)
+			assertMediaFileState(t, st, gone.ContentFingerprint, source, true)
 		})
 	}
 }
