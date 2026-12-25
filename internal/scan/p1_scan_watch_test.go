@@ -71,6 +71,8 @@ func TestScanAdmitEntryFutureMtimeBoundedStabilityCheck(t *testing.T) {
 	if err := os.Chtimes(file, future, future); err != nil {
 		t.Fatalf("Chtimes: %v", err)
 	}
+	// Without a ctime, only watching the file tells whether it is finished.
+	stubChangeTimes(t, map[string]time.Time{"skewed.mp4": {}})
 
 	st := storetest.Open(t)
 	logs := captureScanWarnings(t)

@@ -155,10 +155,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	if state.result.totalFiles == 0 {
 		var unsettled []string
 		var unsettledTimes []time.Time
-		// The walk decides on a file with a future time; count it here.
-		counts := func(info fs.FileInfo) bool {
-			age := now().Sub(info.ModTime())
-			return age < 0 || age >= stabilityWindow
+		// The walk decides on a file whose times tell nothing; count it here.
+		counts := func(path string, info fs.FileInfo) (written time.Time, settled bool) {
+			current := now()
+			written, ok := lastWritten(path, info, current)
+			return written, !ok || current.Sub(written) >= stabilityWindow
 		}
 		// Only media-named regular files are stat'ed: on a slow share a stat
 		// of every sidecar and folder costs as much as the listing itself.
@@ -179,11 +180,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			}
 			info, err := entry.Info()
 			if err == nil && state.isSupportedMediaFile(path, info) {
-				if counts(info) {
+				if written, settled := counts(path, info); settled {
 					state.result.totalFiles++
 				} else {
 					unsettled = append(unsettled, path)
-					unsettledTimes = append(unsettledTimes, info.ModTime())
+					unsettledTimes = append(unsettledTimes, written)
 				}
 			}
 			return nil
@@ -203,8 +204,10 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 					return Result{}, err
 				}
 				info, err := os.Stat(path)
-				if err == nil && state.isSupportedMediaFile(path, info) && counts(info) {
-					state.result.totalFiles++
+				if err == nil && state.isSupportedMediaFile(path, info) {
+					if _, settled := counts(path, info); settled {
+						state.result.totalFiles++
+					}
 				}
 			}
 		}

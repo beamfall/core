@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -22,16 +23,34 @@ func setFileTime(t *testing.T, path string, at time.Time) {
 	}
 }
 
+// stubChangeTimes sets the ctime that a scan reads for each file by name; a zero
+// time is a file system without one. Other files keep theirs.
+func stubChangeTimes(t *testing.T, changed map[string]time.Time) {
+	t.Helper()
+	previous := walkedIdentity
+	walkedIdentity = func(path string, info fs.FileInfo) store.FileIdentity {
+		identity := previous(path, info)
+		if at, ok := changed[filepath.Base(path)]; ok {
+			identity.CtimeNS = 0
+			if !at.IsZero() {
+				identity.CtimeNS = at.UnixNano()
+			}
+		}
+		return identity
+	}
+	t.Cleanup(func() { walkedIdentity = previous })
+}
+
 // The preview and the scan take the same files: a settled one with a future
 // time counts, one that is still being written does not, and a catalogued one
 // that is being written is not missing.
 func TestPreviewTakesTheFilesThatTheScanTakes(t *testing.T) {
-	previous, realIdentity := futureMtimeStabilityWait, walkedIdentity
+	previous := futureMtimeStabilityWait
 	futureMtimeStabilityWait = 10 * time.Millisecond
 	// The clip is still being written, so waiting does not settle it.
 	sleep := settleSleep
 	settleSleep = func(context.Context, time.Duration) error { return nil }
-	t.Cleanup(func() { futureMtimeStabilityWait, walkedIdentity, settleSleep = previous, realIdentity, sleep })
+	t.Cleanup(func() { futureMtimeStabilityWait, settleSleep = previous, sleep })
 	root, st, paths := seedScannedLibrary(t, 2)
 	ctx, future := context.Background(), time.Now().Add(2*time.Hour)
 	settled := writeScanFile(t, root, "future.mp4", []byte("done"))
@@ -40,6 +59,10 @@ func TestPreviewTakesTheFilesThatTheScanTakes(t *testing.T) {
 	setFileTime(t, growing, future)
 	setFileTime(t, paths[0], future)
 	setFileTime(t, paths[1], time.Now())
+	stubChangeTimes(t, map[string]time.Time{
+		filepath.Base(settled): {}, filepath.Base(growing): {}, filepath.Base(paths[0]): time.Now().Add(-time.Hour),
+	})
+	stubbed := walkedIdentity
 	// Writes to one file go on while the walk watches it.
 	walkedIdentity = func(path string, info fs.FileInfo) store.FileIdentity {
 		if path == growing {
@@ -48,7 +71,7 @@ func TestPreviewTakesTheFilesThatTheScanTakes(t *testing.T) {
 			}
 			setFileTime(t, growing, future)
 		}
-		return realIdentity(path, info)
+		return stubbed(path, info)
 	}
 
 	preview, err := PreviewRoots(ctx, st, "library-local", []string{root}, 0, ImagesBesideMedia)
@@ -82,6 +105,7 @@ func TestLocalArtworkWithAFutureTimeIsUsed(t *testing.T) {
 	root := t.TempDir()
 	writeScanFile(t, root, "Clip/Clip.mkv", []byte("video bytes"))
 	setFileTime(t, writeScanFile(t, root, "Clip/poster.jpg", jpegBytes("poster")), time.Now().Add(2*time.Hour))
+	stubChangeTimes(t, map[string]time.Time{"poster.jpg": time.Now().Add(-time.Hour)})
 	st := storetest.Open(t)
 	svc := artwork.NewService(st, &copyingArtworkTools{}, t.TempDir())
 	id := mediaIDForPath(t, scanWithArtwork(t, st, root, nil, svc), "Clip.mkv")

@@ -282,19 +282,35 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	}, nil
 }
 
+// clockAheadLimit is how far ahead of the clock a ctime may be and still come
+// from a share whose own clock runs fast. Beyond it the clock is simply wrong,
+// and waiting for it would keep a file out for days or years.
+const clockAheadLimit = 24 * time.Hour
+
+// lastWritten returns the time to tell a file's age by. An mtime ahead of the
+// clock tells nothing: a camera can have set it. The ctime then says when the
+// file last changed. A ctime that is ahead too comes from a share whose clock
+// runs fast, so the file can still be growing and has to wait until the clock
+// has passed it. ok is false when neither time tells, as on a system or file
+// system without a ctime.
+func lastWritten(path string, info fs.FileInfo, current time.Time) (written time.Time, ok bool) {
+	if !info.ModTime().After(current) {
+		return info.ModTime(), true
+	}
+	ctime := walkedIdentity(path, info).CtimeNS
+	written = time.Unix(0, ctime)
+	return written, ctime > 0 && written.Sub(current) <= clockAheadLimit
+}
+
+// futureMtimeStabilityWait is how long settledFile watches a file whose times
+// tell nothing.
 var futureMtimeStabilityWait = 100 * time.Millisecond
 
 // settledFile reports whether a file is no longer being written. The scan and
 // its preview both ask it, so they agree on the files they take.
 func settledFile(ctx context.Context, path string, initial fs.FileInfo, current time.Time) bool {
-	if !initial.ModTime().After(current) {
-		return current.Sub(initial.ModTime()) >= stabilityWindow
-	}
-	// The clock that set a future time says nothing about the file's age. A
-	// ctime older than the window means no recent write, so only a recently
-	// changed file pays the wait.
-	if ctime := walkedIdentity(path, initial).CtimeNS; ctime != 0 && current.Sub(time.Unix(0, ctime)) >= stabilityWindow {
-		return true
+	if written, ok := lastWritten(path, initial, current); ok {
+		return current.Sub(written) >= stabilityWindow
 	}
 	timer := time.NewTimer(futureMtimeStabilityWait)
 	defer timer.Stop()

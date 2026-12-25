@@ -287,6 +287,7 @@ func checkLabelledRecovery(t *testing.T, mode string) {
 	case "future anchor":
 		// One scan is enough: the clock is wrong, and the file is settled.
 		setFileTime(t, path, time.Now().Add(2*time.Hour))
+		stubChangeTimes(t, map[string]time.Time{filepath.Base(path): time.Now().Add(-time.Hour)})
 	default:
 		run(mode == "failed probe")
 	}
