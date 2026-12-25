@@ -2721,6 +2721,10 @@ func mediaRowMatchesFile(ctx context.Context, libraryRoot *os.Root, rel string, 
 	if err != nil {
 		return false, err
 	}
+	// Opening a FIFO waits for a writer, whatever ctx says.
+	if !info.Mode().IsRegular() {
+		return false, errManagedPathIdentity
+	}
 	file, err := libraryRoot.Open(rel)
 	if err != nil {
 		return false, err
@@ -2730,7 +2734,7 @@ func mediaRowMatchesFile(ctx context.Context, libraryRoot *os.Root, rel string, 
 	if err != nil {
 		return false, err
 	}
-	if !info.Mode().IsRegular() || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+	if !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
 		return false, errManagedPathIdentity
 	}
 	var fingerprint string
