@@ -907,6 +907,39 @@ gate_step_reuse_browsers_dir() {  # -> the Playwright browser directory; non-zer
   printf '%s\n' "$dir"
 }
 
+gate_step_reuse_toolchain() {
+  printf 'npm=%s\n' "$(npm --version 2>/dev/null)"
+  printf 'browsers=%s\n' "$1"
+  printf 'ffmpeg=%s %s\n' "$(command -v ffmpeg 2>/dev/null)" "$(ffmpeg -version 2>/dev/null | head -n 1)"
+  printf 'ffprobe=%s %s\n' "$(command -v ffprobe 2>/dev/null)" "$(ffprobe -version 2>/dev/null | head -n 1)"
+  printf 'host=%s\n' "$(uname -sm 2>/dev/null)"
+  printf 'go=%s\n' "$(go version 2>/dev/null)"
+  printf 'goenv=%s\n' "$(go env GOOS GOARCH CGO_ENABLED GOFLAGS GOEXPERIMENT 2>/dev/null | tr '\n' ' ')"
+  printf 'node=%s\n' "$(node --version 2>/dev/null)"
+  printf 'golangci-lint=%s\n' "$(golangci-lint version 2>/dev/null | head -n 1)"
+  printf 'python=%s\n' "$(python3 --version 2>&1)"
+  printf 'bash=%s\n' "$(bash --version 2>/dev/null | head -n 1)"
+  printf 'git=%s\n' "$(git --version 2>/dev/null)"
+}
+
+gate_step_reuse_static_toolchain() {
+  if [ -z "${GATE_STEP_REUSE_TOOLCHAIN_CACHE+x}" ]; then
+    GATE_STEP_REUSE_TOOLCHAIN_CACHE="$(
+      printf 'npm=%s\n' "$(npm --version 2>/dev/null)"
+      printf 'ffmpeg=%s %s\n' "$(command -v ffmpeg 2>/dev/null)" "$(ffmpeg -version 2>/dev/null | head -n 1)"
+      printf 'ffprobe=%s %s\n' "$(command -v ffprobe 2>/dev/null)" "$(ffprobe -version 2>/dev/null | head -n 1)"
+      printf 'host=%s\n' "$(uname -sm 2>/dev/null)"
+      printf 'go=%s\n' "$(go version 2>/dev/null)"
+      printf 'goenv=%s\n' "$(go env GOOS GOARCH CGO_ENABLED GOFLAGS GOEXPERIMENT 2>/dev/null | tr '\n' ' ')"
+      printf 'node=%s\n' "$(node --version 2>/dev/null)"
+      printf 'golangci-lint=%s\n' "$(golangci-lint version 2>/dev/null | head -n 1)"
+      printf 'python=%s\n' "$(python3 --version 2>&1)"
+      printf 'bash=%s\n' "$(bash --version 2>/dev/null | head -n 1)"
+      printf 'git=%s\n' "$(git --version 2>/dev/null)"
+    )"
+  fi
+}
+
 gate_step_reuse_material() {  # <step> <command> <policy> -> everything the key covers
   local name="$1" rerun="$2" policy="$3" tree base="-" head="-" gowork
   local built="-" lock="-" browsers="-" index="-" lane="-"
@@ -948,18 +981,13 @@ gate_step_reuse_material() {  # <step> <command> <policy> -> everything the key 
     "$name" "$rerun" "${GATE_MODE:-}" "$lane" "$tree" "$index" "$base" "$head"
   printf 'built=%s\n' "$built"
   printf 'node_modules=%s\n' "$lock"
-  printf 'npm=%s\n' "$(npm --version 2>/dev/null)"
-  printf 'browsers=%s\n' "$browsers"
-  printf 'ffmpeg=%s %s\n' "$(command -v ffmpeg 2>/dev/null)" "$(ffmpeg -version 2>/dev/null | head -n 1)"
-  printf 'ffprobe=%s %s\n' "$(command -v ffprobe 2>/dev/null)" "$(ffprobe -version 2>/dev/null | head -n 1)"
-  printf 'host=%s\n' "$(uname -sm 2>/dev/null)"
-  printf 'go=%s\n' "$(go version 2>/dev/null)"
-  printf 'goenv=%s\n' "$(go env GOOS GOARCH CGO_ENABLED GOFLAGS GOEXPERIMENT 2>/dev/null | tr '\n' ' ')"
-  printf 'node=%s\n' "$(node --version 2>/dev/null)"
-  printf 'golangci-lint=%s\n' "$(golangci-lint version 2>/dev/null | head -n 1)"
-  printf 'python=%s\n' "$(python3 --version 2>&1)"
-  printf 'bash=%s\n' "$(bash --version 2>/dev/null | head -n 1)"
-  printf 'git=%s\n' "$(git --version 2>/dev/null)"
+  if [ -n "${GATE_STEP_REUSE_TOOLCHAIN_CACHE+x}" ]; then
+    printf '%s\n' "$GATE_STEP_REUSE_TOOLCHAIN_CACHE" | head -n 1
+    printf 'browsers=%s\n' "$browsers"
+    printf '%s\n' "$GATE_STEP_REUSE_TOOLCHAIN_CACHE" | tail -n +2
+  else
+    gate_step_reuse_toolchain "$browsers"
+  fi
   # Per-run bookkeeping is excluded; an unknown variable only ever costs a miss.
   # So are the lane (GATE_PREFLIGHT, keyed above for a mode-bound step) and the
   # variables that say which coordinator lock or machine slot the run holds.
@@ -1051,6 +1079,7 @@ run_step() {
   local reuse_policy="" reuse_material="" reuse_key="" reuse_dir="" reuse_hit=""
   if gate_step_reuse_enabled && reuse_policy="$(gate_step_reuse_policy "$name")" &&
     reuse_dir="$(gate_step_reuse_dir)" &&
+    gate_step_reuse_static_toolchain &&
     reuse_material="$(gate_step_reuse_material "$name" "$rerun" "$reuse_policy")" &&
     reuse_key="$(printf '%s\n' "$reuse_material" | gate_step_reuse_key)"; then
     if reuse_hit="$(gate_step_reuse_lookup "$reuse_dir/$reuse_key" "$reuse_key")"; then
