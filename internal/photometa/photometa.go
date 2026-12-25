@@ -27,9 +27,10 @@
 //     moov/meta, moov/uuid, trak/udta, trak/meta, trak/uuid, moof/udta,
 //     moof/meta, moof/uuid, traf/udta, traf/meta, traf/uuid, top-level
 //     udta/meta and the top-level XMP uuid box renamed "free" and zeroed in
-//     place so no byte offset moves (CORE-4303, CORE-5045). Non-AV timed
-//     metadata tracks (gpmd, camm, rtmd, priv, meta) fail closed with
-//     ErrUnsupported.
+//     place so no byte offset moves (CORE-4303, CORE-5045). Tracks whose
+//     handler or sample entry is outside the audio/video allowlist (including
+//     gpmd, camm, rtmd, priv, meta, mdta, mebx) and fragments (moof) without
+//     verified moov track definitions fail closed with ErrUnsupported.
 //
 // Anything not handled returns (nil, nil) from Strip/StripMovie. Callers with
 // metadata stripping enabled must fail closed on both errors and nil views so

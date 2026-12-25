@@ -2,6 +2,7 @@ package photometa
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 )
 
@@ -24,14 +25,30 @@ var movieFirstBoxes = map[string]bool{
 	"moov": true, "mdat": true, "wide": true, "free": true, "skip": true, "pnot": true,
 }
 
-// timedMetadataTypes are handler and sample-entry fourCCs for non-AV timed
-// metadata tracks that may carry telemetry, GPS, or private camera metadata.
-var timedMetadataTypes = map[string]bool{
-	"gpmd": true,
-	"camm": true,
-	"rtmd": true,
-	"priv": true,
-	"meta": true,
+// safeAVHandlers is the allowlist of track handler types whose samples are
+// pure audio or video. Everything else (including gpmd, camm, rtmd, priv,
+// meta, mdta, text, subt, tmcd) fails closed with ErrUnsupported.
+var safeAVHandlers = map[string]bool{
+	"vide": true,
+	"soun": true,
+}
+
+// safeAVSampleEntries is the allowlist of audio/video sample-entry fourCCs
+// accepted inside stsd. Non-AV or private sample entries (including gpmd, camm,
+// rtmd, priv, meta, mebx, mdta) fail closed with ErrUnsupported.
+var safeAVSampleEntries = map[string]bool{
+	// Video
+	"avc1": true, "avc2": true, "avc3": true, "avc4": true,
+	"hvc1": true, "hev1": true, "dvh1": true, "dvhe": true,
+	"av01": true, "vp08": true, "vp09": true, "mp4v": true,
+	"jpeg": true, "mjpa": true, "mjpb": true,
+	"apch": true, "apcn": true, "apcs": true, "apco": true, "ap4h": true, "ap4x": true,
+	"encv": true,
+	// Audio
+	"mp4a": true, "ac-3": true, "ec-3": true, "alac": true, "flac": true, "Opus": true,
+	"lpcm": true, "sowt": true, "twos": true, "ulaw": true, "alaw": true,
+	"samr": true, "sawb": true, "in24": true, "in32": true, "fl32": true, "fl64": true,
+	"enca": true,
 }
 
 // StripMovie inspects the QuickTime/MP4 clip in src (size bytes) and returns
@@ -43,8 +60,9 @@ var timedMetadataTypes = map[string]bool{
 // and no byte offset moves. It returns (nil, nil) when the bytes do not open
 // with a recognised QuickTime/MP4 top-level box, an error wrapping ErrMalformed
 // when a recognised container does not parse or keeps its moov header
-// zlib-compressed (cmov), and an error wrapping ErrUnsupported when the clip
-// contains a non-AV timed metadata track (gpmd, camm, rtmd, priv, meta).
+// zlib-compressed (cmov), and an error wrapping ErrUnsupported when a track's
+// handler or sample entry is not in the audio/video allowlist or when a
+// fragmented clip (moof) references tracks without verified moov definitions.
 func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 	head := make([]byte, 8)
 	n, err := src.ReadAt(head, 0)
@@ -61,33 +79,49 @@ func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 		return nil, err
 	}
 
-	var targets []box
+	state := &movieScanState{
+		checkedTracks:    map[uint32]bool{},
+		referencedTracks: map[uint32]bool{},
+	}
 	for _, b := range top {
 		switch b.typ {
 		case "udta", "meta":
-			targets = append(targets, b)
+			state.targets = append(state.targets, b)
 		case "uuid":
 			id, err := readUUID(src, b)
 			if err != nil {
 				return nil, err
 			}
 			if bytes.Equal(id, xmpUUID) {
-				targets = append(targets, b)
+				state.targets = append(state.targets, b)
 			}
 		case "moov":
-			if err := collectMovieContainer(src, b, "trak", true, &targets); err != nil {
+			state.hasMoov = true
+			if err := collectMoov(src, b, state); err != nil {
 				return nil, err
 			}
 		case "moof":
-			if err := collectMovieContainer(src, b, "traf", false, &targets); err != nil {
+			state.hasMoof = true
+			if err := collectMoof(src, b, state); err != nil {
 				return nil, err
+			}
+		}
+	}
+
+	if state.hasMoof {
+		if !state.hasMoov {
+			return nil, unsupported("fragmented clip lacks moov track definitions")
+		}
+		for id := range state.referencedTracks {
+			if !state.checkedTracks[id] {
+				return nil, unsupported("fragment references unchecked track %d", id)
 			}
 		}
 	}
 
 	var p plan
 	pos := int64(0)
-	for _, t := range targets {
+	for _, t := range state.targets {
 		p.copyRange(pos, t.start-pos)
 		p.copyRange(t.start, 4)
 		p.literal(freeBoxType)
@@ -99,6 +133,14 @@ func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 	return &View{src: src, pieces: p.pieces, size: p.size}, nil
 }
 
+type movieScanState struct {
+	targets          []box
+	hasMoov          bool
+	hasMoof          bool
+	checkedTracks    map[uint32]bool
+	referencedTracks map[uint32]bool
+}
+
 func readUUID(src io.ReaderAt, b box) ([]byte, error) {
 	if b.end-b.body < 16 {
 		return nil, malformed("clip uuid box too short")
@@ -106,73 +148,180 @@ func readUUID(src io.ReaderAt, b box) ([]byte, error) {
 	return readAt(src, b.body, 16, "clip uuid")
 }
 
-func collectMovieContainer(src io.ReaderAt, parent box, childContainer string, checkMoov bool, targets *[]box) error {
-	children, err := boxes(src, parent.body, parent.end)
+func readTKHDTrackID(src io.ReaderAt, tkhd box) (uint32, error) {
+	if tkhd.end-tkhd.body < 16 {
+		return 0, malformed("clip tkhd box too short")
+	}
+	ver, err := readAt(src, tkhd.body, 1, "clip tkhd version")
+	if err != nil {
+		return 0, err
+	}
+	off := int64(12)
+	if ver[0] == 1 {
+		if tkhd.end-tkhd.body < 24 {
+			return 0, malformed("clip tkhd box too short")
+		}
+		off = 20
+	} else if ver[0] != 0 {
+		return 0, malformed("clip tkhd version %d", ver[0])
+	}
+	raw, err := readAt(src, tkhd.body+off, 4, "clip tkhd track_ID")
+	if err != nil {
+		return 0, err
+	}
+	return binary.BigEndian.Uint32(raw), nil
+}
+
+func readTFHDTrackID(src io.ReaderAt, tfhd box) (uint32, error) {
+	if tfhd.end-tfhd.body < 8 {
+		return 0, malformed("clip tfhd box too short")
+	}
+	raw, err := readAt(src, tfhd.body+4, 4, "clip tfhd track_ID")
+	if err != nil {
+		return 0, err
+	}
+	return binary.BigEndian.Uint32(raw), nil
+}
+
+func collectMoov(src io.ReaderAt, moov box, state *movieScanState) error {
+	children, err := boxes(src, moov.body, moov.end)
 	if err != nil {
 		return err
 	}
 	for _, c := range children {
 		switch c.typ {
 		case "udta", "meta":
-			*targets = append(*targets, c)
+			state.targets = append(state.targets, c)
 		case "uuid":
 			if _, err := readUUID(src, c); err != nil {
 				return err
 			}
-			*targets = append(*targets, c)
+			state.targets = append(state.targets, c)
 		case "cmov":
-			if checkMoov {
-				return malformed("clip compressed moov header")
-			}
-		case childContainer:
-			subChildren, err := boxes(src, c.body, c.end)
-			if err != nil {
+			return malformed("clip compressed moov header")
+		case "trak":
+			if err := collectTrak(src, c, state); err != nil {
 				return err
-			}
-			for _, tc := range subChildren {
-				switch tc.typ {
-				case "udta", "meta":
-					*targets = append(*targets, tc)
-				case "uuid":
-					if _, err := readUUID(src, tc); err != nil {
-						return err
-					}
-					*targets = append(*targets, tc)
-				case "mdia":
-					if checkMoov {
-						if err := checkTimedMetadataTrack(src, tc); err != nil {
-							return err
-						}
-					}
-				}
 			}
 		}
 	}
 	return nil
 }
 
-func checkTimedMetadataTrack(src io.ReaderAt, mdia box) error {
-	children, err := boxes(src, mdia.body, mdia.end)
+func collectTrak(src io.ReaderAt, trak box, state *movieScanState) error {
+	subChildren, err := boxes(src, trak.body, trak.end)
+	if err != nil {
+		return err
+	}
+	var (
+		hasTKHD  bool
+		trackID  uint32
+		verified bool
+	)
+	for _, tc := range subChildren {
+		switch tc.typ {
+		case "udta", "meta":
+			state.targets = append(state.targets, tc)
+		case "uuid":
+			if _, err := readUUID(src, tc); err != nil {
+				return err
+			}
+			state.targets = append(state.targets, tc)
+		case "tkhd":
+			if tc.end-tc.body >= 16 {
+				if id, err := readTKHDTrackID(src, tc); err == nil {
+					hasTKHD = true
+					trackID = id
+				}
+			}
+		case "mdia":
+			ok, err := checkAVTrack(src, tc)
+			if err != nil {
+				return err
+			}
+			verified = ok
+		}
+	}
+	if hasTKHD && verified {
+		state.checkedTracks[trackID] = true
+	}
+	return nil
+}
+
+func collectMoof(src io.ReaderAt, moof box, state *movieScanState) error {
+	children, err := boxes(src, moof.body, moof.end)
 	if err != nil {
 		return err
 	}
 	for _, c := range children {
 		switch c.typ {
+		case "udta", "meta":
+			state.targets = append(state.targets, c)
+		case "uuid":
+			if _, err := readUUID(src, c); err != nil {
+				return err
+			}
+			state.targets = append(state.targets, c)
+		case "traf":
+			subChildren, err := boxes(src, c.body, c.end)
+			if err != nil {
+				return err
+			}
+			hasTFHD := false
+			for _, tc := range subChildren {
+				switch tc.typ {
+				case "udta", "meta":
+					state.targets = append(state.targets, tc)
+				case "uuid":
+					if _, err := readUUID(src, tc); err != nil {
+						return err
+					}
+					state.targets = append(state.targets, tc)
+				case "tfhd":
+					id, err := readTFHDTrackID(src, tc)
+					if err != nil {
+						return err
+					}
+					hasTFHD = true
+					state.referencedTracks[id] = true
+				}
+			}
+			if !hasTFHD {
+				return malformed("clip traf missing tfhd")
+			}
+		}
+	}
+	return nil
+}
+
+// checkAVTrack verifies that an mdia box declares a safe audio/video handler
+// and (when present) only safe audio/video sample entries in stsd. It returns
+// true only when both hdlr and stsd were present and verified.
+func checkAVTrack(src io.ReaderAt, mdia box) (bool, error) {
+	children, err := boxes(src, mdia.body, mdia.end)
+	if err != nil {
+		return false, err
+	}
+	hasHDLR := false
+	hasSTSD := false
+	for _, c := range children {
+		switch c.typ {
 		case "hdlr":
 			if c.end-c.body < 12 {
-				return malformed("clip hdlr box too short")
+				return false, malformed("clip hdlr box too short")
 			}
 			ht, err := readAt(src, c.body+8, 4, "clip hdlr")
 			if err != nil {
-				return err
+				return false, err
 			}
-			if typ := string(ht); timedMetadataTypes[typ] {
-				return unsupported("clip contains timed metadata track (%s)", typ)
+			if typ := string(ht); !safeAVHandlers[typ] {
+				return false, unsupported("clip contains non-AV track handler (%s)", typ)
 			}
+			hasHDLR = true
 		case "minf":
 			minfChildren, err := boxes(src, c.body, c.end)
 			if err != nil {
-				return err
+				return false, err
 			}
 			for _, mc := range minfChildren {
 				if mc.typ != "stbl" {
@@ -180,27 +329,31 @@ func checkTimedMetadataTrack(src io.ReaderAt, mdia box) error {
 				}
 				stblChildren, err := boxes(src, mc.body, mc.end)
 				if err != nil {
-					return err
+					return false, err
 				}
 				for _, sc := range stblChildren {
 					if sc.typ != "stsd" {
 						continue
 					}
 					if sc.end-sc.body < 8 {
-						return malformed("clip stsd box too short")
+						return false, malformed("clip stsd box too short")
 					}
 					entries, err := boxes(src, sc.body+8, sc.end)
 					if err != nil {
-						return err
+						return false, err
 					}
 					for _, e := range entries {
-						if timedMetadataTypes[e.typ] {
-							return unsupported("clip contains timed metadata sample entry (%s)", e.typ)
+						if !safeAVSampleEntries[e.typ] {
+							return false, unsupported("clip contains non-AV sample entry (%s)", e.typ)
 						}
 					}
+					hasSTSD = len(entries) > 0
 				}
 			}
 		}
 	}
-	return nil
+	if !hasHDLR {
+		return false, unsupported("clip track missing hdlr box")
+	}
+	return hasHDLR && hasSTSD, nil
 }
