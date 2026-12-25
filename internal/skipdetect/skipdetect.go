@@ -1293,7 +1293,8 @@ func ceilDiv(a, b int) int {
 // recap; "intro"/"opening"/"theme" to intro; "credits"/"ending" to credits.
 // Words are matched whole, so a scene called "Defending the Bridge" or
 // "Introducing Ada" is not offered as skippable credits or intro; digits and
-// punctuation separate words, so "Intro2" still names an intro.
+// punctuation separate words, so "Intro2" still names an intro. The other
+// languages' forms of "introduction" are those the cue "intro" stands for.
 func kindFromChapterTitle(title string) string {
 	words := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) })
 	named := func(cues ...string) bool {
@@ -1302,7 +1303,7 @@ func kindFromChapterTitle(title string) string {
 	switch {
 	case named("recap"), strings.Contains(" "+strings.Join(words, " ")+" ", " previously on "):
 		return "recap"
-	case named("intro", "introduction", "opening", "theme"):
+	case named("intro", "introduction", "introducción", "introdução", "introduzione", "introduktion", "opening", "theme"):
 		return "intro"
 	case named("credits", "endcredits", "ending"):
 		return "credits"
