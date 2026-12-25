@@ -42,3 +42,39 @@ func TestOperationalSnapshotKeepsFilesAfterOneVanishes(t *testing.T) {
 		t.Error("the removed file is listed in the snapshot")
 	}
 }
+
+// TestLiveIdentityChecksumsKeepsFilesAfterOneVanishes: a file removed between
+// the directory listing and its hash must not end the walk and hide later
+// identity files from restore conflict or cleanup checks.
+func TestLiveIdentityChecksumsKeepsFilesAfterOneVanishes(t *testing.T) {
+	dataDir := t.TempDir()
+	secrets := filepath.Join(dataDir, "secrets")
+	if err := os.MkdirAll(secrets, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".tmp-vanishes", "master.key"} {
+		if err := os.WriteFile(filepath.Join(secrets, name), []byte("secret-bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed := operationalFileListed
+	t.Cleanup(func() { operationalFileListed = listed })
+	operationalFileListed = func(rel string) {
+		if rel == filepath.Join("secrets", ".tmp-vanishes") {
+			if err := os.Remove(filepath.Join(dataDir, rel)); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+
+	got, err := liveIdentityChecksums(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["secrets/master.key"]; !ok {
+		t.Fatalf("liveIdentityChecksums dropped secrets/master.key after .tmp-vanishes disappeared: %v", got)
+	}
+	if _, ok := got["secrets/.tmp-vanishes"]; ok {
+		t.Error("vanished file appears in liveIdentityChecksums")
+	}
+}
