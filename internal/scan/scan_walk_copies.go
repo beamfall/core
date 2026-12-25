@@ -57,7 +57,7 @@ func (s *scanWalkState) mergeVerifiedCopies() (unverifiedCopies, error) {
 		fingerprint := pair.Sample.ContentFingerprint
 		digest, checked := digests[fingerprint]
 		if !checked {
-			digest, _ = hashScanFile(s.ctx, pair.Sample.Path, func(reader io.Reader, sample string) (string, error) {
+			digest, _ = hashScanFileInRoot(s.ctx, s.req.Root, s.approvedDirs, pair.Sample.Path, func(reader io.Reader, sample string) (string, error) {
 				if sample != fingerprint {
 					return "", errors.New("file no longer has its cataloged sample fingerprint")
 				}
@@ -79,7 +79,7 @@ func (s *scanWalkState) mergeVerifiedCopies() (unverifiedCopies, error) {
 		if pair.Legacy.ModTime.IsZero() {
 			// Size alone cannot prove that a legacy file without an mtime is unchanged.
 			var err error
-			legacyDigest, err = hashScanFile(s.ctx, pair.Legacy.Path, func(reader io.Reader, _ string) (string, error) {
+			legacyDigest, err = hashScanFileInRoot(s.ctx, s.req.Root, s.approvedDirs, pair.Legacy.Path, func(reader io.Reader, _ string) (string, error) {
 				return store.HashMediaFileContentReader(s.ctx, reader)
 			})
 			// A changed legacy file is re-imported before it can pair.

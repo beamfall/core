@@ -422,7 +422,7 @@ func (s *scanWalkState) flushPendingParts() error {
 	if err := s.refreshParserFields(media.ID, first.refresh); err != nil {
 		return err
 	}
-	if err := ensurePartBoundaryMarkers(s.ctx, s.st, s.prober, s.parser, parts, media, files, now()); err != nil {
+	if err := ensurePartBoundaryMarkersInRoot(s.ctx, s.req.Root, s.approvedDirs, s.st, s.prober, s.parser, parts, media, files, now()); err != nil {
 		return err
 	}
 	// A multi-part Media hydrates from its first part's tags and path under

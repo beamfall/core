@@ -28,8 +28,8 @@ func cuePathForPart(audioPath string) string {
 	return strings.TrimSuffix(audioPath, ext) + ".cue"
 }
 
-func readCueSheetFile(cuePath string) ([]byte, bool, error) {
-	f, err := openRegularScanFile(cuePath)
+func readCueSheetFileInRoot(rootDir string, approved *approvedScanDirs, cuePath string) ([]byte, bool, error) {
+	f, err := openRegularScanFileInRoot(rootDir, approved, cuePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil
@@ -58,11 +58,15 @@ func readCueSheetFile(cuePath string) ([]byte, bool, error) {
 // and returns chapter Markers spanning the part duration. When no sibling .cue
 // file exists it returns (nil, nil).
 func cueChaptersForPart(audioPath string, durationMillis int64) ([]store.Marker, error) {
+	return cueChaptersForPartInRoot("", nil, audioPath, durationMillis)
+}
+
+func cueChaptersForPartInRoot(rootDir string, approved *approvedScanDirs, audioPath string, durationMillis int64) ([]store.Marker, error) {
 	if strings.EqualFold(filepath.Ext(audioPath), ".cue") {
 		return nil, nil
 	}
 	cuePath := cuePathForPart(audioPath)
-	data, exists, err := readCueSheetFile(cuePath)
+	data, exists, err := readCueSheetFileInRoot(rootDir, approved, cuePath)
 	if err != nil {
 		return nil, err
 	}

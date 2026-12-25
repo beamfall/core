@@ -82,13 +82,17 @@ var errImageTooLarge = errors.New("scan: image too large to hash")
 // sampleJPEGMinSide pixels on each side decode only the pixels the hash reads
 // (jpegDHash), with the same result as the standard library's full decode.
 func ImagePHash(ctx context.Context, path string) (string, error) {
+	return imagePHashInRoot(ctx, "", nil, path)
+}
+
+func imagePHashInRoot(ctx context.Context, rootDir string, approved *approvedScanDirs, path string) (string, error) {
 	select {
 	case imagePHashSlot <- struct{}{}:
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
 	defer func() { <-imagePHashSlot }()
-	f, err := openRegularScanFile(path)
+	f, err := openRegularScanFileInRoot(rootDir, approved, path)
 	if err != nil {
 		return "", err
 	}

@@ -69,6 +69,33 @@ func (a *approvedScanDirs) resolve(rootDir, path string) (openBase, rel string, 
 	return realRoot, relPath, true
 }
 
+func openRegularInRoot(root *os.Root, rel string) (*os.File, error) {
+	entry, err := root.Lstat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.Mode().IsRegular() {
+		return nil, errScanNotRegular
+	}
+	// Open nonblocking so a FIFO swapped in between Lstat and Open fails
+	// immediately instead of stalling the scan worker; restore blocking mode
+	// once the opened fd is verified regular.
+	f, err := root.OpenFile(rel, scanFileOpenFlags, 0)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
+		_ = f.Close()
+		return nil, errScanNotRegular
+	}
+	if err := clearScanFileNonblock(f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 func openRegularScanFileInRoot(rootDir string, approved *approvedScanDirs, path string) (*os.File, error) {
 	if rootDir == "" {
 		return openRegularScanFile(path)
@@ -82,23 +109,7 @@ func openRegularScanFileInRoot(rootDir string, approved *approvedScanDirs, path 
 		return nil, err
 	}
 	defer root.Close()
-	entry, err := root.Lstat(rel)
-	if err != nil {
-		return nil, err
-	}
-	if !entry.Mode().IsRegular() {
-		return nil, errScanNotRegular
-	}
-	f, err := root.Open(rel)
-	if err != nil {
-		return nil, err
-	}
-	opened, err := f.Stat()
-	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
-		_ = f.Close()
-		return nil, errScanNotRegular
-	}
-	return f, nil
+	return openRegularInRoot(root, rel)
 }
 
 func openRegularScanFile(path string) (*os.File, error) {
@@ -107,24 +118,7 @@ func openRegularScanFile(path string) (*os.File, error) {
 		return nil, err
 	}
 	defer root.Close()
-	name := filepath.Base(path)
-	entry, err := root.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !entry.Mode().IsRegular() {
-		return nil, errScanNotRegular
-	}
-	f, err := root.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	opened, err := f.Stat()
-	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
-		_ = f.Close()
-		return nil, errScanNotRegular
-	}
-	return f, nil
+	return openRegularInRoot(root, filepath.Base(path))
 }
 
 // oshashChunkSize is the window the OpenSubtitles-style hash sums at each end
