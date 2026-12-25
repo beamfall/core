@@ -81,7 +81,12 @@ func TestScanImportsAFileDatedInTheFuture(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	result, err := Scan(context.Background(), storetest.Open(t), nil, nil, nil, nil, nil, Request{LibraryID: "library-local", Root: root})
+	st := storetest.Open(t)
+	// The preview plans what the scan then does.
+	if preview, err := PreviewRoots(context.Background(), st, "library-local", []string{root}, 10, ImagesBesideMedia); err != nil || preview.Adds != 1 {
+		t.Fatalf("preview = %+v, %v, want one add", preview, err)
+	}
+	result, err := Scan(context.Background(), st, nil, nil, nil, nil, nil, Request{LibraryID: "library-local", Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
