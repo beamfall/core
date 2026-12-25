@@ -233,6 +233,16 @@ func (s *Sessions) detachFromSharedGroupLocked(h *hlsSession) {
 	}
 }
 
+// cutoffDone returns the session's own cutoff channel, or nil when unset in
+// synthetic unit tests. Unlike session.scratch.cutoff, it stays open across
+// shared-encoder leader promotion.
+func (h *hlsSession) cutoffDone() <-chan struct{} {
+	if h == nil || h.cutoffCtx == nil {
+		return nil
+	}
+	return h.cutoffCtx.Done()
+}
+
 // promoteSharedLeaderLocked transfers running FFmpeg ownership, scratch dir,
 // and capacity charge from outgoing leader oldL to surviving follower newL so
 // revoking or closing oldL does not interrupt surviving viewers. Callers hold s.mu.
