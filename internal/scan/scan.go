@@ -337,19 +337,23 @@ type JobRequest struct {
 	Backfill bool
 	// RetryUnmatched — see Request.RetryUnmatched; carried into the payload.
 	RetryUnmatched bool
+	// FollowExternalSymlinks — see Request.FollowExternalSymlinks; carried into
+	// the durable job payload.
+	FollowExternalSymlinks bool
 }
 
 // jobPayload version history: v1 carried {library_id, root}; v2 adds the
 // metadata-backfill flag. A v1 payload still loads — the absent field decodes
 // as false, so an in-flight pre-upgrade scan job resumes as a normal scan.
-// retry_unmatched is an optional v2 field: it is omitted when false, and a
-// reader that predates it runs the job as a normal scan.
+// retry_unmatched and follow_external_symlinks are optional v2 fields: omitted
+// when false so older readers treat them as the safer default.
 type jobPayload struct {
-	Version        int             `json:"version"`
-	LibraryID      store.LibraryID `json:"library_id"`
-	Root           string          `json:"root"`
-	Backfill       bool            `json:"backfill"`
-	RetryUnmatched bool            `json:"retry_unmatched,omitempty"`
+	Version                int             `json:"version"`
+	LibraryID              store.LibraryID `json:"library_id"`
+	Root                   string          `json:"root"`
+	Backfill               bool            `json:"backfill"`
+	RetryUnmatched         bool            `json:"retry_unmatched,omitempty"`
+	FollowExternalSymlinks bool            `json:"follow_external_symlinks,omitempty"`
 }
 
 type jobCheckpoint struct {

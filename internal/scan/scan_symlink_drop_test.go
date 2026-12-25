@@ -85,6 +85,46 @@ func TestScanSkipsExternalSymlinkedFolderByDefault(t *testing.T) {
 	})
 }
 
+// TestScanJobRoundTripsFollowExternalSymlinksAndHonorsLibrarySetting verifies
+// the opt-in survives durable job marshaling and honors the Library setting.
+func TestScanJobRoundTripsFollowExternalSymlinksAndHonorsLibrarySetting(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	insideFile := writeScanFile(t, root, "Show/Inside.mp4", []byte("inside"))
+	writeScanFile(t, outside, "Outside.mp4", []byte("outside"))
+	if err := os.Symlink(outside, filepath.Join(root, "Show", "External")); err != nil {
+		t.Fatal(err)
+	}
+
+	job, err := NewJob(JobRequest{LibraryID: "library-local", Root: root, FollowExternalSymlinks: true})
+	if err != nil {
+		t.Fatalf("NewJob: %v", err)
+	}
+	req, err := requestFromJobPayload(job.Payload)
+	if err != nil {
+		t.Fatalf("requestFromJobPayload: %v", err)
+	}
+	if !req.FollowExternalSymlinks {
+		t.Fatal("FollowExternalSymlinks did not round-trip through job payload")
+	}
+
+	// Verify Library setting enables external symlinks even for a default job
+	// whose payload omits FollowExternalSymlinks.
+	ctx := context.Background()
+	st := storetest.Open(t)
+	if err := st.SetLibraryFollowExternalSymlinks(ctx, "library-local", true); err != nil {
+		t.Fatalf("SetLibraryFollowExternalSymlinks: %v", err)
+	}
+	res, err := ScanWithWorkerGovernor(ctx, st, nil, nil, nil, nil, nil, nil, nil, nil, Request{LibraryID: "library-local", Root: root})
+	if err != nil {
+		t.Fatalf("ScanWithWorkerGovernor: %v", err)
+	}
+	want := []string{filepath.Join(root, "Show", "External", "Outside.mp4"), insideFile}
+	if got := importedPaths(res); !slices.Equal(got, want) {
+		t.Fatalf("imported %q, want %q", got, want)
+	}
+}
+
 // H6: symlinked folders whose resolved targets stay within the resolved Library
 // root are still followed once without opting in to external symlinks.
 func TestScanFollowsInRootSymlinkedFolder(t *testing.T) {

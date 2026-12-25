@@ -28,11 +28,11 @@ func TestRegistryDialFallbackWithinRequestDeadline(t *testing.T) {
 		return nil
 	}}
 	client := newSafeRegistryHTTPClient(2 * time.Second)
-	transport := client.Transport.(registrySSRFTransport).base.(*http.Transport)
-	defer transport.CloseIdleConnections()
-	transport.DialContext = safeRegistryDialContext(dialer, staticHostIPResolver{
+	transport := client.Transport.(registrySSRFTransport).local.(*http.Transport)
+	defer client.Transport.(registrySSRFTransport).CloseIdleConnections()
+	transport.DialContext = safeRegistryDialContextWithPolicy(dialer, staticHostIPResolver{
 		"registry.test": {{IP: net.ParseIP("127.0.0.2")}, {IP: net.ParseIP("127.0.0.1")}},
-	})
+	}, true)
 	req, err := http.NewRequestWithContext(withAllowLocalRegistry(t.Context(), true), http.MethodGet, strings.Replace(server.URL, "127.0.0.1", "registry.test", 1), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -167,5 +167,18 @@ func TestRegistryTransportRequiresExplicitAllowLocalForIPLiteral(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204", resp.StatusCode)
+	}
+
+	// A subsequent request without AllowLocal must NOT reuse the open local
+	// keep-alive connection from the allowLocal pool.
+	afterReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := client.Do(afterReq); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("expected request without AllowLocal to be blocked instead of reusing local connection")
+	} else if !strings.Contains(err.Error(), "blocked") {
+		t.Fatalf("expected blocked IP error after AllowLocal request, got %v", err)
 	}
 }

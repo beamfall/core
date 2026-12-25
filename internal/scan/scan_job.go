@@ -32,11 +32,12 @@ func NewJob(req JobRequest) (store.Job, error) {
 		return store.Job{}, err
 	}
 	payload, err := json.Marshal(jobPayload{
-		Version:        2,
-		LibraryID:      req.LibraryID,
-		Root:           root,
-		Backfill:       req.Backfill,
-		RetryUnmatched: req.RetryUnmatched,
+		Version:                2,
+		LibraryID:              req.LibraryID,
+		Root:                   root,
+		Backfill:               req.Backfill,
+		RetryUnmatched:         req.RetryUnmatched,
+		FollowExternalSymlinks: req.FollowExternalSymlinks,
 	})
 	if err != nil {
 		return store.Job{}, err

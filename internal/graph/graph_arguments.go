@@ -423,6 +423,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"clearmediaordinal": fieldArguments["clearmediaordinal"],
 	"setmediaordinal":   fieldArguments["setmediaordinal"],
 	"fetchpluginregistrykeys": {
+		{Name: "allowLocal", Kind: "boolean", Optional: true},
 		{Name: "url", Kind: "string"},
 	},
 	"fixmatch": fieldArguments["fixmatch"],

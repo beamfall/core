@@ -178,3 +178,30 @@ func TestFormatAllowlistDeniesLavfi(t *testing.T) {
 		t.Fatalf("ffprobe rejected a lavfi input under syntheticInputArgs: %v\n%s", okErr, okOut)
 	}
 }
+
+// TestScaleArtworkRejectsHLSPlaylistDisguisedAsJPEG proves the real
+// ScaleArtwork path applies -format_whitelist so a playlist file named .jpg
+// cannot trigger secondary reads via the HLS demuxer.
+func TestScaleArtworkRejectsHLSPlaylistDisguisedAsJPEG(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed; skipping real-binary artwork format-denial test")
+	}
+	dir := t.TempDir()
+	secret := dir + "/secret.ts"
+	if err := os.WriteFile(secret, []byte("not-a-video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	playlist := dir + "/cover.jpg"
+	body := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXTINF:1.0,\n" + secret + "\n#EXT-X-ENDLIST\n"
+	if err := os.WriteFile(playlist, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r := New()
+	if _, err := r.ScaleArtwork(ctx, playlist, 64, false); err == nil {
+		t.Fatal("ScaleArtwork accepted an HLS playlist disguised as .jpg")
+	} else if lower := strings.ToLower(err.Error()); !strings.Contains(lower, "whitelist") && !strings.Contains(lower, "format") && !strings.Contains(lower, "invalid data") && !strings.Contains(lower, "hls") {
+		t.Fatalf("ScaleArtwork failed for an unexpected reason: %v", err)
+	}
+}

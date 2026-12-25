@@ -222,7 +222,7 @@ func (s staticSecretStore) ResolveSecret(_ context.Context, _ sdk.ID, _ string) 
 }
 
 func TestHandleHostHTTPRequestScrubsEncodedSecretVariants(t *testing.T) {
-	const secretVal = "tok/en+'\"?1"
+	const secretVal = "tok/en+'\"?1" //nolint:gosec // G101: synthetic test fixture for secret scrubbing
 	q := url.QueryEscape(secretVal)
 	p := url.PathEscape(secretVal)
 	htmlEsc := html.EscapeString(secretVal)

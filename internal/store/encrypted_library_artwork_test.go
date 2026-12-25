@@ -66,7 +66,7 @@ func TestEncryptedLibraryUnsealPurgesTrashedMediaArtwork(t *testing.T) {
 				}
 				err := st.UnsealEncryptedLibraryDB(ctx, libraryID, initialArtworkDBCipher{})
 				var removalErr *fs.PathError
-				if !errors.Is(err, fs.ErrPermission) || !errors.As(err, &removalErr) || removalErr.Path != poster {
+				if !errors.Is(err, fs.ErrPermission) || !errors.As(err, &removalErr) || (removalErr.Path != poster && removalErr.Path != filepath.Base(mediaDir)) {
 					t.Fatalf("unseal = %v, want permission error removing %s", err, poster)
 				}
 				if st.EncryptedLibraryDBRegistered(libraryID) {

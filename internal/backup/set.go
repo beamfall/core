@@ -73,9 +73,17 @@ func NewDirectoryOpener(key BackupKey) DirectoryOpener {
 	return DirectoryOpener{key: key}
 }
 
-// OpenDirectory decrypts envelopePath into destDir.
+// OpenDirectory decrypts envelopePath into destDir using the default archive
+// entry and byte limits.
 func (o DirectoryOpener) OpenDirectory(ctx context.Context, envelopePath, destDir string) error {
 	_, err := OpenDirectory(ctx, o.key, envelopePath, destDir)
+	return err
+}
+
+// OpenDirectoryWithOptions decrypts envelopePath into destDir with explicit
+// restore limits (or AllowOversized for trusted legacy backups).
+func (o DirectoryOpener) OpenDirectoryWithOptions(ctx context.Context, envelopePath, destDir string, opts RestoreOptions) error {
+	_, err := OpenDirectoryWithOptions(ctx, o.key, envelopePath, destDir, opts)
 	return err
 }
 
@@ -156,9 +164,45 @@ func sealDirectory(ctx context.Context, key PublicWrapKey, sourceDir, dest strin
 	return tarErr
 }
 
+// RestoreOptions configures extraction bounds for OpenDirectoryWithOptions.
+// The zero value enforces the default entry and byte limits.
+type RestoreOptions struct {
+	// AllowOversized disables the default entry and byte limits so an operator
+	// can explicitly restore a trusted backup created before or above them.
+	AllowOversized bool
+	// MaxEntries overrides the default entry limit when positive (ignored when
+	// AllowOversized is true).
+	MaxEntries int
+	// MaxBytes overrides the default byte limit when positive (ignored when
+	// AllowOversized is true).
+	MaxBytes int64
+}
+
+func (o RestoreOptions) resolved() (int, int64, bool) {
+	if o.AllowOversized {
+		return 0, 0, false
+	}
+	entries := o.MaxEntries
+	if entries <= 0 {
+		entries = maxExtractTarEntries
+	}
+	bytesLimit := o.MaxBytes
+	if bytesLimit <= 0 {
+		bytesLimit = maxExtractTarBytes
+	}
+	return entries, bytesLimit, true
+}
+
 // OpenDirectory decrypts an envelope-v1/v2/v3/v4 tar stream into a new owner-only
-// directory. Any authentication or extraction failure removes staged output.
+// directory using the default extraction limits. Any authentication or
+// extraction failure removes staged output.
 func OpenDirectory(ctx context.Context, key BackupKey, envelopePath, destDir string) (EnvelopeInfo, error) {
+	return OpenDirectoryWithOptions(ctx, key, envelopePath, destDir, RestoreOptions{})
+}
+
+// OpenDirectoryWithOptions decrypts an envelope-v1/v2/v3/v4 tar stream into a
+// new owner-only directory using opts.
+func OpenDirectoryWithOptions(ctx context.Context, key BackupKey, envelopePath, destDir string, opts RestoreOptions) (EnvelopeInfo, error) {
 	if strings.TrimSpace(envelopePath) == "" {
 		return EnvelopeInfo{}, errors.New("backup: envelope path is required")
 	}
@@ -195,7 +239,7 @@ func OpenDirectory(ctx context.Context, key BackupKey, envelopePath, destDir str
 		_ = writer.CloseWithError(decryptErr)
 		decryptDone <- decryptResult{info: info, err: decryptErr}
 	}()
-	extractErr := extractDirectoryTar(ctx, reader, destDir)
+	extractErr := extractDirectoryTarWithOptions(ctx, reader, destDir, opts)
 	if extractErr == nil {
 		// The tar reader stops at the end-of-archive marker. Read the rest of
 		// the plaintext so the decrypt side finishes writing and authenticates
@@ -287,16 +331,29 @@ func writeDirectoryTarWithHooks(ctx context.Context, dst io.Writer, sourceDir st
 	}
 
 	tw := tar.NewWriter(dst)
+	var entryCount int
+	var totalBytes int64
 	for index := range snapshot.entries {
 		entry := &snapshot.entries[index]
 		if err := ctx.Err(); err != nil {
 			_ = tw.Close()
 			return err
 		}
+		entryCount++
+		if entryCount > maxExtractTarEntries {
+			_ = tw.Close()
+			return fmt.Errorf("backup: archive exceeds %d entry limit", maxExtractTarEntries)
+		}
 		if entry.info.Mode().IsRegular() && entry.file == nil {
 			if _, err := snapshot.prepareEntry(ctx, entry, hooks, false); err != nil {
 				_ = tw.Close()
 				return err
+			}
+		}
+		if entry.info.Mode().IsRegular() {
+			if entry.info.Size() < 0 || entry.info.Size() > maxExtractTarBytes-totalBytes {
+				_ = tw.Close()
+				return fmt.Errorf("backup: archive exceeds %d byte backup limit", maxExtractTarBytes)
 			}
 		}
 		if want, ok := snapshot.expected[entry.name]; ok && entry.digest != want.digest {
@@ -363,6 +420,7 @@ func writeDirectoryTarWithHooks(ctx context.Context, dst io.Writer, sourceDir st
 			_ = tw.Close()
 			return err
 		}
+		totalBytes += written
 	}
 	return tw.Close()
 }
@@ -376,11 +434,16 @@ var (
 )
 
 func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) error {
+	return extractDirectoryTarWithOptions(ctx, src, destDir, RestoreOptions{})
+}
+
+func extractDirectoryTarWithOptions(ctx context.Context, src io.Reader, destDir string, opts RestoreOptions) error {
 	destRoot, err := os.OpenRoot(destDir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = destRoot.Close() }()
+	maxEntries, maxBytes, enforceLimits := opts.resolved()
 	tr := tar.NewReader(src)
 	var entryCount int
 	var totalBytes int64
@@ -396,8 +459,8 @@ func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) err
 			return err
 		}
 		entryCount++
-		if entryCount > maxExtractTarEntries {
-			return fmt.Errorf("backup: archive exceeds %d entry limit", maxExtractTarEntries)
+		if enforceLimits && entryCount > maxEntries {
+			return fmt.Errorf("backup: archive exceeds %d entry limit", maxEntries)
 		}
 		path, err := confinedArchivePath(destDir, header.Name)
 		if err != nil {
@@ -409,8 +472,11 @@ func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) err
 				return err
 			}
 		case tar.TypeReg:
-			if header.Size < 0 || header.Size > maxExtractTarBytes-totalBytes {
-				return fmt.Errorf("backup: archive exceeds %d byte extraction limit", maxExtractTarBytes)
+			if header.Size < 0 {
+				return fmt.Errorf("backup: invalid negative archive entry size for %q", header.Name)
+			}
+			if enforceLimits && header.Size > maxBytes-totalBytes {
+				return fmt.Errorf("backup: archive exceeds %d byte extraction limit", maxBytes)
 			}
 			if err := destRoot.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				return err

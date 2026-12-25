@@ -55,7 +55,8 @@ func registryAllowLocalFromContext(ctx context.Context) bool {
 }
 
 type registrySSRFTransport struct {
-	base http.RoundTripper
+	public http.RoundTripper
+	local  http.RoundTripper
 }
 
 func (t registrySSRFTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -71,7 +72,26 @@ func (t registrySSRFTransport) RoundTrip(req *http.Request) (*http.Response, err
 	if deadline, ok := req.Context().Deadline(); ok {
 		req = req.WithContext(context.WithValue(req.Context(), registryDialDeadlineKey{}, deadline))
 	}
-	return t.base.RoundTrip(req)
+	// Use strictly segregated connection pools for remote-only vs allowLocal
+	// requests so a connection opened under AllowLocal=true can never be reused
+	// by a request with AllowLocal=false (even if one is still in flight).
+	if registryAllowLocalFromContext(req.Context()) {
+		return t.local.RoundTrip(req)
+	}
+	return t.public.RoundTrip(req)
+}
+
+func (t registrySSRFTransport) closeLocalIdleConnections() {
+	if closer, ok := t.local.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+func (t registrySSRFTransport) CloseIdleConnections() {
+	if closer, ok := t.public.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+	t.closeLocalIdleConnections()
 }
 
 func newSafeRegistryHTTPClient(timeout time.Duration) *http.Client {
@@ -79,12 +99,20 @@ func newSafeRegistryHTTPClient(timeout time.Duration) *http.Client {
 		Timeout:   10 * time.Second,
 		KeepAlive: 30 * time.Second,
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	transport.DialContext = safeRegistryDialContext(dialer, net.DefaultResolver)
+	publicTransport := http.DefaultTransport.(*http.Transport).Clone()
+	publicTransport.Proxy = nil
+	publicTransport.DialContext = safeRegistryDialContextWithPolicy(dialer, net.DefaultResolver, false)
+
+	localTransport := http.DefaultTransport.(*http.Transport).Clone()
+	localTransport.Proxy = nil
+	localTransport.DialContext = safeRegistryDialContextWithPolicy(dialer, net.DefaultResolver, true)
+
 	return &http.Client{
-		Transport: registrySSRFTransport{base: transport},
-		Timeout:   timeout,
+		Transport: registrySSRFTransport{
+			public: publicTransport,
+			local:  localTransport,
+		},
+		Timeout: timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -111,69 +139,78 @@ func registryDialBudget(ctx context.Context, timeout time.Duration) (context.Con
 
 func safeRegistryDialContext(dialer *net.Dialer, resolver hostIPResolver) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		ctx, cancel := registryDialBudget(ctx, dialer.Timeout)
-		defer cancel()
+		return dialRegistryWithPolicy(ctx, dialer, resolver, registryAllowLocalFromContext(ctx), network, addr)
+	}
+}
+
+func safeRegistryDialContextWithPolicy(dialer *net.Dialer, resolver hostIPResolver, allowLocal bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return dialRegistryWithPolicy(ctx, dialer, resolver, allowLocal, network, addr)
+	}
+}
+
+func dialRegistryWithPolicy(ctx context.Context, dialer *net.Dialer, resolver hostIPResolver, allowLocal bool, network, addr string) (net.Conn, error) {
+	ctx, cancel := registryDialBudget(ctx, dialer.Timeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid plugin registry address %q: %w", addr, err)
+	}
+	if port == "" {
+		return nil, errors.New("plugin registry address requires a port")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		if !isAllowedRegistryIP(ip, allowLocal) {
+			return nil, fmt.Errorf("plugin registry target IP %s is blocked", ip.String())
+		}
+		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+	addrs, err := resolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, fmt.Errorf("resolve plugin registry host %q: %w", host, err)
+	}
+	allowed := make([]netip.Addr, 0, len(addrs))
+	for _, resolved := range addrs {
+		ip, ok := netip.AddrFromSlice(resolved.IP)
+		if !ok {
+			continue
+		}
+		ip = ip.Unmap()
+		if !isAllowedRegistryIP(ip, allowLocal) {
+			return nil, fmt.Errorf("plugin registry host %q resolved to blocked IP %s", host, ip.String())
+		}
+		allowed = append(allowed, ip)
+	}
+	if len(allowed) == 0 {
+		return nil, fmt.Errorf("resolve plugin registry host %q: no usable IP addresses", host)
+	}
+	var lastErr error
+	for i, ip := range allowed {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		allowLocal := registryAllowLocalFromContext(ctx)
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, fmt.Errorf("invalid plugin registry address %q: %w", addr, err)
+		// Redistribute unused time after a fast failure. Only the connect
+		// attempt is bounded here, never a successful connection's reads.
+		attempt := ctx
+		var stop context.CancelFunc
+		remaining := len(allowed) - i
+		if deadline, ok := ctx.Deadline(); ok && remaining > 1 {
+			attempt, stop = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(remaining))
 		}
-		if port == "" {
-			return nil, errors.New("plugin registry address requires a port")
+		conn, dialErr := dialer.DialContext(attempt, network, net.JoinHostPort(ip.String(), port))
+		if stop != nil {
+			stop()
 		}
-		if ip, err := netip.ParseAddr(host); err == nil {
-			ip = ip.Unmap()
-			if !isAllowedRegistryIP(ip, allowLocal) {
-				return nil, fmt.Errorf("plugin registry target IP %s is blocked", ip.String())
-			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if dialErr == nil {
+			return conn, nil
 		}
-		addrs, err := resolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, fmt.Errorf("resolve plugin registry host %q: %w", host, err)
-		}
-		allowed := make([]netip.Addr, 0, len(addrs))
-		for _, resolved := range addrs {
-			ip, ok := netip.AddrFromSlice(resolved.IP)
-			if !ok {
-				continue
-			}
-			ip = ip.Unmap()
-			if !isAllowedRegistryIP(ip, allowLocal) {
-				return nil, fmt.Errorf("plugin registry host %q resolved to blocked IP %s", host, ip.String())
-			}
-			allowed = append(allowed, ip)
-		}
-		if len(allowed) == 0 {
-			return nil, fmt.Errorf("resolve plugin registry host %q: no usable IP addresses", host)
-		}
-		var lastErr error
-		for i, ip := range allowed {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			// Redistribute unused time after a fast failure. Only the connect
-			// attempt is bounded here, never a successful connection's reads.
-			attempt := ctx
-			var stop context.CancelFunc
-			remaining := len(allowed) - i
-			if deadline, ok := ctx.Deadline(); ok && remaining > 1 {
-				attempt, stop = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(remaining))
-			}
-			conn, dialErr := dialer.DialContext(attempt, network, net.JoinHostPort(ip.String(), port))
-			if stop != nil {
-				stop()
-			}
-			if dialErr == nil {
-				return conn, nil
-			}
-			lastErr = dialErr
-		}
-		return nil, lastErr
+		lastErr = dialErr
 	}
+	return nil, lastErr
 }
 
 func isRefusedRegistryIP(ip netip.Addr) bool {

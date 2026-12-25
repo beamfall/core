@@ -187,6 +187,7 @@ func makeTestSelfSignedCert(t *testing.T) tls.Certificate {
 		NotAfter:     time.Now().Add(time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -223,10 +224,12 @@ func TestServeAdmittedSessionsDoNotStarveHandshakes(t *testing.T) {
 		server.Shutdown()
 	})
 
+	roots := x509.NewCertPool()
+	roots.AddCert(cert.Leaf)
 	clientTLS := &tls.Config{
-		Certificates:       []tls.Certificate{cert},
-		InsecureSkipVerify: true, // test-only self-signed loopback cert
-		MinVersion:         tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert},
+		RootCAs:      roots,
+		MinVersion:   tls.VersionTLS13,
 	}
 	addr := ln.Addr().String()
 	enrolled := make([]*tls.Conn, 0, maxConcurrentHandshakes)

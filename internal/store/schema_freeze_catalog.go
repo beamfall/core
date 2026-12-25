@@ -283,4 +283,6 @@ package store
 // CORE-5034 adds 0198_library_watch_history, one defaulted integer column on
 // library read with the Library list and by one primary-key lookup per playback
 // report, off the entity-query hot path.
+// CORE-5153 adds 0199_library_follow_external_symlinks, one defaulted integer
+// column on library read with the Library list and once per scan; no index.
 const schemaFreezeCatalogMigrations = 189

@@ -3655,8 +3655,12 @@ type LibraryInfo struct {
 	ShowOnHome bool `json:"showOnHome"`
 	// WatchHistory reports whether plays of this Library's Media are recorded;
 	// default true (CORE-5034).
-	WatchHistory bool     `json:"watchHistory"`
-	Restricted   bool     `json:"restricted"`
+	WatchHistory bool `json:"watchHistory"`
+	// FollowExternalSymlinks reports whether scans of this Library follow
+	// symlinked folders whose resolved targets lie outside the resolved
+	// Library root; default false (CORE-5153).
+	FollowExternalSymlinks bool     `json:"followExternalSymlinks"`
+	Restricted             bool     `json:"restricted"`
 	Roots        []string `json:"roots,omitempty"`
 	// FamilyScope is the plugin-declared family scope the Library was created
 	// with; "" when unset. Omitted from the wire when empty.
@@ -3860,9 +3864,10 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 		Title:        library.Title,
 		PluginID:     library.PluginID,
 		PreviewClips: library.PreviewClips,
-		ShowOnHome:   library.ShowOnHome,
-		WatchHistory: library.WatchHistory,
-		Restricted:   library.IsRestricted,
+		ShowOnHome:             library.ShowOnHome,
+		WatchHistory:           library.WatchHistory,
+		FollowExternalSymlinks: library.FollowExternalSymlinks,
+		Restricted:             library.IsRestricted,
 		Roots:        roots,
 		FamilyScope:  library.FamilyScope,
 		Custodial:    library.Custodial,
@@ -4320,13 +4325,18 @@ func (h *Handler) configuredScanRoot(ctx context.Context, libraryID store.Librar
 // enqueueScanRoots enqueues one durable scan job per root and returns the
 // first job.
 func (h *Handler) enqueueScanRoots(ctx context.Context, scope auth.Scope, libraryID store.LibraryID, roots []string, backfill bool) (JobInfo, error) {
+	followExternal, err := h.store.LibraryFollowExternalSymlinks(ctx, libraryID)
+	if err != nil {
+		return JobInfo{}, err
+	}
 	var first store.Job
 	for _, scanRoot := range roots {
 		job, err := scan.NewJob(scan.JobRequest{
-			LibraryID: libraryID,
-			Root:      scanRoot,
-			CreatedAt: time.Now().UTC(),
-			Backfill:  backfill,
+			LibraryID:              libraryID,
+			Root:                   scanRoot,
+			CreatedAt:              time.Now().UTC(),
+			Backfill:               backfill,
+			FollowExternalSymlinks: followExternal,
 		})
 		if err != nil {
 			return JobInfo{}, err

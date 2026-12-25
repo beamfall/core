@@ -2217,6 +2217,7 @@ function toRegistrySourceInput(reg: PluginRegistrySourceInfo): PluginRegistrySou
     checksVersion: reg.checksVersion,
     allowThirdParty: reg.allowThirdParty,
     allowUnsigned: reg.allowUnsigned,
+    allowLocal: reg.allowLocal,
     enabled: reg.enabled,
   };
 }

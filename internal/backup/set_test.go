@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -514,6 +515,54 @@ func TestExtractDirectoryTarEnforcesEntryAndByteCaps(t *testing.T) {
 		}
 		if err := extractDirectoryTar(context.Background(), &archive, t.TempDir()); err == nil {
 			t.Fatal("extractDirectoryTar exceeded byte cap without error")
+		}
+	})
+
+	t.Run("seal refuses oversized backup and trusted restore can override", func(t *testing.T) {
+		prev := maxExtractTarBytes
+		maxExtractTarBytes = 10
+		t.Cleanup(func() { maxExtractTarBytes = prev })
+
+		key, err := MintBackupKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub, err := key.PublicWrapKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := t.TempDir()
+		if err := os.WriteFile(filepath.Join(source, "big.bin"), []byte("0123456789a"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		envelope := filepath.Join(t.TempDir(), "set.bbk")
+		if err := SealDirectory(context.Background(), pub, source, envelope); err == nil {
+			t.Fatal("SealDirectory published a backup exceeding the default restore byte limit")
+		}
+		if _, err := os.Stat(envelope); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("rejected SealDirectory left envelope on disk: %v", err)
+		}
+
+		// Simulate an existing backup created under a larger limit and verify
+		// default OpenDirectory rejects it while AllowOversized restores it.
+		maxExtractTarBytes = 1024
+		if err := SealDirectory(context.Background(), pub, source, envelope); err != nil {
+			t.Fatalf("SealDirectory with larger limit: %v", err)
+		}
+		maxExtractTarBytes = 10
+		if _, err := OpenDirectory(context.Background(), key, envelope, filepath.Join(t.TempDir(), "denied")); err == nil {
+			t.Fatal("OpenDirectory unexpectedly accepted backup over default byte limit")
+		}
+		restored := filepath.Join(t.TempDir(), "allowed")
+		if _, err := OpenDirectoryWithOptions(context.Background(), key, envelope, restored, RestoreOptions{AllowOversized: true}); err != nil {
+			t.Fatalf("OpenDirectoryWithOptions(AllowOversized=true): %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(restored, "big.bin")) //nolint:gosec // G304: reading test output from t.TempDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "0123456789a" {
+			t.Fatalf("restored bytes = %q, want %q", got, "0123456789a")
 		}
 	})
 }

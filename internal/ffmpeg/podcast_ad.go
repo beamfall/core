@@ -66,16 +66,18 @@ func (r *Runner) AudioAdFeatures(ctx context.Context, src string, maxWindows int
 			"ametadata=print:file=-",
 		audioAdSampleRate, audioAdSampleRate, audioAdSampleRate,
 	)
-	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath,
+	args := append([]string{
 		"-v", "error",
 		"-t", strconv.Itoa(maxWindows),
-		"-protocol_whitelist", productionProtocolAllowlist,
+	}, inputProtocolArgs()...)
+	args = append(args,
 		"-i", src,
 		"-map", "0:a:0",
 		"-af", filter,
 		"-f", "null",
 		"--", os.DevNull,
 	)
+	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath, args...)
 	stdout, stderr, err := r.run(ctx, cmd)
 	if err != nil {
 		return AudioAdFeatureSet{}, errors.Join(fmt.Errorf("ffmpeg audio ad analysis: %s", captureDetail(stdout, stderr, err)), survivedError(err))

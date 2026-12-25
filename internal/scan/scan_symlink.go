@@ -129,7 +129,7 @@ func openVerifiedDir(path, real string, info fs.FileInfo) (*os.File, fs.FileInfo
 		slog.Debug("scan: skipping symlinked folder changed during resolution", "path", path, "target", real)
 		return nil, nil, false, nil
 	}
-	dirFile, err := os.Open(real)
+	dirFile, err := os.Open(real) //nolint:gosec // G304: real is resolved, checked against root/opt-in, and verified via Lstat + SameFile
 	if err != nil {
 		return nil, nil, false, err
 	}

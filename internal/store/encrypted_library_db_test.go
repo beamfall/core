@@ -242,7 +242,8 @@ func TestEncryptedLibraryPlaintextLibraryControlPlaneColumnsFrozen(t *testing.T)
 		"encrypted":             "encrypted backing policy bit",
 		"show_on_home":          "home surfacing policy bit",
 		"watch_history":         "watch history policy bit (CORE-5034)",
-		"min_file_size":         "scan size threshold policy (CORE-0619)",
+		"min_file_size":            "scan size threshold policy (CORE-0619)",
+		"follow_external_symlinks": "external symlink traversal opt-in policy bit (CORE-5153)",
 	}
 	rows, err := st.catalogR.QueryContext(ctx, `PRAGMA table_info(library)`)
 	if err != nil {

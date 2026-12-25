@@ -376,20 +376,31 @@ func TestExportRejectsSymlinkedSourceAndDestEscape(t *testing.T) {
 	})
 }
 
-func TestReadRegularFileLimit(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "sample.bin")
-	if err := os.WriteFile(path, []byte("0123456789"), 0o600); err != nil {
+func TestStreamRegularFileToRootStreamsAndRejectsSymlinks(t *testing.T) {
+	srcDir := t.TempDir()
+	path := filepath.Join(srcDir, "sample.bin")
+	payload := []byte("0123456789abcdef")
+	if err := os.WriteFile(path, payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readRegularFileLimit(path, 10)
+	destDir := t.TempDir()
+	destRoot, err := os.OpenRoot(destDir)
 	if err != nil {
-		t.Fatalf("readRegularFileLimit at exact cap: %v", err)
+		t.Fatal(err)
 	}
-	if string(got) != "0123456789" {
-		t.Fatalf("got %q, want %q", got, "0123456789")
+	defer destRoot.Close()
+	digest, err := streamRegularFileToRoot(destRoot, "out.bin", path, false, "")
+	if err != nil {
+		t.Fatalf("streamRegularFileToRoot: %v", err)
 	}
-	if _, err := readRegularFileLimit(path, 9); !errors.Is(err, errExportFileLarge) {
-		t.Fatalf("readRegularFileLimit over cap err = %v, want %v", err, errExportFileLarge)
+	if want := fingerprint(payload); digest != want {
+		t.Fatalf("digest = %q, want %q", digest, want)
+	}
+	got, err := os.ReadFile(filepath.Join(destDir, "out.bin")) //nolint:gosec // G304: reading test output from t.TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(payload) {
+		t.Fatalf("got %q, want %q", got, payload)
 	}
 }

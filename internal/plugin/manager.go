@@ -192,6 +192,7 @@ func (m *AddonManager) SaveConfig(cfg RegistryConfig) (RegistryConfig, error) {
 	if err != nil {
 		return RegistryConfig{}, err
 	}
+	prev, prevErr := m.loadConfigLocked()
 	raw, err := json.MarshalIndent(normalized, "", "  ")
 	if err != nil {
 		return RegistryConfig{}, err
@@ -199,7 +200,56 @@ func (m *AddonManager) SaveConfig(cfg RegistryConfig) (RegistryConfig, error) {
 	if err := writeStateFile(m.configPath(), raw); err != nil {
 		return RegistryConfig{}, fmt.Errorf("save plugin registry config: %w", err)
 	}
+	if prevErr == nil && localAccessRevoked(prev, normalized) {
+		if m.client != nil {
+			if closer, ok := m.client.Transport.(interface{ closeLocalIdleConnections() }); ok {
+				closer.closeLocalIdleConnections()
+			}
+		}
+	}
 	return normalized, nil
+}
+
+func localAccessRevoked(prev, next RegistryConfig) bool {
+	if next.OfflineMode && !prev.OfflineMode {
+		return true
+	}
+	allowedNext := make(map[string]bool, len(next.Registries))
+	for _, r := range next.Registries {
+		if r.Enabled && r.AllowLocal {
+			allowedNext[r.ID] = true
+		}
+	}
+	for _, r := range prev.Registries {
+		if r.Enabled && r.AllowLocal && !allowedNext[r.ID] {
+			return true
+		}
+	}
+	return false
+}
+
+func configuredRegistryAllowsLocal(cfg RegistryConfig, targetURL string) bool {
+	target, err := url.Parse(strings.TrimSpace(targetURL))
+	if err != nil || target.Host == "" {
+		return false
+	}
+	targetScheme := strings.ToLower(target.Scheme)
+	targetHost := strings.ToLower(target.Host)
+	for _, r := range cfg.Registries {
+		if !r.Enabled || !r.AllowLocal {
+			continue
+		}
+		for _, raw := range []string{r.BaseURL, r.CatalogURL, r.RevocationsURL} {
+			if raw == "" {
+				continue
+			}
+			u, parseErr := url.Parse(strings.TrimSpace(raw))
+			if parseErr == nil && strings.ToLower(u.Scheme) == targetScheme && strings.ToLower(u.Host) == targetHost {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (m *AddonManager) validateConfig(cfg RegistryConfig) (RegistryConfig, error) {
@@ -350,8 +400,16 @@ func matchesOfficialRegistryURLs(src RegistrySource) bool {
 }
 
 // FetchRegistryKeys retrieves Ed25519 public keys from a plugin server's
-// /keys.json endpoint for operator TOFU pinning.
+// /keys.json endpoint for operator TOFU pinning. If a configured registry
+// sharing the same endpoint origin already has AllowLocal enabled, that
+// opt-in is honored; otherwise loopback and private-network targets stay blocked.
 func (m *AddonManager) FetchRegistryKeys(ctx context.Context, rawURL string) (map[string]string, error) {
+	return m.FetchRegistryKeysWithOptions(ctx, rawURL, false)
+}
+
+// FetchRegistryKeysWithOptions retrieves Ed25519 public keys from rawURL,
+// honoring allowLocal or an existing AllowLocal opt-in for the same origin.
+func (m *AddonManager) FetchRegistryKeysWithOptions(ctx context.Context, rawURL string, allowLocal bool) (map[string]string, error) {
 	cfg, err := m.Config()
 	if err != nil {
 		return nil, err
@@ -370,7 +428,8 @@ func (m *AddonManager) FetchRegistryKeys(ctx context.Context, rawURL string) (ma
 	if err != nil {
 		return nil, fmt.Errorf("registry keys URL: %w", err)
 	}
-	body, statusCode, err := m.downloadBounded(ctx, keysURL, maxKeysDownloadBytes)
+	effectiveAllowLocal := allowLocal || configuredRegistryAllowsLocal(cfg, keysURL)
+	body, statusCode, err := m.downloadBounded(withAllowLocalRegistry(ctx, effectiveAllowLocal), keysURL, maxKeysDownloadBytes)
 	if err != nil {
 		return nil, fmt.Errorf("%w: fetch registry keys: %w", ErrRegistryUnavailable, err)
 	}

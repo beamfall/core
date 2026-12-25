@@ -285,21 +285,14 @@ func (s *Service) writeItem(destRoot *os.Root, item store.ExportItem, strip bool
 
 	for i, f := range item.Files {
 		name := exportFileName(i, f)
-		plain, err := s.fileBytes(item, f)
+		relOut := filepath.Join(itemRelDir, name)
+		digest, err := s.writeExportFile(destRoot, relOut, item, f, strip)
 		if err != nil {
-			return ManifestItem{}, err
-		}
-		if strip {
-			if plain, err = stripPhoto(plain, f.PartRole); err != nil {
-				return ManifestItem{}, fmt.Errorf("file %s: %w", name, err)
-			}
-		}
-		if err := writeFileAtomicInRoot(destRoot, filepath.Join(itemRelDir, name), plain); err != nil {
-			return ManifestItem{}, err
+			return ManifestItem{}, fmt.Errorf("file %s: %w", name, err)
 		}
 		mi.Files = append(mi.Files, ManifestFile{
 			RelPath:            filepath.ToSlash(filepath.Join(originalsDir, safeComponent(string(item.Media.ID)), name)),
-			ContentFingerprint: fmt.Sprintf("sha256:%x", sha256.Sum256(plain)),
+			ContentFingerprint: digest,
 			VersionLabel:       f.VersionLabel,
 			PartOrdinal:        f.PartOrdinal,
 			PartRole:           f.PartRole,
@@ -332,6 +325,71 @@ func (s *Service) writeItem(destRoot *os.Root, item store.ExportItem, strip bool
 	return mi, nil
 }
 
+// writeExportFile streams one file into destRoot/<relOut> atomically and
+// returns its sha256:<hex> content fingerprint. Plaintext originals are
+// streamed directly (after regular-file/no-symlink verification) with no fixed
+// file-size ceiling so large camera videos export without buffering into RAM.
+func (s *Service) writeExportFile(destRoot *os.Root, relOut string, item store.ExportItem, f store.ExportFile, strip bool) (string, error) {
+	if item.Encrypted {
+		plain, err := s.fileBytes(item, f)
+		if err != nil {
+			return "", err
+		}
+		if strip {
+			if plain, err = stripPhoto(plain, f.PartRole); err != nil {
+				return "", err
+			}
+		}
+		if err := writeFileAtomicInRoot(destRoot, relOut, plain); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("sha256:%x", sha256.Sum256(plain)), nil
+	}
+	return streamRegularFileToRoot(destRoot, relOut, f.Path, strip, f.PartRole)
+}
+
+func streamRegularFileToRoot(destRoot *os.Root, relOut, srcPath string, strip bool, partRole string) (string, error) {
+	srcRoot, err := os.OpenRoot(filepath.Dir(srcPath))
+	if err != nil {
+		return "", err
+	}
+	defer srcRoot.Close()
+	name := filepath.Base(srcPath)
+	entry, err := srcRoot.Lstat(name)
+	if err != nil {
+		return "", err
+	}
+	if !entry.Mode().IsRegular() {
+		return "", errNotRegularFile
+	}
+	file, err := srcRoot.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
+		return "", errNotRegularFile
+	}
+	var reader io.Reader = file
+	if strip {
+		stripFn := photometa.Strip
+		if partRole == store.PartRoleMotion {
+			stripFn = photometa.StripMovie
+		}
+		view, err := stripFn(file, opened.Size())
+		if err != nil {
+			return "", fmt.Errorf("strip photo metadata: %w", err)
+		}
+		if view != nil {
+			reader = view
+		} else if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+	}
+	return writeStreamAtomicInRoot(destRoot, relOut, reader)
+}
+
 // fileBytes returns the byte-exact original for one file: the at-rest ciphertext
 // decrypted for an Encrypted Library, or the file read as-is for a plaintext one.
 func (s *Service) fileBytes(item store.ExportItem, f store.ExportFile) ([]byte, error) {
@@ -350,18 +408,9 @@ func (s *Service) fileBytes(item store.ExportItem, f store.ExportFile) ([]byte, 
 	return readRegularFile(f.Path)
 }
 
-const maxExportFileBytes int64 = 512 << 20 // 512 MiB
-
-var (
-	errNotRegularFile  = errors.New("photoexport: not a regular file")
-	errExportFileLarge = errors.New("photoexport: file exceeds maximum export size")
-)
+var errNotRegularFile = errors.New("photoexport: not a regular file")
 
 func readRegularFile(path string) ([]byte, error) {
-	return readRegularFileLimit(path, maxExportFileBytes)
-}
-
-func readRegularFileLimit(path string, maxBytes int64) ([]byte, error) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return nil, err
@@ -384,17 +433,7 @@ func readRegularFileLimit(path string, maxBytes int64) ([]byte, error) {
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
 		return nil, errNotRegularFile
 	}
-	if opened.Size() > maxBytes {
-		return nil, fmt.Errorf("%w (%d bytes limit)", errExportFileLarge, maxBytes)
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > maxBytes {
-		return nil, fmt.Errorf("%w (%d bytes limit)", errExportFileLarge, maxBytes)
-	}
-	return data, nil
+	return io.ReadAll(file)
 }
 
 // stripPhoto returns plain without its location and device metadata, or plain
@@ -474,9 +513,14 @@ func safeComponent(s string) string {
 // is 0600 (invariant 5: the export may contain decrypted Encrypted-Library
 // bytes).
 func writeFileAtomicInRoot(root *os.Root, relPath string, data []byte) error {
+	_, err := writeStreamAtomicInRoot(root, relPath, bytes.NewReader(data))
+	return err
+}
+
+func writeStreamAtomicInRoot(root *os.Root, relPath string, src io.Reader) (string, error) {
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
-		return err
+		return "", err
 	}
 	dir := filepath.Dir(relPath)
 	tmpName := ".export-" + hex.EncodeToString(suffix[:]) + ".tmp"
@@ -486,24 +530,25 @@ func writeFileAtomicInRoot(root *os.Root, relPath string, data []byte) error {
 	}
 	tmp, err := root.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if _, err := tmp.Write(data); err != nil {
+	hasher := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, hasher), src); err != nil {
 		_ = tmp.Close()
 		_ = root.Remove(tmpRel)
-		return err
+		return "", err
 	}
 	if err := tmp.Close(); err != nil {
 		_ = root.Remove(tmpRel)
-		return err
+		return "", err
 	}
 	if err := root.Chmod(tmpRel, 0o600); err != nil {
 		_ = root.Remove(tmpRel)
-		return err
+		return "", err
 	}
 	if err := root.Rename(tmpRel, relPath); err != nil {
 		_ = root.Remove(tmpRel)
-		return err
+		return "", err
 	}
-	return nil
+	return fmt.Sprintf("sha256:%x", hasher.Sum(nil)), nil
 }

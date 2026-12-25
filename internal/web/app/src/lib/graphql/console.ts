@@ -1831,7 +1831,7 @@ export async function extensionRequest(
 // --- Dynamic plugin registries & addon catalog ------------------------------
 
 const PLUGIN_REGISTRY_CONFIG_FIELDS =
-  "offlineMode historyCount pendingRestart registries { id name baseURL catalogURL revocationsURL publicKeys { kid publicKey } authorKeys { kid publicKey } checksVersion allowThirdParty allowUnsigned official enabled }";
+  "offlineMode historyCount pendingRestart registries { id name baseURL catalogURL revocationsURL publicKeys { kid publicKey } authorKeys { kid publicKey } checksVersion allowThirdParty allowUnsigned allowLocal official enabled }";
 
 const PLUGIN_CATALOG_FIELDS =
   "stale offlineMode entries { registryID pluginID version sdkFloor sdkCeiling deliveryRef artifactSHA256 license official installed installedVersion updateAvailable staged stale }";
