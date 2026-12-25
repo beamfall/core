@@ -221,7 +221,12 @@ type Service struct {
 	titles       MediaTitleSource
 	// scorers binds each plugin's MatchScorer + auto-apply threshold by plugin
 	// ID; empty until the composition root registers one.
-	scorers map[string]scorerBinding
+	scorersMu           sync.RWMutex
+	scorers             map[string]scorerBinding
+	dynamicScorerLookup func(pluginID string) (MatchScorer, float64, bool)
+	// customMeta serves dynamic metadata provider plugins (e.g. WASM plugins).
+	customMetaMu sync.RWMutex
+	customMeta   CustomMetadataSource
 	// queue parks below-threshold scan-time matches; pins
 	// reads the FREEZE-3 import match-pin so rescans respect an operator fix. Both
 	// nil until SetAutoStores wires them — the manual flow never touches them.
@@ -385,6 +390,9 @@ func (s *Service) search(ctx context.Context, pluginID, scraperID, query string,
 	if strings.TrimSpace(query) == "" && mediaID == "" {
 		return nil, errors.New("identify: query or media ID is required")
 	}
+	if s.usesCustomMetadata(pluginID, scraperID) {
+		return s.searchCustomMetadata(ctx, s.customMetadataSource(), pluginID, query, mediaID, year)
+	}
 	_, spec, err := s.spec(pluginID, scraperID)
 	if err != nil {
 		return nil, err
@@ -516,6 +524,13 @@ func (s *Service) PreviewLookup(ctx context.Context, pluginID, scraperID, candid
 // sequence and index an absolute-numbered file was placed on through the
 // candidate's absolute order (CORE-0362), nil otherwise.
 func (s *Service) lookup(ctx context.Context, pluginID, scraperID, candidateID string, mediaID store.MediaID, ordinal *store.MediaOrdinal, clearOrdinal bool) (bundle plugin.Bundle, spec plugin.ScraperSpec, result scrape.Result, placed *store.MediaOrdinal, err error) {
+	if s.usesCustomMetadata(pluginID, scraperID) {
+		result, _, _, err = s.lookupCustomMetadata(ctx, s.customMetadataSource(), pluginID, scraperID, candidateID, mediaID)
+		if err != nil {
+			return plugin.Bundle{}, plugin.ScraperSpec{}, scrape.Result{}, nil, err
+		}
+		return plugin.Bundle{}, plugin.ScraperSpec{ID: effectiveCustomScraperID(scraperID)}, result, nil, nil
+	}
 	bundle, spec, err = s.spec(pluginID, scraperID)
 	if err != nil {
 		return plugin.Bundle{}, plugin.ScraperSpec{}, scrape.Result{}, nil, err
@@ -967,7 +982,7 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 				return store.IdentificationReceipt{}, "", store.ErrIdentificationRequestConflict
 			}
 		}
-		if s.entities != nil && rev.Revision == latestRev {
+		if s.entities != nil && rev.Revision == latestRev && !s.usesCustomMetadata(req.PluginID, req.ScraperID) {
 			if _, spec, specErr := s.spec(req.PluginID, req.ScraperID); specErr == nil && len(spec.EntityMaps) > 0 {
 				bundle, spec, result, _, lookupErr := s.lookup(ctx, req.PluginID, req.ScraperID, req.CandidateID, req.MediaID, audit.OperatorOrdinal, audit.Ordinal == "cleared")
 				if lookupErr != nil {
@@ -1063,13 +1078,30 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 			ctx = store.WithArtworkOwner(ctx, owner)
 		}
 	}
-	bundle, spec, result, placed, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, edit.OperatorOrdinal, edit.ClearOrdinal)
+	isCustom := s.usesCustomMetadata(pluginID, scraperID)
+	var (
+		bundle            plugin.Bundle
+		spec              plugin.ScraperSpec
+		result            scrape.Result
+		placed            *store.MediaOrdinal
+		customFields      []store.MediaField
+		customExternalIDs map[string]string
+		err               error
+	)
+	effectiveScraperID := scraperID
+	if isCustom {
+		effectiveScraperID = effectiveCustomScraperID(scraperID)
+		result, customFields, customExternalIDs, err = s.lookupCustomMetadata(ctx, s.customMetadataSource(), pluginID, scraperID, candidateID, mediaID)
+		spec = plugin.ScraperSpec{ID: effectiveScraperID}
+	} else {
+		bundle, spec, result, placed, err = s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, edit.OperatorOrdinal, edit.ClearOrdinal)
+	}
 	if err != nil {
 		return store.IdentificationReceipt{}, hintLookupError{err}
 	}
 	metadata := metadataFromResult(result)
-	if metadata.Title == nil && metadata.Summary == nil && metadata.Year == nil && metadata.SortTitle == nil {
-		return store.IdentificationReceipt{}, hintLookupError{fmt.Errorf("identify: scraper %q returned no usable fields", scraperID)}
+	if metadata.Title == nil && metadata.Summary == nil && metadata.Year == nil && metadata.SortTitle == nil && len(customFields) == 0 && len(customExternalIDs) == 0 {
+		return store.IdentificationReceipt{}, hintLookupError{fmt.Errorf("identify: scraper %q returned no usable fields", effectiveScraperID)}
 	}
 	if metadata.SortTitle == nil {
 		// A candidate without a sort title retracts one an earlier
@@ -1078,7 +1110,11 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		metadata.SortTitle = &none
 	}
 	if metadata.Title != nil {
-		title := s.appliedTitle(ctx, mediaID, pluginID, *metadata.Title, identifiedFieldTexts(bundle, spec, result))
+		var fieldTexts map[string]string
+		if !isCustom {
+			fieldTexts = identifiedFieldTexts(bundle, spec, result)
+		}
+		title := s.appliedTitle(ctx, mediaID, pluginID, *metadata.Title, fieldTexts)
 		metadata.Title = &title
 	}
 	metadata.ClearLocks = edit.ClearLocks
@@ -1086,7 +1122,7 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 	metadata.OrdinalActor = edit.OrdinalActor
 	metadata.ClearOrdinal = edit.ClearOrdinal
 	metadata.Artwork = s.committedArtwork(result)
-	provenance := store.MediaMetadataProvenance{PluginID: pluginID, ScraperID: scraperID, CandidateID: candidateID}
+	provenance := store.MediaMetadataProvenance{PluginID: pluginID, ScraperID: effectiveScraperID, CandidateID: candidateID}
 	// A request that cannot hydrate is refused before anything commits, so an
 	// ordinal edit is never published by a request that could not finish.
 	// Hydration then follows the commit: it reads the committed year and the
@@ -1096,7 +1132,12 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		return store.IdentificationReceipt{}, fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
 	}
 	manual := s.effectiveOperatorOrdinal(ctx, mediaID, edit)
-	fields := withPlacedOrdinal(identifiedMediaFields(bundle, spec, result), placed)
+	var fields []store.MediaField
+	if isCustom {
+		fields = customFields
+	} else {
+		fields = withPlacedOrdinal(identifiedMediaFields(bundle, spec, result), placed)
+	}
 	if len(fields)+len(result.Entities)+len(metadata.Artwork)+len(edit.ClearLocks) > store.MaxIdentificationChanges {
 		return store.IdentificationReceipt{}, store.ErrIdentificationTooManyChanges
 	}
@@ -1125,16 +1166,20 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 	} else if err := s.store.ApplyMediaIdentification(ctx, mediaID, metadata, provenance, fields); err != nil {
 		return store.IdentificationReceipt{}, err
 	}
-	links, err := s.applyEntities(ctx, mediaID, bundle, spec, result, manual)
-	if err != nil {
-		return store.IdentificationReceipt{}, err
-	}
-	if fix != nil {
-		if err := s.lockAssignedRelations(ctx, *fix, edit.OperatorOrdinal, links); err != nil {
+	if isCustom {
+		s.persistCustomExternalIDs(ctx, mediaID, customExternalIDs)
+	} else {
+		links, err := s.applyEntities(ctx, mediaID, bundle, spec, result, manual)
+		if err != nil {
 			return store.IdentificationReceipt{}, err
 		}
+		if fix != nil {
+			if err := s.lockAssignedRelations(ctx, *fix, edit.OperatorOrdinal, links); err != nil {
+				return store.IdentificationReceipt{}, err
+			}
+		}
 	}
-	s.applyArtwork(ctx, mediaID, pluginID, scraperID, result)
+	s.applyArtwork(ctx, mediaID, pluginID, effectiveScraperID, result)
 	return receipt, nil
 }
 
@@ -2278,6 +2323,9 @@ func (s *Service) artworkLocked(ctx context.Context, mediaID store.MediaID, slot
 // spec resolves pluginID → activated bundle → declared scraper. The bundle
 // rides along because Apply reads its EntityKinds (relation cardinality).
 func (s *Service) spec(pluginID, scraperID string) (plugin.Bundle, plugin.ScraperSpec, error) {
+	if s.bundles == nil {
+		return plugin.Bundle{}, plugin.ScraperSpec{}, fmt.Errorf("identify: unknown plugin %q", pluginID)
+	}
 	bundle, ok := s.bundles.Bundle(plugin.ID(pluginID))
 	if !ok {
 		return plugin.Bundle{}, plugin.ScraperSpec{}, fmt.Errorf("identify: unknown plugin %q", pluginID)

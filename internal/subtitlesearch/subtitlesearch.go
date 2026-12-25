@@ -97,13 +97,21 @@ type ProviderRegistration struct {
 type ProviderRegistry struct {
 	mu      sync.RWMutex
 	entries map[string]ProviderRegistration
+	gens    map[string]uint64
 	order   []string
+	version uint64
+}
+
+type versionedRegistration struct {
+	reg ProviderRegistration
+	gen uint64
 }
 
 // NewProviderRegistry returns an empty subtitle provider registry.
 func NewProviderRegistry() *ProviderRegistry {
 	return &ProviderRegistry{
 		entries: map[string]ProviderRegistration{},
+		gens:    map[string]uint64{},
 	}
 }
 
@@ -126,17 +134,13 @@ func DefaultProviderRegistry() *ProviderRegistry {
 	return reg
 }
 
-// Register validates and adds one subtitle provider registration.
-func (r *ProviderRegistry) Register(reg ProviderRegistration) error {
-	if r == nil {
-		return errors.New("subtitle provider registry is nil")
-	}
+func validateRegistration(reg ProviderRegistration) (ProviderRegistration, error) {
 	id := strings.ToLower(strings.TrimSpace(reg.ID))
 	if !validProviderSlug(id) {
-		return fmt.Errorf("invalid subtitle provider id %q", reg.ID)
+		return ProviderRegistration{}, fmt.Errorf("invalid subtitle provider id %q", reg.ID)
 	}
 	if reg.New == nil {
-		return fmt.Errorf("subtitle provider %q constructor is required", id)
+		return ProviderRegistration{}, fmt.Errorf("subtitle provider %q constructor is required", id)
 	}
 	var origins []string
 	for _, origin := range reg.Origins {
@@ -146,20 +150,125 @@ func (r *ProviderRegistry) Register(reg ProviderRegistration) error {
 		}
 	}
 	if len(origins) == 0 {
-		return fmt.Errorf("subtitle provider %q requires at least one origin", id)
+		return ProviderRegistration{}, fmt.Errorf("subtitle provider %q requires at least one origin", id)
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.entries[id]; exists {
-		return fmt.Errorf("duplicate subtitle provider %q", id)
-	}
-	r.entries[id] = ProviderRegistration{
+	return ProviderRegistration{
 		ID:      id,
 		Origins: origins,
 		New:     reg.New,
+	}, nil
+}
+
+// Register validates and adds one subtitle provider registration.
+func (r *ProviderRegistry) Register(reg ProviderRegistration) error {
+	if r == nil {
+		return errors.New("subtitle provider registry is nil")
 	}
-	r.order = append(r.order, id)
+	normalized, err := validateRegistration(reg)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.entries == nil {
+		r.entries = map[string]ProviderRegistration{}
+	}
+	if r.gens == nil {
+		r.gens = map[string]uint64{}
+	}
+	if _, exists := r.entries[normalized.ID]; exists {
+		return fmt.Errorf("duplicate subtitle provider %q", normalized.ID)
+	}
+	r.version++
+	r.entries[normalized.ID] = normalized
+	r.gens[normalized.ID] = r.version
+	r.order = append(r.order, normalized.ID)
 	return nil
+}
+
+// ReplacePrefix atomically replaces every registration whose normalized ID
+// starts with prefix with regs. Passing an empty regs slice removes all
+// registrations carrying prefix. Validation runs before any mutation so a
+// rejected update leaves the registry untouched.
+func (r *ProviderRegistry) ReplacePrefix(prefix string, regs []ProviderRegistration) error {
+	if r == nil {
+		return errors.New("subtitle provider registry is nil")
+	}
+	normPrefix := strings.ToLower(strings.TrimSpace(prefix))
+	if normPrefix == "" {
+		return errors.New("subtitle provider prefix is required")
+	}
+	validated := make([]ProviderRegistration, 0, len(regs))
+	seen := make(map[string]struct{}, len(regs))
+	for _, reg := range regs {
+		normalized, err := validateRegistration(reg)
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(normalized.ID, normPrefix) {
+			return fmt.Errorf("subtitle provider %q does not match prefix %q", normalized.ID, normPrefix)
+		}
+		if _, dup := seen[normalized.ID]; dup {
+			return fmt.Errorf("duplicate subtitle provider %q", normalized.ID)
+		}
+		seen[normalized.ID] = struct{}{}
+		validated = append(validated, normalized)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.entries == nil {
+		r.entries = map[string]ProviderRegistration{}
+	}
+	if r.gens == nil {
+		r.gens = map[string]uint64{}
+	}
+	for id := range r.entries {
+		if strings.HasPrefix(id, normPrefix) {
+			delete(r.entries, id)
+			delete(r.gens, id)
+		}
+	}
+	kept := r.order[:0]
+	for _, id := range r.order {
+		if !strings.HasPrefix(id, normPrefix) {
+			kept = append(kept, id)
+		}
+	}
+	r.order = kept
+	r.version++
+	for _, reg := range validated {
+		r.entries[reg.ID] = reg
+		r.gens[reg.ID] = r.version
+		r.order = append(r.order, reg.ID)
+	}
+	return nil
+}
+
+func (r *ProviderRegistry) snapshotVersion() uint64 {
+	if r == nil {
+		return 0
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.version
+}
+
+func (r *ProviderRegistry) snapshotRegistrations() (uint64, []versionedRegistration) {
+	if r == nil {
+		return 0, nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]versionedRegistration, 0, len(r.order))
+	for _, id := range r.order {
+		entry, ok := r.entries[id]
+		if !ok {
+			continue
+		}
+		entry.Origins = slices.Clone(entry.Origins)
+		out = append(out, versionedRegistration{reg: entry, gen: r.gens[id]})
+	}
+	return r.version, out
 }
 
 // Lookup returns the registration for id, if registered.
@@ -230,10 +339,25 @@ type ProviderStatus struct {
 	Ready bool   `json:"ready"`
 }
 
+type versionedProvider struct {
+	provider Provider
+	gen      uint64
+}
+
 // Service searches every enabled provider. A nil or empty Service is search
 // disabled and makes no request.
 type Service struct {
-	providers []Provider
+	mu           sync.RWMutex
+	providers    []Provider
+	dynamic      map[string][]Provider
+	dynamicOrder []string
+	registry     *ProviderRegistry
+	egress       Egress
+	secrets      func(ref string) (string, error)
+	userAgent    string
+	regVersion   uint64
+	regOrder     []string
+	regProviders map[string]versionedProvider
 }
 
 // NewService returns a Service over the enabled providers, in order.
@@ -241,16 +365,191 @@ func NewService(providers ...Provider) *Service {
 	return &Service{providers: slices.Clone(providers)}
 }
 
+// NewServiceWithRegistry returns a Service that dynamically materializes
+// providers from reg on change, keeping unchanged provider instances intact.
+func NewServiceWithRegistry(reg *ProviderRegistry, egress Egress, secrets func(ref string) (string, error), userAgent string, staticProviders ...Provider) *Service {
+	return &Service{
+		providers: slices.Clone(staticProviders),
+		registry:  reg,
+		egress:    egress,
+		secrets:   secrets,
+		userAgent: userAgent,
+	}
+}
+
+// SetDynamicFactoryContext configures the egress, secret lookup, and user-agent
+// passed to registrations swapped in through SetDynamicProviders.
+func (s *Service) SetDynamicFactoryContext(egress Egress, secrets func(ref string) (string, error), userAgent string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.egress = egress
+	s.secrets = secrets
+	s.userAgent = userAgent
+}
+
+// SetDynamicProviders atomically replaces every provider whose ID starts with
+// prefix with providers built from regs. When the Service is backed by a
+// ProviderRegistry, the registry itself is updated atomically and active
+// providers follow it; otherwise the built providers are stored directly.
+func (s *Service) SetDynamicProviders(prefix string, regs []ProviderRegistration) error {
+	if s == nil {
+		return errors.New("subtitle service is nil")
+	}
+	normPrefix := strings.ToLower(strings.TrimSpace(prefix))
+	if normPrefix == "" {
+		return errors.New("subtitle provider prefix is required")
+	}
+	s.mu.RLock()
+	reg := s.registry
+	egress := s.egress
+	secrets := s.secrets
+	userAgent := s.userAgent
+	s.mu.RUnlock()
+	if reg != nil {
+		return reg.ReplacePrefix(normPrefix, regs)
+	}
+	validated := make([]ProviderRegistration, 0, len(regs))
+	seen := make(map[string]struct{}, len(regs))
+	for _, r := range regs {
+		normalized, err := validateRegistration(r)
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(normalized.ID, normPrefix) {
+			return fmt.Errorf("subtitle provider %q does not match prefix %q", normalized.ID, normPrefix)
+		}
+		if _, dup := seen[normalized.ID]; dup {
+			return fmt.Errorf("duplicate subtitle provider %q", normalized.ID)
+		}
+		seen[normalized.ID] = struct{}{}
+		validated = append(validated, normalized)
+	}
+	built := make([]Provider, 0, len(validated))
+	for _, r := range validated {
+		if p := r.New(egress, secrets, userAgent); p != nil {
+			built = append(built, p)
+		}
+	}
+	return s.ReplaceProviders(normPrefix, built)
+}
+
+// ReplaceProviders atomically replaces all dynamically attached providers
+// under prefix with pre-built provider instances.
+func (s *Service) ReplaceProviders(prefix string, providers []Provider) error {
+	if s == nil {
+		return errors.New("subtitle service is nil")
+	}
+	normPrefix := strings.ToLower(strings.TrimSpace(prefix))
+	if normPrefix == "" {
+		return errors.New("subtitle provider prefix is required")
+	}
+	cloned := make([]Provider, 0, len(providers))
+	for _, p := range providers {
+		if p == nil {
+			continue
+		}
+		id := strings.ToLower(strings.TrimSpace(p.ID()))
+		if !strings.HasPrefix(id, normPrefix) {
+			return fmt.Errorf("subtitle provider %q does not match prefix %q", p.ID(), normPrefix)
+		}
+		cloned = append(cloned, p)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dynamic == nil {
+		s.dynamic = map[string][]Provider{}
+	}
+	if _, exists := s.dynamic[normPrefix]; !exists {
+		s.dynamicOrder = append(s.dynamicOrder, normPrefix)
+	}
+	if len(cloned) == 0 {
+		delete(s.dynamic, normPrefix)
+		s.dynamicOrder = slices.DeleteFunc(s.dynamicOrder, func(p string) bool { return p == normPrefix })
+		return nil
+	}
+	s.dynamic[normPrefix] = cloned
+	return nil
+}
+
+func (s *Service) activeProviders() []Provider {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	reg := s.registry
+	regVer := s.regVersion
+	egress := s.egress
+	secrets := s.secrets
+	userAgent := s.userAgent
+	s.mu.RUnlock()
+
+	if reg != nil {
+		liveVer := reg.snapshotVersion()
+		if liveVer != regVer {
+			snapVer, entries := reg.snapshotRegistrations()
+			s.mu.RLock()
+			prev := s.regProviders
+			s.mu.RUnlock()
+			next := make(map[string]versionedProvider, len(entries))
+			order := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				id := entry.reg.ID
+				if existing, ok := prev[id]; ok && existing.gen == entry.gen && existing.provider != nil {
+					next[id] = existing
+					order = append(order, id)
+					continue
+				}
+				if p := entry.reg.New(egress, secrets, userAgent); p != nil {
+					next[id] = versionedProvider{provider: p, gen: entry.gen}
+					order = append(order, id)
+				}
+			}
+			s.mu.Lock()
+			if s.registry == reg && s.regVersion != snapVer {
+				s.regProviders = next
+				s.regOrder = order
+				s.regVersion = snapVer
+			}
+			s.mu.Unlock()
+		}
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	total := len(s.providers) + len(s.regOrder)
+	for _, prefix := range s.dynamicOrder {
+		total += len(s.dynamic[prefix])
+	}
+	if total == 0 {
+		return nil
+	}
+	out := make([]Provider, 0, total)
+	out = append(out, s.providers...)
+	for _, id := range s.regOrder {
+		if vp, ok := s.regProviders[id]; ok && vp.provider != nil {
+			out = append(out, vp.provider)
+		}
+	}
+	for _, prefix := range s.dynamicOrder {
+		out = append(out, s.dynamic[prefix]...)
+	}
+	return out
+}
+
 // Enabled reports whether any provider is enabled.
-func (s *Service) Enabled() bool { return s != nil && len(s.providers) > 0 }
+func (s *Service) Enabled() bool { return s != nil && len(s.activeProviders()) > 0 }
 
 // Status lists the enabled providers and whether each can make requests.
 func (s *Service) Status(ctx context.Context) []ProviderStatus {
 	if s == nil {
 		return nil
 	}
-	out := make([]ProviderStatus, 0, len(s.providers))
-	for _, p := range s.providers {
+	providers := s.activeProviders()
+	out := make([]ProviderStatus, 0, len(providers))
+	for _, p := range providers {
 		out = append(out, ProviderStatus{ID: p.ID(), Ready: p.Ready(ctx)})
 	}
 	return out
@@ -260,13 +559,14 @@ func (s *Service) Status(ctx context.Context) []ProviderStatus {
 // first, then by download count. A provider error fails the search only when
 // no provider returned results.
 func (s *Service) Search(ctx context.Context, q Query) ([]Result, error) {
-	if !s.Enabled() {
+	providers := s.activeProviders()
+	if len(providers) == 0 {
 		return nil, ErrDisabled
 	}
 	var results []Result
 	var firstErr error
 	asked := false
-	for _, p := range s.providers {
+	for _, p := range providers {
 		if !p.Ready(ctx) {
 			continue
 		}
@@ -300,10 +600,11 @@ func (s *Service) Search(ctx context.Context, q Query) ([]Result, error) {
 
 // Download fetches one file from the named provider and checks it is subtitle text.
 func (s *Service) Download(ctx context.Context, providerID, fileID string) ([]byte, error) {
-	if !s.Enabled() {
+	providers := s.activeProviders()
+	if len(providers) == 0 {
 		return nil, ErrDisabled
 	}
-	for _, p := range s.providers {
+	for _, p := range providers {
 		if p.ID() != providerID {
 			continue
 		}

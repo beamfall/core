@@ -1,6 +1,44 @@
 package scan
 
-import sdk "github.com/beamfall/plugin-sdk"
+import (
+	"sync"
+
+	"github.com/beamfall/core/internal/store"
+	sdk "github.com/beamfall/plugin-sdk"
+)
+
+// DynamicParserLookup resolves a library-scoped FilenameParser at scan time,
+// allowing hot-reloaded plugins (such as WASM parsers) to take effect without
+// boot-time snapshotting.
+type DynamicParserLookup func(pluginID string, libraryID store.LibraryID) (FilenameParser, bool)
+
+var (
+	dynamicParserLookupMu sync.RWMutex
+	dynamicParserLookup   DynamicParserLookup
+)
+
+// SetDynamicParserLookup installs (or clears, when nil) the dynamic
+// library-scoped parser resolver consulted at the start of every Library scan.
+func SetDynamicParserLookup(fn func(pluginID string, libraryID store.LibraryID) (FilenameParser, bool)) {
+	dynamicParserLookupMu.Lock()
+	defer dynamicParserLookupMu.Unlock()
+	dynamicParserLookup = fn
+}
+
+func currentDynamicParserLookup() DynamicParserLookup {
+	dynamicParserLookupMu.RLock()
+	defer dynamicParserLookupMu.RUnlock()
+	return dynamicParserLookup
+}
+
+func resolveScanParser(parsers map[string]FilenameParser, pluginID string, libraryID store.LibraryID) FilenameParser {
+	if fn := currentDynamicParserLookup(); fn != nil {
+		if p, ok := fn(pluginID, libraryID); ok && p != nil {
+			return p
+		}
+	}
+	return parsers[pluginID]
+}
 
 // Type aliases: scan types now live in the plugin SDK so first-party plugin
 // modules can implement the parser seams without importing internal/scan.
