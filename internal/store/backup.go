@@ -1898,6 +1898,9 @@ func verifyBackupSnapshotFile(snapshot BackupDatabaseSnapshot, path string) erro
 	return nil
 }
 
+// operationalFileListed runs before each listed file is read; tests set it.
+var operationalFileListed = func(string) {}
+
 func snapshotOperationalFiles(dataDir, partialDir, finalDir string) (map[string]BackupOperationalFile, error) {
 	files := map[string]BackupOperationalFile{}
 	for _, root := range []string{"config", "integration-state", "integrations", "managed-subtitles", "secrets", "tls"} {
@@ -1922,6 +1925,7 @@ func snapshotOperationalFiles(dataDir, partialDir, finalDir string) (map[string]
 				}
 				return nil
 			}
+			operationalFileListed(rel)
 			// A file renamed or removed since its directory was listed, such
 			// as a secret's temporary file, is skipped. Returning its error
 			// would end the walk and leave out every file after it.

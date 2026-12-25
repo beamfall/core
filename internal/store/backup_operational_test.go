@@ -1,11 +1,9 @@
 package store
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 // TestOperationalSnapshotKeepsFilesAfterOneVanishes: a file removed between
@@ -16,28 +14,22 @@ func TestOperationalSnapshotKeepsFilesAfterOneVanishes(t *testing.T) {
 	if err := os.MkdirAll(secrets, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	// Copying and hashing the first file leaves time to remove the second.
-	for name, size := range map[string]int{"a-first": 64 << 20, "b-vanishes": 1, "c-last": 1} {
-		if err := os.WriteFile(filepath.Join(secrets, name), bytes.Repeat([]byte("x"), size), 0o600); err != nil {
+	for _, name := range []string{"a-first", "b-vanishes", "c-last"} {
+		if err := os.WriteFile(filepath.Join(secrets, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	removed := make(chan error, 1)
-	go func() {
-		// The copy's directory appears once the listing has been read.
-		copyDir := filepath.Join(partialDir, "operational", "secrets")
-		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
-			if _, err := os.Stat(copyDir); err == nil {
-				break
+	listed := operationalFileListed
+	t.Cleanup(func() { operationalFileListed = listed })
+	operationalFileListed = func(rel string) {
+		if rel == filepath.Join("secrets", "b-vanishes") {
+			if err := os.Remove(filepath.Join(dataDir, rel)); err != nil {
+				t.Error(err)
 			}
-			time.Sleep(time.Millisecond)
 		}
-		removed <- os.Remove(filepath.Join(secrets, "b-vanishes"))
-	}()
-	files, err := snapshotOperationalFiles(dataDir, partialDir, partialDir)
-	if removeErr := <-removed; removeErr != nil {
-		t.Fatal(removeErr)
 	}
+
+	files, err := snapshotOperationalFiles(dataDir, partialDir, partialDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +39,6 @@ func TestOperationalSnapshotKeepsFilesAfterOneVanishes(t *testing.T) {
 		}
 	}
 	if _, ok := files["secrets/b-vanishes"]; ok {
-		t.Error("the file was copied before it was removed; the test proved nothing")
+		t.Error("the removed file is listed in the snapshot")
 	}
 }
