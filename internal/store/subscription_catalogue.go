@@ -578,7 +578,7 @@ const (
 // listing and downloading each a second time.
 //
 // Nothing stored names the feed a kept download came from, and GUIDs and titles
-// such as "1" and "Episode 1" repeat across feeds. So everything the first
+// such as "1" and "Part 1" repeat across feeds. So everything the first
 // follow did leave has to agree: the GUID, the title, the feed's own folder,
 // the description and the publication date. An entry or a download without one
 // of them, or two downloads that both fit, is not taken over.
