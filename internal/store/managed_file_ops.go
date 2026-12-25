@@ -2340,6 +2340,7 @@ func restoredMediaRowMatchesDisk(ctx context.Context, libraryRoot *os.Root, orig
 // disk are also kept live and cached across alias spellings.
 func restoreManagedMediaAliasesTx(ctx context.Context, tx *sql.Tx, paths []string, kind string, foldCase bool, deletedAt, now time.Time, preserve func(aliasPath string, row managedMediaRow) bool) error {
 	exclude := map[string]bool{}
+	reclaimingPaths := map[string]bool{}
 	for _, path := range paths {
 		rows, err := managedMediaRows(ctx, tx, `missing_at_ms = ?`, []any{timeToMillis(deletedAt.UTC())}, path, kind, foldCase)
 		if err != nil {
@@ -2347,6 +2348,7 @@ func restoreManagedMediaAliasesTx(ctx context.Context, tx *sql.Tx, paths []strin
 		}
 		for _, row := range rows {
 			exclude[row.fingerprint] = true
+			reclaimingPaths[row.path] = true
 		}
 	}
 	for _, path := range paths {
@@ -2354,6 +2356,13 @@ func restoreManagedMediaAliasesTx(ctx context.Context, tx *sql.Tx, paths []strin
 		if preserve != nil {
 			aliasPath := path
 			preserveAtAlias = func(row managedMediaRow) bool {
+				// Never preserve a live row whose exact path a deleted row
+				// is about to reclaim (e.g., sample1: original vs sha256:
+				// replacement of identical bytes), or restoring breaks
+				// media_file_available_path_uq.
+				if reclaimingPaths[row.path] {
+					return false
+				}
 				if preserve(aliasPath, row) {
 					exclude[row.fingerprint] = true
 					return true

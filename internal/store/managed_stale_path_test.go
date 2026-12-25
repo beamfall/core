@@ -657,6 +657,78 @@ func TestBatchRenameAndExcludedSiblingPreserveMovingRows(t *testing.T) {
 		assertMediaFileState(t, st, orig.ContentFingerprint, origPath, false)
 		assertMediaFileState(t, st, stale.ContentFingerprint, stalePath, true)
 	})
+
+	t.Run("restoreManagedMediaAliasesTx marks identical-bytes replacement missing when deleted row reclaims its path", func(t *testing.T) {
+		st, root, _ := setupManagedStalePathTest(t)
+		ctx := t.Context()
+
+		origPath := filepath.Join(root, "SameBytes.mkv")
+		data := []byte("identical-bytes-sample1-vs-sha256")
+		if err := os.WriteFile(origPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(origPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sampleFP, err := SampleMediaFileContentAt(ctx, f, int64(len(data)))
+		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		shaFP, err := HashMediaFileContent(origPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sampleFP == shaFP {
+			t.Fatalf("expected distinct sample1 and sha256 fingerprints, both %q", sampleFP)
+		}
+
+		orig := versionImport("library-local", origPath, "Original Sample1")
+		orig.ContentFingerprint = sampleFP
+		repl := versionImport("library-local", origPath, "Replacement SHA256")
+		repl.ContentFingerprint = shaFP
+		deletedAt := time.Now().UTC().Truncate(time.Millisecond).Add(-time.Minute)
+		now := deletedAt.Add(time.Minute)
+
+		if _, _, err := st.ImportMediaFile(ctx, orig); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.catalogW.ExecContext(ctx,
+			`UPDATE media_file SET missing_at_ms = ? WHERE content_fingerprint = ?`,
+			timeToMillis(deletedAt), orig.ContentFingerprint,
+		); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.ImportMediaFile(ctx, repl); err != nil {
+			t.Fatal(err)
+		}
+
+		libraryRoot, err := os.OpenRoot(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer libraryRoot.Close()
+
+		tx, err := st.catalogW.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+
+		preserve := func(aliasPath string, row managedMediaRow) bool {
+			return restoredMediaRowMatchesDisk(ctx, libraryRoot, "SameBytes.mkv", aliasPath, row)
+		}
+		if err := restoreManagedMediaAliasesTx(ctx, tx, []string{origPath}, "file", false, deletedAt, now, preserve); err != nil {
+			t.Fatalf("restoreManagedMediaAliasesTx: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+
+		assertMediaFileState(t, st, orig.ContentFingerprint, origPath, false)
+		assertMediaFileState(t, st, repl.ContentFingerprint, origPath, true)
+	})
 }
 
 func setupManagedStalePathTest(t *testing.T) (*Store, string, LibraryFilter) {
