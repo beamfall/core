@@ -189,61 +189,75 @@ func (e *Engine) childRows(ctx context.Context, spec plugin.ScraperSpec, listing
 		}
 	}
 
-	// SDK child templates have no pagination placeholder.
-	rawURL := buildURL(spec.Endpoint, listing.ListTemplate, "{id}", candidateID, Variables{}, config, 0, pairs...)
-	body, err := e.fetchAuthorizedResponse(ctx, spec, http.MethodGet, rawURL, nil, "", true)
-	if err != nil {
-		return nil, err
-	}
-	root, err := decodeJSON(body)
-	if err != nil {
-		return nil, fmt.Errorf("scrape: scraper %q: %w", spec.ID, err)
-	}
-	groups := []any{root}
-	if listing.GroupsPath != "" {
-		node, _ := resolveJSONNode(root, substituteConfig(listing.GroupsPath, config, identity))
-		var ok bool
-		if groups, ok = node.([]any); !ok {
-			return nil, fmt.Errorf("scrape: scraper %q: child groups path %q did not resolve to an array", spec.ID, listing.GroupsPath)
-		}
-	}
-
 	limit := listing.MaxItems
 	if limit <= 0 {
 		limit = 200
 	}
 	limit = min(limit, 500)
+	paginate := listing.PageSize >= 1 && listing.PageSize <= 100 &&
+		listing.GroupsPath == "" && strings.Contains(listing.ListTemplate, "{offset}")
 	var rows []ChildRow
-	// Rows flatten in group order, then item order; MaxItems caps the total.
-	for _, group := range groups {
-		node, _ := resolveJSONNode(group, substituteConfig(listing.ItemsPath, config, identity))
-		elements, ok := node.([]any)
-		if !ok {
-			if listing.GroupsPath != "" {
-				continue // a group without items (an empty disc) adds no rows
-			}
-			return nil, fmt.Errorf("scrape: scraper %q: child items path %q did not resolve to an array", spec.ID, listing.ItemsPath)
+	for offset := 0; ; offset += listing.PageSize {
+		pagePairs := pairs
+		if paginate {
+			pagePairs = append(slices.Clone(pairs), [2]string{"{offset}", strconv.Itoa(offset)})
 		}
-		var groupSequence *string
-		if listing.GroupSequence != "" {
-			if raw, ok := resolveJSONScalar(group, substituteConfig(listing.GroupSequence, config, identity)); ok {
-				if value, ok := childOrdinalText(raw); ok {
-					groupSequence = &value
+		rawURL := buildURL(spec.Endpoint, listing.ListTemplate, "{id}", candidateID, Variables{}, config, 0, pagePairs...)
+		body, err := e.fetchAuthorizedResponse(ctx, spec, http.MethodGet, rawURL, nil, "", true)
+		if err != nil {
+			return nil, err
+		}
+		root, err := decodeJSON(body)
+		if err != nil {
+			return nil, fmt.Errorf("scrape: scraper %q: %w", spec.ID, err)
+		}
+		groups := []any{root}
+		if listing.GroupsPath != "" {
+			node, _ := resolveJSONNode(root, substituteConfig(listing.GroupsPath, config, identity))
+			var ok bool
+			if groups, ok = node.([]any); !ok {
+				return nil, fmt.Errorf("scrape: scraper %q: child groups path %q did not resolve to an array", spec.ID, listing.GroupsPath)
+			}
+		}
+
+		pageItems := 0
+		added := 0
+		// Rows flatten in group order, then item order; MaxItems caps the total.
+		for _, group := range groups {
+			node, _ := resolveJSONNode(group, substituteConfig(listing.ItemsPath, config, identity))
+			elements, ok := node.([]any)
+			if !ok {
+				if listing.GroupsPath != "" {
+					continue // a group without items (an empty disc) adds no rows
+				}
+				return nil, fmt.Errorf("scrape: scraper %q: child items path %q did not resolve to an array", spec.ID, listing.ItemsPath)
+			}
+			pageItems += len(elements)
+			var groupSequence *string
+			if listing.GroupSequence != "" {
+				if raw, ok := resolveJSONScalar(group, substituteConfig(listing.GroupSequence, config, identity)); ok {
+					if value, ok := childOrdinalText(raw); ok {
+						groupSequence = &value
+					}
+				}
+			}
+			for _, element := range elements {
+				row, ok := mapChildRow(element, listing, spec.ArtworkBaseURL, config)
+				if !ok {
+					continue
+				}
+				if groupSequence != nil {
+					row.Sequence = new(*groupSequence)
+				}
+				rows = append(rows, row)
+				added++
+				if len(rows) == limit {
+					return rows, nil
 				}
 			}
 		}
-		for _, element := range elements {
-			row, ok := mapChildRow(element, listing, spec.ArtworkBaseURL, config)
-			if !ok {
-				continue
-			}
-			if groupSequence != nil {
-				row.Sequence = new(*groupSequence)
-			}
-			rows = append(rows, row)
-			if len(rows) == limit {
-				return rows, nil
-			}
+		if !paginate || pageItems < listing.PageSize || added == 0 {
+			break
 		}
 	}
 	if rows == nil {

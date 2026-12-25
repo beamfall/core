@@ -649,6 +649,27 @@ func resolveWASMGrantScope(ctx context.Context, st *store.Store, pluginID sdk.ID
 	}, matched.BoundProfileID, nil
 }
 
+func resolveWASMCatalogFilter(ctx context.Context, st *store.Store, pluginID sdk.ID, callerProfileID string, kinds ...string) (store.LibraryFilter, store.ProfileID, error) {
+	grantFilter, boundProfile, err := resolveWASMGrantScope(ctx, st, pluginID, kinds...)
+	if err != nil {
+		return store.LibraryFilter{}, "", err
+	}
+	trimmed := store.ProfileID(strings.TrimSpace(callerProfileID))
+	if trimmed == "" {
+		return grantFilter, boundProfile, nil
+	}
+	if boundProfile != "" && boundProfile != trimmed {
+		return store.LibraryFilter{}, "", fmt.Errorf("%w: %s grant is bound to a different profile", integrationhost.ErrPermissionDenied, strings.Join(kinds, "/"))
+	}
+	profileFilter, err := profileUnrevealedFilter(ctx, st, string(trimmed))
+	if err != nil {
+		return store.LibraryFilter{}, "", err
+	}
+	effective := intersectLibraryFilters(grantFilter, profileFilter)
+	effective.ViewerProfileID = trimmed
+	return effective, trimmed, nil
+}
+
 func auditWASMOp(ctx context.Context, st *store.Store, action string, pluginID sdk.ID, profileID store.ProfileID, libraryID store.LibraryID) error {
 	return st.AppendActivity(ctx, store.ActivityEntry{
 		Action:     action,
@@ -660,12 +681,12 @@ func auditWASMOp(ctx context.Context, st *store.Store, action string, pluginID s
 	})
 }
 
-func (a *wasmCatalogAdapter) SearchMedia(ctx context.Context, pluginID sdk.ID, _ string, query string, limit int) ([]wasmrt.CatalogMediaItem, error) {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermReadCatalog)
+func (a *wasmCatalogAdapter) SearchMedia(ctx context.Context, pluginID sdk.ID, callerProfileID string, query string, limit int) ([]wasmrt.CatalogMediaItem, error) {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermReadCatalog)
 	if err != nil {
 		return nil, err
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCatalogRead, pluginID, boundProfile, ""); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCatalogRead, pluginID, auditProfile, ""); err != nil {
 		return nil, err
 	}
 	rows, err := a.st.SearchMedia(ctx, filter, query, limit)
@@ -689,8 +710,8 @@ func (a *wasmCatalogAdapter) SearchMedia(ctx context.Context, pluginID sdk.ID, _
 	return out, nil
 }
 
-func (a *wasmCatalogAdapter) GetMedia(ctx context.Context, pluginID sdk.ID, _ string, mediaID string) (wasmrt.CatalogMediaItem, bool, error) {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermReadCatalog)
+func (a *wasmCatalogAdapter) GetMedia(ctx context.Context, pluginID sdk.ID, callerProfileID string, mediaID string) (wasmrt.CatalogMediaItem, bool, error) {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermReadCatalog)
 	if err != nil {
 		return wasmrt.CatalogMediaItem{}, false, err
 	}
@@ -701,7 +722,7 @@ func (a *wasmCatalogAdapter) GetMedia(ctx context.Context, pluginID sdk.ID, _ st
 		}
 		return wasmrt.CatalogMediaItem{}, false, err
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCatalogRead, pluginID, boundProfile, m.LibraryID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCatalogRead, pluginID, auditProfile, m.LibraryID); err != nil {
 		return wasmrt.CatalogMediaItem{}, false, err
 	}
 	item := wasmrt.CatalogMediaItem{
@@ -737,12 +758,12 @@ func (a *wasmCatalogAdapter) GetMedia(ctx context.Context, pluginID sdk.ID, _ st
 	return item, true, nil
 }
 
-func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID, _ string, mediaIDs []string, fields []wasmrt.CatalogMetadataField) (string, error) {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteMetadata)
+func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID, callerProfileID string, mediaIDs []string, fields []wasmrt.CatalogMetadataField) (string, error) {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermWriteMetadata)
 	if err != nil {
 		return "", err
 	}
-	snapped, err := a.st.SnapshotLibraryWriteFilter(ctx, filter.WithWriteScope(boundProfile, "", 0))
+	snapped, err := a.st.SnapshotLibraryWriteFilter(ctx, filter.WithWriteScope(auditProfile, "", 0))
 	if err != nil {
 		return "", err
 	}
@@ -777,7 +798,7 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 		}
 		storeFields = append(storeFields, mf)
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, boundProfile, libraryID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, auditProfile, libraryID); err != nil {
 		return "", err
 	}
 	batch, err := a.st.BulkEditApplyAll(ctx, ids, storeFields, snapped, time.Now().UTC())
@@ -787,8 +808,8 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 	return batch.ID, nil
 }
 
-func (a *wasmCatalogAdapter) CreateCollection(ctx context.Context, pluginID sdk.ID, _ string, libraryID, name string) (wasmrt.CatalogCollection, error) {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteCollections)
+func (a *wasmCatalogAdapter) CreateCollection(ctx context.Context, pluginID sdk.ID, callerProfileID string, libraryID, name string) (wasmrt.CatalogCollection, error) {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermWriteCollections)
 	if err != nil {
 		return wasmrt.CatalogCollection{}, err
 	}
@@ -797,7 +818,7 @@ func (a *wasmCatalogAdapter) CreateCollection(ctx context.Context, pluginID sdk.
 	if err != nil || !visible {
 		return wasmrt.CatalogCollection{}, integrationhost.ErrTargetNotFound
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCollectionWrite, pluginID, boundProfile, libID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCollectionWrite, pluginID, auditProfile, libID); err != nil {
 		return wasmrt.CatalogCollection{}, err
 	}
 	created, err := a.st.CreateCollection(ctx, store.Collection{LibraryID: libID, Name: name}, time.Now().UTC())
@@ -812,8 +833,8 @@ func (a *wasmCatalogAdapter) CreateCollection(ctx context.Context, pluginID sdk.
 	}, nil
 }
 
-func (a *wasmCatalogAdapter) AddCollectionMedia(ctx context.Context, pluginID sdk.ID, _ string, collectionID string, mediaIDs []string) (wasmrt.CatalogCollection, error) {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteCollections)
+func (a *wasmCatalogAdapter) AddCollectionMedia(ctx context.Context, pluginID sdk.ID, callerProfileID string, collectionID string, mediaIDs []string) (wasmrt.CatalogCollection, error) {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermWriteCollections)
 	if err != nil {
 		return wasmrt.CatalogCollection{}, err
 	}
@@ -837,7 +858,7 @@ func (a *wasmCatalogAdapter) AddCollectionMedia(ctx context.Context, pluginID sd
 		}
 		ids[i] = id
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCollectionWrite, pluginID, boundProfile, col.LibraryID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCollectionWrite, pluginID, auditProfile, col.LibraryID); err != nil {
 		return wasmrt.CatalogCollection{}, err
 	}
 	updated, err := a.st.AddCollectionMedia(ctx, col.ID, ids, filter, time.Now().UTC())
@@ -852,12 +873,12 @@ func (a *wasmCatalogAdapter) AddCollectionMedia(ctx context.Context, pluginID sd
 	}, nil
 }
 
-func (a *wasmCatalogAdapter) SetArtwork(ctx context.Context, pluginID sdk.ID, _ string, mediaID, slot string, image []byte) error {
+func (a *wasmCatalogAdapter) SetArtwork(ctx context.Context, pluginID sdk.ID, callerProfileID string, mediaID, slot string, image []byte) error {
 	artworkWriter := a.deps.getArtwork()
 	if artworkWriter == nil {
 		return fmt.Errorf("%w: artwork writer unavailable", integrationhost.ErrPermissionDenied)
 	}
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteArtwork)
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermWriteArtwork)
 	if err != nil {
 		return err
 	}
@@ -865,14 +886,14 @@ func (a *wasmCatalogAdapter) SetArtwork(ctx context.Context, pluginID sdk.ID, _ 
 	if err != nil {
 		return integrationhost.ErrTargetNotFound
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginArtworkWrite, pluginID, boundProfile, m.LibraryID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginArtworkWrite, pluginID, auditProfile, m.LibraryID); err != nil {
 		return err
 	}
 	return artworkWriter.ImportArtwork(store.WithArtworkOwner(ctx, m.LibraryID), m.ID, slot, image)
 }
 
-func (a *wasmCatalogAdapter) WriteMarkers(ctx context.Context, pluginID sdk.ID, _ string, mediaID, method string, markers []wasmrt.CatalogMarker) error {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, "write-markers", integrationhost.PermWriteMetadata)
+func (a *wasmCatalogAdapter) WriteMarkers(ctx context.Context, pluginID sdk.ID, callerProfileID string, mediaID, method string, markers []wasmrt.CatalogMarker) error {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, "write-markers", integrationhost.PermWriteMetadata)
 	if err != nil {
 		return err
 	}
@@ -896,7 +917,7 @@ func (a *wasmCatalogAdapter) WriteMarkers(ctx context.Context, pluginID sdk.ID, 
 			Method:       method,
 		})
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, boundProfile, m.LibraryID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, auditProfile, m.LibraryID); err != nil {
 		return err
 	}
 	return a.st.ReplaceDetectedMarkers(ctx, m.ID, method, storeMarkers, filter, time.Now().UTC())

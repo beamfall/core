@@ -1089,3 +1089,112 @@ func TestWASMBridgeEmptyHostAdapters(t *testing.T) {
 		t.Fatalf("Reconcile = %v", err)
 	}
 }
+
+func TestWASMCatalogAdapterProfileBoundary(t *testing.T) {
+	f := newWASMCatalogFixture(t)
+	ctx := t.Context()
+	deps := newWASMBridgeDeps(nil)
+	writer := &recordingArtworkWriter{}
+	deps.setArtwork(writer)
+	a := &wasmCatalogAdapter{st: f.st, deps: deps}
+
+	otherProfile, err := f.st.CreateProfile(ctx, "Other Viewer", store.ProfileAdult, store.LibraryFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherProfile, err = f.st.SetProfileLibraries(ctx, otherProfile.ID, []store.LibraryID{f.otherLib.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// (a) AllLibraries: true grant + restricted caller profileID cannot read or mutate outside profile's libraries.
+	f.grant(t, integrationhost.PermReadCatalog, true, "", true)
+	f.grant(t, integrationhost.PermWriteMetadata, true, "", true)
+	f.grant(t, integrationhost.PermWriteCollections, true, "", true)
+	f.grant(t, integrationhost.PermWriteArtwork, true, "", true)
+	f.grant(t, "write-markers", true, "", true)
+
+	items, err := a.SearchMedia(ctx, wasmTestPluginID, string(f.profile.ID), "Zephyr", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != string(f.media.ID) {
+		t.Fatalf("restricted SearchMedia = %+v, want only %s", items, f.media.ID)
+	}
+	if _, found, err := a.GetMedia(ctx, wasmTestPluginID, string(f.profile.ID), string(f.otherMedia.ID)); err != nil || found {
+		t.Fatalf("restricted GetMedia(otherLib) found=%v err=%v, want false/nil", found, err)
+	}
+	if _, found, err := a.GetMedia(ctx, wasmTestPluginID, string(f.profile.ID), string(f.hidden.ID)); err != nil || found {
+		t.Fatalf("restricted GetMedia(hidden) found=%v err=%v, want false/nil", found, err)
+	}
+	if _, found, err := a.GetMedia(ctx, wasmTestPluginID, string(f.profile.ID), string(f.media.ID)); err != nil || !found {
+		t.Fatalf("restricted GetMedia(allowed) found=%v err=%v, want true/nil", found, err)
+	}
+
+	fields := []wasmrt.CatalogMetadataField{{Name: "mood", Type: string(store.EntityFieldText), Text: "scoped"}}
+	if _, err := a.WriteMetadata(ctx, wasmTestPluginID, string(f.profile.ID), []string{string(f.otherMedia.ID)}, fields); !errors.Is(err, integrationhost.ErrTargetNotFound) {
+		t.Fatalf("restricted WriteMetadata(otherLib) = %v, want ErrTargetNotFound", err)
+	}
+	if _, err := a.CreateCollection(ctx, wasmTestPluginID, string(f.profile.ID), string(f.otherLib.ID), "Blocked"); !errors.Is(err, integrationhost.ErrTargetNotFound) {
+		t.Fatalf("restricted CreateCollection(otherLib) = %v, want ErrTargetNotFound", err)
+	}
+	foreignCol, err := f.st.CreateCollection(ctx, store.Collection{LibraryID: f.otherLib.ID, Name: "Foreign"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.AddCollectionMedia(ctx, wasmTestPluginID, string(f.profile.ID), string(foreignCol.ID), []string{string(f.otherMedia.ID)}); !errors.Is(err, integrationhost.ErrTargetNotFound) {
+		t.Fatalf("restricted AddCollectionMedia(otherLib) = %v, want ErrTargetNotFound", err)
+	}
+	if err := a.SetArtwork(ctx, wasmTestPluginID, string(f.profile.ID), string(f.otherMedia.ID), "poster", []byte("img")); !errors.Is(err, integrationhost.ErrTargetNotFound) {
+		t.Fatalf("restricted SetArtwork(otherLib) = %v, want ErrTargetNotFound", err)
+	}
+	if err := a.WriteMarkers(ctx, wasmTestPluginID, string(f.profile.ID), string(f.otherMedia.ID), "m", []wasmrt.CatalogMarker{{SegmentKind: "intro", StartSeconds: 1}}); !errors.Is(err, integrationhost.ErrTargetNotFound) {
+		t.Fatalf("restricted WriteMarkers(otherLib) = %v, want ErrTargetNotFound", err)
+	}
+
+	// Audit entry records the acting caller profileID.
+	entries, err := f.st.ActivityEntries(ctx, store.ActivityQuery{
+		Filter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		Limit:  50,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundAuditProfile := false
+	for _, e := range entries {
+		if e.Action == store.ActivityPluginCatalogRead && e.TargetID == wasmTestPluginID && e.ProfileID == f.profile.ID {
+			foundAuditProfile = true
+			break
+		}
+	}
+	if !foundAuditProfile {
+		t.Fatal("expected catalog read audit entry to record callerProfileID")
+	}
+
+	// (c) Background task (callerProfileID == "") with AllLibraries: true still accesses all unrevealed libraries (never restricted hidden lib).
+	bgItems, err := a.SearchMedia(ctx, wasmTestPluginID, "", "Zephyr", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bgItems) != 2 {
+		t.Fatalf("background SearchMedia = %+v, want 2 unrevealed Zephyr items", bgItems)
+	}
+	for _, it := range bgItems {
+		if it.ID == string(f.hidden.ID) {
+			t.Fatalf("background SearchMedia leaked restricted item %s", it.ID)
+		}
+	}
+
+	// (b) Mismatched boundProfile != callerProfileID fails closed with ErrPermissionDenied.
+	f.grant(t, integrationhost.PermReadCatalog, true, f.profile.ID, false)
+	if _, err := a.SearchMedia(ctx, wasmTestPluginID, string(otherProfile.ID), "Zephyr", 10); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("mismatched SearchMedia = %v, want ErrPermissionDenied", err)
+	}
+	if _, _, err := a.GetMedia(ctx, wasmTestPluginID, string(otherProfile.ID), string(f.media.ID)); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("mismatched GetMedia = %v, want ErrPermissionDenied", err)
+	}
+	f.grant(t, integrationhost.PermWriteMetadata, true, f.profile.ID, false)
+	if _, err := a.WriteMetadata(ctx, wasmTestPluginID, string(otherProfile.ID), []string{string(f.media.ID)}, fields); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("mismatched WriteMetadata = %v, want ErrPermissionDenied", err)
+	}
+}
