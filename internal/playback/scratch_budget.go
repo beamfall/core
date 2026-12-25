@@ -289,16 +289,25 @@ func (s *Sessions) releaseScratchReservationLocked(path *scratchPath) {
 }
 
 // scratchVictimTeardownLocked detaches the idle, strictly lower-priority
-// session holding scratch that has gone longest without a fetch, or returns
-// nil, together with the scratch path whose release the caller must await. It never selects an active or equal/higher-priority session, and does
-// no filesystem work: the caller joins the teardown outside the lock.
+// session (or speculative pre-warm, including a finished one without a live
+// process) holding scratch that has gone longest without a fetch, or returns
+// nil, together with the scratch path whose release the caller must await. It
+// never selects an active, equal/higher-priority session, or a shared-encoder
+// leader with surviving followers, and does no filesystem work: the caller joins
+// the teardown outside the lock.
 func (s *Sessions) scratchVictimTeardownLocked(h *hlsSession, now time.Time) (*sessionTeardown, *scratchPath) {
 	cutoff := now.Add(-preemptIdleAfter)
 	var victim *hlsSession
 	for _, other := range s.sessions {
-		if other == h || other.proc == nil || !other.charged || other.start != nil ||
+		if other == h || other.state != sessionRunning || other.start != nil ||
 			other.scratch == nil || other.scratch.reservedBytes == 0 ||
 			other.priority >= h.priority {
+			continue
+		}
+		if other.sharedGroup != nil && other.sharedGroup.leader == other && len(other.sharedGroup.leases) > 1 {
+			// Detaching a shared-encoder leader with surviving followers promotes
+			// a follower to keep the running process and its scratch dir, freeing
+			// nothing at path and stalling waitScratchReleased.
 			continue
 		}
 		isSpec := other.priority == PrioritySpeculative

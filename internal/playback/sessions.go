@@ -1223,7 +1223,13 @@ func (s *Sessions) CanAdmitPriority(key SessionKey, priority Priority) bool {
 	if s.admittedCount() < s.cap && s.processFreeLocked() {
 		return true
 	}
-	return s.admittedCount() <= s.cap && s.preemptableLocked(key, priority, now) != nil
+	var fits func(*hlsSession) bool
+	if s.admittedCount() >= s.cap {
+		fits = func(victim *hlsSession) bool {
+			return s.charges[victim] > 0 && s.admittedCount()-s.charges[victim] < s.cap
+		}
+	}
+	return s.preemptableMatchingLocked(key, priority, now, fits) != nil
 }
 
 // SetExternalTranscodes counts encodes outside these sessions against the
@@ -1278,6 +1284,10 @@ func (s *Sessions) liveCount() int {
 // An active session of equal-or-higher rank is never a victim, so oversubscrip-
 // tion never fails an equal-or-better stream mid-play. Callers hold mu.
 func (s *Sessions) preemptableLocked(key SessionKey, priority Priority, now time.Time) *hlsSession {
+	return s.preemptableMatchingLocked(key, priority, now, nil)
+}
+
+func (s *Sessions) preemptableMatchingLocked(key SessionKey, priority Priority, now time.Time, fits func(*hlsSession) bool) *hlsSession {
 	cutoff := now.Add(-preemptIdleAfter)
 	var victim *hlsSession
 	var oldest time.Time
@@ -1306,6 +1316,9 @@ func (s *Sessions) preemptableLocked(key SessionKey, priority Priority, now time
 		// PriorityForeground without waiting for preemptIdleAfter.
 		if !idle && !outranked && (!isSpec || priority <= PrioritySpeculative) {
 			continue // active and of equal-or-higher rank: protected
+		}
+		if fits != nil && !fits(session) {
+			continue
 		}
 		victimSpec := victim != nil && victim.priority == PrioritySpeculative
 		if victim == nil || (isSpec && !victimSpec) || (isSpec == victimSpec && session.lastAccess.Before(oldest)) {
@@ -1505,13 +1518,16 @@ func (b *LiveBinding) ArtifactShaped(ctx context.Context, src string, durationSe
 		if file != "index.m3u8" {
 			artifact.delivery = rung
 		}
+	} else {
+		artifact.budget = fileWaitTimeout
+		artifact.deadline = time.Now().Add(artifact.budget)
 	}
 	resolved, err := artifact.resolve(false)
 	if err != nil {
 		artifact.Release()
 		return nil, err
 	}
-	artifact.path, artifact.version = resolved.path, resolved.version
+	artifact.path, artifact.dir, artifact.version = resolved.path, resolved.dir, resolved.version
 	return artifact, nil
 }
 
@@ -1619,7 +1635,11 @@ func (s *Sessions) sessionMediaDir(h *hlsSession) string {
 func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, session *hlsSession, name string, budget time.Duration) (artifactObservation, error) {
 	var err error
 	if name == masterPlaylistName {
-		return artifactObservation{path: filepath.Join(s.sessionMediaDir(session), masterPlaylistName)}, nil
+		s.mu.Lock()
+		mediaDir := session.mediaDir()
+		version := session.artifactVersion
+		s.mu.Unlock()
+		return artifactObservation{path: filepath.Join(mediaDir, masterPlaylistName), dir: mediaDir, version: version}, nil
 	}
 	rungID, file, ok := strings.Cut(name, "/")
 	if !ok || !rungFileName.MatchString(file) {
@@ -1638,6 +1658,7 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 	s.mu.Lock()
 	leader := s.attachSharedGroupLocked(session, rung, segment)
 	mediaDir := session.mediaDir()
+	version := session.artifactVersion
 	s.mu.Unlock()
 	path := filepath.Join(mediaDir, rungID, file)
 
@@ -1645,7 +1666,7 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 	switch file {
 	case "index.m3u8":
 		if session.durationSeconds > 0 {
-			return artifactObservation{path: path}, nil // synthesized at session creation
+			return artifactObservation{path: path, dir: mediaDir, version: version}, nil // synthesized at session creation
 		}
 		// Linear mode: ffmpeg owns the variant playlist, so it must run.
 		if leader != nil && leader != session {
@@ -1815,9 +1836,18 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 		s.mu.Lock()
 		live := session.state == sessionRunning
 		stale := session.run != run || session.writing != nil && session.writing != run
+		foreign := (session.sharedGroup != nil && session.sharedGroup.leader != session) ||
+			(run != nil && run.session != session)
 		s.mu.Unlock()
 		if !live {
 			return artifactObservation{}, ErrSessionEvicted
+		}
+		if foreign {
+			// A shared-encoder follower watching the leader's directory must
+			// re-resolve instead of calling followRung/ensureRung against the
+			// leader's path, which would spawn in the follower's own dir while
+			// waiting on the leader's dir.
+			return artifactObservation{}, ErrArtifactChanged
 		}
 		if !writes || run.outcome == exitStopped {
 			// A run that was never going to write path, or that the server
@@ -2760,7 +2790,15 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 		case <-ticker.C:
 			if run.waiting.Load() > 0 {
 				if err := s.resumeEncoder(run); err != nil {
-					run.proc.Kill()
+					s.mu.Lock()
+					active := run.session != nil && run.session.proc == run.proc && run.session.run == run
+					if active {
+						run.acceptReasonLocked(exitStopped)
+					}
+					s.mu.Unlock()
+					if active {
+						run.proc.Kill()
+					}
 					return
 				}
 				if time.Since(run.lastProgressAt()) >= stall {

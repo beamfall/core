@@ -22,6 +22,7 @@ type LiveArtifact struct {
 	session  *hlsSession
 	scratch  *scratchPath
 	path     string
+	dir      string
 	once     sync.Once
 	trackRun bool
 	version  uint64
@@ -34,6 +35,7 @@ type LiveArtifact struct {
 
 type artifactObservation struct {
 	path    string
+	dir     string
 	run     *encoderRun
 	version uint64
 }
@@ -42,8 +44,8 @@ type artifactObservation struct {
 // can advance the version while a requester waits for its first segment.
 func (s *Sessions) readyArtifact(h *hlsSession, path string) (artifactObservation, bool) {
 	s.mu.Lock()
-	artifact := artifactObservation{path: path, run: h.run, version: h.artifactVersion}
 	mediaDir := h.mediaDir()
+	artifact := artifactObservation{path: path, dir: mediaDir, run: h.run, version: h.artifactVersion}
 	live := h.state == sessionRunning
 	s.mu.Unlock()
 	if !live || !h.artifactReadyIn(mediaDir, path) {
@@ -124,15 +126,15 @@ func (a *LiveArtifact) resolve(retry bool) (artifactObservation, error) {
 	}
 }
 
-func openLiveClaim[T io.Closer](a *LiveArtifact, open func(string) (T, error)) (T, error) {
-	claim := artifactObservation{path: a.path, version: a.version}
+func openLiveClaim[T io.Closer](a *LiveArtifact, open func(artifactObservation) (T, error)) (T, error) {
+	claim := artifactObservation{path: a.path, dir: a.dir, version: a.version}
 	var zero T
 	refreshed := false
 	for {
 		err := a.validateVersion(claim.version, false)
 		if err == nil {
 			var file T
-			file, err = open(claim.path)
+			file, err = open(claim)
 			if valid := a.validateVersion(claim.version, err == nil); valid != nil {
 				if err == nil {
 					_ = file.Close()
@@ -150,7 +152,7 @@ func openLiveClaim[T io.Closer](a *LiveArtifact, open func(string) (T, error)) (
 					a.deadline = time.Now().Add(a.budget)
 				}
 				err = ErrArtifactChanged
-			} else {
+			} else if !errors.Is(err, ErrArtifactChanged) {
 				if errors.Is(err, fs.ErrNotExist) {
 					err = errors.Join(ErrNotFound, err)
 				}
@@ -205,9 +207,12 @@ type ArtifactFile interface {
 
 func (a *LiveArtifact) OpenPlain() (ArtifactFile, fs.FileInfo, error) {
 	var info fs.FileInfo
-	f, err := openLiveClaim(a, func(path string) (ArtifactFile, error) {
+	f, err := openLiveClaim(a, func(claim artifactObservation) (ArtifactFile, error) {
 		mediaDir := a.manager.sessionMediaDir(a.session)
-		file, stat, err := a.session.openArtifactIn(mediaDir, path)
+		if claim.dir != "" && mediaDir != claim.dir {
+			return nil, ErrArtifactChanged
+		}
+		file, stat, err := a.session.openArtifactIn(mediaDir, claim.path)
 		info = stat
 		if errors.Is(err, fs.ErrInvalid) || errors.Is(err, errScratchSymlinkLoop) || errors.Is(err, errScratchNotDir) {
 			err = errors.Join(fs.ErrNotExist, err)
@@ -221,7 +226,9 @@ func (a *LiveArtifact) OpenPlain() (ArtifactFile, fs.FileInfo, error) {
 }
 
 func (a *LiveArtifact) OpenEncrypted() (*encderiv.LiveFile, error) {
-	f, err := openLiveClaim(a, a.session.openEncryptedArtifact)
+	f, err := openLiveClaim(a, func(claim artifactObservation) (*encderiv.LiveFile, error) {
+		return a.session.openEncryptedArtifact(claim.path)
+	})
 	if errors.Is(err, encderiv.ErrLiveSessionClosed) {
 		return nil, ErrSessionEvicted
 	}
