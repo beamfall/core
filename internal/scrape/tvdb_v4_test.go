@@ -358,6 +358,18 @@ func TestTVDBRemoteIDLookupResolvesTheSeries(t *testing.T) {
 	if server.count("/series/700303/extended") != 2 {
 		t.Fatalf("direct tvdb-id calls = %v, want one more extended lookup", server.counts)
 	}
+	// ResolveID is the same resolve step without the record lookup (CORE-5110).
+	if id, err := engine.ResolveID(context.Background(), tvdbSpec(server.server.URL), "imdb", "tt0700303", pluginVars(0)); err != nil || id != "700303" {
+		t.Fatalf("ResolveID(imdb) = %q, %v; want the series id", id, err)
+	}
+	if id, err := engine.ResolveID(context.Background(), tvdbSpec(server.server.URL), "tvdb", "700303", pluginVars(0)); err != nil || id != "700303" {
+		t.Fatalf("ResolveID(tvdb) = %q, %v; want the scraper's own id unchanged", id, err)
+	}
+	for provider, id := range map[string]string{"imdb": "tt0000000", "undeclared": "1"} {
+		if got, err := engine.ResolveID(context.Background(), tvdbSpec(server.server.URL), provider, id, pluginVars(0)); err == nil {
+			t.Fatalf("ResolveID(%s %s) = %q; want an error", provider, id, got)
+		}
+	}
 	if _, err := engine.LookupByID(context.Background(), tvdbSpec(server.server.URL), "imdb", "tt0000000", pluginVars(0)); err == nil {
 		t.Fatal("an unknown remote id resolved, want an error")
 	}

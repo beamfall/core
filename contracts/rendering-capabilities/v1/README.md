@@ -29,3 +29,9 @@ renders: an omitted ID is filtered out of the spec that client receives.
 Vocabulary 1.2.0 adds `playerspec-horizontal-skip-interval-scrubber` and
 `playerspec-vertical-queue`, generated from the Player Spec input vocabularies
 that gained those values (ADR-0246 §3.2).
+
+## 1.3.0: duration and geo field types
+
+Vocabulary 1.3.0 adds `config-duration`, `config-geo`, `field-duration` and
+`field-geo`, derived from the two field types plugin-sdk v0.7.14 adds. No
+first-party bundle declares a field of either type yet.

@@ -113,6 +113,10 @@ func (scraperEngine) Lookup(_ context.Context, spec plugin.ScraperSpec, _ string
 	return scrape.Result{Fields: map[string]any{"title": spec.ID}}, nil
 }
 
+func (scraperEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
+}
+
 // Independent service instances share the catalog but have separate item locks.
 func TestConcurrentApplyKeepsMetadataAndProvenanceTogether(t *testing.T) {
 	st := storetest.Open(t)

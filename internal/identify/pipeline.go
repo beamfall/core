@@ -3,13 +3,16 @@ package identify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 // UnmatchedStore is the Unmatched-queue write seam;
@@ -48,6 +51,28 @@ type ExternalIDStore interface {
 // Nil leaves auto-identification on the scorer alone.
 func (s *Service) SetExternalIDStore(ids ExternalIDStore) {
 	s.externalIDs = ids
+}
+
+// ProviderIDHints are the provider IDs one kind of evidence states for a Media
+// item, keyed like ParsedMedia.ProviderIDs. Source names the evidence in the
+// outcome's MatchSource ("hint:<source>").
+type ProviderIDHints struct {
+	Source string
+	IDs    map[string]string
+}
+
+// ProviderIDSource supplies provider IDs a plugin knows for a Media item beyond
+// its filename parse, such as a file's embedded tags or a sidecar beside it
+// (CORE-5110). The hints come back most trusted first, and all of them are
+// tried before the parser's own.
+type ProviderIDSource interface {
+	MediaProviderIDs(ctx context.Context, mediaID store.MediaID, pluginID string, parsed ParsedMedia) ([]ProviderIDHints, error)
+}
+
+// SetProviderIDSource wires the source AutoIdentify reads more provider IDs
+// from. Nil leaves the parser's own IDs as the only hints.
+func (s *Service) SetProviderIDSource(source ProviderIDSource) {
+	s.providerIDs = source
 }
 
 // BindCandidateIDScheme declares that the candidate IDs pluginID's scraperID
@@ -185,7 +210,8 @@ func skipped(reason string) AutoOutcome {
 //  1. leaves a pinned match alone (FREEZE-3 rescan rule — an operator's "Fix
 //     match" must survive rescans);
 //  2. resolves the plugin's searchable scraper for the parsed class (the
-//     ImpliedMediaFields["media.class"] match), skipping when none exists;
+//     ImpliedMediaFields["media.class"] match, or the first one of a bundle
+//     whose scrapers imply no class), skipping when none exists;
 //  3. searches that scraper, scores each candidate with the plugin's registered
 //     MatchScorer against the parsed guess, and keeps the best;
 //  4. auto-applies the top candidate when it clears the plugin's per-plugin
@@ -221,18 +247,19 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	if !ok {
 		return skipped(SkipNoScraper), nil
 	}
-	if outcome, applied, err := s.applyProviderHint(ctx, mediaID, pluginID, fingerprint, scraper, parsed); err != nil || applied {
+	if outcome, applied, err := s.applyProviderHint(ctx, mediaID, pluginID, fingerprint, bundle, scraper, parsed); err != nil || applied {
 		return outcome, err
 	}
-	candidates, err := s.search(ctx, pluginID, scraper.ID, parsed.Title, mediaID, parsed.Year, parsed.Hints)
+	results, err := s.searchResults(ctx, pluginID, scraper.ID, parsed.Title, mediaID, parsed.Year, parsed.Hints)
 	if err != nil {
 		return AutoOutcome{}, err
 	}
+	candidates := candidatesFromResults(results)
 	recorded, hinted, err := s.embeddedCandidateIDs(ctx, mediaID, pluginID, scraper.ID, parsed)
 	if err != nil {
 		return AutoOutcome{}, err
 	}
-	best, decision, hasBest := s.bestCandidate(ctx, pluginID, scraper, candidates, parsed)
+	best, decision, hasBest := s.bestCandidate(ctx, pluginID, scraper, results, parsed)
 	if len(recorded) > 0 {
 		best, decision, hasBest = s.preferEmbedded(pluginID, candidates, parsed, recorded, true, best, decision, hasBest)
 	} else if hinted != "" {
@@ -274,19 +301,21 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	return AutoOutcome{Queued: true, ScraperID: scraper.ID, Decision: decision}, nil
 }
 
-// applyProviderHint resolves the item by a provider ID its parser carried
-// (ParsedMedia.ProviderIDs, a "{tmdb-603}" tag or an NFO uniqueid) before any
-// search (CORE-0360). Only a provider that is the scraper's own record ID —
-// its LookupByIDTemplate entry is the LookupTemplate itself — is used, so the
-// hint is the candidate ID the lookup and every later refresh run with. The
-// match applies without scoring, is pinned like an operator Fix Match so a
-// rescan keeps it, and reports MatchSource "hint:<HintSource>". A lookup that
-// finds nothing (a stale or mistyped ID) is logged and the search runs as if
-// no hint had been carried; nothing is queued for the hint. The caller has
-// already checked the operator pin, which the hint never overrides.
-func (s *Service) applyProviderHint(ctx context.Context, mediaID store.MediaID, pluginID, fingerprint string, scraper plugin.ScraperSpec, parsed ParsedMedia) (AutoOutcome, bool, error) {
-	ids := nativeHintIDs(scraper, parsed.ProviderIDs)
-	if len(ids) == 0 {
+// applyProviderHint resolves the item by a provider ID it carries (a tag in the
+// file name, an NFO uniqueid, or what the ProviderIDSource adds) before any
+// search (CORE-0360). Any scraper of the bundle that declares the provider may
+// resolve it (hintTargets): the ID is first turned into that scraper's own
+// record ID, so the match is applied through that scraper under the candidate
+// ID its lookup and every later refresh run with (CORE-5110). The match applies
+// without scoring, is pinned like an operator Fix Match so a rescan keeps it,
+// and reports MatchSource "hint:<source>". An ID that resolves to nothing (a
+// stale or mistyped one) is logged and the next is tried; when none is left the
+// search runs as if no hint had been carried, and nothing is queued for the
+// hint. The caller has already checked the operator pin, which the hint never
+// overrides.
+func (s *Service) applyProviderHint(ctx context.Context, mediaID store.MediaID, pluginID, fingerprint string, bundle plugin.Bundle, searched plugin.ScraperSpec, parsed ParsedMedia) (AutoOutcome, bool, error) {
+	targets := s.hintTargets(pluginID, bundle, searched, parsed, s.providerHints(ctx, mediaID, pluginID, parsed))
+	if len(targets) == 0 {
 		return AutoOutcome{}, false, nil
 	}
 	unlock := s.writes.lock(mediaID)
@@ -294,11 +323,14 @@ func (s *Service) applyProviderHint(ctx context.Context, mediaID store.MediaID, 
 	if pinned, err := s.matchPinned(ctx, fingerprint); err != nil || pinned {
 		return skipped(SkipPinned), true, err
 	}
-	for _, id := range ids {
-		err := s.apply(ctx, mediaID, pluginID, scraper.ID, id, store.MediaMetadata{})
+	for _, target := range targets {
+		err := s.applyHintTarget(ctx, mediaID, pluginID, target)
 		var failed hintLookupError
 		if errors.As(err, &failed) {
-			slog.Info("identify: provider-ID hint did not resolve; searching", "plugin", pluginID, "scraper", scraper.ID, "id", id, "error", err.Error())
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return AutoOutcome{}, false, ctxErr
+			}
+			slog.Info("identify: provider-ID hint did not resolve", "plugin", pluginID, "scraper", target.scraper.ID, "provider", target.provider, "id", target.id, "error", err.Error())
 			continue
 		}
 		if err != nil {
@@ -312,29 +344,88 @@ func (s *Service) applyProviderHint(ctx context.Context, mediaID store.MediaID, 
 		if _, err := s.queue.ClearUnmatched(ctx, mediaID); err != nil {
 			return AutoOutcome{}, false, err
 		}
-		return AutoOutcome{Applied: true, ScraperID: scraper.ID, MatchSource: "hint:" + string(parsed.HintSource)}, true, nil
+		return AutoOutcome{Applied: true, ScraperID: target.scraper.ID, MatchSource: "hint:" + target.source}, true, nil
 	}
 	return AutoOutcome{}, false, nil
 }
 
-// nativeHintIDs returns the carried provider IDs that are scraper's own record
-// IDs, in provider-name order.
-func nativeHintIDs(scraper plugin.ScraperSpec, carried map[string]string) []string {
-	if scraper.LookupTemplate == "" {
-		return nil
+// applyHintTarget resolves one hint to its scraper's record ID and applies it.
+func (s *Service) applyHintTarget(ctx context.Context, mediaID store.MediaID, pluginID string, target hintTarget) error {
+	recordID, err := s.engine.ResolveID(ctx, target.scraper, target.provider, target.id, scrape.Variables{PluginID: pluginID})
+	if err != nil {
+		return hintLookupError{err}
 	}
-	providers := make([]string, 0, len(carried))
-	for provider := range carried {
-		if scraper.LookupByIDTemplate[provider] == scraper.LookupTemplate && strings.TrimSpace(carried[provider]) != "" {
-			providers = append(providers, provider)
+	if strings.TrimSpace(recordID) == "" {
+		return hintLookupError{fmt.Errorf("identify: scraper %q resolved no record", target.scraper.ID)}
+	}
+	return s.apply(ctx, mediaID, pluginID, target.scraper.ID, recordID, store.MediaMetadata{})
+}
+
+// providerHints lists the item's provider-ID hints, the ProviderIDSource's
+// ahead of the parser's. A failed read leaves the parser's alone.
+func (s *Service) providerHints(ctx context.Context, mediaID store.MediaID, pluginID string, parsed ParsedMedia) []ProviderIDHints {
+	var hints []ProviderIDHints
+	if s.providerIDs != nil {
+		found, err := s.providerIDs.MediaProviderIDs(ctx, mediaID, pluginID, parsed)
+		if err != nil {
+			slog.Warn("identify: provider IDs unavailable", "media", string(mediaID), "error", err.Error())
+		}
+		hints = append(hints, found...)
+	}
+	return append(hints, ProviderIDHints{Source: string(parsed.HintSource), IDs: parsed.ProviderIDs})
+}
+
+// hintTarget is one provider ID and a scraper that can resolve it.
+type hintTarget struct {
+	scraper  plugin.ScraperSpec
+	provider string
+	id       string
+	source   string
+}
+
+// hintTargets orders the ways to resolve hints: by hint, then IDs that are a
+// scraper's own record ID ahead of ones it must look up, then the searched
+// scraper ahead of the rest in bundle order, then by provider name.
+func (s *Service) hintTargets(pluginID string, bundle plugin.Bundle, searched plugin.ScraperSpec, parsed ParsedMedia, hints []ProviderIDHints) []hintTarget {
+	var targets []hintTarget
+	for _, hint := range hints {
+		if len(hint.IDs) == 0 {
+			continue
+		}
+		scrapers := []plugin.ScraperSpec{searched}
+		// An NFO beside an item numbered in a sequence states the item's own
+		// IDs, which would name an unrelated record of a scraper that looks up
+		// whole containers, so it reaches no scraper but the searched one.
+		if parsed.Sequence == "" && parsed.AbsoluteOrdinal == 0 || hint.Source != string(sdk.ParseHintSourceNFO) {
+			for _, scraper := range bundle.Scrapers {
+				if scraper.ID != searched.ID && s.resolvesHints(pluginID, scraper, impliedClass(searched)) {
+					scrapers = append(scrapers, scraper)
+				}
+			}
+		}
+		for _, native := range []bool{true, false} {
+			for _, scraper := range scrapers {
+				for _, provider := range slices.Sorted(maps.Keys(hint.IDs)) {
+					template, id := scraper.LookupByIDTemplate[provider], strings.TrimSpace(hint.IDs[provider])
+					if template == "" || id == "" || (template == scraper.LookupTemplate) != native ||
+						!native && scraper.LookupByIDRecordIDPaths[provider] == "" {
+						continue
+					}
+					targets = append(targets, hintTarget{scraper: scraper, provider: provider, id: id, source: hint.Source})
+				}
+			}
 		}
 	}
-	sort.Strings(providers)
-	ids := make([]string, len(providers))
-	for i, provider := range providers {
-		ids[i] = strings.TrimSpace(carried[provider])
-	}
-	return ids
+	return targets
+}
+
+// resolvesHints reports whether a scraper other than the searched one may
+// identify an item by a provider ID: it is available, identifies the same
+// class, maps a title (an artwork-only source identifies nothing), and needs
+// no operator-chosen parent row.
+func (s *Service) resolvesHints(pluginID string, scraper plugin.ScraperSpec, class string) bool {
+	return len(scraper.LookupByIDTemplate) > 0 && scraper.LookupTemplate != "" && scraper.FieldMap["title"] != "" &&
+		impliedClass(scraper) == class && !scrape.NamesParent(scraper) && s.scraperAvailable(pluginID, scraper)
 }
 
 // matchPinned reports whether the file with this content fingerprint carries
@@ -398,15 +489,16 @@ func (s *Service) QueueManual(ctx context.Context, mediaID store.MediaID, plugin
 //
 // A plugin that registered a CandidateScorerSource scores each candidate with
 // the scorer the source returns for it (CORE-0362).
-func (s *Service) bestCandidate(ctx context.Context, pluginID string, scraper plugin.ScraperSpec, candidates []Candidate, parsed ParsedMedia) (Candidate, MatchDecision, bool) {
+func (s *Service) bestCandidate(ctx context.Context, pluginID string, scraper plugin.ScraperSpec, results []scrape.Result, parsed ParsedMedia) (Candidate, MatchDecision, bool) {
 	var (
 		best      Candidate
 		bestDec   MatchDecision
 		hasBest   bool
 		tiedAtTop bool
 	)
-	for _, candidate := range candidates {
-		decision := s.scoreCandidate(ctx, pluginID, scraper, candidate, parsed)
+	for _, result := range results {
+		candidate := candidateFromResult(result)
+		decision := s.scoreCandidate(ctx, pluginID, scraper, candidate, result.Fields, parsed)
 		switch {
 		case !hasBest || decision.Score > bestDec.Score:
 			best, bestDec, hasBest, tiedAtTop = candidate, decision, true, false
@@ -425,7 +517,9 @@ func (s *Service) bestCandidate(ctx context.Context, pluginID string, scraper pl
 // SearchTemplate → CandidateIDPath chain). When parsed.Class is empty (the parser
 // could not classify), the sole searchable scraper is used if there is exactly
 // one — an unambiguous bundle still auto-identifies; an ambiguous one defers to
-// the manual flow rather than guess a class. A scraper whose
+// the manual flow rather than guess a class. A bundle none of whose scrapers
+// implies a class has nothing to tell classes apart by, so its first searchable
+// scraper serves every class (CORE-5110). A scraper whose
 // RequiredSearchHints the parsed hints do not all supply is skipped for this
 // item, so a later scraper for the class (a broader search) can serve it. A
 // scraper whose lookups name {parent} is manual-only: only an operator's
@@ -433,30 +527,42 @@ func (s *Service) bestCandidate(ctx context.Context, pluginID string, scraper pl
 func (s *Service) searchableScraperForClass(pluginID string, bundle plugin.Bundle, class string, hints map[string]string) (plugin.ScraperSpec, bool) {
 	class = strings.TrimSpace(class)
 	var (
-		soleSearchable  plugin.ScraperSpec
+		firstSearchable plugin.ScraperSpec
 		searchableCount int
 	)
+	classless := !slices.ContainsFunc(bundle.Scrapers, func(spec plugin.ScraperSpec) bool { return impliedClass(spec) != "" })
 	for _, scraper := range bundle.Scrapers {
 		if scraper.SearchTemplate == "" || scraper.CandidateIDPath == "" || scrape.NamesParent(scraper) || !scrape.RequiredSearchHintsPresent(scraper, hints) {
 			continue
 		}
-		if scraper.OptionalAuth && !s.credentialAvailable(scraper.AuthRef) {
-			key := pluginID + "\x00" + scraper.ID
-			if _, loaded := s.optionalAuthSkips.LoadOrStore(key, struct{}{}); !loaded {
-				slog.Info("identify: optional-auth scraper unavailable; skipping", "plugin", pluginID, "scraper", scraper.ID)
-			}
+		if !s.scraperAvailable(pluginID, scraper) {
 			continue
 		}
 		searchableCount++
-		soleSearchable = scraper
+		if searchableCount == 1 {
+			firstSearchable = scraper
+		}
 		if class != "" && impliedClass(scraper) == class {
 			return scraper, true
 		}
 	}
-	if class == "" && searchableCount == 1 {
-		return soleSearchable, true
+	if searchableCount == 1 && class == "" || searchableCount > 0 && class != "" && classless {
+		return firstSearchable, true
 	}
 	return plugin.ScraperSpec{}, false
+}
+
+// scraperAvailable reports whether scraper can be used now: an optional-auth
+// scraper without its credential is skipped, and logged once.
+func (s *Service) scraperAvailable(pluginID string, scraper plugin.ScraperSpec) bool {
+	if !scraper.OptionalAuth || s.credentialAvailable(scraper.AuthRef) {
+		return true
+	}
+	key := pluginID + "\x00" + scraper.ID
+	if _, loaded := s.optionalAuthSkips.LoadOrStore(key, struct{}{}); !loaded {
+		slog.Info("identify: optional-auth scraper unavailable; skipping", "plugin", pluginID, "scraper", scraper.ID)
+	}
+	return false
 }
 
 type credentialAvailability interface {

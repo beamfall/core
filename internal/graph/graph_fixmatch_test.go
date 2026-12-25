@@ -715,6 +715,10 @@ func (twoCandidateEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, id str
 	return scrape.Result{}, errors.New("not found: " + id)
 }
 
+func (twoCandidateEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
+}
+
 // fixedScorer scores by candidate id so a test states the exact confidences it
 // wants without depending on any real scoring heuristic.
 type fixedScorer struct{ scores map[string]float64 }

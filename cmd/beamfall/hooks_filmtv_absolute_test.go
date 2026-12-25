@@ -105,6 +105,10 @@ func (e *absoluteEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, _ strin
 	return scrape.Result{ID: "1", Fields: map[string]any{"title": "Show"}}, nil
 }
 
+func (*absoluteEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
+}
+
 func (e *absoluteEngine) LookupDocument(context.Context, plugin.ScraperSpec, string) ([]byte, error) {
 	e.fetches++
 	return e.document, nil

@@ -80,6 +80,14 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 	if active[tagFolderPlugin.PluginID] {
 		hooks.Parsers[tagFolderPlugin.PluginID] = audiobookScanParser{tagFolderPlugin.New()}
 		hooks.HydrationMappers[tagFolderPlugin.PluginID] = relationHydrationMapper{}
+		// Without a scorer every book was skipped by auto-identification
+		// (CORE-5110).
+		hooks.IdentifyScorers[tagFolderPlugin.PluginID] = app.IdentifyScorerHook{
+			Scorer:           tagFolderPlugin.NewScorer(),
+			Threshold:        tagFolderPlugin.AutoApplyThreshold,
+			CandidateScorers: bookCandidateScorers{},
+			ProviderIDs:      bookProviderIDs,
+		}
 		hooks.EntityBrowseRules = append(hooks.EntityBrowseRules, bookAuthorBrowseRule())
 		hooks.MigrationSourceFactories[app.MigrationSourceKey{PluginID: tagFolderPlugin.PluginID, ImporterID: tagFolderPlugin.ImporterID}] = func(_ []string, path string) migrate.Source {
 			return tagFolderPlugin.NewImportSource(path)

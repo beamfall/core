@@ -276,6 +276,10 @@ func (e musicCAATestEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, _ st
 	}, nil
 }
 
+func (musicCAATestEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
+}
+
 type recordingCAATestFetcher struct {
 	mu      sync.Mutex
 	payload []byte

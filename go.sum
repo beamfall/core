@@ -2,8 +2,8 @@ github.com/agnivade/levenshtein v1.2.2 h1:fI8RgiztYX1Nn5pBHHqQ9EMCCklhrmXqPRIedF
 github.com/agnivade/levenshtein v1.2.2/go.mod h1:QVVI16kDrtSuwcpd0p1+xMC6Z/VfhtCyDIjcwga4/DU=
 github.com/beamfall/plugin-archive v0.2.1 h1:ttc6i82gP/upv9Zc6LO8RyPc+BI5FU6jgx7RK0TGdcE=
 github.com/beamfall/plugin-archive v0.2.1/go.mod h1:kG+T+CbZ71AgeiNDjKDGw0XUQfamu0+5vgtZEwwXdfU=
-github.com/beamfall/plugin-audiobook v0.1.29 h1:Khqr4X1yAfdk+XDDuCTvcUeqK7Bsr6I9a1PtJyJf29Q=
-github.com/beamfall/plugin-audiobook v0.1.29/go.mod h1:sibLXTnkiBsPSfLc1DpxP84KgSuvlnElFuzisK+jCBI=
+github.com/beamfall/plugin-audiobook v0.1.31 h1:P6QV2gTjl03XN/wPqAVRNxc+274zhC67pK41Gxrqa4c=
+github.com/beamfall/plugin-audiobook v0.1.31/go.mod h1:S3PSCHiGbiT45E2Z5eJb6Mp3NxBbxnisEgIBUYux1H0=
 github.com/beamfall/plugin-enrichment v0.1.0 h1:3OTQGqQFauFhjTJefpPCX7C4UNZheCLiw2+2kJoKDIw=
 github.com/beamfall/plugin-enrichment v0.1.0/go.mod h1:ZqxoNHMHG0mzZHyP7q3oVjqI/ct6QkMaYnDzq++YlIc=
 github.com/beamfall/plugin-filmtv v0.1.39 h1:emmMZeF5QZHEi2nVYti4cRuEyr0kLN39JPML0RP2eSU=
@@ -18,8 +18,8 @@ github.com/beamfall/plugin-photos v0.1.22 h1:3DxFtOrX5Uftow3pxcNHw1f1yYn90+BlUKB
 github.com/beamfall/plugin-photos v0.1.22/go.mod h1:95g2Dgpr3ohjPFEYnVX4eycsXdrjaaSuSzaXuG3rIPs=
 github.com/beamfall/plugin-podcasts v0.1.25 h1:lD4ePfwAjdb5dbI30WPaF9mwvSeFtCvzQfbQlCqSvJY=
 github.com/beamfall/plugin-podcasts v0.1.25/go.mod h1:/f4NunDxMbYiWFAxxnNE17rDSVKgDAK+3DGMW6MhMqw=
-github.com/beamfall/plugin-sdk v0.7.12 h1:i8j1lLB308UPaNdSmVWGZQAOcwE7N0dJ87PzHaJD2uA=
-github.com/beamfall/plugin-sdk v0.7.12/go.mod h1:wRCC1eqKxv0TMXdH3PP7LkBmQWjt1PS7PBjqBOm+rlA=
+github.com/beamfall/plugin-sdk v0.7.14 h1:qQDUg5+mFaX2TXfgX4y8tVtyPdZxqQot30erm/NJ6Js=
+github.com/beamfall/plugin-sdk v0.7.14/go.mod h1:nz8RkTaJpYnxKjch5UTiaq34HqX83Fty+wOK8tCxXU4=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
 github.com/brutella/dnssd v1.2.14 h1:qLpTnRTm5peo2jA30hqMIbCuWn8x3sFg3e9o9ODOobw=

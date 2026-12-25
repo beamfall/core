@@ -61,6 +61,10 @@ func (e *ordinalTestEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, id s
 	return result, nil
 }
 
+func (*ordinalTestEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
+}
+
 func newOrdinalTestService(engine *ordinalTestEngine, bundles identify.Bundles, st *store.Store) *identify.Service {
 	service := identify.NewService(engine, bundles, st)
 	service.SetMediaTitles(ordinalTestParser{})

@@ -1,14 +1,84 @@
 package main
 
 import (
+	"context"
+	"strings"
+
 	"github.com/beamfall/core/internal/app"
+	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/store"
 	tagFolderPlugin "github.com/beamfall/plugin-audiobook"
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 type audiobookScanParser struct{ *tagFolderPlugin.Parser }
 
 func (audiobookScanParser) UseFolderPoster() {}
+
+// ReadsEmbeddedTags makes a rescan probe a never-identified book before it
+// retries: the title, author, ISBN and ASIN to match it by are in its tags.
+func (audiobookScanParser) ReadsEmbeddedTags() {}
+
+// bookCandidateScorers hands the plugin's scorer the author a search result
+// carries. The scorer weighs a labelled credit in the candidate's summary, but
+// the scraper maps the author to its own field, so without this a book with
+// the right title by somebody else would score as a full match (CORE-5110).
+type bookCandidateScorers struct{}
+
+func (bookCandidateScorers) ScorerFor(_ context.Context, request identify.CandidateScoring) identify.MatchScorer {
+	author := strings.Join(strings.Fields(resultText(request.Fields["media.author"])), " ")
+	if author == "" {
+		return nil
+	}
+	return creditedBookScorer{author: author}
+}
+
+type creditedBookScorer struct{ author string }
+
+func (s creditedBookScorer) Score(candidate sdk.Candidate, parsed sdk.ParsedMedia) float64 {
+	candidate.Summary = "Author: " + s.author + "\n" + candidate.Summary
+	return tagFolderPlugin.NewScorer().Score(candidate, parsed)
+}
+
+// bookIDProviders are the plugin's search hints that name a provider's record.
+var bookIDProviders = []string{"asin", "isbn"}
+
+// bookProviderIDs lists a book's ISBN and ASIN from its sidecar, then from its
+// embedded tags; the parser itself carries only the ones in the folder name
+// (CORE-5110). A sidecar outranks tags here as it does for every other value.
+func bookProviderIDs(path string, parsed identify.ParsedMedia) []identify.ProviderIDHints {
+	stated := map[string]string{}
+	for _, field := range tagFolderPlugin.LocalSidecar(path).MediaFields {
+		stated[field.Name] = field.Text
+	}
+	sidecar := map[string]string{}
+	for _, provider := range bookIDProviders {
+		if stated[provider] == "" {
+			continue
+		}
+		// The plugin's tag reader drops a value that is no ISBN or ASIN.
+		read, _ := tagFolderPlugin.New().Parse(path, sdk.ParseProbe{Tags: map[string]string{provider: stated[provider]}})
+		if id := compactBookID(read.Hints[provider]); id != "" {
+			sidecar[provider] = id
+		}
+	}
+	tags := map[string]string{}
+	for _, provider := range bookIDProviders {
+		if id := compactBookID(parsed.Hints[provider]); id != "" && parsed.ProviderIDs[provider] == "" {
+			tags[provider] = id
+		}
+	}
+	return []identify.ProviderIDHints{
+		{Source: string(sdk.ParseHintSourceSidecar), IDs: sidecar},
+		{Source: "tag", IDs: tags},
+	}
+}
+
+// compactBookID writes an ISBN or ASIN the way providers index it: no hyphens
+// or spaces, upper case.
+func compactBookID(id string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(id))
+}
 
 // relationHydrationMapper turns the plugin's tag-and-folder plan
 // into Core's hydration plan: Person credits, Series membership and Genre
