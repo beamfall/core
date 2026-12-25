@@ -319,6 +319,7 @@ func TestCLIKeygenPackVerifyRunAndRepoBuildE2E(t *testing.T) {
 			AuthorKeys:      map[string]string{"auth-cli-1": authKeyReport["public_key"]},
 			ChecksVersion:   "cli-checks-1",
 			AllowThirdParty: true,
+			AllowLocal:      true,
 			Enabled:         true,
 		}},
 	}); err != nil {
