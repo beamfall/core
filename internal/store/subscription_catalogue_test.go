@@ -329,12 +329,16 @@ func TestSubscriptionCatalogueHashesURLGUIDsAndKeepsStreamIdentity(t *testing.T)
 		t.Fatalf("untitled Media lookup failed or returned an unsafe title: %v", err)
 	}
 	ids, err := st.MediaExternalIDs(ctx, id)
-	if err != nil || len(ids) != 2 {
+	if err != nil || len(ids) != 3 {
 		t.Fatalf("external IDs: count=%d err=%v", len(ids), err)
 	}
 	for _, external := range ids {
+		wantPrefix := "urn:beamfall:feed-entry:"
+		if external.Scheme == subscriptionFeedOriginScheme {
+			wantPrefix = opaqueFeedOriginPrefix
+		}
 		if strings.Contains(external.Value, "://") || strings.Contains(external.Value, "test-secret") ||
-			!strings.Contains(external.Value, "urn:beamfall:feed-entry:") {
+			!strings.Contains(external.Value, wantPrefix) {
 			t.Errorf("external-ID scheme %s did not use an opaque value", external.Scheme)
 		}
 	}
@@ -379,7 +383,7 @@ func TestSubscriptionCatalogueHashesURLGUIDsAndKeepsStreamIdentity(t *testing.T)
 	}
 	media, err = st.Media(ctx, legacyID, LibraryFilter{AllLibraries: true})
 	after, loadErr := st.MediaExternalIDs(ctx, legacyID)
-	if err != nil || loadErr != nil || media.Title != "Untitled" || len(after) != 2 {
+	if err != nil || loadErr != nil || media.Title != "Untitled" || len(after) != 3 {
 		t.Fatalf("legacy row remained unsanitized: media err=%v, IDs=%d err=%v", err, len(after), loadErr)
 	}
 	for _, external := range after {

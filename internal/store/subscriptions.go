@@ -43,7 +43,8 @@ const (
 	RetentionKeepLastN         RetentionKind = "keep-last-n"
 	RetentionDeleteAfterPlayed RetentionKind = "delete-after-played"
 
-	subscriptionFeedGUIDScheme = "feed-guid"
+	subscriptionFeedGUIDScheme   = "feed-guid"
+	subscriptionFeedOriginScheme = "feed-origin"
 )
 
 // Subscription is a Library-level feed subscription: the
@@ -778,7 +779,7 @@ func (s *Store) AssociateSubscriptionEntryMedia(ctx context.Context, id Subscrip
 		s.mu.RUnlock()
 		return SubscriptionEntryAssociation{}, err
 	}
-	if err := s.upsertSubscriptionEntryAssociationLocked(ctx, id, guid, mediaID, path, now); err != nil {
+	if err := s.upsertSubscriptionEntryAssociationLocked(ctx, subscription, guid, mediaID, path, now); err != nil {
 		s.mu.RUnlock()
 		return SubscriptionEntryAssociation{}, err
 	}
@@ -835,7 +836,8 @@ func (s *Store) subscriptionAssociationPathLocked(ctx context.Context, subscript
 	}
 }
 
-func (s *Store) upsertSubscriptionEntryAssociationLocked(ctx context.Context, id SubscriptionID, guid string, mediaID MediaID, path string, now time.Time) error {
+func (s *Store) upsertSubscriptionEntryAssociationLocked(ctx context.Context, subscription Subscription, guid string, mediaID MediaID, path string, now time.Time) error {
+	id := subscription.ID
 	var existing string
 	err := s.catalogR.QueryRowContext(ctx, `
 		SELECT path FROM subscription_seen_entry WHERE subscription_id = ? AND guid = ?
@@ -865,11 +867,21 @@ func (s *Store) upsertSubscriptionEntryAssociationLocked(ctx context.Context, id
 	if err != nil {
 		return err
 	}
-	_, err = s.catalogW.ExecContext(ctx, `
+	if _, err := s.catalogW.ExecContext(ctx, `
 		INSERT OR IGNORE INTO media_external_id(media_id, scheme, value)
 		VALUES (?, ?, ?)
-	`, mediaID, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid))
-	return err
+	`, mediaID, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid)); err != nil {
+		return err
+	}
+	if origin := feedOriginExternalID(subscription.LibraryID, subscription.FeedURL); origin != "" {
+		if _, err := s.catalogW.ExecContext(ctx, `
+			INSERT OR IGNORE INTO media_external_id(media_id, scheme, value)
+			VALUES (?, ?, ?)
+		`, mediaID, subscriptionFeedOriginScheme, origin); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SubscriptionEntryCollision is one durable review item: a feed entry GUID
