@@ -1285,6 +1285,11 @@ func (s *Sessions) preemptableLocked(key SessionKey, priority Priority, now time
 		if other == key || session.proc == nil || !session.charged {
 			continue
 		}
+		if session.sharedGroup != nil && len(session.sharedGroup.leases) > 1 {
+			// Detaching a shared-encoder leader with surviving followers promotes
+			// a follower to keep the running process, freeing no encoder slot.
+			continue
+		}
 		if session.start != nil {
 			// Its encoder start runs with mu released and may still be stopping
 			// the process it replaces, which a teardown could not wait for, so
@@ -1685,7 +1690,7 @@ func (s *Sessions) playlistSegment(ctx context.Context, key SessionKey, session 
 		}
 		return artifact, err
 	}
-	joined := filepath.Join(session.dir, rung.ID, fmt.Sprintf("joined%05d.m4s", segment))
+	joined := filepath.Join(session.mediaDir(), rung.ID, fmt.Sprintf("joined%05d.m4s", segment))
 	if artifact, ready := s.readyArtifact(session, joined); ready {
 		return artifact, nil
 	}
@@ -1793,13 +1798,13 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 		}
 		var err error
 		if session.live != nil {
-			err = waitForLiveSession(ctx, session.live, path, run.exitedChan(), session.scratch.cutoff, readyFn)
+			err = waitForLiveSession(ctx, session.live, path, run.exitedChan(), session.cutoffDone(), readyFn)
 		} else {
 			var commits func() <-chan struct{}
 			if session.segMem != nil {
 				commits = session.segMem.WaitChan
 			}
-			err = s.watcherForSession(session).wait(ctx, path, run.exitedChan(), session.scratch.cutoff, readyFn, commits)
+			err = s.watcherForSession(session).wait(ctx, path, run.exitedChan(), session.cutoffDone(), readyFn, commits)
 		}
 		if run != nil {
 			run.waiting.Add(-1)
@@ -2424,7 +2429,7 @@ func writeSessionPlaylists(dir string, rungs []Rung, codecs masterCodecs, durati
 func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, requested int, path string, follow bool) (*encoderRun, error) {
 	for {
 		select {
-		case <-session.scratch.cutoff:
+		case <-session.cutoffDone():
 			return nil, ErrSessionEvicted
 		default:
 		}
