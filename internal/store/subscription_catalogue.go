@@ -140,6 +140,34 @@ func feedOriginExternalID(libraryID LibraryID, feedURL string) string {
 	return fmt.Sprintf("%s%x", opaqueFeedOriginPrefix, sha256.Sum256([]byte("feed\x00"+string(libraryID)+"\x00"+feedURL)))
 }
 
+// stampSubscriptionFeedOriginTx ensures every live Media still associated with
+// subscription carries its opaque feed-origin external ID before the
+// Subscription and its entry/receipt rows are deleted, so downloads created
+// before a poll or reconciliation backfilled feed-origin can still be adopted
+// when the same feed is followed again.
+func stampSubscriptionFeedOriginTx(ctx context.Context, tx *sql.Tx, subscription Subscription) error {
+	origin := feedOriginExternalID(subscription.LibraryID, subscription.FeedURL)
+	if origin == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO media_external_id(media_id, scheme, value)
+		SELECT m.id, ?, ?
+		FROM (
+			SELECT se.media_id AS id
+			FROM subscription_entry se
+			WHERE se.subscription_id = ?
+			UNION
+			SELECT mf.media_id AS id
+			FROM subscription_seen_entry seen
+			JOIN media_file mf ON mf.path = seen.path AND mf.missing_at_ms IS NULL AND mf.provisional = 0
+			WHERE seen.subscription_id = ? AND seen.path <> ''
+		) refs
+		JOIN media m ON m.id = refs.id AND m.library_id = ? AND m.trashed_at_ms IS NULL
+	`, subscriptionFeedOriginScheme, origin, subscription.ID, subscription.ID, subscription.LibraryID)
+	return err
+}
+
 func feedEntryFallbackTitle(guid string) string {
 	if u, err := url.Parse(guid); err == nil && (u.Host != "" || u.Scheme == "http" || u.Scheme == "https") {
 		return "Untitled"

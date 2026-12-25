@@ -393,6 +393,52 @@ func TestSubscriptionCatalogueHashesURLGUIDsAndKeepsStreamIdentity(t *testing.T)
 	}
 }
 
+func TestRemoveSubscriptionStampsFeedOriginForPreexistingDownloads(t *testing.T) {
+	st, sub, now := catalogueFixture(t)
+	ctx := t.Context()
+	entry := FeedCatalogEntry{
+		GUID: "preexisting-guid", Title: "Preexisting Download",
+		EnclosureURL: "https://feeds.example.com/preexisting.mp3", EnclosureType: "audio/mpeg",
+	}
+	created, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, []FeedCatalogEntry{entry}, now)
+	if err != nil || len(created) != 1 {
+		t.Fatalf("UpsertSubscriptionCatalog = %+v, %v", created, err)
+	}
+	filePath := sub.Root + "/preexisting.mp3"
+	if err := st.MarkSubscriptionEntrySeen(ctx, sub.ID, entry.GUID, filePath, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSubscriptionEntryDownload(ctx, sub.ID, entry.GUID, EntryDownloadDownloaded, filePath); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+		LibraryID: sub.LibraryID, Path: filePath, Title: entry.Title,
+		Container: "mp3", Codec: "mp3", Class: MediaClassAudio,
+		ContentFingerprint: "sha256:preexisting-1", SizeBytes: 12, ModTime: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a download recorded before feed-origin existed.
+	if _, err := st.catalogW.ExecContext(ctx, `DELETE FROM media_external_id WHERE media_id = ? AND scheme = ?`, created[0].MediaID, subscriptionFeedOriginScheme); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RemoveSubscription(ctx, sub.ID); err != nil {
+		t.Fatalf("RemoveSubscription: %v", err)
+	}
+	// Re-following the same feed adopts the retained download.
+	sub2, err := st.AddSubscription(ctx, Subscription{LibraryID: sub.LibraryID, FeedURL: sub.FeedURL, Root: sub.Root}, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("AddSubscription 2: %v", err)
+	}
+	created2, err := st.UpsertSubscriptionCatalog(ctx, sub2.ID, []FeedCatalogEntry{entry}, now.Add(time.Minute))
+	if err != nil || len(created2) != 1 {
+		t.Fatalf("UpsertSubscriptionCatalog 2 = %+v, %v", created2, err)
+	}
+	if created2[0].MediaID != created[0].MediaID || !created2[0].Downloaded {
+		t.Fatalf("re-followed entry = %+v, want adopted MediaID %s", created2[0], created[0].MediaID)
+	}
+}
+
 func TestUpsertSubscriptionCatalogBindsPreCatalogueDownload(t *testing.T) {
 	st, sub, now := catalogueFixture(t)
 	ctx := context.Background()

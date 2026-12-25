@@ -400,6 +400,9 @@ func (s *Store) RemoveSubscription(ctx context.Context, id SubscriptionID) (Subs
 	var trashed []MediaID
 	now := time.Now().UTC()
 	if !plane.encrypted {
+		if err := stampSubscriptionFeedOriginTx(ctx, tx, removed); err != nil {
+			return Subscription{}, err
+		}
 		if trashed, err = trashSubscriptionFilelessMediaTx(ctx, tx, id, now); err != nil {
 			return Subscription{}, err
 		}
