@@ -457,8 +457,34 @@ func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, batchID st
 	}
 
 	// Undoing an earlier merge out of order while a later merge touching either
-	// entity is still active would wipe the later merge's relations or leave
-	// live relations attached to a trashed winner.
+	// entity or any entity referenced by their saved relations is still active
+	// would wipe the later merge's relations or leave live relations attached to
+	// a trashed entity.
+	touchedSet := map[EntityID]struct{}{loserID: {}, winnerID: {}}
+	for _, row := range state.WinnerRelations {
+		if row.FromEntityID != "" {
+			touchedSet[row.FromEntityID] = struct{}{}
+		}
+		if row.ToEntityID != "" {
+			touchedSet[row.ToEntityID] = struct{}{}
+		}
+	}
+	for _, row := range state.LoserRelations {
+		if row.FromEntityID != "" {
+			touchedSet[row.FromEntityID] = struct{}{}
+		}
+		if row.ToEntityID != "" {
+			touchedSet[row.ToEntityID] = struct{}{}
+		}
+	}
+	touched := make([]EntityID, 0, len(touchedSet))
+	for id := range touchedSet {
+		touched = append(touched, id)
+	}
+	touchedJSON, err := json.Marshal(touched)
+	if err != nil {
+		return err
+	}
 	var laterMerge bool
 	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS (
@@ -468,18 +494,33 @@ func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, batchID st
 			WHERE b.rowid > (SELECT rowid FROM op_batch WHERE id = ?)
 			  AND b.kind = ?
 			  AND b.undone_at_ms = 0
-			  AND (i.entity_id IN (?, ?) OR json_extract(i.prior_state, '$.winner') IN (?, ?))
+			  AND (
+			      i.entity_id IN (SELECT value FROM json_each(?))
+			      OR json_extract(i.prior_state, '$.winner') IN (SELECT value FROM json_each(?))
+			      OR EXISTS (
+			          SELECT 1 FROM json_each(i.prior_state, '$.winnerRelations') r
+			          WHERE json_extract(r.value, '$.from') IN (SELECT value FROM json_each(?))
+			             OR json_extract(r.value, '$.toEntity') IN (SELECT value FROM json_each(?))
+			      )
+			      OR EXISTS (
+			          SELECT 1 FROM json_each(i.prior_state, '$.loserRelations') r
+			          WHERE json_extract(r.value, '$.from') IN (SELECT value FROM json_each(?))
+			             OR json_extract(r.value, '$.toEntity') IN (SELECT value FROM json_each(?))
+			      )
+			  )
 		)
-	`, batchID, opKindMergeEntity, loserID, winnerID, loserID, winnerID).Scan(&laterMerge); err != nil {
+	`, batchID, opKindMergeEntity, string(touchedJSON), string(touchedJSON),
+		string(touchedJSON), string(touchedJSON), string(touchedJSON), string(touchedJSON)).Scan(&laterMerge); err != nil {
 		return err
 	}
 	if laterMerge {
 		return ErrLaterEntityMergeUndoConflict
 	}
 	var winnerTrashed bool
-	if err := tx.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		SELECT trashed_at_ms IS NOT NULL FROM entity WHERE id = ?
-	`, winnerID).Scan(&winnerTrashed); err != nil {
+	`, winnerID).Scan(&winnerTrashed)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if winnerTrashed {

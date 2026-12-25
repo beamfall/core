@@ -622,4 +622,63 @@ func TestMergeEntitiesUndoOutOfOrderRefusedUntilLatestUndone(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("related entity merge a->b then merge a->c then merge b->d", func(t *testing.T) {
+		st := openSeeded(t)
+		now := time.Now().UTC()
+		for _, id := range []EntityID{"a", "b", "c", "d"} {
+			if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: "a", Name: "linked", ToEntityID: "b"}); err != nil {
+			t.Fatal(err)
+		}
+		b1, err := st.MergeEntities(ctx, "c", "a", filter, now)
+		if err != nil {
+			t.Fatalf("merge a->c: %v", err)
+		}
+		b2, err := st.MergeEntities(ctx, "d", "b", filter, now.Add(time.Second))
+		if err != nil {
+			t.Fatalf("merge b->d: %v", err)
+		}
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(2*time.Second)); !errors.Is(err, ErrLaterEntityMergeUndoConflict) {
+			t.Fatalf("out-of-order related merge undo b1 = %v, want %v", err, ErrLaterEntityMergeUndoConflict)
+		}
+		if _, err := st.UndoBatch(ctx, b2.ID, filter, now.Add(3*time.Second)); err != nil {
+			t.Fatalf("undo b2: %v", err)
+		}
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(4*time.Second)); err != nil {
+			t.Fatalf("undo b1 after b2: %v", err)
+		}
+		if got := relatedEntityIDs(t, st, "a", "linked"); len(got) != 1 || got[0] != "b" {
+			t.Fatalf("a linked = %v, want [b]", got)
+		}
+		if got := relatedEntityIDs(t, st, "c", "linked"); len(got) != 0 {
+			t.Fatalf("c linked = %v, want empty", got)
+		}
+	})
+
+	t.Run("purged winner still allows undoing surviving loser", func(t *testing.T) {
+		st := openSeeded(t)
+		now := time.Now().UTC()
+		for _, id := range []EntityID{"winner", "loser"} {
+			if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b1, err := st.MergeEntities(ctx, "winner", "loser", filter, now)
+		if err != nil {
+			t.Fatalf("merge: %v", err)
+		}
+		if _, err := st.catalogW.ExecContext(ctx, `DELETE FROM entity WHERE id = ?`, "winner"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(time.Second)); err != nil {
+			t.Fatalf("undo with purged winner = %v, want nil", err)
+		}
+		if _, err := st.Entity(ctx, "loser", filter); err != nil {
+			t.Fatalf("loser not restored after undo with purged winner: %v", err)
+		}
+	})
 }
