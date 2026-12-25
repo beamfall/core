@@ -1219,6 +1219,115 @@ func TestEndpointEditPreservesInFlightPlaybackAlert(t *testing.T) {
 			t.Fatal("emitter did not exit cleanly")
 		}
 	})
+
+	t.Run("live edit preserves started before stopped order while old worker finishes canceling", func(t *testing.T) {
+		doer := &slowCancelOrderDoer{
+			oldEntered:      make(chan struct{}, 1),
+			finishOldCancel: make(chan struct{}),
+		}
+		var finishOnce sync.Once
+		finish := func() { finishOnce.Do(func() { close(doer.finishOldCancel) }) }
+		t.Cleanup(finish)
+
+		dl, err := OpenDeadLetter(filepath.Join(t.TempDir(), "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		em := newEmitter(t, Config{
+			Endpoints: []Endpoint{
+				{ID: "ep", URL: "https://old.example/hook", Secret: []byte("s1"), EventKinds: []string{KindPlaybackStarted, KindPlaybackStopped}},
+			},
+			MaxAttempts:  3,
+			PollInterval: 5 * time.Millisecond,
+		}, &fixedEvents{}, doer, dl)
+
+		_, done := startEmitter(t, em)
+		waitUntil(t, 5*time.Second, "emitter running", func() bool {
+			em.mu.RLock()
+			defer em.mu.RUnlock()
+			return em.running && len(em.workers) == 1
+		})
+
+		if err := em.notify(context.Background(), Notification{ID: "p-1", Kind: KindPlaybackStarted}); err != nil {
+			t.Fatalf("notify started: %v", err)
+		}
+		select {
+		case <-doer.oldEntered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("old worker never entered playback.started")
+		}
+		// Queue playback.stopped behind the in-flight playback.started.
+		if err := em.notify(context.Background(), Notification{ID: "p-2", Kind: KindPlaybackStopped}); err != nil {
+			t.Fatalf("notify stopped: %v", err)
+		}
+
+		// Replace endpoint while old worker is blocked finishing cancellation.
+		if err := em.SetEndpoints([]Endpoint{
+			{ID: "ep", URL: "https://new.example/hook", Secret: []byte("s1"), EventKinds: []string{KindPlaybackStarted, KindPlaybackStopped}},
+		}); err != nil {
+			t.Fatalf("SetEndpoints: %v", err)
+		}
+		time.Sleep(25 * time.Millisecond)
+
+		doer.mu.Lock()
+		gotBeforeFinish := append([]string(nil), doer.newKinds...)
+		doer.mu.Unlock()
+		if len(gotBeforeFinish) != 0 {
+			t.Fatalf("replacement sent %v before old worker finished handing off playback.started", gotBeforeFinish)
+		}
+
+		// Allow old worker to return canceled and hand off playback.started.
+		finish()
+
+		waitUntil(t, 5*time.Second, "replacement receives both playback alerts", func() bool {
+			doer.mu.Lock()
+			defer doer.mu.Unlock()
+			return len(doer.newKinds) == 2
+		})
+		doer.mu.Lock()
+		gotKinds := append([]string(nil), doer.newKinds...)
+		doer.mu.Unlock()
+		if !slices.Equal(gotKinds, []string{KindPlaybackStarted, KindPlaybackStopped}) {
+			t.Fatalf("replacement order = %v, want [playback.started playback.stopped]", gotKinds)
+		}
+
+		em.Close()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("emitter did not exit cleanly")
+		}
+	})
+}
+
+type slowCancelOrderDoer struct {
+	mu              sync.Mutex
+	oldEntered      chan struct{}
+	finishOldCancel chan struct{}
+	newKinds        []string
+}
+
+func (d *slowCancelOrderDoer) Do(req *http.Request) (*http.Response, error) {
+	body, _ := io.ReadAll(req.Body)
+	kind := ""
+	if strings.Contains(string(body), KindPlaybackStarted) {
+		kind = KindPlaybackStarted
+	} else if strings.Contains(string(body), KindPlaybackStopped) {
+		kind = KindPlaybackStopped
+	}
+	if strings.Contains(req.URL.Host, "old.example") {
+		select {
+		case d.oldEntered <- struct{}{}:
+		default:
+		}
+		<-req.Context().Done()
+		<-d.finishOldCancel
+		return nil, req.Context().Err()
+	}
+	d.mu.Lock()
+	d.newKinds = append(d.newKinds, kind)
+	d.mu.Unlock()
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
 }
 
 type countingCursorStore struct {

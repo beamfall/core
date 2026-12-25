@@ -197,7 +197,10 @@ type EndpointActivityCursorStore interface {
 type endpointWorker struct {
 	ep               Endpoint
 	ctx              context.Context
+	parentCtx        context.Context
 	cancel           context.CancelFunc
+	done             chan struct{}
+	prevDone         <-chan struct{}
 	wakeCh           chan struct{}
 	notifCh          chan Notification
 	handoff          []Notification
@@ -869,11 +872,13 @@ func (e *Emitter) reconcileWorkersLocked() []pendingWorkerStart {
 		}
 		wCtx, wCancel := context.WithCancel(e.runCtx)
 		w := &endpointWorker{
-			ep:      ep,
-			ctx:     wCtx,
-			cancel:  wCancel,
-			wakeCh:  make(chan struct{}, 1),
-			notifCh: make(chan Notification, defaultEndpointQueueCap),
+			ep:        ep,
+			ctx:       wCtx,
+			parentCtx: e.runCtx,
+			cancel:    wCancel,
+			done:      make(chan struct{}),
+			wakeCh:    make(chan struct{}, 1),
+			notifCh:   make(chan Notification, defaultEndpointQueueCap),
 		}
 		w.cursor.Store(initCur)
 		w.targetSeq.Store(e.scanCursor)
@@ -881,6 +886,7 @@ func (e *Emitter) reconcileWorkersLocked() []pendingWorkerStart {
 		w.targetActivityID.Store(e.scanActivityCursor)
 		if old, ok := replaced[ep.ID]; ok {
 			old.replacedBy = w
+			w.prevDone = old.done
 			transferQueuedNotifications(old, w)
 		}
 		if initCur < e.scanCursor || (e.derive != nil && initActCur < e.scanActivityCursor) || len(w.notifCh) > 0 || len(w.handoff) > 0 {
@@ -974,7 +980,20 @@ func (e *Emitter) stopAllWorkersLocked() {
 }
 
 func (e *Emitter) runWorker(w *endpointWorker) {
-	defer e.wg.Done()
+	defer func() {
+		close(w.done)
+		e.wg.Done()
+	}()
+	// Wait for any replaced predecessor to finish canceling and handing off
+	// its in-flight notification before sending later queued alerts, without
+	// blocking SetEndpoints or other endpoints.
+	if w.prevDone != nil {
+		select {
+		case <-w.prevDone:
+		case <-w.parentCtx.Done():
+			return
+		}
+	}
 	for {
 		if w.ctx.Err() != nil {
 			return
