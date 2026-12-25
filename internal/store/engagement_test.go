@@ -258,6 +258,41 @@ func TestBackdatedImportEngagementKeepsHistoricalTimestampAndProvenance(t *testi
 	}
 }
 
+// TestImportedWatchStateIsLastPlayedWhenItHappened: importing an old watch
+// dates the play when it happened, so Recently Played keeps yesterday's play
+// first and a date range does not pick the import up as played today.
+func TestImportedWatchStateIsLastPlayedWhenItHappened(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{AllLibraries: true}
+	const profile = "profile-default"
+	native := importQueueMedia(t, st, "native-play")
+	imported := importQueueMedia(t, st, "imported-play")
+	replayed := importQueueMedia(t, st, "native-then-import")
+	mustReport(t, st, profile, native, 120, 120, true)
+	mustReport(t, st, profile, replayed, 120, 120, true)
+	start := timeToMillis(time.Now().UTC().Add(-time.Hour))
+
+	prov := EngagementProvenance{Source: "import", OccurredAt: time.Date(2023, 1, 2, 3, 4, 5, 0, time.UTC)}
+	policy := ResumePolicy{Class: MediaClassVideo}
+	for _, id := range []MediaID{imported, replayed} {
+		if err := st.UpsertPlaybackProgressWithProvenance(ctx, PlaybackProgress{ProfileID: profile, MediaID: id, DurationSeconds: 120, PlayCount: 3}, true, policy, prov); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recent := mustSourceItems(t, st, filter, SourceQuery{Kind: "recently-played", ProfileID: profile, Played: PlayedFilter{PlayedAfter: start}})
+	if got := mediaIDSet(recent); len(got) != 2 || !got[native] || !got[replayed] {
+		t.Fatalf("played in the last hour = %v, want the two native plays only", got)
+	}
+	all := mustSourceItems(t, st, filter, SourceQuery{Kind: "recently-played", ProfileID: profile})
+	if len(all) != 3 || all[2].ID != imported {
+		t.Fatalf("recently played = %v, want the imported play last", all)
+	}
+	if err := st.rebuildEngagementProjections(ctx); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+}
+
 func TestImportedWatchStateCarriesSourcePlayCount(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()

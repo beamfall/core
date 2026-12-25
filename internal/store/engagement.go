@@ -383,10 +383,14 @@ func (s *Store) newPlaybackProgressEventLocked(ctx context.Context, progress Pla
 	// native rows, where updated_at_ms is the event time. It deliberately does
 	// NOT feed updated_at_ms (the recency key), so a backdated import never
 	// surfaces as a fresh play on the recency shelves.
+	// The play itself happened then, though, so that is when it was last played,
+	// as ApplyImportedPlays records it.
 	var occurredAt *int64
+	lastPlayedAt := now
 	if !prov.OccurredAt.IsZero() {
 		millis := timeToMillis(prov.OccurredAt.UTC())
 		occurredAt = &millis
+		lastPlayedAt = millis
 	}
 	// Run-scoped import provenance. The additive gate lives in the
 	// import handler (applyWatchState returns early on a no-op), so this write
@@ -420,7 +424,7 @@ func (s *Store) newPlaybackProgressEventLocked(ctx context.Context, progress Pla
 		UpdatedAtMS:      now,
 		PlayCount:        insertPlayCount,
 		ExplicitCount:    explicitPlayCount,
-		LastPlayedAtMS:   optionalMillis(insertPlayCount > 0, now),
+		LastPlayedAtMS:   optionalMillis(insertPlayCount > 0, lastPlayedAt),
 		Provenance:       prov.Source,
 		OccurredAtMS:     occurredAt,
 		ImportRunID:      prov.RunID,

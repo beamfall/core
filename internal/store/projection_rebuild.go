@@ -156,6 +156,13 @@ func applyCombinePartsProjectionEvent(ctx context.Context, tx *sql.Tx, event pla
 	return err
 }
 
+// reportedLastPlayed is when the play a report counts happened. A backdated
+// import never moves a later last-played time back.
+const reportedLastPlayed = `
+	CASE WHEN excluded.occurred_at_ms IS NOT NULL
+	  AND playback_progress.last_played_at_ms > excluded.last_played_at_ms
+	THEN playback_progress.last_played_at_ms ELSE excluded.last_played_at_ms END`
+
 // applyProgressProjectionEvent applies one playback report. A report that
 // moves the resume position clears continue_hidden, so playing an item again
 // returns it to Continue Watching; a repeat of the same position (a paused
@@ -169,7 +176,7 @@ func applyProgressProjectionEvent(ctx context.Context, tx *sql.Tx, event playbac
 		  position_seconds = CASE WHEN (`+progressAdvancedPredicate+`) THEN excluded.position_seconds ELSE playback_progress.position_seconds END,
 		  duration_seconds = CASE WHEN (`+channelGrazePredicate+`) THEN playback_progress.duration_seconds ELSE excluded.duration_seconds END,
 		  play_count = CASE WHEN ? > 0 THEN MAX(playback_progress.play_count, excluded.play_count) ELSE play_count + (CASE WHEN excluded.watched = 1 AND playback_progress.watched = 0 AND (`+progressAdvancedPredicate+`) THEN 1 ELSE 0 END) END,
-		  last_played_at_ms = CASE WHEN (? > 0 AND excluded.play_count > playback_progress.play_count) THEN excluded.updated_at_ms WHEN excluded.watched = 1 AND playback_progress.watched = 0 AND (`+progressAdvancedPredicate+`) THEN excluded.updated_at_ms ELSE last_played_at_ms END,
+		  last_played_at_ms = CASE WHEN (? > 0 AND excluded.play_count > playback_progress.play_count) THEN (`+reportedLastPlayed+`) WHEN excluded.watched = 1 AND playback_progress.watched = 0 AND (`+progressAdvancedPredicate+`) THEN (`+reportedLastPlayed+`) ELSE last_played_at_ms END,
 		  watched = CASE WHEN (`+progressAdvancedPredicate+`) THEN excluded.watched ELSE playback_progress.watched END,
 		  updated_at_ms = CASE WHEN (`+progressAdvancedPredicate+`) THEN excluded.updated_at_ms ELSE playback_progress.updated_at_ms END,
 		  event_time_ms = CASE WHEN (`+progressAdvancedPredicate+`) THEN excluded.event_time_ms ELSE playback_progress.event_time_ms END,
