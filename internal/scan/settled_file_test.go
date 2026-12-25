@@ -28,7 +28,10 @@ func setFileTime(t *testing.T, path string, at time.Time) {
 func TestPreviewTakesTheFilesThatTheScanTakes(t *testing.T) {
 	previous, realIdentity := futureMtimeStabilityWait, walkedIdentity
 	futureMtimeStabilityWait = 10 * time.Millisecond
-	t.Cleanup(func() { futureMtimeStabilityWait, walkedIdentity = previous, realIdentity })
+	// The clip is still being written, so waiting does not settle it.
+	sleep := settleSleep
+	settleSleep = func(context.Context, time.Duration) error { return nil }
+	t.Cleanup(func() { futureMtimeStabilityWait, walkedIdentity, settleSleep = previous, realIdentity, sleep })
 	root, st, paths := seedScannedLibrary(t, 2)
 	ctx, future := context.Background(), time.Now().Add(2*time.Hour)
 	settled := writeScanFile(t, root, "future.mp4", []byte("done"))

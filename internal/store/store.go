@@ -3550,7 +3550,8 @@ func (s *Store) AllMediaIDs(ctx context.Context) ([]MediaID, error) {
 }
 
 // MediaIDsAfter returns at most limit Media IDs after the previous checkpoint
-// ID. It is the keyset-paginated form used by resumable background sweeps.
+// ID. It is the keyset-paginated form used by resumable background sweeps. An
+// empty after starts at the first ID, since every ID sorts after "".
 func (s *Store) MediaIDsAfter(ctx context.Context, after MediaID, limit int) ([]MediaID, error) {
 	if limit <= 0 {
 		return nil, errors.New("limit must be positive")
@@ -3562,10 +3563,10 @@ func (s *Store) MediaIDsAfter(ctx context.Context, after MediaID, limit int) ([]
 	}
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT id FROM media
-		WHERE (? = '' OR id > ?)
+		WHERE id > ?
 		ORDER BY id
 		LIMIT ?
-	`, string(after), string(after), limit)
+	`, string(after), limit)
 	if err != nil {
 		return nil, err
 	}

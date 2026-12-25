@@ -218,11 +218,7 @@ func releaseLocalFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID) error {
 // the restored sidecar's own.
 func replaceLocalRelationsTx(ctx context.Context, tx *sql.Tx, id MediaID, ownedRelations []WrittenRelation, owned map[string]bool, relations []EntityRelation) error {
 	for _, relation := range ownedRelations {
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM entity_relation
-			WHERE to_media_id = ? AND relation = ? AND writer = ?
-			  AND from_entity_id IN (SELECT id FROM entity WHERE kind = ?)
-		`, id, relation.Name, LocalRelationWriter, relation.Kind); err != nil {
+		if _, err := tx.ExecContext(ctx, deleteWrittenMediaRelationSQL, id, relation.Name, LocalRelationWriter, relation.Kind); err != nil {
 			return err
 		}
 	}

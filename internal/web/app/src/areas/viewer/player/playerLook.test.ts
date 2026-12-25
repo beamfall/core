@@ -543,7 +543,7 @@ describe("Live look application on AudioStage, NowPlayingDetails & PlayerTranspo
     expect(screen.queryByRole("button", { name: STRINGS.en.lyrics })).toBeNull();
 
     fireEvent.click(within(customizer).getByRole("switch", { name: "Skip buttons" }));
-    expect(screen.queryByRole("button", { name: /Back 10s/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Back 10 seconds/i })).toBeNull();
   });
 
   it("scrolls only the inner tracklist in UpNextDrawer without calling scrollIntoView", () => {

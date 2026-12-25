@@ -76,8 +76,34 @@ type UndoProblem struct {
 type bulkEditItemState struct {
 	Edited []string     `json:"edited"`
 	Fields []MediaField `json:"fields"`
-	// Marks is absent in an older journal, which restores values alone.
+	// Marks is absent in an older journal, which restores values alone, or
+	// values and Provenance.
 	Marks []fieldMark `json:"marks,omitempty"`
+	// Provenance is read only: a journal has either it or Marks.
+	Provenance map[string]priorFieldProvenance `json:"provenance,omitempty"`
+}
+
+// priorFieldProvenance is one media_field_provenance row before an edit.
+type priorFieldProvenance struct {
+	Source      MutationSource `json:"source"`
+	ParserOwned int            `json:"parserOwned,omitempty"`
+}
+
+// legacyMarksTx returns the marks of a journal that kept Provenance alone. What
+// it did not keep counts as unchanged since the edit.
+func (state bulkEditItemState) legacyMarksTx(ctx context.Context, tx *sql.Tx, id MediaID, held map[string]string) ([]fieldMark, error) {
+	if state.Provenance == nil || state.Marks != nil {
+		return state.Marks, nil
+	}
+	owners, err := fieldMarksTx(ctx, tx, []MediaID{id}, state.Edited)
+	if err != nil {
+		return nil, err
+	}
+	for name, now := range owners[id] {
+		prior := state.Provenance[name]
+		owners[id][name] = fieldMark{Source: prior.Source, ParserOwned: prior.ParserOwned, Identified: now.Identified}
+	}
+	return journalMarks(owners[id], state.Edited, MutationSourceManual, func(name string) string { return held[name] }), nil
 }
 
 const encryptedBulkEditError = "bulk editing is unavailable for encrypted media"
@@ -611,7 +637,11 @@ func (u *batchUndo) undoBulkEditItemTx(ctx context.Context, item opBatchItem) er
 		return err
 	}
 	held := fieldValueMarks(current)
-	kept, err := undoFieldMarksTx(ctx, tx, item.MediaID, state.Marks, func(name string) string { return held[name] })
+	marks, err := state.legacyMarksTx(ctx, tx, item.MediaID, held)
+	if err != nil {
+		return err
+	}
+	kept, err := undoFieldMarksTx(ctx, tx, item.MediaID, marks, func(name string) string { return held[name] })
 	if err != nil {
 		return err
 	}

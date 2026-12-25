@@ -759,7 +759,8 @@ func (p *Poller) enqueueScan(ctx context.Context, subscription store.Subscriptio
 	if err != nil {
 		return err
 	}
-	_, err = p.store.EnqueueJob(ctx, job)
+	// A scan already under way may have walked past the new file.
+	_, err = p.store.EnqueueJobForChange(ctx, job)
 	return err
 }
 

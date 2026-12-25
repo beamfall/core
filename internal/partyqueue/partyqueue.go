@@ -147,23 +147,20 @@ func less(a, b string, rank map[string]int64, first map[string]int, turned map[s
 	return first[a] < first[b]
 }
 
-// pinSlots returns n slots with each pinned entry at its position.
+// pinSlots returns n slots with each pinned entry at its position. Pinned
+// entries keep their order: one whose position is taken shifts later, and when
+// the queue has become too short for the positions they end it together.
 func pinSlots(pinned []Entry, n int) []*Entry {
-	slots := make([]*Entry, n)
 	slices.SortStableFunc(pinned, func(a, b Entry) int {
 		if c := cmp.Compare(a.Pin, b.Pin); c != 0 {
 			return c
 		}
 		return byAdded(a, b)
 	})
+	slots := make([]*Entry, n)
+	at := -1
 	for i := range pinned {
-		at := min(pinned[i].Pin, n) - 1
-		for at < n && slots[at] != nil {
-			at++
-		}
-		if at == n {
-			at = slices.Index(slots, nil)
-		}
+		at = min(max(pinned[i].Pin-1, at+1), n-len(pinned)+i)
 		slots[at] = &pinned[i]
 	}
 	return slots

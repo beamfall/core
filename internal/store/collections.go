@@ -474,7 +474,9 @@ func (s *Store) UpdateCollection(ctx context.Context, id CollectionID, patch Col
 	if parent == id {
 		return Collection{}, ValidationError("collection cannot parent itself")
 	}
-	if parent != "" {
+	// Only a move needs a live parent: a child of a trashed Collection stays
+	// listed, and can still be renamed, reordered and given a cover.
+	if parent != "" && parent != current.ParentID {
 		parentRow, err := s.collectionInPlaneLocked(ctx, plane, parent, false)
 		if err != nil {
 			return Collection{}, ErrCollectionNotFound

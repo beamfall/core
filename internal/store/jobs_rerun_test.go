@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestEnqueueJobRerunQueuesOneFreshRunAfterTheActiveOne(t *testing.T) {
+func TestEnqueueJobForChangeQueuesOneFreshRunHoweverTheActiveOneEnds(t *testing.T) {
 	now := time.Now().UTC()
 	request := Job{Kind: "scan", DedupeKey: "lib:/root", Priority: 7, Payload: []byte(`{"version":2}`), CreatedAt: now}
 	open := func(t *testing.T) (*Store, func() Job, func() (Job, error)) {
@@ -19,7 +19,7 @@ func TestEnqueueJobRerunQueuesOneFreshRunAfterTheActiveOne(t *testing.T) {
 		t.Cleanup(func() { _ = st.Close() })
 		ask := func() Job {
 			t.Helper()
-			job, err := st.EnqueueJobRerun(t.Context(), request)
+			job, err := st.EnqueueJobForChange(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -117,6 +117,27 @@ func TestEnqueueJobRerunQueuesOneFreshRunAfterTheActiveOne(t *testing.T) {
 		}
 		ask()
 		if err := complete(st, mustClaim(t, claim)); err != nil {
+			t.Fatal(err)
+		}
+		noneLeft(t, claim)
+	})
+
+	t.Run("marked by a prerelease build", func(t *testing.T) {
+		st, ask, claim := open(t)
+		first := ask()
+		if _, err := st.eventsW.ExecContext(t.Context(), `UPDATE job SET payload_json = json_set(payload_json, '$.store_rerun_requested', json('true')) WHERE id = ?`, first.ID); err != nil {
+			t.Fatal(err)
+		}
+		first = mustClaim(t, claim)
+		ask()
+		if err := complete(st, first); err != nil {
+			t.Fatal(err)
+		}
+		next := mustClaim(t, claim)
+		if next.ID == first.ID || string(next.Payload) != `{"version":2}` {
+			t.Fatalf("follow-up = %+v payload %s", next, next.Payload)
+		}
+		if err := complete(st, next); err != nil {
 			t.Fatal(err)
 		}
 		noneLeft(t, claim)

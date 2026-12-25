@@ -12,8 +12,9 @@ import (
 	"github.com/beamfall/core/internal/watcher"
 )
 
-// The watcher's rescan request and a committed upload both get a scan that
-// starts after a running one; an ordinary request still joins it.
+// A request made because files changed gets a scan that starts after a running
+// one. The watcher's request for a fresh file joins it: a rescan follows once
+// that file settles.
 func TestChangeDuringScanGetsAFollowUpScan(t *testing.T) {
 	realNewWatcherService := newWatcherService
 	var opts watcher.Options
@@ -53,6 +54,16 @@ func TestChangeDuringScanGetsAFollowUpScan(t *testing.T) {
 		"watcher rescan": {func() { opts.EnqueueRescan(t.Context(), "library-local", root) }, true},
 		"upload": {func() {
 			if err := planner.MediaUploadCommitted(t.Context(), "library-local", root); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"automation request": {func() {
+			if _, err := v1ScanEnqueuer(st, nil)(t.Context(), "library-local", root); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"download client": {func() {
+			if err := (qbitScanEnqueuer{store: st, logger: beamfall.logger}).EnqueueScan(t.Context(), "library-local", root); err != nil {
 				t.Fatal(err)
 			}
 		}, true},

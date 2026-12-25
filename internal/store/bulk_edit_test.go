@@ -131,6 +131,76 @@ func TestBulkEditApplyAndUndoRoundTrip(t *testing.T) {
 	}
 }
 
+// TestUndoBulkEditRestoresFieldLocks: a bulk edit locks the fields it writes. Undo
+// gives back the lock state from before it, so a metadata refresh can update a
+// field again, and a field that was already locked stays locked. A journal that
+// kept the provenance alone gives it back too.
+func TestUndoBulkEditRestoresFieldLocks(t *testing.T) {
+	t.Run("marks", func(t *testing.T) { checkUndoRestoresFieldLocks(t, false) })
+	t.Run("provenance journal", func(t *testing.T) { checkUndoRestoresFieldLocks(t, true) })
+}
+
+func checkUndoRestoresFieldLocks(t *testing.T, provenanceJournal bool) {
+	t.Helper()
+	st := openSeeded(t)
+	ctx := t.Context()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	genre := MediaField{Name: "genre", Type: EntityFieldText, Text: "scraped"}
+	if err := st.UpsertMediaFieldsWithSource(ctx, "media-alpha", []MediaField{genre}, MutationSourceHydrated); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO media_field_provenance(media_id, field, source, parser_owned)
+		VALUES ('media-archive', 'genre', 'manual', 0), ('media-archive', 'mood', 'scan', 1)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	provenance := func() string {
+		t.Helper()
+		var rows string
+		if err := st.catalogR.QueryRowContext(ctx, `
+			SELECT COALESCE(group_concat(line, '; '), '') FROM (
+			  SELECT media_id || ' ' || field || ' ' || source || ' ' || parser_owned AS line FROM media_field_provenance
+			  WHERE media_id IN ('media-alpha', 'media-archive') ORDER BY media_id, field)
+		`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	before := provenance()
+	edit := []MediaField{{Name: "genre", Type: EntityFieldText, Text: "mine"}, {Name: "mood", Type: EntityFieldText, Text: "calm"}}
+	batch, err := st.BulkEditApply(ctx, []MediaID{"media-alpha", "media-archive"}, edit, filter, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provenance() == before {
+		t.Fatal("the bulk edit did not lock its fields")
+	}
+	if provenanceJournal {
+		for id, prior := range map[string]string{
+			"media-alpha":   `{"genre":{"source":"hydrated"}}`,
+			"media-archive": `{"genre":{"source":"manual"},"mood":{"source":"scan","parserOwned":1}}`,
+		} {
+			execWriteScopeSQL(t, st, `UPDATE op_batch_item
+				SET prior_state = json_set(json_remove(prior_state, '$.marks'), '$.provenance', json(?))
+				WHERE batch_id = ? AND media_id = ?`, prior, batch.ID, id)
+		}
+	}
+	if _, err := st.UndoBatch(ctx, batch.ID, filter, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if after := provenance(); after != before {
+		t.Fatalf("locks after undo = %q, want %q", after, before)
+	}
+	genre.Text = "refreshed"
+	if err := st.UpsertMediaFieldsWithSource(ctx, "media-alpha", []MediaField{genre}, MutationSourceHydrated); err != nil {
+		t.Fatal(err)
+	}
+	if got := fieldByName(t, st, "media-alpha")["genre"].Text; got != "refreshed" {
+		t.Fatalf("genre after a refresh = %q, want refreshed", got)
+	}
+}
+
 func TestBulkEditApplyValidation(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()

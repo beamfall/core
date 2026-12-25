@@ -115,7 +115,19 @@ func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prob
 					return err
 				}
 			}
-			return nil
+			if multiPart {
+				return nil
+			}
+			// A cue sheet can arrive after the audio it describes was
+			// catalogued, like any other sidecar.
+			chapters := cueMarkersForPart(parts[0].imported.Path, int64(max(target, mediaDuration))*1000)
+			if len(chapters) == 0 {
+				return nil
+			}
+			if err := st.ReplaceDetectedMarkers(ctx, mediaID, partBoundaryMarkerMethod, nil, filter, observedAt); err != nil {
+				return err
+			}
+			return st.ReplaceDetectedMarkers(ctx, mediaID, store.ChapterImportMarkerMethod, chapters, filter, observedAt)
 		}
 	}
 
@@ -161,10 +173,7 @@ func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prob
 	}
 	hasChapters := hasEmbeddedChapters
 	if !hasEmbeddedChapters {
-		cueMarkers, err := cueChaptersForPart(prepared[0].imported.Path, prepared[0].durationMillis)
-		if err != nil {
-			slog.Warn("scan: cue sheet refused", "path", cuePathForPart(prepared[0].imported.Path), "error", err.Error())
-		} else if len(cueMarkers) > 0 {
+		if cueMarkers := cueMarkersForPart(prepared[0].imported.Path, prepared[0].durationMillis); len(cueMarkers) > 0 {
 			chapters = cueMarkers
 			hasChapters = true
 		}
@@ -177,6 +186,17 @@ func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prob
 		return err
 	}
 	return st.ReplaceDetectedMarkers(ctx, mediaID, method, markers, filter, observedAt)
+}
+
+// cueMarkersForPart is cueChaptersForPart with a refused cue sheet logged and
+// read as none.
+func cueMarkersForPart(path string, durationMillis int64) []store.Marker {
+	markers, err := cueChaptersForPart(path, durationMillis)
+	if err != nil {
+		slog.Warn("scan: cue sheet refused", "path", cuePathForPart(path), "error", err.Error())
+		return nil
+	}
+	return markers
 }
 
 func partDurationMillis(probe ffmpeg.Probe) int64 {

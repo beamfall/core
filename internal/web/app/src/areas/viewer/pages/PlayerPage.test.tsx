@@ -1536,7 +1536,7 @@ describe("PlayerPage video sleep timer (CORE-3696)", () => {
     ));
     renderPlayer(video());
 
-    fireEvent.click(screen.getByRole("button", { name: "Sleep timer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sleep timer: Off" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "15 min" }));
     expect(
       await screen.findByRole("button", { name: /^Sleep timer: 1[45]:\d\d left$/ }),
@@ -1544,7 +1544,7 @@ describe("PlayerPage video sleep timer (CORE-3696)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Sleep timer: / }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Off" }));
-    expect(await screen.findByRole("button", { name: "Sleep timer" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Sleep timer: Off" })).toBeInTheDocument();
   });
 
   it("arms an end-of-item timer for the video", async () => {
@@ -1552,7 +1552,7 @@ describe("PlayerPage video sleep timer (CORE-3696)", () => {
       <div>{props.sleepTimer?.({ current: null }, "left")}</div>
     ));
     renderPlayer(video());
-    fireEvent.click(screen.getByRole("button", { name: "Sleep timer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sleep timer: Off" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "When this item ends" }));
     await waitFor(() =>
       expect(document.querySelector(".bf-settings-row[data-active]")).not.toBeNull(),
@@ -3704,7 +3704,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     loadPart(first);
     loadPart(second);
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(screen.getByRole("button", { name: "Sleep timer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sleep timer: Off" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "When this chapter ends" }));
     endPart(first);
     expect(second.paused).toBe(false);

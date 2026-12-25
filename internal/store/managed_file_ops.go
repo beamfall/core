@@ -2567,6 +2567,9 @@ func repointMediaFileTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, oldPat
 	return err
 }
 
+// markManagedMediaMissingTx hides the live rows at or under path. Rows already
+// missing keep their own time, so a restore can tell which rows this deletion
+// hid.
 func markManagedMediaMissingTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, now time.Time) error {
 	paths, err := managedMediaPaths(ctx, tx, path, kind, foldCase)
 	if err != nil {
@@ -2591,11 +2594,12 @@ func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, f
 	if err != nil {
 		return err
 	}
-	last := make(map[string]int64, len(rows))
+	restored := make(map[string]bool, len(rows))
 	for _, row := range rows {
-		last[row.path] = max(last[row.path], row.id)
-	}
-	for _, id := range last {
+		if restored[row.path] {
+			continue
+		}
+		restored[row.path] = true
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE media_file AS f SET missing_at_ms = NULL, last_seen_at_ms = max(last_seen_at_ms, ?)
 			WHERE f.rowid = ?
@@ -2605,7 +2609,7 @@ func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, f
 			    SELECT 1 FROM media_file live WHERE live.missing_at_ms IS NULL
 			      AND live.media_id = f.media_id AND live.version_label = f.version_label
 			      AND (live.part_ordinal = f.part_ordinal OR live.part_role = 'motion' AND f.part_role = 'motion'))
-		`, timeToMillis(time.Now().UTC()), id); err != nil {
+		`, timeToMillis(time.Now().UTC()), row.id); err != nil {
 			return err
 		}
 	}
@@ -2651,9 +2655,9 @@ type managedMediaRow struct {
 
 // managedMediaRows returns the media_file rows that match path exactly (for any
 // kind) or under path as a directory prefix (for kind == "folder"), of those
-// that meet the condition where. "missing_at_ms IS NULL" lets the partial index
-// media_file_available_path_uq serve the lookup. No index serves missing rows,
-// so ask for those of a whole operation at once.
+// that meet the condition where, last seen first. "missing_at_ms IS NULL" lets
+// the partial index media_file_available_path_uq serve the lookup. No index
+// serves missing rows, so ask for those of a whole operation at once.
 //
 // SQLite LIKE folds ASCII case, so on a case-sensitive volume the folder
 // pattern also matches a case-distinct sibling (/Photos/ matches /photos/x).
@@ -2676,7 +2680,7 @@ func managedMediaRows(ctx context.Context, tx *sql.Tx, path, kind string, foldCa
 		args = append(args, path)
 	}
 	//nolint:gosec // G202: where and match are fixed text; every value is bound as an argument.
-	rows, err := tx.QueryContext(ctx, `SELECT rowid, path FROM media_file WHERE `+where+` AND `+match, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT rowid, path FROM media_file WHERE `+where+` AND `+match+` ORDER BY last_seen_at_ms DESC, rowid DESC`, args...)
 	if err != nil {
 		return nil, err
 	}

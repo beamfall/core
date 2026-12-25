@@ -269,10 +269,10 @@ func enqueueAndWake(ctx context.Context, st *store.Store, wake *jobWake, job sto
 	return created, err
 }
 
-// enqueueRerunAndWake is enqueueAndWake for a change that an active job may
-// already have passed; see store.EnqueueJobRerun.
-func enqueueRerunAndWake(ctx context.Context, st *store.Store, wake *jobWake, job store.Job) (store.Job, error) {
-	created, err := st.EnqueueJobRerun(ctx, job)
+// enqueueForChangeAndWake is enqueueAndWake for a scan asked for because files
+// changed, which a scan already under way may have walked past.
+func enqueueForChangeAndWake(ctx context.Context, st *store.Store, wake *jobWake, job store.Job) (store.Job, error) {
+	created, err := st.EnqueueJobForChange(ctx, job)
 	if err == nil {
 		wake.notify()
 	}
@@ -1260,16 +1260,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	watcherService := newWatcherService(watcher.Options{
 		Debounce: 100 * time.Millisecond,
 		EnqueueScan: func(ctx context.Context, libraryID store.LibraryID, root string) {
-			enqueueScanJob(ctx, st, logger, jobWake, libraryID, root)
-		},
-		EnqueueRescan: func(ctx context.Context, libraryID store.LibraryID, root string) {
 			job, err := newScanJob(libraryID, root, time.Now().UTC())
 			if err == nil {
-				_, err = enqueueRerunAndWake(ctx, st, jobWake, job)
+				_, err = enqueueAndWake(ctx, st, jobWake, job)
 			}
 			if err != nil {
 				logger.Warn("scan enqueue failed", "library", string(libraryID), "root", root, "error", err)
 			}
+		},
+		EnqueueRescan: func(ctx context.Context, libraryID store.LibraryID, root string) {
+			enqueueScanJob(ctx, st, logger, jobWake, libraryID, root)
 		},
 		Logger:   logger,
 		Disabled: watcherDisabled,
@@ -3906,7 +3906,7 @@ func v1ScanEnqueuer(st *store.Store, wake *jobWake) server.V1ScanEnqueuer {
 		if err != nil {
 			return "", err
 		}
-		created, err := enqueueAndWake(ctx, st, wake, job)
+		created, err := enqueueForChangeAndWake(ctx, st, wake, job)
 		if err != nil {
 			return "", err
 		}
@@ -3974,10 +3974,11 @@ func rootContains(root, path string) bool {
 	return strings.HasPrefix(path, prefix)
 }
 
+// enqueueScanJob queues a scan that sees every change made before the call.
 func enqueueScanJob(ctx context.Context, st *store.Store, logger *slog.Logger, wake *jobWake, libraryID store.LibraryID, root string) {
 	job, err := newScanJob(libraryID, root, time.Now().UTC())
 	if err == nil {
-		_, err = enqueueAndWake(ctx, st, wake, job)
+		_, err = enqueueForChangeAndWake(ctx, st, wake, job)
 	}
 	if err != nil {
 		logger.Warn("scan enqueue failed", "library", string(libraryID), "root", root, "error", err)

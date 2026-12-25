@@ -60,7 +60,7 @@ func newMediaUploadPlanner(st *store.Store, parsers map[string]scanpkg.FilenameP
 		parsers: parsers,
 		plugins: plugins,
 		enqueue: func(ctx context.Context, job store.Job) (store.Job, error) {
-			return enqueueRerunAndWake(ctx, st, wake, job)
+			return enqueueForChangeAndWake(ctx, st, wake, job)
 		},
 		now: func() time.Time { return time.Now().UTC() },
 	}

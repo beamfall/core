@@ -134,10 +134,12 @@ func (s *Sessions) startEncryptedRung(ctx context.Context, start *encoderStart, 
 func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, rung Rung, segment int) (*ffmpeg.HLSProcess, error) {
 	s.mu.Lock()
 	session := start.session
+	scratch := session.scratch
+	upload := session.upload
 	s.mu.Unlock()
 	run := start.run
 	starter, ok := s.transcoder.(uploadedTranscoder)
-	if !ok || session.upload == nil {
+	if !ok || upload == nil {
 		return nil, errors.New("playback: uploaded HLS output is unavailable")
 	}
 	first := segment
@@ -146,7 +148,7 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 	}
 	pair, multi := s.uploadedPair(ctx, session, rung)
 	cfg := encderiv.LiveRunConfig{
-		Session:      session.upload,
+		Session:      upload,
 		Rung:         rung.ID,
 		TTL:          encderiv.LiveTTL,
 		PairRung:     pair.ID,
@@ -158,7 +160,7 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 			if bytes < 0 {
 				return ErrTranscodeCapacity
 			}
-			return s.admitScratchWrite(session.scratch, uint64(bytes))
+			return s.admitScratchWrite(scratch, uint64(bytes))
 		},
 	}
 	live, err := encderiv.StartLiveRun(cfg)

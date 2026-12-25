@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -3403,12 +3404,16 @@ func (s *Store) upsertMediaFile(ctx context.Context, file MediaFile, now time.Ti
 
 // mediaFileCopyRecordedTx reports whether path holds a further copy of the
 // bytes of a live file recorded at another path that is still on disk, and
-// returns that recorded path when it does (CORE-2775).
+// returns that recorded path when it does (CORE-2775). When files trade or
+// shift names the recorded path is still on disk but holds another file, and
+// the recorded one is now at path: a move, not a copy.
 func mediaFileCopyRecordedTx(ctx context.Context, tx *sql.Tx, fingerprint, path string) (string, bool, error) {
 	var recorded string
+	var row recordedFileStat
 	err := tx.QueryRowContext(ctx, `
-		SELECT path FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL
-	`, fingerprint).Scan(&recorded)
+		SELECT path, size_bytes, mtime_ms, stat_inode
+		FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL
+	`, fingerprint).Scan(&recorded, &row.size, &row.mtime, &row.inode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -3417,6 +3422,11 @@ func mediaFileCopyRecordedTx(ctx context.Context, tx *sql.Tx, fingerprint, path 
 	}
 	if FileGone(recorded) {
 		return "", false, nil
+	}
+	if info, err := os.Stat(recorded); err == nil && !row.matches(info) {
+		if moved, err := os.Stat(path); err == nil && row.matches(moved) {
+			return "", false, nil
+		}
 	}
 	return recorded, true, nil
 }
@@ -3430,6 +3440,20 @@ func FileGone(path string) bool {
 		return errors.Is(err, fs.ErrNotExist)
 	}
 	return !info.Mode().IsRegular()
+}
+
+// recordedFileStat is the stat a media_file row keeps of its file.
+type recordedFileStat struct{ size, mtime, inode int64 }
+
+// matches reports whether info can be the recorded file. A rename keeps the
+// inode and mtime; a copy gets a new inode, so a backup made beside an edit does
+// not take the edited file's Media. A cleared field is unknown and matches.
+func (r recordedFileStat) matches(info os.FileInfo) bool {
+	if r.size != 0 && r.size != info.Size() || r.mtime != 0 && r.mtime != mediaFileTimeToMillis(info.ModTime()) {
+		return false
+	}
+	identity, ok := mountProbeFileIdentity(info)
+	return !ok || r.inode == 0 || strings.HasSuffix(identity, ":"+strconv.FormatUint(uint64(r.inode), 10)) // #nosec G115 -- raw inode bits
 }
 
 // mediaFileCopyTx reports whether path holds a further copy of the bytes of
@@ -3489,6 +3513,9 @@ func upsertMediaFileTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time
 		ON CONFLICT(content_fingerprint) DO UPDATE SET
 		  media_id = excluded.media_id,
 		  path = excluded.path,
+		  stat_device = CASE WHEN media_file.path = excluded.path THEN media_file.stat_device ELSE 0 END,
+		  stat_inode = CASE WHEN media_file.path = excluded.path THEN media_file.stat_inode ELSE 0 END,
+		  stat_ctime_ns = CASE WHEN media_file.path = excluded.path THEN media_file.stat_ctime_ns ELSE 0 END,
 		  -- Empty hashes never clobber stored ones: a re-scan without
 		  -- FFmpeg (no phash) must not erase an earlier computation.
 		  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,
@@ -3888,6 +3915,14 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 		}
 		boundEntry = mediaID != ""
 	}
+	// Files that traded names displace each other's rows one at a time. The one
+	// whose row went missing first takes it back at its new path.
+	if mediaID == "" && !imported.managedAdmission {
+		mediaID, versionLabel, partOrdinal, err = displacedFileMediaTx(ctx, tx, imported)
+		if err != nil {
+			return Media{}, MediaFile{}, false, nil, err
+		}
+	}
 	// New bytes at a path whose live file they replace (a re-tag, remux or
 	// subtitle mux) keep that file's Media and Version/Part slot, so watch
 	// state, field locks, artwork and playlist membership stay (CORE-0369).
@@ -4083,16 +4118,7 @@ func rebindDuplicateEntryDownloadsTx(ctx context.Context, tx *sql.Tx, libraryID 
 		guid         string
 		media        MediaID
 	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT se.subscription_id, se.guid, se.media_id
-		FROM subscription_entry se
-		JOIN subscription s ON s.id = se.subscription_id
-		JOIN media m ON m.id = se.media_id
-		WHERE se.download_path = ? AND s.library_id = ? AND m.library_id = ? AND se.media_id <> ?
-		  AND NOT EXISTS (SELECT 1 FROM media_file f
-		    WHERE f.media_id = se.media_id AND f.missing_at_ms IS NULL AND f.provisional = 0)
-		ORDER BY se.subscription_id, se.guid
-	`, path, libraryID, libraryID, mediaID)
+	rows, err := tx.QueryContext(ctx, duplicateEntryDownloadsSQL, path, libraryID, libraryID, mediaID)
 	if err != nil {
 		return nil, err
 	}
@@ -4144,6 +4170,38 @@ func rebindDuplicateEntryDownloadsTx(ctx context.Context, tx *sql.Tx, libraryID 
 	return trashed, nil
 }
 
+// displacedFileMediaTx returns the Media and slot of the missing row recorded for
+// the very file now at the imported path: same bytes, size, mtime and, when both
+// are known, inode. It returns "" when the slot holds another live file.
+func displacedFileMediaTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (MediaID, string, int, error) {
+	var (
+		mediaID MediaID
+		label   string
+		ordinal int
+		row     recordedFileStat
+	)
+	err := tx.QueryRowContext(ctx, `
+		SELECT f.media_id, f.version_label, f.part_ordinal, f.size_bytes, f.mtime_ms, f.stat_inode
+		FROM media_file f JOIN media m ON m.id = f.media_id
+		WHERE f.content_fingerprint = ? AND f.missing_at_ms IS NOT NULL AND f.mtime_ms <> 0
+		  AND f.provisional = 0 AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM media_file live
+		    WHERE live.media_id = f.media_id AND live.version_label = f.version_label
+		      AND live.part_ordinal = f.part_ordinal AND live.missing_at_ms IS NULL)
+	`, imported.ContentFingerprint, imported.LibraryID).Scan(&mediaID, &label, &ordinal, &row.size, &row.mtime, &row.inode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", 0, nil
+	}
+	if err != nil {
+		return "", "", 0, err
+	}
+	info, err := os.Stat(imported.Path)
+	if err != nil || !row.matches(info) {
+		return "", "", 0, nil
+	}
+	return mediaID, label, ordinal, nil
+}
+
 // modifiedInPlaceMediaTx returns the Media, Version/Part slot and fingerprint
 // of the live file the import's path holds in its Library under other bytes,
 // or "" when the path holds none (CORE-0369). Only an untrashed Media
@@ -4181,10 +4239,30 @@ func mintImportMediaIDTx(ctx context.Context, tx *sql.Tx, fingerprint, path stri
 	if err != nil {
 		return "", err
 	}
+	seed := fingerprint
 	if superseded {
-		return mediaIDForFingerprint(HashMediaFilePath(fingerprint + "\x00copy\x00" + path)), nil
+		seed = HashMediaFilePath(seed + "\x00copy\x00" + path)
 	}
-	return mediaIDForFingerprint(fingerprint), nil
+	// The Media these bytes would name can still be playing other bytes: a file
+	// edited in place keeps the Media its first bytes minted, and the superseded
+	// row that says so is gone once a copy took it over. One slot holds one live
+	// file, so the returning bytes mint another Media.
+	for {
+		id := mediaIDForFingerprint(seed)
+		var taken bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (
+			  SELECT 1 FROM media_file WHERE media_id = ? AND version_label = '' AND part_ordinal = 0
+			    AND missing_at_ms IS NULL AND content_fingerprint <> ?
+			)
+		`, id, fingerprint).Scan(&taken); err != nil {
+			return "", err
+		}
+		if !taken {
+			return id, nil
+		}
+		seed = HashMediaFilePath(seed + "\x00copy\x00" + path)
+	}
 }
 
 // fingerprintSupersededInPlaceTx reports whether fingerprint's file row is
@@ -4202,23 +4280,41 @@ func fingerprintSupersededInPlaceTx(ctx context.Context, tx *sql.Tx, fingerprint
 	return superseded, err
 }
 
+// The two lookups by recorded download path run for each imported file. The
+// path index covers only non-empty paths, and SQLite uses such an index only when
+// the query states that condition too. Without it, it can read every Media of
+// the Library instead.
+const (
+	subscriptionEntryMediaForPathSQL = `
+		SELECT se.media_id
+		FROM subscription_entry se
+		JOIN subscription s ON s.id = se.subscription_id
+		JOIN media m ON m.id = se.media_id
+		WHERE se.download_path = ? AND se.download_path <> '' AND s.library_id = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM media_file mf
+		    WHERE mf.media_id = se.media_id AND mf.missing_at_ms IS NULL AND mf.provisional = 0)
+		ORDER BY se.first_seen_at_ms, se.subscription_id, se.guid
+		LIMIT 1
+	`
+	duplicateEntryDownloadsSQL = `
+		SELECT se.subscription_id, se.guid, se.media_id
+		FROM subscription_entry se
+		JOIN subscription s ON s.id = se.subscription_id
+		JOIN media m ON m.id = se.media_id
+		WHERE se.download_path = ? AND se.download_path <> '' AND s.library_id = ? AND m.library_id = ? AND se.media_id <> ?
+		  AND NOT EXISTS (SELECT 1 FROM media_file f
+		    WHERE f.media_id = se.media_id AND f.missing_at_ms IS NULL AND f.provisional = 0)
+		ORDER BY se.subscription_id, se.guid
+	`
+)
+
 // subscriptionEntryMediaForPathTx returns the untrashed, still file-less
 // Media of the Library's feed entry whose recorded download path is path, or
 // "" when none is. A provisional range-cache row from streaming the entry
 // does not count as a file (CORE-3039).
 func subscriptionEntryMediaForPathTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID, path string) (MediaID, error) {
 	var mediaID MediaID
-	err := tx.QueryRowContext(ctx, `
-		SELECT se.media_id
-		FROM subscription_entry se
-		JOIN subscription s ON s.id = se.subscription_id
-		JOIN media m ON m.id = se.media_id
-		WHERE se.download_path = ? AND s.library_id = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
-		  AND NOT EXISTS (SELECT 1 FROM media_file mf
-		    WHERE mf.media_id = se.media_id AND mf.missing_at_ms IS NULL AND mf.provisional = 0)
-		ORDER BY se.first_seen_at_ms, se.subscription_id, se.guid
-		LIMIT 1
-	`, path, libraryID, libraryID).Scan(&mediaID)
+	err := tx.QueryRowContext(ctx, subscriptionEntryMediaForPathSQL, path, libraryID, libraryID).Scan(&mediaID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -4780,6 +4876,9 @@ func upsertMediaFilePartTx(ctx context.Context, tx *sql.Tx, file MediaFile, now 
 		ON CONFLICT(content_fingerprint) DO UPDATE SET
 		  media_id = excluded.media_id,
 		  path = excluded.path,
+		  stat_device = CASE WHEN media_file.path = excluded.path THEN media_file.stat_device ELSE 0 END,
+		  stat_inode = CASE WHEN media_file.path = excluded.path THEN media_file.stat_inode ELSE 0 END,
+		  stat_ctime_ns = CASE WHEN media_file.path = excluded.path THEN media_file.stat_ctime_ns ELSE 0 END,
 		  version_label = excluded.version_label,
 		  part_ordinal = excluded.part_ordinal,
 		  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,
@@ -4840,6 +4939,9 @@ func (s *Store) addMediaFileVersionSQL(ctx context.Context, file MediaFile, stre
 			ON CONFLICT(content_fingerprint) DO UPDATE SET
 			  media_id = excluded.media_id,
 			  path = excluded.path,
+		  stat_device = CASE WHEN media_file.path = excluded.path THEN media_file.stat_device ELSE 0 END,
+		  stat_inode = CASE WHEN media_file.path = excluded.path THEN media_file.stat_inode ELSE 0 END,
+		  stat_ctime_ns = CASE WHEN media_file.path = excluded.path THEN media_file.stat_ctime_ns ELSE 0 END,
 			  version_label = excluded.version_label,
 			  part_ordinal = excluded.part_ordinal,
 			  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,
