@@ -164,7 +164,8 @@ func TestGuestLinkNeedsAStoredFile(t *testing.T) {
 		t.Fatalf("stored Media: %v, %v", holds, err)
 	}
 	for _, statement := range []string{
-		`UPDATE media_file SET content_fingerprint = 'provisional:' || content_fingerprint WHERE media_id = 'media-alpha'`,
+		`UPDATE media_file SET missing_at_ms = 1 WHERE media_id = 'media-alpha'`,
+		`UPDATE media_file SET missing_at_ms = NULL, content_fingerprint = 'provisional:' || content_fingerprint WHERE media_id = 'media-alpha'`,
 		`DELETE FROM media_file WHERE media_id = 'media-alpha'`,
 	} {
 		if _, err := st.catalogW.ExecContext(ctx, statement); err != nil {

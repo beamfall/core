@@ -112,7 +112,7 @@ route SHALL refuse it, including browsing, search, Profiles, downloads and admin
 - **AND** the guest page closes the player and says the item is not available
 
 #### Scenario: Media without a file on the server
-- **WHEN** the shared `Entity` holds `Media` that plays only from another origin, such as a live source
+- **WHEN** the shared `Entity` holds `Media` that plays only from another origin, such as a live source, or `Media` whose file is missing
 - **THEN** the guest does not see it, and a link to that `Media` alone cannot be created
 
 #### Scenario: Another route

@@ -854,9 +854,9 @@ func (s *Store) GuestTargetHolds(ctx context.Context, target ItemTarget, mediaID
 	return stored[mediaID], err
 }
 
-// guestStoredMedia reports which of ids have a file of their own. A live source
-// or an entry never downloaded plays through the server's connection to its
-// origin, which guests may not use.
+// guestStoredMedia reports which of ids have a file of their own on the server.
+// Anything else, such as a live source or an entry never downloaded, plays
+// through the server's connection to its origin, which guests may not use.
 func (s *Store) guestStoredMedia(ctx context.Context, ids []MediaID) (map[MediaID]bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -872,7 +872,8 @@ func (s *Store) guestStoredMediaLocked(ctx context.Context, ids []MediaID) (map[
 		return nil, err
 	}
 	rows, err := s.catalogR.QueryContext(ctx, `SELECT DISTINCT media_id FROM media_file
-		WHERE media_id IN (SELECT value FROM json_each(?)) AND content_fingerprint NOT LIKE 'provisional:%'`, string(list))
+		WHERE media_id IN (SELECT value FROM json_each(?)) AND missing_at_ms IS NULL
+			AND content_fingerprint NOT LIKE 'provisional:%'`, string(list))
 	if err != nil {
 		return nil, err
 	}
