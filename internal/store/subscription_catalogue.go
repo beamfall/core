@@ -594,7 +594,7 @@ func unfollowedDownloadTx(ctx context.Context, tx *sql.Tx, subscription Subscrip
 		JOIN media_file mf ON mf.media_id = m.id AND mf.missing_at_ms IS NULL AND mf.provisional = 0
 		WHERE x.scheme = ? AND x.value = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
 		  AND m.title = ? AND m.summary = ?
-		  AND EXISTS (SELECT 1 FROM media_field_date d WHERE d.media_id = m.id AND d.value_ms > ? AND d.value_ms <= ?)
+		  AND EXISTS (SELECT 1 FROM media_field_date d WHERE d.media_id = m.id AND d.field = 'date' AND d.value_ms > ? AND d.value_ms <= ?)
 		  AND NOT EXISTS (SELECT 1 FROM subscription_entry se WHERE se.media_id = m.id)
 		ORDER BY m.id, mf.path
 	`, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid), subscription.LibraryID, titleOrFeedFallback(title, guid), description,
