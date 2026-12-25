@@ -42,7 +42,10 @@ func (r *Runner) scaleArtwork(ctx context.Context, src, protocols string, input 
 	if err := checkPath(src); err != nil {
 		return nil, err
 	}
-	args := []string{"-protocol_whitelist", protocols}
+	args := []string{
+		"-format_whitelist", productionFormatAllowlist,
+		"-protocol_whitelist", protocols,
+	}
 	if still.orientation != 0 {
 		args = append(args, "-noautorotate")
 	}

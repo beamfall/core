@@ -335,3 +335,72 @@ func itemByID(t *testing.T, man Manifest, id store.MediaID) ManifestItem {
 	t.Fatalf("manifest missing item %s", id)
 	return ManifestItem{}
 }
+
+func TestExportRejectsSymlinkedSourceAndDestEscape(t *testing.T) {
+	ctx := context.Background()
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("rejects symlinked source file", func(t *testing.T) {
+		srcDir := t.TempDir()
+		link := filepath.Join(srcDir, "photo.jpg")
+		if err := os.Symlink(outsideFile, link); err != nil {
+			t.Fatal(err)
+		}
+		st := &fakeStore{items: map[store.MediaID]store.ExportItem{}}
+		st.items["m1"] = store.ExportItem{
+			Media: store.Media{ID: "m1", LibraryID: "lib", Class: store.MediaClassVideo, Title: "M1"},
+			Files: []store.ExportFile{{Path: link, PartOrdinal: 1}},
+		}
+		st.order = []store.MediaID{"m1"}
+		svc := NewService(st, nil)
+		if _, err := svc.Export(ctx, "lib", filepath.Join(t.TempDir(), "out")); err == nil {
+			t.Fatal("Export read a symlinked source file, want error")
+		}
+	})
+
+	t.Run("confines destination writes through os.OpenRoot", func(t *testing.T) {
+		dest := t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(dest, originalsDir)); err != nil {
+			t.Fatal(err)
+		}
+		st := &fakeStore{items: map[store.MediaID]store.ExportItem{}}
+		st.order = []store.MediaID{}
+		svc := NewService(st, nil)
+		if _, err := svc.Export(ctx, "lib", dest); err == nil {
+			t.Fatal("Export followed symlinked originals directory in dest, want error")
+		}
+	})
+}
+
+func TestStreamRegularFileToRootStreamsAndRejectsSymlinks(t *testing.T) {
+	srcDir := t.TempDir()
+	path := filepath.Join(srcDir, "sample.bin")
+	payload := []byte("0123456789abcdef")
+	if err := os.WriteFile(path, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	destDir := t.TempDir()
+	destRoot, err := os.OpenRoot(destDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer destRoot.Close()
+	digest, err := streamRegularFileToRoot(destRoot, "out.bin", path, false, "")
+	if err != nil {
+		t.Fatalf("streamRegularFileToRoot: %v", err)
+	}
+	if want := fingerprint(payload); digest != want {
+		t.Fatalf("digest = %q, want %q", digest, want)
+	}
+	got, err := os.ReadFile(filepath.Join(destDir, "out.bin")) //nolint:gosec // G304: reading test output from t.TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(payload) {
+		t.Fatalf("got %q, want %q", got, payload)
+	}
+}

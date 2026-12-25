@@ -66,8 +66,15 @@ func TestFetchPluginRegistryKeys(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	data, errs := post(t, handler,
+	// Without allowLocal, loopback registry key discovery is blocked.
+	if _, errs := post(t, handler,
 		`{"query":"query K($url: String!) { fetchPluginRegistryKeys(url: $url) { kid publicKey } }","variables":{"url":"`+srv.URL+`"}}`,
+		authorizeManager); len(errs) == 0 {
+		t.Fatal("expected fetchPluginRegistryKeys against loopback without allowLocal to fail")
+	}
+
+	data, errs := post(t, handler,
+		`{"query":"query K($url: String!, $allowLocal: Boolean) { fetchPluginRegistryKeys(url: $url, allowLocal: $allowLocal) { kid publicKey } }","variables":{"url":"`+srv.URL+`","allowLocal":true}}`,
 		authorizeManager)
 	if len(errs) != 0 {
 		t.Fatalf("fetchPluginRegistryKeys errs = %#v", errs)
@@ -164,5 +171,54 @@ func TestPluginCatalogInstallSideloadAndApplyStaged(t *testing.T) {
 		if len(errs) == 0 || errs[0].Message != "plugin hot reload is unavailable on this server" {
 			t.Fatalf("applyStagedPlugins errs = %#v", errs)
 		}
+	}
+}
+
+func TestSetPluginRegistriesPreservesAllowLocalWhenOmitted(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	inv, err := plugin.OpenInventory(filepath.Join(t.TempDir(), "inventory"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := plugin.NewAddonManager(t.TempDir(), inv, plugin.PluginTrustRoots{})
+	handler.SetAddonManager(mgr)
+	openManagerAdminSession(t, st)
+
+	if _, err := mgr.SaveConfig(plugin.RegistryConfig{
+		Registries: []plugin.RegistrySource{{
+			ID:         "lan-reg",
+			Name:       "LAN",
+			BaseURL:    "https://lan.example.local",
+			AllowLocal: true,
+			Enabled:    true,
+		}},
+	}); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+
+	// Saving the registry from an older client that omits allowLocal must keep it enabled.
+	data, errs := post(t, handler,
+		`{"query":"mutation S($registries:[JSON!]){ setPluginRegistries(registries:$registries){ registries { id allowLocal } } }","variables":{"registries":[{"id":"lan-reg","name":"LAN Updated","baseURL":"https://lan.example.local","enabled":true}]}}`,
+		authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("setPluginRegistries omit errs = %#v", errs)
+	}
+	var cfg PluginRegistryConfigInfo
+	mustUnmarshal(t, data["setPluginRegistries"], &cfg)
+	if len(cfg.Registries) != 1 || !cfg.Registries[0].AllowLocal {
+		t.Fatalf("registries after omitting allowLocal = %#v, want allowLocal=true", cfg.Registries)
+	}
+
+	// Explicit allowLocal=false clears it.
+	data, errs = post(t, handler,
+		`{"query":"mutation S($registries:[JSON!]){ setPluginRegistries(registries:$registries){ registries { id allowLocal } } }","variables":{"registries":[{"id":"lan-reg","name":"LAN Updated","baseURL":"https://lan.example.local","allowLocal":false,"enabled":true}]}}`,
+		authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("setPluginRegistries false errs = %#v", errs)
+	}
+	mustUnmarshal(t, data["setPluginRegistries"], &cfg)
+	if len(cfg.Registries) != 1 || cfg.Registries[0].AllowLocal {
+		t.Fatalf("registries after allowLocal=false = %#v, want allowLocal=false", cfg.Registries)
 	}
 }

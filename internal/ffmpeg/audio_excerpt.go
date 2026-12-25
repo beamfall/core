@@ -36,11 +36,12 @@ func (r *Runner) AudioExcerpt(ctx context.Context, src string, startSeconds, sec
 	if err != nil {
 		return nil, fmt.Errorf("ffmpeg is not available: %w", err)
 	}
-	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath,
+	args := append([]string{
 		"-v", "error",
 		"-ss", strconv.FormatFloat(startSeconds, 'f', 3, 64),
 		"-t", strconv.FormatFloat(seconds, 'f', 3, 64),
-		"-protocol_whitelist", productionProtocolAllowlist,
+	}, inputProtocolArgs()...)
+	args = append(args,
 		"-i", src,
 		"-map", "0:a:0",
 		"-vn", "-sn", "-dn",
@@ -49,6 +50,7 @@ func (r *Runner) AudioExcerpt(ctx context.Context, src string, startSeconds, sec
 		"-f", "f32le",
 		"pipe:1",
 	)
+	cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath, args...)
 	stdout, stderr, err := r.run(ctx, cmd)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("ffmpeg audio excerpt: %s", captureDetail(nil, stderr, err)), survivedError(err))

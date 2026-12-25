@@ -28,21 +28,8 @@ func cuePathForPart(audioPath string) string {
 	return strings.TrimSuffix(audioPath, ext) + ".cue"
 }
 
-func readCueSheetFile(cuePath string) ([]byte, bool, error) {
-	info, err := os.Stat(cuePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
-		}
-		return nil, true, err
-	}
-	if info.IsDir() {
-		return nil, true, errors.New("cue sheet path is a directory")
-	}
-	if info.Size() > maxCueSheetBytes {
-		return nil, true, fmt.Errorf("cue sheet exceeds %d bytes", maxCueSheetBytes)
-	}
-	f, err := os.Open(cuePath) // #nosec G304 -- sibling of a scanned library file
+func readCueSheetFileInRoot(rootDir string, approved *approvedScanDirs, cuePath string) ([]byte, bool, error) {
+	f, err := openRegularScanFileInRoot(rootDir, approved, cuePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil
@@ -50,6 +37,13 @@ func readCueSheetFile(cuePath string) ([]byte, bool, error) {
 		return nil, true, err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, true, err
+	}
+	if info.Size() > maxCueSheetBytes {
+		return nil, true, fmt.Errorf("cue sheet exceeds %d bytes", maxCueSheetBytes)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxCueSheetBytes+1))
 	if err != nil {
 		return nil, true, err
@@ -64,11 +58,15 @@ func readCueSheetFile(cuePath string) ([]byte, bool, error) {
 // and returns chapter Markers spanning the part duration. When no sibling .cue
 // file exists it returns (nil, nil).
 func cueChaptersForPart(audioPath string, durationMillis int64) ([]store.Marker, error) {
+	return cueChaptersForPartInRoot("", nil, audioPath, durationMillis)
+}
+
+func cueChaptersForPartInRoot(rootDir string, approved *approvedScanDirs, audioPath string, durationMillis int64) ([]store.Marker, error) {
 	if strings.EqualFold(filepath.Ext(audioPath), ".cue") {
 		return nil, nil
 	}
 	cuePath := cuePathForPart(audioPath)
-	data, exists, err := readCueSheetFile(cuePath)
+	data, exists, err := readCueSheetFileInRoot(rootDir, approved, cuePath)
 	if err != nil {
 		return nil, err
 	}

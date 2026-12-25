@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -98,11 +99,24 @@ func (f *fakeIGD) transport(r *http.Request) (*http.Response, error) {
 }
 
 func (f *fakeIGD) discoverer(locations ...string) *upnpDiscoverer {
+	hits := make([]ssdpHit, len(locations))
+	for i, loc := range locations {
+		hit := ssdpHit{location: loc}
+		if u, err := url.Parse(strings.TrimSpace(loc)); err == nil {
+			if addr, aerr := netip.ParseAddr(u.Hostname()); aerr == nil {
+				hit.responder = addr.Unmap()
+			}
+		}
+		hits[i] = hit
+	}
 	return &upnpDiscoverer{
-		search: func(context.Context) ([]string, error) { return locations, nil },
+		search: func(context.Context) ([]ssdpHit, error) { return hits, nil },
 		client: &http.Client{Transport: roundTripFunc(f.transport)},
 		localIP: func(context.Context, string) (netip.Addr, error) {
 			return netip.MustParseAddr("192.168.1.20"), nil
+		},
+		defaultGateway: func() (netip.Addr, bool) {
+			return netip.MustParseAddr("192.168.1.1"), true
 		},
 	}
 }
@@ -204,6 +218,10 @@ func TestUPnPRejectsNonLANLocations(t *testing.T) {
 		"http://203.0.113.9/rootDesc.xml",
 		"https://192.168.1.1/rootDesc.xml",
 		"http://router.example.test/rootDesc.xml",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://[fe80::1]/rootDesc.xml",
+		"http://[fd00:ec2::254]/rootDesc.xml",
+		(&url.URL{Scheme: "http", User: url.UserPassword("user", "pass"), Host: "192.168.1.1:5000", Path: "/rootDesc.xml"}).String(),
 	} {
 		if _, err := f.discoverer(loc).Discover(context.Background()); err == nil {
 			t.Fatalf("accepted location %q", loc)
@@ -294,8 +312,11 @@ func TestUPnPProductionClientJourney(t *testing.T) {
 		t.Fatalf("production client: timeout %v, redirect policy set %v", d.client.Timeout, d.client.CheckRedirect != nil)
 	}
 	d.client.Transport = roundTripFunc(f.transport)
-	d.search = func(context.Context) ([]string, error) { return []string{location}, nil }
+	d.search = func(context.Context) ([]ssdpHit, error) {
+		return []ssdpHit{{location: location, responder: netip.MustParseAddr("192.168.1.1")}}, nil
+	}
 	d.localIP = func(context.Context, string) (netip.Addr, error) { return netip.MustParseAddr("192.168.1.20"), nil }
+	d.defaultGateway = func() (netip.Addr, bool) { return netip.MustParseAddr("192.168.1.1"), true }
 
 	gw, err := d.Discover(ctx)
 	if err != nil {
@@ -334,10 +355,81 @@ func TestUPnPProductionClientJourney(t *testing.T) {
 	})
 	redirecting.search = d.search
 	redirecting.localIP = d.localIP
+	redirecting.defaultGateway = d.defaultGateway
 	if _, err := redirecting.Discover(ctx); err == nil || !strings.Contains(err.Error(), "HTTP 302") {
 		t.Fatalf("Discover through a redirect = %v, want the 302 refused", err)
 	}
 	if offLAN != 0 {
 		t.Fatalf("the client followed a redirect off the LAN %d time(s)", offLAN)
+	}
+}
+
+func TestUPnPPinsResponderAndGateway(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeIGD{}
+
+	// Responder IP mismatch with LOCATION host must be rejected.
+	d := f.discoverer("http://192.168.1.1:5000/rootDesc.xml")
+	d.search = func(context.Context) ([]ssdpHit, error) {
+		return []ssdpHit{{location: "http://192.168.1.1:5000/rootDesc.xml", responder: netip.MustParseAddr("192.168.1.99")}}, nil
+	}
+	if _, err := d.Discover(ctx); err == nil || !strings.Contains(err.Error(), "does not match SSDP responder") {
+		t.Fatalf("expected responder mismatch error, got %v", err)
+	}
+
+	// Responder IP mismatch with default gateway must be rejected.
+	d.search = func(context.Context) ([]ssdpHit, error) {
+		return []ssdpHit{{location: "http://192.168.1.1:5000/rootDesc.xml", responder: netip.MustParseAddr("192.168.1.1")}}, nil
+	}
+	d.defaultGateway = func() (netip.Addr, bool) { return netip.MustParseAddr("192.168.1.254"), true }
+	if _, err := d.Discover(ctx); err == nil || !strings.Contains(err.Error(), "does not match default gateway") {
+		t.Fatalf("expected gateway mismatch error, got %v", err)
+	}
+
+	// controlURL pointing to a different IP (e.g., via URLBase) must be rejected.
+	d.defaultGateway = func() (netip.Addr, bool) { return netip.MustParseAddr("192.168.1.1"), true }
+	d.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return httpReply(http.StatusOK, `<?xml version="1.0"?><root><URLBase>http://192.168.1.50:5000</URLBase><device><deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType><serviceList><service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType><controlURL>/ctl/IPConn</controlURL></service></serviceList></device></root>`), nil
+	})}
+	if _, err := d.Discover(ctx); err == nil || !strings.Contains(err.Error(), "does not match pinned responder") {
+		t.Fatalf("expected controlURL pin mismatch error, got %v", err)
+	}
+
+	// Production transport must disable proxy and enforce pinned IP in DialContext.
+	prod := newUPnPDiscoverer()
+	tr, ok := prod.client.Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil || tr.DialContext == nil {
+		t.Fatalf("production UPnP transport must be *http.Transport with Proxy=nil and DialContext set")
+	}
+	pinnedCtx := context.WithValue(ctx, upnpPinnedIPKey{}, netip.MustParseAddr("192.168.1.1"))
+	if _, err := tr.DialContext(pinnedCtx, "tcp", "192.168.1.2:5000"); err == nil || !strings.Contains(err.Error(), "pinned") {
+		t.Fatalf("expected DialContext to refuse unpinned IP, got %v", err)
+	}
+	if _, err := tr.DialContext(ctx, "tcp", "169.254.169.254:80"); err == nil || !strings.Contains(err.Error(), "non-private") {
+		t.Fatalf("expected DialContext to refuse link-local IP, got %v", err)
+	}
+	if _, err := tr.DialContext(ctx, "tcp", "[fd00:ec2::254]:80"); err == nil || !strings.Contains(err.Error(), "non-private") {
+		t.Fatalf("expected DialContext to refuse AWS IPv6 IMDS, got %v", err)
+	}
+
+	// Missing responder IP must fail closed.
+	d.search = func(context.Context) ([]ssdpHit, error) {
+		return []ssdpHit{{location: "http://192.168.1.1:5000/rootDesc.xml"}}, nil
+	}
+	if _, err := d.Discover(ctx); err == nil || !strings.Contains(err.Error(), "missing responder") {
+		t.Fatalf("expected missing responder error, got %v", err)
+	}
+
+	// Missing/unknown default gateway must fail closed.
+	d.search = func(context.Context) ([]ssdpHit, error) {
+		return []ssdpHit{{location: "http://192.168.1.1:5000/rootDesc.xml", responder: netip.MustParseAddr("192.168.1.1")}}, nil
+	}
+	d.defaultGateway = func() (netip.Addr, bool) { return netip.Addr{}, false }
+	if _, err := d.Discover(ctx); err == nil || !strings.Contains(err.Error(), "default gateway unavailable") {
+		t.Fatalf("expected default gateway unavailable error, got %v", err)
+	}
+	d.defaultGateway = nil
+	if _, err := d.Discover(ctx); err == nil || !strings.Contains(err.Error(), "default gateway unavailable") {
+		t.Fatalf("expected nil defaultGateway error, got %v", err)
 	}
 }

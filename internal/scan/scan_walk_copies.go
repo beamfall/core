@@ -1,14 +1,41 @@
 package scan
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/beamfall/core/internal/store"
 )
+
+func libraryRootsWithFallback(ctx context.Context, st *store.Store, libraryID store.LibraryID, scanRoot string) ([]string, error) {
+	configured, err := st.LibraryRoots(ctx, libraryID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		slog.Warn("scan: could not list Library roots; falling back to active scan root", "library", libraryID, "error", err)
+	}
+	roots := make([]string, 0, len(configured)+1)
+	seen := make(map[string]struct{}, len(configured)+1)
+	if scanRoot != "" {
+		roots = append(roots, scanRoot)
+		seen[scanRoot] = struct{}{}
+	}
+	for _, root := range configured {
+		if root == "" {
+			continue
+		}
+		if _, dup := seen[root]; dup {
+			continue
+		}
+		roots = append(roots, root)
+		seen[root] = struct{}{}
+	}
+	return roots, nil
+}
 
 // unverifiedCopies holds Media with a possible copy that this scan could not
 // verify. They sit out title grouping until a later scan settles the pair.
@@ -27,6 +54,11 @@ func (s *scanWalkState) mergeVerifiedCopies() (unverifiedCopies, error) {
 		}
 		slog.Warn("scan: could not list Version copy candidates", "library", s.req.LibraryID, "error", err)
 		return nil, nil
+	}
+
+	roots, err := libraryRootsWithFallback(s.ctx, s.st, s.req.LibraryID, s.req.Root)
+	if err != nil {
+		return nil, err
 	}
 
 	// A pair that could not be verified must stay separate for a later scan.
@@ -49,7 +81,7 @@ func (s *scanWalkState) mergeVerifiedCopies() (unverifiedCopies, error) {
 			continue
 		}
 		unsettled := func() { unverified[pair.Sample.MediaID], unverified[pair.Legacy.MediaID] = true, true }
-		if !versionCopyPathCurrent(pair.Sample) {
+		if !versionCopyPathCurrent(roots, s.approvedDirs, pair.Sample) {
 			unsettled()
 			continue
 		}
@@ -57,7 +89,7 @@ func (s *scanWalkState) mergeVerifiedCopies() (unverifiedCopies, error) {
 		fingerprint := pair.Sample.ContentFingerprint
 		digest, checked := digests[fingerprint]
 		if !checked {
-			digest, _ = hashScanFile(s.ctx, pair.Sample.Path, func(reader io.Reader, sample string) (string, error) {
+			digest, _ = hashScanFileInRoots(s.ctx, roots, s.approvedDirs, pair.Sample.Path, func(reader io.Reader, sample string) (string, error) {
 				if sample != fingerprint {
 					return "", errors.New("file no longer has its cataloged sample fingerprint")
 				}
@@ -70,7 +102,10 @@ func (s *scanWalkState) mergeVerifiedCopies() (unverifiedCopies, error) {
 			continue // hashScanFile already logged the failure
 		}
 		// A mismatch releases the pair into title grouping, so both files must still be current.
-		current := func() bool { return versionCopyPathCurrent(pair.Legacy) && versionCopyPathCurrent(pair.Sample) }
+		current := func() bool {
+			return versionCopyPathCurrent(roots, s.approvedDirs, pair.Legacy) &&
+				versionCopyPathCurrent(roots, s.approvedDirs, pair.Sample)
+		}
 		if !current() {
 			unsettled()
 			continue
@@ -79,7 +114,7 @@ func (s *scanWalkState) mergeVerifiedCopies() (unverifiedCopies, error) {
 		if pair.Legacy.ModTime.IsZero() {
 			// Size alone cannot prove that a legacy file without an mtime is unchanged.
 			var err error
-			legacyDigest, err = hashScanFile(s.ctx, pair.Legacy.Path, func(reader io.Reader, _ string) (string, error) {
+			legacyDigest, err = hashScanFileInRoots(s.ctx, roots, s.approvedDirs, pair.Legacy.Path, func(reader io.Reader, _ string) (string, error) {
 				return store.HashMediaFileContentReader(s.ctx, reader)
 			})
 			// A changed legacy file is re-imported before it can pair.
@@ -137,11 +172,18 @@ func (s *scanWalkState) mergeVerifiedCopies() (unverifiedCopies, error) {
 	return unverified, s.ctx.Err()
 }
 
-func versionCopyPathCurrent(file store.MediaFile) bool {
-	info, err := os.Lstat(file.Path)
-	if err == nil && info.Mode().IsRegular() && info.Size() == file.SizeBytes &&
-		(file.ModTime.IsZero() || store.MediaFileModTimeMatches(file.ModTime, info.ModTime())) {
-		return true
+func versionCopyPathCurrent(roots []string, approved *approvedScanDirs, file store.MediaFile) bool {
+	f, err := openRegularScanFileInRoots(roots, approved, file.Path)
+	if err == nil {
+		info, statErr := f.Stat()
+		_ = f.Close()
+		if statErr == nil && info.Mode().IsRegular() && info.Size() == file.SizeBytes &&
+			(file.ModTime.IsZero() || store.MediaFileModTimeMatches(file.ModTime, info.ModTime())) {
+			return true
+		}
+		if statErr != nil {
+			err = statErr
+		}
 	}
 	slog.Warn("scan: Version copy no longer matches its cataloged file", "path", file.Path, "error", err)
 	return false

@@ -58,3 +58,14 @@ func TestOSHashMissingFile(t *testing.T) {
 		t.Fatal("OSHash on a missing file returned nil error")
 	}
 }
+
+func TestOSHashRejectsSymlink(t *testing.T) {
+	outside := writeOSHashFile(t, []byte("secret-outside"))
+	link := filepath.Join(t.TempDir(), "link.bin")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OSHash(link); err == nil {
+		t.Fatal("OSHash on a symlink returned nil error, want rejection")
+	}
+}

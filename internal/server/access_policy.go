@@ -140,7 +140,14 @@ func tokenByteGETPath(r *http.Request) bool {
 
 func originAllowed(origin string, r *http.Request) bool {
 	u, err := url.Parse(origin)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if requestIsHTTPS(r) {
+		if !strings.EqualFold(u.Scheme, "https") {
+			return false
+		}
+	} else if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
 		return false
 	}
 	host := r.Host

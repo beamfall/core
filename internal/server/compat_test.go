@@ -733,8 +733,8 @@ func TestCompatUnboundNativeResponseIsUnchanged(t *testing.T) {
 		t.Fatalf("unbound native response changed: before=%d/%q after=%d/%q",
 			before.Code, before.Body.String(), after.Code, after.Body.String())
 	}
-	if before.Header().Get("Cache-Control") != "" || after.Header().Get("Cache-Control") != "" {
-		t.Fatalf("unbound native cache headers = %q/%q, want unchanged empty values",
+	if before.Header().Get("Cache-Control") != "no-store" || after.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unbound native cache headers = %q/%q, want no-store/no-store",
 			before.Header().Get("Cache-Control"), after.Header().Get("Cache-Control"))
 	}
 }

@@ -312,6 +312,7 @@ func TestWASMRuntimeE2EPipelineAndLiveConfig(t *testing.T) {
 			PublicKeys:      map[string]string{regKeyID: base64.RawURLEncoding.EncodeToString(regPub)},
 			ChecksVersion:   checksVersion,
 			AllowThirdParty: true,
+			AllowLocal:      true,
 			Enabled:         true,
 		}},
 	}); err != nil {
@@ -521,7 +522,9 @@ func TestWASMRuntimeNonOfficialPluginServerThirdPartyID(t *testing.T) {
 		t.Fatal(err)
 	}
 	mgr := plugin.NewAddonManager(dataDir, inv, plugin.PluginTrustRoots{})
-	keys, err := mgr.FetchRegistryKeys(ctx, srv.URL)
+	tofuMgr := plugin.NewAddonManager(t.TempDir(), inv, plugin.PluginTrustRoots{})
+	tofuMgr.SetHTTPClient(srv.Client())
+	keys, err := tofuMgr.FetchRegistryKeys(ctx, srv.URL)
 	if err != nil {
 		t.Fatalf("FetchRegistryKeys: %v", err)
 	}
@@ -535,6 +538,7 @@ func TestWASMRuntimeNonOfficialPluginServerThirdPartyID(t *testing.T) {
 			AuthorKeys:      map[string]string{authorKeyID: base64.RawURLEncoding.EncodeToString(authPub)},
 			ChecksVersion:   checksVersion,
 			AllowThirdParty: true,
+			AllowLocal:      true,
 			Enabled:         true,
 		}},
 	}); err != nil {

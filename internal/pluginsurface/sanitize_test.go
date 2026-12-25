@@ -55,7 +55,7 @@ func TestSanitizeQueryResponseCapsMarkupMediaAndURLs(t *testing.T) {
 			},
 		})
 	}
-	manyItems[0].ImageURL = "https://img.example.test/poster.jpg"
+	manyItems[0].ImageURL = "/api/v1/media/media_123-abc/poster.jpg"
 	manyItems[0].MediaID = "media_123-abc"
 	manyItems[0].Meta = []MetaField{
 		{Label: "Year", Value: "2024"},
@@ -106,7 +106,7 @@ func TestSanitizeQueryResponseCapsMarkupMediaAndURLs(t *testing.T) {
 		t.Fatalf("items len = %d, want %d", len(got.Items), MaxSurfaceItems)
 	}
 	first := got.Items[0]
-	if first.Title != "Safe Title" || first.ImageURL != "https://img.example.test/poster.jpg" || first.MediaID != "media_123-abc" {
+	if first.Title != "Safe Title" || first.ImageURL != "/api/v1/media/media_123-abc/poster.jpg" || first.MediaID != "media_123-abc" {
 		t.Fatalf("first item sanitized badly: %+v", first)
 	}
 	if first.BadgeLabel != "Queued" || first.Badge != "Queued" {
@@ -139,8 +139,29 @@ func TestSanitizeActionResponseAndHelpers(t *testing.T) {
 	if SanitizeImageURL("data:text/html,<script>") != "" {
 		t.Fatal("data URI accepted")
 	}
-	if SanitizeImageURL("http://192.168.1.50:8989/MediaCover/1/poster.jpg") == "" {
-		t.Fatal("valid LAN HTTP image URL rejected")
+	if SanitizeImageURL("http://192.168.1.50:8989/MediaCover/1/poster.jpg") != "" {
+		t.Fatal("raw external HTTP image URL accepted")
+	}
+	if SanitizeImageURL("https://img.example.test/poster.jpg") != "" {
+		t.Fatal("raw external HTTPS image URL accepted")
+	}
+	if SanitizeImageURL("//evil.example.com/poster.jpg") != "" {
+		t.Fatal("protocol-relative image URL accepted")
+	}
+	for _, encoded := range []string{
+		"/%2e%2e/admin",
+		"/%2E%2E/admin",
+		"/%2f/evil.com",
+		"/%2F/evil.com",
+		"/%5cevil.com",
+		"/%5Cevil.com",
+	} {
+		if SanitizeImageURL(encoded) != "" {
+			t.Fatalf("encoded traversal/redirect image URL %q accepted", encoded)
+		}
+	}
+	if SanitizeImageURL("/api/v1/media/123/poster.jpg") != "/api/v1/media/123/poster.jpg" {
+		t.Fatal("valid same-origin relative image URL rejected")
 	}
 	if SanitizeMediaID("..foo") != "" || SanitizeMediaID("a/b") != "" {
 		t.Fatal("unsafe media ID accepted")

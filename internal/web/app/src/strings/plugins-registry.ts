@@ -57,6 +57,7 @@ export const pluginRegistryStrings = {
     pluginCatalogActionFailed: "That plugin action didn't work. Try again.",
     pluginCatalogAuthorKey: "Developer keys (KID=KEY, optional)",
     pluginCatalogAllowUnsigned: "Allow unsigned plugins",
+    pluginCatalogAllowLocal: "Allow local / LAN address",
     pluginCatalogOfficialBadge: "Official",
     pluginCatalogCommunityBadge: "Third-party",
     pluginCatalogMobileNotice:
@@ -121,6 +122,7 @@ export const pluginRegistryStrings = {
     pluginCatalogActionFailed: "L’action sur le module a échoué. Réessayez.",
     pluginCatalogAuthorKey: "Clés de développeur (KID=KEY, facultatif)",
     pluginCatalogAllowUnsigned: "Autoriser les modules non signés",
+    pluginCatalogAllowLocal: "Autoriser l’adresse locale / LAN",
     pluginCatalogOfficialBadge: "Officiel",
     pluginCatalogCommunityBadge: "Tiers",
     pluginCatalogMobileNotice:
@@ -186,6 +188,7 @@ export const pluginRegistryStrings = {
     pluginCatalogActionFailed: "Die Plugin-Aktion hat nicht geklappt. Bitte erneut versuchen.",
     pluginCatalogAuthorKey: "Entwicklerschlüssel (KID=KEY, optional)",
     pluginCatalogAllowUnsigned: "Unsignierte Plugins erlauben",
+    pluginCatalogAllowLocal: "Lokale / LAN-Adresse erlauben",
     pluginCatalogOfficialBadge: "Offiziell",
     pluginCatalogCommunityBadge: "Drittanbieter",
     pluginCatalogMobileNotice:
@@ -251,6 +254,7 @@ export const pluginRegistryStrings = {
     pluginCatalogActionFailed: "La acción del complemento no funcionó. Inténtalo de nuevo.",
     pluginCatalogAuthorKey: "Claves de desarrollador (KID=KEY, opcional)",
     pluginCatalogAllowUnsigned: "Permitir complementos sin firmar",
+    pluginCatalogAllowLocal: "Permitir dirección local / LAN",
     pluginCatalogOfficialBadge: "Oficial",
     pluginCatalogCommunityBadge: "De terceros",
     pluginCatalogMobileNotice:
@@ -315,6 +319,7 @@ export const pluginRegistryStrings = {
     pluginCatalogActionFailed: "A ação do plugin não funcionou. Tente de novo.",
     pluginCatalogAuthorKey: "Chaves de desenvolvedor (KID=KEY, opcional)",
     pluginCatalogAllowUnsigned: "Permitir plugins sem assinatura",
+    pluginCatalogAllowLocal: "Permitir endereço local / LAN",
     pluginCatalogOfficialBadge: "Oficial",
     pluginCatalogCommunityBadge: "De terceiros",
     pluginCatalogMobileNotice:

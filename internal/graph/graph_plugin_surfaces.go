@@ -101,8 +101,7 @@ func (h *Handler) pluginSurfaces(ctx context.Context, scope auth.Scope, req requ
 		return nil, clientError("invalid surface placement")
 	}
 	locale := trimmedVariable(req, "locale")
-	_, isOwner := h.callerPrivilege(ctx, scope)
-	allowAdmin := scope.Admin || isOwner
+	allowAdmin := allowAdminPluginSurface(scope)
 
 	list, err := h.pluginSurfaceService.PluginSurfaces(ctx, placement, locale, allowAdmin)
 	if err != nil {
@@ -149,7 +148,7 @@ func (h *Handler) pluginSurfaceQuery(ctx context.Context, scope auth.Scope, req 
 		}
 	}
 	profileName, isOwner := h.callerPrivilege(ctx, scope)
-	allowAdmin := scope.Admin || isOwner
+	allowAdmin := allowAdminPluginSurface(scope)
 
 	queryReq := pluginsurface.SanitizeQueryRequest(pluginsurface.QueryRequest{
 		SurfaceID: surfaceID,
@@ -161,8 +160,8 @@ func (h *Handler) pluginSurfaceQuery(ctx context.Context, scope auth.Scope, req 
 		Caller: pluginsurface.CallerContext{
 			ProfileID:   string(scope.ProfileID),
 			ProfileName: profileName,
-			IsOwner:     isOwner,
-			IsAdmin:     scope.Admin,
+			IsOwner:     isOwner && allowAdmin,
+			IsAdmin:     allowAdmin,
 			Locale:      trimmedVariable(req, "locale"),
 		},
 	})
@@ -229,7 +228,7 @@ func (h *Handler) invokePluginSurfaceAction(ctx context.Context, scope auth.Scop
 	}
 
 	profileName, isOwner := h.callerPrivilege(ctx, scope)
-	allowAdmin := scope.Admin || isOwner
+	allowAdmin := allowAdminPluginSurface(scope)
 	actionReq := pluginsurface.SanitizeActionRequest(pluginsurface.ActionRequest{
 		SurfaceID: surfaceID,
 		ActionID:  actionID,
@@ -240,8 +239,8 @@ func (h *Handler) invokePluginSurfaceAction(ctx context.Context, scope auth.Scop
 		Caller: pluginsurface.CallerContext{
 			ProfileID:   string(scope.ProfileID),
 			ProfileName: profileName,
-			IsOwner:     isOwner,
-			IsAdmin:     scope.Admin,
+			IsOwner:     isOwner && allowAdmin,
+			IsAdmin:     allowAdmin,
 			Locale:      trimmedVariable(req, "locale"),
 		},
 	})
@@ -250,6 +249,10 @@ func (h *Handler) invokePluginSurfaceAction(ctx context.Context, scope auth.Scop
 		return pluginsurface.ActionResponse{}, mapPluginSurfaceError(err)
 	}
 	return resp, nil
+}
+
+func allowAdminPluginSurface(scope auth.Scope) bool {
+	return scope.Admin && scope.DeviceRole == store.DeviceRoleManager && !scope.IsPlayerBound()
 }
 
 func mapPluginSurfaceError(err error) error {

@@ -12,12 +12,17 @@ import (
 // operator's ignore markers and .beamfallignore globs (CORE-0364). The scan,
 // the rescan preview and the first-scan estimate each make one per walk.
 type scanIgnores struct {
-	root    string
-	matcher *scanignore.Matcher
+	root         string
+	matcher      *scanignore.Matcher
+	approvedDirs *approvedScanDirs
 }
 
 func newScanIgnores(root string) scanIgnores {
-	return scanIgnores{root: filepath.Clean(root), matcher: scanignore.New(root)}
+	return scanIgnores{
+		root:         filepath.Clean(root),
+		matcher:      scanignore.New(root),
+		approvedDirs: newApprovedScanDirs(),
+	}
 }
 
 // skip reports whether the walk leaves entry out, and the error WalkDir must

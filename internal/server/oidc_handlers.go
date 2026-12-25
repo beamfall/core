@@ -166,6 +166,10 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusServiceUnavailable, "OIDC sign-in is not configured")
 		return
 	}
+	if !s.allowOIDCStart(r) {
+		writeError(w, r, http.StatusTooManyRequests, "too many OIDC start requests")
+		return
+	}
 	var req oidcStartRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		writeDecodeError(w, r, err)

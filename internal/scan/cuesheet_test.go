@@ -309,6 +309,19 @@ func TestCueChaptersForPart(t *testing.T) {
 			t.Fatal("expected error for cue sheet larger than 1 MiB")
 		}
 	})
+
+	t.Run("symlinked cue sheet is rejected", func(t *testing.T) {
+		dir := t.TempDir()
+		outside := t.TempDir()
+		audioPath := writeScanFile(t, dir, "Novel.m4b", []byte("audio"))
+		outsideCue := writeScanFile(t, outside, "Outside.cue", []byte("FILE \"Novel.m4b\" MP3\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n"))
+		if err := os.Symlink(outsideCue, filepath.Join(dir, "Novel.cue")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cueChaptersForPart(audioPath, 600_000); err == nil {
+			t.Fatal("expected error for symlinked cue sheet")
+		}
+	})
 }
 
 func TestScanImportsCueSheetChaptersAsMarkers(t *testing.T) {

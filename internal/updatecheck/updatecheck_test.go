@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -356,6 +357,35 @@ func TestAuditPrereleaseUpdateOrdering(t *testing.T) {
 	for _, c := range cases {
 		if got := isNewer(c.latest, c.current); got != c.want {
 			t.Errorf("isNewer(%q, %q) = %v, want %v", c.latest, c.current, got, c.want)
+		}
+	}
+}
+
+func TestIsPublicIPParity(t *testing.T) {
+	blocked := []string{
+		"0.0.0.0",
+		"0.1.2.3",
+		"100.64.0.1",
+		"127.0.0.1",
+		"169.254.169.254",
+		"192.168.1.1",
+		"240.0.0.1",
+		"::",
+		"::1",
+		"::7f00:1",
+		"64:ff9b::127.0.0.1",
+		"fe80::1",
+		"fec0::1",
+		"fd00:ec2::254",
+	}
+	for _, raw := range blocked {
+		if isPublicIP(net.ParseIP(raw)) {
+			t.Errorf("isPublicIP(%s) = true, want false", raw)
+		}
+	}
+	for _, raw := range []string{"93.184.216.34", "2606:4700:4700::1111"} {
+		if !isPublicIP(net.ParseIP(raw)) {
+			t.Errorf("isPublicIP(%s) = false, want true", raw)
 		}
 	}
 }
