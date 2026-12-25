@@ -1134,6 +1134,25 @@ func (s *Store) ExecuteManagedMediaMove(
 		return ManagedMoveResult{}, err
 	}
 
+	batchFingerprints := map[string]bool{}
+	for i, item := range plan.Items {
+		if item.Kind == "sidecar" {
+			continue
+		}
+		srcAliases := srcAliasesByRoot[internal.itemSrcRoot[i]]
+		foldCase := s.managedPathFoldsCase(item.SourcePath)
+		for _, oldPath := range srcAliases.spellings(item.SourcePath) {
+			rows, rowErr := managedMediaRows(ctx, tx, `missing_at_ms IS NULL`, nil, oldPath, item.Kind, foldCase)
+			if rowErr != nil {
+				rollbackDisk()
+				return ManagedMoveResult{}, rowErr
+			}
+			for _, row := range rows {
+				batchFingerprints[row.fingerprint] = true
+			}
+		}
+	}
+
 	movedMediaIDs := map[MediaID]bool{}
 	for i, item := range plan.Items {
 		if item.Kind == "sidecar" {
@@ -1152,7 +1171,7 @@ func (s *Store) ExecuteManagedMediaMove(
 			for _, id := range ids {
 				movedMediaIDs[id] = true
 			}
-			if updErr := updateManagedMediaPathsTx(ctx, tx, oldPaths[j], newPaths[j], item.Kind, foldCase); updErr != nil {
+			if updErr := updateManagedMediaPathsTx(ctx, tx, oldPaths[j], newPaths[j], item.Kind, foldCase, now, batchFingerprints); updErr != nil {
 				rollbackDisk()
 				return ManagedMoveResult{}, updErr
 			}
