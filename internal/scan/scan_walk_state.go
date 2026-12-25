@@ -242,7 +242,7 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	if s.imageRule.skips(path) {
 		return nil, nil
 	}
-	if now().Sub(info.ModTime()) < stabilityWindow {
+	if !settledAt(info.ModTime()) {
 		// Still being written: a catalogued file stays present until a
 		// later scan sees it settle.
 		s.keepPresent(path)

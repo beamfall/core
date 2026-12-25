@@ -406,8 +406,10 @@ reserve:
 	}
 	if victim != nil {
 		go s.runTeardowns([]*sessionTeardown{victim})
-		if err := waitEncoderOwner(ctx, h, victim.run.reaped); err != nil {
-			return nil, err
+		if victim.run != nil {
+			if err := waitEncoderOwner(ctx, h, victim.run.reaped); err != nil {
+				return nil, err
+			}
 		}
 	}
 	now = s.now()

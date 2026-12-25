@@ -1002,3 +1002,82 @@ func TestBackupUploadFinalizePairsLivePhotoPartsAndRetries(t *testing.T) {
 		t.Fatalf("MediaFilesForMedia = %+v, %v; want 2 parts", parts, err)
 	}
 }
+
+func TestCreateBackupUploadOnceRefusesDedupWithoutSessionLock(t *testing.T) {
+	f := openBackupUploadFixture(t, 0)
+	now := time.Now().UTC()
+	body := []byte("dedup-race-payload")
+	digest := hexSHA256(body)
+	req := BackupUploadCreate{
+		LibraryID: f.library, ProfileID: "profile-default", SHA256: digest,
+		SizeBytes: int64(len(body)), ContentType: "image/jpeg", Filter: f.filter(),
+	}
+
+	// Simulate the race: the first createBackupUploadOnce call observes
+	// priorID == "", and before it acquires backupUploadCreateMu another caller
+	// creates an open upload session, stages partial bytes, holds that session's
+	// lock, and the same bytes are ingested into the custodial library.
+	var (
+		hookRan  bool
+		open     BackupUploadSession
+		stageDir string
+		unlock   func()
+	)
+	prevHook := backupUploadBeforeCreateLock
+	t.Cleanup(func() {
+		backupUploadBeforeCreateLock = prevHook
+		if unlock != nil {
+			unlock()
+		}
+	})
+	backupUploadBeforeCreateLock = func() {
+		if hookRan {
+			return
+		}
+		hookRan = true
+		var err error
+		open, err = f.st.CreateBackupUpload(f.ctx, req, now)
+		if err != nil {
+			t.Errorf("concurrent create open session: %v", err)
+			return
+		}
+		if _, err := f.put(open.ID, 0, body[:4], now); err != nil {
+			t.Errorf("concurrent put partial chunk: %v", err)
+			return
+		}
+		stageDir = f.st.backupUploadStageDir(f.library, open.ID)
+		if _, err := f.st.BackupIngest(f.ctx, BackupIngestRequest{
+			LibraryID: f.library, ProfileID: "profile-default",
+			Title: "IMG_RACE.JPG", Container: "jpg", Class: MediaClassImage,
+			SizeBytes: int64(len(body)), PlainReader: bytes.NewReader(body),
+			ModTime: now, Filter: f.filter(), Encryptor: f.cipher,
+		}); err != nil {
+			t.Errorf("concurrent BackupIngest: %v", err)
+			return
+		}
+		// Hold open's session lock so the racing call must NOT mutate open or
+		// remove stageDir while this lock is held.
+		unlock = lockMediaUpload(backupUploadLockKey(open.ID))
+	}
+
+	// Direct createBackupUploadOnce must refuse with errBackupUploadIdentityMoved
+	// rather than calling markBackupUploadDeduplicatedLocked without open's lock.
+	_, err := f.st.createBackupUploadOnce(f.ctx, req, digest, "image/jpeg", now)
+	if !errors.Is(err, errBackupUploadIdentityMoved) {
+		t.Fatalf("createBackupUploadOnce = %v, want %v", err, errBackupUploadIdentityMoved)
+	}
+	if _, statErr := os.Stat(stageDir); statErr != nil {
+		t.Fatalf("staging dir removed without holding session lock: %v", statErr)
+	}
+	// Release the session lock; the outer retry (CreateBackupUpload) now
+	// acquires open's lock and completes deduplication cleanly.
+	unlock()
+	unlock = nil
+	got, err := f.st.CreateBackupUpload(f.ctx, req, now)
+	if err != nil {
+		t.Fatalf("CreateBackupUpload retry: %v", err)
+	}
+	if !got.Deduplicated || !got.Complete || got.MediaID == "" {
+		t.Fatalf("got = %+v, want completed deduplicated session", got)
+	}
+}

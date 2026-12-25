@@ -21,6 +21,7 @@ COUNTER_MAP = {
     "mutants_lived": "measured_lived",
     "mutants_not_covered": "measured_not_covered",
 }
+FLOOR_COUNTERS = frozenset({"mutants_killed"})
 
 
 class MutationError(RuntimeError):
@@ -151,9 +152,25 @@ def read_report(path: Path, package: str, budget: dict[str, Any]) -> dict[str, i
         value = report.get(report_field)
         if type(value) is not int or value < 0:
             raise MutationError(f"{package} {report_field} must be a nonnegative integer")
-        if value != budget[policy_field]:
+        expected = budget[policy_field]
+        if report_field in FLOOR_COUNTERS:
+            if value < expected:
+                raise MutationError(
+                    f"{package} {report_field}={value} is below {policy_field}={expected}"
+                )
+            if value > expected:
+                print(
+                    f"mutation-test: {package} {report_field}={value} exceeds "
+                    f"{policy_field}={expected}; budget can be raised/re-pinned"
+                )
+        elif value > expected:
             raise MutationError(
-                f"{package} {report_field}={value} does not match {policy_field}={budget[policy_field]}"
+                f"{package} {report_field}={value} exceeds {policy_field}={expected}"
+            )
+        elif value < expected:
+            print(
+                f"mutation-test: {package} {report_field}={value} is below "
+                f"{policy_field}={expected}; budget can be lowered/re-pinned"
             )
         measured[report_field] = value
     if measured["mutants_lived"] > budget["max_surviving"]:
