@@ -291,8 +291,13 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 			return nil, nil, nil, err
 		}
 		rebound := false
-		if archived == "" && plane.encrypted {
-			if archived, path, err = unfollowedSubscriptionMediaTx(ctx, tx, subscription, guid); err != nil {
+		if archived == "" {
+			if plane.encrypted {
+				archived, path, err = unfollowedSubscriptionMediaTx(ctx, tx, subscription, guid)
+			} else {
+				archived, path, err = unfollowedDownloadTx(ctx, tx, subscription, guid, title)
+			}
+			if err != nil {
 				return nil, nil, nil, err
 			}
 			rebound = archived != ""
@@ -553,6 +558,30 @@ func unfollowedSubscriptionMediaTx(ctx context.Context, tx *sql.Tx, subscription
 		ORDER BY live_path = '', m.id
 		LIMIT 1
 	`, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid), subscription.LibraryID).Scan(&mediaID, &path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return mediaID, path, err
+}
+
+// unfollowedDownloadTx finds the download an earlier follow of a feed left for
+// guid in a plaintext Library. An unfollow trashes that feed's file-less Media
+// but keeps its downloads, so following it again binds them instead of listing
+// and downloading each of them a second time. GUIDs are unique only within one
+// feed and the old Subscription is gone, so the title has to match too.
+func unfollowedDownloadTx(ctx context.Context, tx *sql.Tx, subscription Subscription, guid, title string) (MediaID, string, error) {
+	var mediaID MediaID
+	var path string
+	err := tx.QueryRowContext(ctx, `
+		SELECT m.id, mf.path
+		FROM media_external_id x
+		JOIN media m ON m.id = x.media_id
+		JOIN media_file mf ON mf.media_id = m.id AND mf.missing_at_ms IS NULL AND mf.provisional = 0
+		WHERE x.scheme = ? AND x.value = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL AND m.title = ?
+		  AND NOT EXISTS (SELECT 1 FROM subscription_entry se WHERE se.media_id = m.id)
+		ORDER BY m.id, mf.path
+		LIMIT 1
+	`, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid), subscription.LibraryID, titleOrFeedFallback(title, guid)).Scan(&mediaID, &path)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil
 	}
