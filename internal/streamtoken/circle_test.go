@@ -3,11 +3,13 @@ package streamtoken
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/beamfall/core/internal/serverrole"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -275,4 +277,202 @@ func TestCircleLeaseRejectsTTLAboveCeiling(t *testing.T) {
 	if err == nil {
 		t.Fatal("lease above hard ceiling was clamped or accepted")
 	}
+}
+
+func TestIssueCircleRefusedWhenAttached(t *testing.T) {
+	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	service := NewService([]byte("circle-test-key"), func() time.Time { return now })
+	service.SetRole(serverrole.Attached)
+	service.SetCircleLeaseResolver(&circleResolverStub{})
+	if _, err := service.IssueCircle(t.Context(), validCircleTestGrant(now)); !errors.Is(err, serverrole.ErrAttachedAuthorityRefused) {
+		t.Fatalf("IssueCircle on Attached = %v, want ErrAttachedAuthorityRefused", err)
+	}
+}
+
+func TestVerifyCircleResolverMissingAndShortSignature(t *testing.T) {
+	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	issuer := NewService([]byte("circle-test-key"), func() time.Time { return now })
+	issuer.SetCircleLeaseResolver(&circleResolverStub{})
+	grant := validCircleTestGrant(now)
+	token, err := issuer.IssueCircle(t.Context(), grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := CircleLeaseContext{
+		CircleID: grant.CircleID, CircleSessionID: grant.CircleSessionID,
+		ShadowPrincipalID: grant.ShadowPrincipalID, LeaseScope: grant.LeaseScope,
+		NegotiatedRevision: grant.NegotiatedRevision, GuestServerSPKIPin: grant.GuestServerSPKIPin,
+	}
+
+	noResolver := NewService([]byte("circle-test-key"), func() time.Time { return now })
+	if _, err := noResolver.VerifyCircle(t.Context(), token, expected); err == nil || err.Error() != "circle lease resolver is required" {
+		t.Fatalf("VerifyCircle without resolver = %v, want circle lease resolver is required", err)
+	}
+
+	parts := strings.Split(token, ".")
+	shortSig := parts[0] + "." + encode([]byte("short"))
+	if _, err := issuer.VerifyCircle(t.Context(), shortSig, expected); err == nil || err.Error() != "invalid circle lease signature" {
+		t.Fatalf("VerifyCircle short signature = %v, want invalid circle lease signature", err)
+	}
+}
+
+func TestGuardCircleMediaLeaseAndGuardCircleLeasePaths(t *testing.T) {
+	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	service := NewService([]byte("circle-test-key"), func() time.Time { return now })
+	resolver := &circleResolverStub{}
+	service.SetCircleLeaseResolver(resolver)
+
+	catalogGrant := validCircleTestGrant(now)
+	catalogToken, err := service.IssueCircle(t.Context(), catalogGrant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := service.GuardCircleMediaLease(t.Context(), "bad-token", time.Second); err == nil {
+		t.Fatal("GuardCircleMediaLease accepted invalid token")
+	}
+	if _, _, _, err := service.GuardCircleMediaLease(t.Context(), catalogToken, time.Second); err == nil || err.Error() != "circle lease does not authorize media streaming" {
+		t.Fatalf("GuardCircleMediaLease catalog lease = %v", err)
+	}
+
+	mediaGrant := CircleGrant{
+		CircleID: "circle-1", CircleSessionID: "session-1", ShadowPrincipalID: "principal-1",
+		LeaseScope: CircleScopeMediaStream, NegotiatedRevision: CurrentRevision, GuestServerSPKIPin: "spki-1",
+		CredentialGeneration: 1, MediaID: "media-1", PlaybackDecision: "owner-authorized",
+		IssuedAt: now, ExpiresAt: now.Add(CircleLeaseTTL),
+	}
+	mediaToken, err := service.IssueCircle(t.Context(), mediaGrant)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	noResolver := NewService([]byte("circle-test-key"), func() time.Time { return now })
+	if _, _, _, err := noResolver.GuardCircleMediaLease(t.Context(), mediaToken, time.Second); err == nil || err.Error() != "circle lease resolver is required" {
+		t.Fatalf("GuardCircleMediaLease without resolver = %v", err)
+	}
+	if _, _, err := noResolver.GuardCircleLease(t.Context(), mediaToken, CircleLeaseContext{}, time.Second); err == nil {
+		t.Fatal("GuardCircleLease accepted mismatched context")
+	}
+
+	ctx, cancel, got, err := service.GuardCircleMediaLease(t.Context(), mediaToken, time.Second)
+	if err != nil {
+		t.Fatalf("GuardCircleMediaLease valid = %v", err)
+	}
+	if got.MediaID != "media-1" || got.LeaseScope != CircleScopeMediaStream {
+		t.Fatalf("GuardCircleMediaLease grant = %+v", got)
+	}
+	cancel(context.Canceled)
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("GuardCircleMediaLease context did not cancel")
+	}
+}
+
+func TestCircleLeaseGuardExpiresAndClampsPollIntervalAndHandlesCancel(t *testing.T) {
+	t.Run("cancels at exact signed expiry", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			service := NewService([]byte("circle-test-key"), time.Now)
+			service.SetCircleLeaseResolver(&circleResolverStub{})
+			grant := validCircleTestGrant(time.Now().UTC())
+			token, err := service.IssueCircle(t.Context(), grant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected := CircleLeaseContext{
+				CircleID: grant.CircleID, CircleSessionID: grant.CircleSessionID,
+				ShadowPrincipalID: grant.ShadowPrincipalID, LeaseScope: grant.LeaseScope,
+				NegotiatedRevision: grant.NegotiatedRevision, GuestServerSPKIPin: grant.GuestServerSPKIPin,
+			}
+			// Choose a poll interval that does not coincide with signed expiry so
+			// expires.C wins deterministically in the select.
+			ctx, cancel, err := service.GuardCircleLease(t.Context(), token, expected, 45*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cancel(context.Canceled)
+
+			time.Sleep(CircleLeaseTTL - time.Nanosecond)
+			synctest.Wait()
+			if err := ctx.Err(); err != nil {
+				t.Fatalf("lease canceled before expiry: %v", err)
+			}
+			time.Sleep(time.Nanosecond)
+			synctest.Wait()
+			if cause := context.Cause(ctx); cause == nil || cause.Error() != "circle lease expired" {
+				t.Fatalf("expiry cause = %v, want circle lease expired", cause)
+			}
+		})
+	})
+
+	t.Run("poll interval above CircleLeaseTTL and negative fall back to 1s", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			interval time.Duration
+		}{
+			{"negative", -time.Second},
+			{"above CircleLeaseTTL", CircleLeaseTTL + time.Nanosecond},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					service := NewService([]byte("circle-test-key"), time.Now)
+					resolver := &circleResolverStub{}
+					service.SetCircleLeaseResolver(resolver)
+					grant := validCircleTestGrant(time.Now().UTC())
+					grant.ExpiresAt = grant.IssuedAt.Add(MaxCircleLeaseTTL)
+					token, err := service.IssueCircle(t.Context(), grant)
+					if err != nil {
+						t.Fatal(err)
+					}
+					expected := CircleLeaseContext{
+						CircleID: grant.CircleID, CircleSessionID: grant.CircleSessionID,
+						ShadowPrincipalID: grant.ShadowPrincipalID, LeaseScope: grant.LeaseScope,
+						NegotiatedRevision: grant.NegotiatedRevision, GuestServerSPKIPin: grant.GuestServerSPKIPin,
+					}
+					ctx, cancel, err := service.GuardCircleLease(t.Context(), token, expected, tc.interval)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer cancel(context.Canceled)
+					resolver.setErr(errors.New("revoked"))
+
+					time.Sleep(time.Second - time.Nanosecond)
+					synctest.Wait()
+					if err := ctx.Err(); err != nil {
+						t.Fatalf("lease canceled before default 1s poll: %v", err)
+					}
+					time.Sleep(time.Nanosecond)
+					synctest.Wait()
+					if ctx.Err() == nil {
+						t.Fatal("lease stayed active after default 1s poll")
+					}
+				})
+			})
+		}
+	})
+
+	t.Run("caller cancellation exits guard goroutine", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			service := NewService([]byte("circle-test-key"), time.Now)
+			service.SetCircleLeaseResolver(&circleResolverStub{})
+			grant := validCircleTestGrant(time.Now().UTC())
+			token, err := service.IssueCircle(t.Context(), grant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected := CircleLeaseContext{
+				CircleID: grant.CircleID, CircleSessionID: grant.CircleSessionID,
+				ShadowPrincipalID: grant.ShadowPrincipalID, LeaseScope: grant.LeaseScope,
+				NegotiatedRevision: grant.NegotiatedRevision, GuestServerSPKIPin: grant.GuestServerSPKIPin,
+			}
+			ctx, cancel, err := service.GuardCircleLease(t.Context(), token, expected, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cancel(context.Canceled)
+			synctest.Wait()
+			if !errors.Is(context.Cause(ctx), context.Canceled) {
+				t.Fatalf("cause = %v, want context.Canceled", context.Cause(ctx))
+			}
+		})
+	})
 }
