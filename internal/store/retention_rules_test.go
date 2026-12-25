@@ -383,6 +383,40 @@ func TestRetentionKeepDoesNotBlockManagerTrash(t *testing.T) {
 	}
 }
 
+// A rule whose Library has been purged can no longer run. It must not stop the
+// household's other rules.
+func TestRetentionRuleFailureDoesNotStopLaterRules(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	now := time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC)
+	gone := createRetentionLibrary(t, st, "Retention Gone")
+	kept := createRetentionLibrary(t, st, "Retention Kept")
+	media := importRetentionMedia(t, st, kept.ID, "later-rule", "Later Rule Candidate")
+	for _, id := range []LibraryID{gone.ID, kept.ID} {
+		if _, err := st.CreateRetentionRule(ctx, RetentionRule{
+			SourceExpr: `{"kind":"all-items"}`, TargetLibraryID: id, GraceDays: 1, RevealedAtAuthoring: true, Enabled: true,
+		}, now); err != nil {
+			t.Fatalf("CreateRetentionRule: %v", err)
+		}
+	}
+	if _, _, err := st.ApplyRetentionRules(ctx, now); err != nil {
+		t.Fatalf("seed candidates: %v", err)
+	}
+	if err := st.DeleteLibrary(ctx, gone.ID); err != nil {
+		t.Fatalf("DeleteLibrary: %v", err)
+	}
+	if _, err := st.PurgeLibrary(ctx, gone.ID); err != nil {
+		t.Fatalf("PurgeLibrary: %v", err)
+	}
+	trashed, skipped, err := st.ApplyRetentionRules(ctx, now.Add(2*24*time.Hour))
+	if err == nil || skipped || trashed != 1 {
+		t.Fatalf("ApplyRetentionRules trashed=%d skipped=%v err=%v, want the later rule to trash 1 and the broken one reported", trashed, skipped, err)
+	}
+	if _, err := st.Media(ctx, media.ID, LibraryFilter{AllowedIDs: []LibraryID{kept.ID}, Revealed: true}); err == nil {
+		t.Fatal("the later rule's candidate is still visible")
+	}
+}
+
 func createRetentionLibrary(t *testing.T, st *Store, title string) Library {
 	t.Helper()
 	library, err := st.CreateLibrary(context.Background(), title, false, "", "profile-default")
