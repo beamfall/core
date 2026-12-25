@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -121,6 +122,74 @@ func TestPlanAndUndoOntoExternallyDeletedPath(t *testing.T) {
 	}
 }
 
+// TestUndoOfFileMovedBackByHand: the bytes at the old path tell whether the
+// other file listed there is gone or is the one on disk.
+func TestUndoOfFileMovedBackByHand(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		t.Run(fmt.Sprintf("listed file is there %v", own), func(t *testing.T) {
+			st, root, filter := setupManagedStalePathTest(t)
+			source, target := filepath.Join(root, "in", "a.mkv"), filepath.Join(root, "out", "a.mkv")
+			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			list := func(title, body string, fingerprint func(string) (string, error)) string {
+				t.Helper()
+				sample := filepath.Join(t.TempDir(), "a.mkv")
+				if err := os.WriteFile(sample, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				imp := versionImport("library-local", source, title)
+				var err error
+				if imp.ContentFingerprint, err = fingerprint(sample); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := st.ImportMediaFile(t.Context(), imp); err != nil {
+					t.Fatal(err)
+				}
+				return imp.ContentFingerprint
+			}
+			if err := os.MkdirAll(filepath.Dir(source), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(source, []byte("moved"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			sampled := func(path string) (string, error) {
+				return SampleMediaFileContentChecked(t.Context(), path, nil)
+			}
+			moved := list("Moved", "moved", sampled)
+			batch := applyStaleTestPlan(t, st, FilePlanRequest{Kind: FilePlanMove, Paths: []string{source}, DestinationFolder: filepath.Dir(target)}, filter)
+			assertMediaFileState(t, st, moved, target, false)
+
+			body := "gone"
+			if own {
+				body = "moved"
+			}
+			there := list("There", body, HashMediaFileContent)
+			if err := os.Rename(target, source); err != nil {
+				t.Fatal(err)
+			}
+			undone, err := st.UndoBatch(t.Context(), batch.ID, filter, time.Now().UTC())
+			if err != nil {
+				t.Fatalf("UndoBatch: %v", err)
+			}
+			if own {
+				if len(undone.NotRestored) != 1 || undone.NotRestored[0] != (UndoProblem{Path: source, Reason: undoUnlistedReason}) {
+					t.Errorf("not restored: %+v", undone.NotRestored)
+				}
+				assertMediaFileState(t, st, moved, target, false)
+				assertMediaFileState(t, st, there, source, false)
+				return
+			}
+			if len(undone.NotRestored) != 0 {
+				t.Errorf("not restored: %+v", undone.NotRestored)
+			}
+			assertMediaFileState(t, st, moved, source, false)
+			assertMediaFileState(t, st, there, source, true)
+		})
+	}
+}
+
 // TestFileOnAwayDriveIsNotExternallyDeleted: a file that no path leads to while
 // its drive is unplugged stays listed, and the operation that wanted its path
 // leaves the disk as it was.
@@ -144,28 +213,38 @@ func TestFileOnAwayDriveIsNotExternallyDeleted(t *testing.T) {
 		}
 	}
 
-	t.Run("restore", func(t *testing.T) {
-		st, _, disk, filter := setup(t)
-		path := filepath.Join(disk, "a.mkv")
-		trashed := writeStaleTestFile(t, st, path, "Trashed")
-		entry, err := st.DeleteManagedPath(t.Context(), "library-local", path, filter, time.Now().UTC())
-		if err != nil {
-			t.Fatal(err)
-		}
-		away := staleTestFile(t, st, path, "Away")
-		unplug(t, st, disk)
+	for _, listed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("restore, another file listed there %v", listed), func(t *testing.T) {
+			st, _, disk, filter := setup(t)
+			path := filepath.Join(disk, "sub", "a.mkv")
+			trashed := writeStaleTestFile(t, st, path, "Trashed")
+			entry, err := st.DeleteManagedPath(t.Context(), "library-local", path, filter, time.Now().UTC())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var away ImportMediaFile
+			if listed {
+				away = staleTestFile(t, st, path, "Away")
+			}
+			if err := os.Remove(filepath.Dir(path)); err != nil {
+				t.Fatal(err)
+			}
+			unplug(t, st, disk)
 
-		_, err = st.RestoreManagedPath(t.Context(), "library-local", entry.TrashID, filter, time.Now().UTC())
-		refused(t, err, disk)
-		assertMediaFileState(t, st, away.ContentFingerprint, path, false)
-		assertMediaFileState(t, st, trashed.ContentFingerprint, path, true)
-		if _, err := os.Stat(entry.TrashPath); err != nil {
-			t.Errorf("the file left the trash: %v", err)
-		}
-		if _, err := os.Lstat(path); !os.IsNotExist(err) {
-			t.Errorf("a file is in the empty mount point: %v", err)
-		}
-	})
+			_, err = st.RestoreManagedPath(t.Context(), "library-local", entry.TrashID, filter, time.Now().UTC())
+			if left, readErr := os.ReadDir(disk); readErr != nil || len(left) != 0 {
+				t.Errorf("the empty mount point holds %v, %v", left, readErr)
+			}
+			refused(t, err, disk)
+			if listed {
+				assertMediaFileState(t, st, away.ContentFingerprint, path, false)
+			}
+			assertMediaFileState(t, st, trashed.ContentFingerprint, path, true)
+			if _, err := os.Stat(entry.TrashPath); err != nil {
+				t.Errorf("the file left the trash: %v", err)
+			}
+		})
+	}
 
 	for name, move := range map[string]func(*Store, string, string, LibraryFilter) error{
 		"rename": func(st *Store, source, disk string, filter LibraryFilter) error {

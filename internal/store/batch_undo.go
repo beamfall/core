@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -289,17 +290,30 @@ func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, librar
 			u.report(rw.OldPath, "it is back, but its text still names the moved file: "+err.Error())
 		}
 	}
-	if result == putBackDone || result == putBackGone { // Nothing was at the old path.
-		target := state.TargetLibraryID
-		if target == "" {
-			target = library
-		}
-		from, fromErr := u.places.owner(target, state.NewPath)
-		to, toErr := u.places.owner(library, state.OldPath)
-		if err := errors.Join(fromErr, toErr); err != nil {
+	target := state.TargetLibraryID
+	if target == "" {
+		target = library
+	}
+	from, fromErr := u.places.owner(target, state.NewPath)
+	to, toErr := u.places.owner(library, state.OldPath)
+	if toErr != nil {
+		return toErr
+	}
+	foldFrom, foldTo := u.store.managedPathFoldsCase(state.NewPath), u.store.managedPathFoldsCase(state.OldPath)
+	stale := fromErr == nil // Without its Library, no rows are left to move.
+	// A file that was there before can be the one that a live row there is of.
+	if stale && result == putBackFound {
+		var free bool
+		if stale, free, err = u.staleAtFound(ctx, from, to, foldFrom, foldTo); err != nil {
 			return err
 		}
-		if err := u.places.markStaleTarget(ctx, u.tx, from, to, u.store.managedPathFoldsCase(state.NewPath), u.store.managedPathFoldsCase(state.OldPath), u.now); err != nil {
+		if !free {
+			u.report(state.OldPath, undoUnlistedReason)
+			return nil
+		}
+	}
+	if stale {
+		if err := u.places.markStaleTarget(ctx, u.tx, from, to, foldFrom, foldTo, u.now); err != nil {
 			return err
 		}
 	}
@@ -323,6 +337,45 @@ func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, librar
 		`UPDATE subscription_seen_entry SET path = ? WHERE path = ?`,
 		state.OldPath, state.NewPath)
 	return err
+}
+
+// staleAtFound looks at the live rows of other files at to, where an undo found
+// the file of the rows at from. They are stale only when the bytes there are
+// known to be of the rows at from and not of them. free is false when they are
+// not, so that the rows at from cannot take the path.
+func (u *batchUndo) staleAtFound(ctx context.Context, from, to ownedPath, foldFrom, foldTo bool) (stale, free bool, err error) {
+	moving, err := u.places.liveFingerprints(ctx, u.tx, from, "file", foldFrom)
+	if err != nil {
+		return false, false, err
+	}
+	there, err := u.places.liveFingerprints(ctx, u.tx, to, "file", foldTo)
+	if err != nil {
+		return false, false, err
+	}
+	maps.DeleteFunc(there, func(fingerprint string, _ bool) bool { return moving[fingerprint] })
+	if len(moving) == 0 || len(there) == 0 {
+		return false, true, nil
+	}
+	realRoot := u.places.roots[to.root].real
+	rel, err := managedRootRelative(realRoot, to.real)
+	if err != nil {
+		return false, false, err
+	}
+	root, err := os.OpenRoot(realRoot)
+	if err != nil {
+		return false, false, err
+	}
+	defer root.Close()
+	ofFile := func(fingerprints map[string]bool) bool {
+		for fingerprint := range fingerprints {
+			if restoredMediaRowMatchesDisk(ctx, root, rel, to.path, managedMediaRow{fingerprint: fingerprint, path: to.path}) {
+				return true
+			}
+		}
+		return false
+	}
+	stale = ofFile(moving) && !ofFile(there)
+	return stale, stale, ctx.Err()
 }
 
 // mountPointFiles are the names a system may leave in an empty mount point.

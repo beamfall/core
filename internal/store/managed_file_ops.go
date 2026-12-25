@@ -1467,6 +1467,17 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	} else if err != nil {
 		return ManagedPath{}, err
 	}
+	places, err := s.newLibraryPlaces(ctx, tx)
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	own, err := places.owner(libraryID, manifest.OriginalPath)
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	if err := places.available(own); err != nil {
+		return ManagedPath{}, err
+	}
 	aliases, err := s.managedRootAliasesLocked(ctx, libraryID, root)
 	if err != nil {
 		return ManagedPath{}, err
