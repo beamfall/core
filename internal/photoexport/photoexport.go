@@ -381,11 +381,10 @@ func streamRegularFileToRoot(destRoot *os.Root, relOut, srcPath string, strip bo
 		if err != nil {
 			return "", fmt.Errorf("strip photo metadata: %w", err)
 		}
-		if view != nil {
-			reader = view
-		} else if _, err := file.Seek(0, io.SeekStart); err != nil {
-			return "", err
+		if view == nil {
+			return "", fmt.Errorf("strip photo metadata: %w", photometa.ErrUnsupported)
 		}
+		reader = view
 	}
 	return writeStreamAtomicInRoot(destRoot, relOut, reader)
 }
@@ -436,12 +435,12 @@ func readRegularFile(path string) ([]byte, error) {
 	return io.ReadAll(file)
 }
 
-// stripPhoto returns plain without its location and device metadata, or plain
-// itself for a format photometa leaves unchanged. A Live Photo's motion clip
-// (partRole motion) goes through the QuickTime/MP4 strip (CORE-4303), every
-// other file through the still one. A recognised container that does not parse
-// fails the export rather than being written with its metadata, the same
-// refusal the media byte route makes.
+// stripPhoto returns plain without its location and device metadata. A Live
+// Photo's motion clip (partRole motion) goes through the QuickTime/MP4 strip
+// (CORE-4303), every other file through the still one. A recognised container
+// that does not parse or an unstrippable/unrecognised format (nil view) fails
+// the export rather than writing raw bytes with metadata, the same refusal the
+// media byte route makes (CORE-5045).
 func stripPhoto(plain []byte, partRole string) ([]byte, error) {
 	strip := photometa.Strip
 	if partRole == store.PartRoleMotion {
@@ -452,7 +451,7 @@ func stripPhoto(plain []byte, partRole string) ([]byte, error) {
 		return nil, fmt.Errorf("strip photo metadata: %w", err)
 	}
 	if view == nil {
-		return plain, nil
+		return nil, fmt.Errorf("strip photo metadata: %w", photometa.ErrUnsupported)
 	}
 	return io.ReadAll(view)
 }

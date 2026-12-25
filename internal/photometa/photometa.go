@@ -17,13 +17,24 @@
 //   - HEIF/HEIC/AVIF: the payloads of Exif items and XMP items are zeroed in
 //     place, so no box offset moves. Orientation (irot/imir) and colour (colr)
 //     are properties and stay.
-//   - TIFF and TIFF-based RAW: the GPS IFD is emptied and the XMP and IPTC tag
-//     values are zeroed in place. Make and Model stay: RAW decoders need them.
-//   - QuickTime/MP4 movies (via StripMovie): moov/udta, moov/meta, trak/udta,
-//     trak/meta, top-level udta/meta and the XMP uuid box are renamed "free"
-//     and zeroed in place so no byte offset moves (CORE-4303).
+//   - TIFF and TIFF-based RAW: IFD0 and its chained IFDs, SubIFDs, ExifIFD and
+//     InteropIFD are walked with cycle and depth guards; GPS IFDs are emptied
+//     and XMP, IPTC, MakerNote, serials, owner/artist/copyright/software/host/
+//     description/comment and timestamp tags are zeroed in place. Make, Model,
+//     geometry, orientation and colour tags stay: RAW decoders need them.
+//   - QuickTime/MP4 movies (via StripMovie): clips opening with ftyp, styp,
+//     uuid, moof or a classic QuickTime top-level atom have moov/udta,
+//     moov/meta, moov/uuid, trak/udta, trak/meta, trak/uuid, moof/udta,
+//     moof/meta, moof/uuid, traf/udta, traf/meta, traf/uuid, top-level
+//     udta/meta and the top-level XMP uuid box renamed "free" and zeroed in
+//     place so no byte offset moves (CORE-4303, CORE-5045). Non-AV timed
+//     metadata tracks (gpmd, camm, rtmd, priv, meta) fail closed with
+//     ErrUnsupported.
 //
-// Anything else (GIF, BMP, CR3, RAF, unknown bytes) is returned unchanged.
+// Anything not handled returns (nil, nil) from Strip/StripMovie. Callers with
+// metadata stripping enabled must fail closed on both errors and nil views so
+// unstrippable formats (CR3, RAF, GIF, MKV/WebM/AVI, non-VP8X WebP trailing
+// chunks, EOI-less JPEG, unknown formats) are never passed through raw.
 package photometa
 
 import (
@@ -39,8 +50,18 @@ import (
 // is on rather than serve it with its metadata.
 var ErrMalformed = errors.New("photometa: malformed image")
 
+// ErrUnsupported reports a format or track whose metadata cannot be safely
+// neutralised in place (for example non-AV timed metadata tracks or non-VP8X
+// WebP trailing chunks). Callers refuse to serve or export it while stripping
+// is on.
+var ErrUnsupported = errors.New("photometa: unsupported format")
+
 func malformed(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrMalformed, fmt.Sprintf(format, args...))
+}
+
+func unsupported(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrUnsupported, fmt.Sprintf(format, args...))
 }
 
 // piece is one run of the output: size bytes of the source starting at off,
@@ -184,8 +205,10 @@ func zeroRanges(size int64, ranges [][2]int64) *plan {
 
 // Strip inspects the image in src (size bytes) and returns a View with its
 // location and device metadata removed. It returns (nil, nil) when the bytes
-// are not a format it rewrites, so the caller serves them unchanged, and an
-// error wrapping ErrMalformed when a recognised container does not parse.
+// are not a format it rewrites — callers with stripping enabled must refuse a
+// nil View rather than serve or export raw bytes. It returns an error wrapping
+// ErrMalformed when a recognised container does not parse, or ErrUnsupported
+// when its metadata cannot be safely neutralised in place.
 func Strip(src io.ReaderAt, size int64) (*View, error) {
 	head := make([]byte, 16)
 	n, err := src.ReadAt(head, 0)
