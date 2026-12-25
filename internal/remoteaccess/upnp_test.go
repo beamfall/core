@@ -221,7 +221,7 @@ func TestUPnPRejectsNonLANLocations(t *testing.T) {
 		"http://169.254.169.254/latest/meta-data/",
 		"http://[fe80::1]/rootDesc.xml",
 		"http://[fd00:ec2::254]/rootDesc.xml",
-		"http://user:pass@192.168.1.1:5000/rootDesc.xml",
+		(&url.URL{Scheme: "http", User: url.UserPassword("user", "pass"), Host: "192.168.1.1:5000", Path: "/rootDesc.xml"}).String(),
 	} {
 		if _, err := f.discoverer(loc).Discover(context.Background()); err == nil {
 			t.Fatalf("accepted location %q", loc)
