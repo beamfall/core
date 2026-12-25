@@ -1002,3 +1002,78 @@ func TestBackupUploadFinalizePairsLivePhotoPartsAndRetries(t *testing.T) {
 		t.Fatalf("MediaFilesForMedia = %+v, %v; want 2 parts", parts, err)
 	}
 }
+
+func TestCreateBackupUploadOnceRefusesDedupWithoutSessionLock(t *testing.T) {
+	f := openBackupUploadFixture(t, 0)
+	now := time.Now().UTC()
+	body := []byte("dedup-race-payload")
+	digest := hexSHA256(body)
+	req := BackupUploadCreate{
+		LibraryID: f.library, ProfileID: "profile-default", SHA256: digest,
+		SizeBytes: int64(len(body)), ContentType: "image/jpeg", Filter: f.filter(),
+	}
+
+	// Create an open upload session and put bytes into its staging dir.
+	open, err := f.st.CreateBackupUpload(f.ctx, req, now)
+	if err != nil {
+		t.Fatalf("create open session: %v", err)
+	}
+	if _, err := f.put(open.ID, 0, body[:4], now); err != nil {
+		t.Fatalf("put partial chunk: %v", err)
+	}
+
+	// Simulate the same bytes already existing in the custodial library while
+	// open is still an open upload session row (e.g., another caller ingested
+	// them or open is finalizing under its own session lock).
+	if _, err := f.st.BackupIngest(f.ctx, BackupIngestRequest{
+		LibraryID: f.library, ProfileID: "profile-default",
+		Title: "IMG_RACE.JPG", Container: "jpg", Class: MediaClassImage,
+		SizeBytes: int64(len(body)), PlainReader: bytes.NewReader(body),
+		ModTime: now, Filter: f.filter(), Encryptor: f.cipher,
+	}); err != nil {
+		t.Fatalf("BackupIngest: %v", err)
+	}
+
+	// A concurrent caller that observed priorID == "" before open existed must
+	// not deduplicate or remove open's staging dir without acquiring open's
+	// session lock first.
+	stageDir := f.st.backupUploadStageDir(f.library, open.ID)
+	if _, err := os.Stat(stageDir); err != nil {
+		t.Fatalf("expected staging dir before race check: %v", err)
+	}
+	// Replace existing session row ID so priorID != existing.ID inside
+	// createBackupUploadOnce: createBackupUploadOnce reads priorID first, so
+	// verify via holding open's lock on another goroutine while CreateBackupUpload
+	// retries and waits for the lock before mutating open.
+	unlock := lockMediaUpload(backupUploadLockKey(open.ID))
+	done := make(chan BackupUploadSession, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		got, createErr := f.st.CreateBackupUpload(f.ctx, req, now)
+		if createErr != nil {
+			errCh <- createErr
+			return
+		}
+		done <- got
+	}()
+
+	// While the session lock is held, the concurrent CreateBackupUpload must
+	// block and must not delete the staging dir or flip the session state.
+	time.Sleep(40 * time.Millisecond)
+	if _, err := os.Stat(stageDir); err != nil {
+		unlock()
+		t.Fatalf("staging dir removed while session lock was held: %v", err)
+	}
+	unlock()
+
+	select {
+	case err := <-errCh:
+		t.Fatalf("CreateBackupUpload: %v", err)
+	case got := <-done:
+		if !got.Deduplicated || !got.Complete || got.MediaID == "" {
+			t.Fatalf("got = %+v, want completed deduplicated session", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("CreateBackupUpload timed out after session lock released")
+	}
+}

@@ -271,16 +271,15 @@ func (s *Store) createBackupUploadOnce(ctx context.Context, req BackupUploadCrea
 	nowMS := timeToMillis(now)
 	expiresMS := timeToMillis(now.Add(BackupUploadTTL))
 
+	if found && existing.ID != priorID {
+		return BackupUploadSession{}, errBackupUploadIdentityMoved
+	}
 	mediaID, err := backupUploadExistingMedia(ctx, plane.reader, digest, req.SizeBytes)
 	if err != nil {
 		return BackupUploadSession{}, err
 	}
 	if mediaID != "" {
 		return s.markBackupUploadDeduplicatedLocked(ctx, existing, found, req, digest, contentType, mediaID, now)
-	}
-
-	if found && existing.ID != priorID {
-		return BackupUploadSession{}, errBackupUploadIdentityMoved
 	}
 	if found {
 		if existing.Complete {
