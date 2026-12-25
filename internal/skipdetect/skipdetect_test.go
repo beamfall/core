@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -310,6 +311,9 @@ func TestChapterImportDropsSegmentsNoLongerNamed(t *testing.T) {
 	media, path := seedVideo(t, st, "library-local", "stale-chapter", 1800)
 	enable(t, st, "library-local")
 	ctx := context.Background()
+	if err := st.ReplaceDetectedMarkers(ctx, media.ID, MethodChapterImport, []store.Marker{{Title: "Defending the Bridge", StartSeconds: 600}}, serverFilter, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.ReplaceDetectedSegment(ctx, media.ID, "credits", 600, 900, MethodChapterImport, 1, store.FlavorNone, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -327,6 +331,9 @@ func TestChapterImportDropsSegmentsNoLongerNamed(t *testing.T) {
 	}
 	if _, ok := segmentOfKind(markers, "intro"); !ok {
 		t.Fatal("the named intro is missing")
+	}
+	if !slices.ContainsFunc(markers, func(m store.Marker) bool { return m.SegmentKind == "" && m.Title == "Defending the Bridge" }) {
+		t.Fatalf("markers = %+v, want the navigation chapter kept", markers)
 	}
 }
 

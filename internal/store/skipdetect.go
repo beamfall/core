@@ -249,6 +249,24 @@ func (s *Store) PriorOrderedSiblingMedia(ctx context.Context, mediaID MediaID) (
 	return siblings, nil
 }
 
+// DropDetectedSegment removes the detected segment of one kind that method wrote,
+// if there is one. Navigation chapters, manual segments and suppressions stay.
+func (s *Store) DropDetectedSegment(ctx context.Context, mediaID MediaID, kind, method string) error {
+	if !slices.Contains(SegmentKinds, kind) {
+		return ValidationError("unknown segment kind " + kind)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	_, err := s.catalogW.ExecContext(ctx, `
+		DELETE FROM marker
+		WHERE media_id = ? AND segment_kind = ? AND provenance = ? AND method = ? AND trashed_at_ms IS NULL
+	`, mediaID, kind, string(ProvenanceDetected), method)
+	return err
+}
+
 // ReplaceDetectedSegment idempotently writes one `detected` skip-segment for
 // (mediaID, kind), enforcing the ADR-0048 Decision 5 reconciliation rules so
 // the detector can call it blindly:

@@ -376,12 +376,14 @@ func (s *Service) dropStaleChapterSegments(ctx context.Context, id store.MediaID
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(existing, func(m store.Marker) bool {
-		return m.Method == MethodChapterImport && m.Provenance == store.ProvenanceDetected && !named[m.SegmentKind]
-	}) {
-		return nil
+	var errs []error
+	for _, m := range existing {
+		// Navigation chapters share the method and carry no kind.
+		if m.SegmentKind != "" && m.Method == MethodChapterImport && m.Provenance == store.ProvenanceDetected && !named[m.SegmentKind] {
+			errs = append(errs, s.store.DropDetectedSegment(ctx, id, m.SegmentKind, MethodChapterImport))
+		}
 	}
-	return s.store.ReplaceDetectedMarkers(ctx, id, MethodChapterImport, nil, serverFilter, s.now())
+	return errors.Join(errs...)
 }
 
 // fingerprintSiblings compares this Media's candidate intro/credits regions to
