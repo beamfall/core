@@ -681,4 +681,43 @@ func TestMergeEntitiesUndoOutOfOrderRefusedUntilLatestUndone(t *testing.T) {
 			t.Fatalf("loser not restored after undo with purged winner: %v", err)
 		}
 	})
+
+	t.Run("disjoint merges sharing an untouched neighbor undo in either order", func(t *testing.T) {
+		st := openSeeded(t)
+		now := time.Now().UTC()
+		for _, id := range []EntityID{"a", "b", "c", "d", "x"} {
+			if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: "a", Name: "linked", ToEntityID: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: "b", Name: "linked", ToEntityID: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		b1, err := st.MergeEntities(ctx, "c", "a", filter, now)
+		if err != nil {
+			t.Fatalf("merge a->c: %v", err)
+		}
+		b2, err := st.MergeEntities(ctx, "d", "b", filter, now.Add(time.Second))
+		if err != nil {
+			t.Fatalf("merge b->d: %v", err)
+		}
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(2*time.Second)); err != nil {
+			t.Fatalf("undo b1 sharing untouched neighbor x = %v, want nil", err)
+		}
+		if got := relatedEntityIDs(t, st, "a", "linked"); len(got) != 1 || got[0] != "x" {
+			t.Fatalf("a linked = %v, want [x]", got)
+		}
+		if got := relatedEntityIDs(t, st, "d", "linked"); len(got) != 1 || got[0] != "x" {
+			t.Fatalf("d linked = %v, want [x]", got)
+		}
+		if _, err := st.UndoBatch(ctx, b2.ID, filter, now.Add(3*time.Second)); err != nil {
+			t.Fatalf("undo b2: %v", err)
+		}
+		if got := relatedEntityIDs(t, st, "b", "linked"); len(got) != 1 || got[0] != "x" {
+			t.Fatalf("b linked = %v, want [x]", got)
+		}
+	})
 }

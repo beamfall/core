@@ -456,10 +456,16 @@ func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, batchID st
 		return err
 	}
 
-	// Undoing an earlier merge out of order while a later merge touching either
-	// entity or any entity referenced by their saved relations is still active
-	// would wipe the later merge's relations or leave live relations attached to
-	// a trashed entity.
+	// Undoing an earlier merge out of order while a later merge merges either
+	// entity, or merges an entity referenced by this batch's saved relations
+	// (or vice versa), would wipe the later merge's relations or leave live
+	// relations attached to a trashed entity. Two merges that only share an
+	// untouched neighbor (e.g. a->x, b->x; merge a->c, merge b->d) affect
+	// disjoint rows and may undo in either order.
+	pairJSON, err := json.Marshal([]EntityID{loserID, winnerID})
+	if err != nil {
+		return err
+	}
 	touchedSet := map[EntityID]struct{}{loserID: {}, winnerID: {}}
 	for _, row := range state.WinnerRelations {
 		if row.FromEntityID != "" {
@@ -510,7 +516,7 @@ func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, batchID st
 			  )
 		)
 	`, batchID, opKindMergeEntity, string(touchedJSON), string(touchedJSON),
-		string(touchedJSON), string(touchedJSON), string(touchedJSON), string(touchedJSON)).Scan(&laterMerge); err != nil {
+		string(pairJSON), string(pairJSON), string(pairJSON), string(pairJSON)).Scan(&laterMerge); err != nil {
 		return err
 	}
 	if laterMerge {
