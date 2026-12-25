@@ -3661,7 +3661,7 @@ type LibraryInfo struct {
 	// Library root; default false (CORE-5153).
 	FollowExternalSymlinks bool     `json:"followExternalSymlinks"`
 	Restricted             bool     `json:"restricted"`
-	Roots        []string `json:"roots,omitempty"`
+	Roots                  []string `json:"roots,omitempty"`
 	// FamilyScope is the plugin-declared family scope the Library was created
 	// with; "" when unset. Omitted from the wire when empty.
 	FamilyScope string `json:"familyScope,omitempty"`
@@ -3860,25 +3860,25 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 		iconChoice = ""
 	}
 	return LibraryInfo{
-		ID:           string(library.ID),
-		Title:        library.Title,
-		PluginID:     library.PluginID,
-		PreviewClips: library.PreviewClips,
+		ID:                     string(library.ID),
+		Title:                  library.Title,
+		PluginID:               library.PluginID,
+		PreviewClips:           library.PreviewClips,
 		ShowOnHome:             library.ShowOnHome,
 		WatchHistory:           library.WatchHistory,
 		FollowExternalSymlinks: library.FollowExternalSymlinks,
 		Restricted:             library.IsRestricted,
-		Roots:        roots,
-		FamilyScope:  library.FamilyScope,
-		Custodial:    library.Custodial,
-		Encrypted:    library.Encrypted,
-		Icon:         library.EffectiveIcon(declaredIcon, mediaClasses),
-		IconChoice:   iconChoice,
-		DefaultIcon:  store.DefaultLibraryIcon(declaredIcon, mediaClasses),
-		MediaClasses: mediaClasses,
-		Presentation: presentation,
-		Capabilities: capabilities,
-		SourceHealth: h.librarySourceHealth(roots),
+		Roots:                  roots,
+		FamilyScope:            library.FamilyScope,
+		Custodial:              library.Custodial,
+		Encrypted:              library.Encrypted,
+		Icon:                   library.EffectiveIcon(declaredIcon, mediaClasses),
+		IconChoice:             iconChoice,
+		DefaultIcon:            store.DefaultLibraryIcon(declaredIcon, mediaClasses),
+		MediaClasses:           mediaClasses,
+		Presentation:           presentation,
+		Capabilities:           capabilities,
+		SourceHealth:           h.librarySourceHealth(roots),
 	}, nil
 }
 
@@ -4118,6 +4118,47 @@ func (h *Handler) setLibraryWatchHistory(ctx context.Context, scope auth.Scope, 
 		return LibraryInfo{}, err
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityLibraryWatchHistory, "library", libraryID, store.LibraryID(libraryID)); err != nil {
+		return LibraryInfo{}, err
+	}
+	libraries, err := h.store.Libraries(ctx, scope.LibraryFilter())
+	if err != nil {
+		return LibraryInfo{}, err
+	}
+	for _, library := range libraries {
+		if library.ID == store.LibraryID(libraryID) {
+			return h.libraryInfo(ctx, library)
+		}
+	}
+	return LibraryInfo{}, clientError("unknown library")
+}
+
+// setLibraryFollowExternalSymlinks sets whether scans of the Library follow
+// symlinked folders whose resolved targets lie outside the resolved Library
+// root (CORE-5153).
+func (h *Handler) setLibraryFollowExternalSymlinks(ctx context.Context, scope auth.Scope, req request) (LibraryInfo, error) {
+	libraryID := trimmedVariable(req, "libraryID")
+	if libraryID == "" {
+		return LibraryInfo{}, clientError("libraryID is required")
+	}
+	v := newVars(req)
+	enabled, ok := v.Bool("enabled")
+	if err := v.Err(); err != nil {
+		return LibraryInfo{}, err
+	}
+	if !ok {
+		return LibraryInfo{}, clientError("enabled is required")
+	}
+	visible, err := h.visibleLibrary(ctx, scope, store.LibraryID(libraryID))
+	if err != nil {
+		return LibraryInfo{}, err
+	}
+	if !visible {
+		return LibraryInfo{}, clientError("unknown library")
+	}
+	if err := h.store.SetLibraryFollowExternalSymlinks(ctx, store.LibraryID(libraryID), enabled); err != nil {
+		return LibraryInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityLibraryFollowExternalSymlinks, "library", libraryID, store.LibraryID(libraryID)); err != nil {
 		return LibraryInfo{}, err
 	}
 	libraries, err := h.store.Libraries(ctx, scope.LibraryFilter())
@@ -8672,6 +8713,7 @@ var mutationFields = map[string]bool{
 	"setlibrarypreviewclips":             true,
 	"setlibraryshowonhome":               true,
 	"setlibrarywatchhistory":             true,
+	"setlibraryfollowexternalsymlinks":   true,
 	"setlibrarybacking":                  true,
 	"setlibraryrestricted":               true,
 	"setqualitypolicy":                   true,
@@ -8874,25 +8916,26 @@ var adminFields = map[string]bool{
 	"commentitemreport":   true,
 	"setitemreportstatus": true,
 	// Libraries (§4)
-	"createlibrary":          true,
-	"libraries":              true,
-	"librarytypes":           true,
-	"setlibraryroots":        true,
-	"setlibrarypreviewclips": true,
-	"setlibraryshowonhome":   true,
-	"setlibrarywatchhistory": true,
-	"setlibrarybacking":      true,
-	"setlibraryrestricted":   true,
-	"qualitypolicy":          true,
-	"setqualitypolicy":       true,
-	"deletelibrary":          true,
-	"trashedlibraries":       true, // CORE-1201: list, restore and permanently remove deleted Libraries
-	"restorelibrary":         true,
-	"purgelibrary":           true,
-	"scanlibrary":            true,
-	"refreshlibrarymetadata": true, // CORE-1136: Library-wide metadata refresh job
-	"scanpreview":            true, // CORE-1054: rescan preview and its token-gated commit
-	"commitscanpreview":      true,
+	"createlibrary":                    true,
+	"libraries":                        true,
+	"librarytypes":                     true,
+	"setlibraryroots":                  true,
+	"setlibrarypreviewclips":           true,
+	"setlibraryshowonhome":             true,
+	"setlibrarywatchhistory":           true,
+	"setlibraryfollowexternalsymlinks": true,
+	"setlibrarybacking":                true,
+	"setlibraryrestricted":             true,
+	"qualitypolicy":                    true,
+	"setqualitypolicy":                 true,
+	"deletelibrary":                    true,
+	"trashedlibraries":                 true, // CORE-1201: list, restore and permanently remove deleted Libraries
+	"restorelibrary":                   true,
+	"purgelibrary":                     true,
+	"scanlibrary":                      true,
+	"refreshlibrarymetadata":           true, // CORE-1136: Library-wide metadata refresh job
+	"scanpreview":                      true, // CORE-1054: rescan preview and its token-gated commit
+	"commitscanpreview":                true,
 	// Webhooks (CORE-1697): endpoint URLs and secrets are owner configuration.
 	"webhooks":           true,
 	"webhookdeliveries":  true,

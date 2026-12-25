@@ -1309,6 +1309,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "enabled", Kind: "boolean"},
 		{Name: "libraryID", Kind: "string"},
 	},
+	"setlibraryfollowexternalsymlinks": {
+		{Name: "enabled", Kind: "boolean"},
+		{Name: "libraryID", Kind: "string"},
+	},
 	"setlibraryrestricted": {
 		{Name: "libraryID", Kind: "string"},
 		{Name: "restricted", Kind: "boolean"},

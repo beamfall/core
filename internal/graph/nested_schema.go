@@ -414,6 +414,7 @@ var resultTypes = map[string]any{
 	"setlibrarypreviewclips":             LibraryInfo{},
 	"setlibraryshowonhome":               LibraryInfo{},
 	"setlibrarywatchhistory":             LibraryInfo{},
+	"setlibraryfollowexternalsymlinks":   LibraryInfo{},
 	"setlibrarybacking":                  LibraryInfo{},
 	"setlibraryrestricted":               LibraryInfo{},
 	"setqualitypolicy":                   QualityPolicyInfo{},

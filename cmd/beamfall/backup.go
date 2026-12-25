@@ -230,12 +230,13 @@ func restore(ctx context.Context, args []string, stdout io.Writer) error {
 		cfg.DataDir = value
 	}
 	var manifest, rollbackManifest string
-	var replaceIdentity bool
+	var replaceIdentity, allowOversized bool
 	fs := commandFlagSet("beamfall restore", stdout)
 	fs.StringVar(&manifest, "manifest", "", "encrypted Backup Set or legacy manifest path")
 	fs.StringVar(&rollbackManifest, "rollback-manifest", "", "plaintext pre-migration manifest v2")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory")
 	fs.BoolVar(&replaceIdentity, "replace-identity", false, "replace divergent secrets/TLS identity")
+	fs.BoolVar(&allowOversized, "allow-oversized", false, "allow restoring a trusted backup set exceeding the default archive entry or byte limits")
 	if helped, err := parseCommandFlags(fs, args); err != nil || helped {
 		return err
 	}
@@ -298,7 +299,7 @@ func restore(ctx context.Context, args []string, stdout io.Writer) error {
 			return err
 		}
 		defer os.RemoveAll(decryptedSetDir)
-		if _, err := backupcore.OpenDirectory(ctx, key, manifest, decryptedSetDir); err != nil {
+		if _, err := backupcore.OpenDirectoryWithOptions(ctx, key, manifest, decryptedSetDir, backupcore.RestoreOptions{AllowOversized: allowOversized}); err != nil {
 			return err
 		}
 		manifest = filepath.Join(decryptedSetDir, "manifest.json")

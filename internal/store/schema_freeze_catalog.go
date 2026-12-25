@@ -285,4 +285,4 @@ package store
 // report, off the entity-query hot path.
 // CORE-5153 adds 0199_library_follow_external_symlinks, one defaulted integer
 // column on library read with the Library list and once per scan; no index.
-const schemaFreezeCatalogMigrations = 189
+const schemaFreezeCatalogMigrations = 190
