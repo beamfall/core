@@ -82,7 +82,13 @@ func (m *Matcher) AllowExternalDir(virtualPath, realDir string) {
 		m.externalDirs = map[string]string{}
 	}
 	m.externalDirs[v] = r
-	delete(m.rules, v)
+	// Rules asked for before the approval were cached without the ones behind it,
+	// for the folder and for every folder below it.
+	for dir := range m.rules {
+		if withinBase(dir, v) {
+			delete(m.rules, dir)
+		}
+	}
 	m.mu.Unlock()
 }
 

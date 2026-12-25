@@ -161,3 +161,40 @@ func TestMatcherRejectsSymlinkedRulesAndMarkers(t *testing.T) {
 		t.Fatal("symlinked .nomedia marker should not be honored")
 	}
 }
+
+// The drive guard asks about files the catalog holds before the walk approves
+// the linked folder they are in.
+func TestAllowExternalDirDropsRulesCachedBelowIt(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(outside, "sub", "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, RulesFileName), []byte("*.sample.mkv\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	m := New(root)
+	paths := []string{
+		filepath.Join(link, "a.sample.mkv"),
+		filepath.Join(link, "sub", "a.sample.mkv"),
+		filepath.Join(link, "sub", "deep", "a.sample.mkv"),
+	}
+	for _, p := range paths {
+		if m.RulesSkip(p, false) {
+			t.Fatalf("RulesSkip(%q) read rules behind a link nobody approved", p)
+		}
+	}
+	real, err := filepath.EvalSymlinks(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.AllowExternalDir(link, real)
+	for _, p := range paths {
+		if !m.RulesSkip(p, false) || !m.Skip(p, false) {
+			t.Fatalf("%q is not skipped once the link is approved", p)
+		}
+	}
+}
