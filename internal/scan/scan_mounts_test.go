@@ -1652,34 +1652,200 @@ func TestScanForgetsOldDeviceNumbers(t *testing.T) {
 	want(903)
 }
 
-// Another root's scan can find another drive at the mount point meanwhile.
+// A scan of another folder of the Library can find another drive at the mount
+// point meanwhile. What the first scan notes and finishes is about the drive that
+// it saw, whether or not it has to record one more mount after that, as it does
+// in a Library that is on a drive itself.
 func TestScanFinishesOnlyWithTheDriveItSaw(t *testing.T) {
-	f := newDriveFixture(t)
-	f.mount("nas", fakeDrive{901, drive})
-	f.write("nas/1.mp4", "z.mp4")
-	replace := func(mounts map[string]store.ScanMount) {
-		mounts[f.path("nas")] = store.ScanMount{Filesystem: otherDrive, Devices: []int64{902}}
-	}
-	for _, tc := range []struct {
-		hooks map[string]func()
-		want  bool
-	}{
-		{map[string]func(){"z.mp4": func() {
-			if _, err := f.st.UpdateLibraryScanMounts(context.Background(), f.req.LibraryID, replace); err != nil {
+	files, second := []string{"nas/1.mp4", "nas/2.mp4", "nas/3.mp4"}, []string{"nas/e1.mp4", "nas/e2.mp4"}
+	for name, last := range map[string]string{"one mount": "z.mp4", "one more mount": "z/z.mp4"} {
+		all := append(slices.Clone(files), last)
+		setup := func(t *testing.T) *driveFixture {
+			f := newDriveFixture(t)
+			f.mount("nas", fakeDrive{901, drive})
+			if last != "z.mp4" {
+				f.mount("z", fakeDrive{950, "ef53:0c"})
+			}
+			f.write(all...)
+			return f
+		}
+		scanned := func(t *testing.T) *driveFixture {
+			f := setup(t)
+			f.scan()
+			if last != "z.mp4" { // The next scan has to record its new number.
+				f.drives[f.path("z")] = fakeDrive{951, "ef53:0c"}
+			}
+			return f
+		}
+		record := func(f *driveFixture) store.ScanMount {
+			f.t.Helper()
+			recorded, err := f.st.LibraryScanMounts(context.Background(), f.req.LibraryID)
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			return recorded[f.path("nas")]
+		}
+		// The other scan stops once it has checked the file named at.
+		scanDrive := func(f *driveFixture, at string) {
+			other := *f
+			other.req.Root = f.path("nas")
+			other.scanUntil(at, jobs.ErrYielded)
+		}
+		// Or it has only written its record so far.
+		writeRecord := func(f *driveFixture, change func(nas *store.ScanMount)) {
+			if _, err := f.st.UpdateLibraryScanMounts(context.Background(), f.req.LibraryID, func(mounts map[string]store.ScanMount) {
+				nas := mounts[f.path("nas")]
+				change(&nas)
+				mounts[f.path("nas")] = nas
+			}); err != nil {
 				t.Error(err)
 			}
-		}}, false},
-		{nil, true},
-	} {
-		onceVisited(t, tc.hooks)
-		f.scan()
-		recorded, err := f.st.LibraryScanMounts(context.Background(), f.req.LibraryID)
-		if err != nil {
-			t.Fatal(err)
 		}
-		if got := recorded[f.path("nas")]; got.Scanned != tc.want {
-			t.Fatalf("record = %+v, want Scanned %v", got, tc.want)
+		t.Run("another record, "+name, func(t *testing.T) {
+			f := setup(t)
+			onceVisited(t, map[string]func(){"z.mp4": func() {
+				writeRecord(f, func(nas *store.ScanMount) {
+					*nas = store.ScanMount{Filesystem: otherDrive, Devices: []int64{902}}
+				})
+			}})
+			for _, want := range []bool{false, true} {
+				f.scan()
+				if got := record(f); got.Scanned != want {
+					t.Fatalf("record = %+v, want Scanned %v", got, want)
+				}
+			}
+		})
+		t.Run("another number, "+name, func(t *testing.T) {
+			f := scanned(t)
+			onceVisited(t, map[string]func(){"z.mp4": func() {
+				writeRecord(f, func(nas *store.ScanMount) { nas.Devices = append(nas.Devices, 902) })
+			}})
+			f.scan()
+			if got := record(f); !slices.Equal(got.Devices, []int64{901, 902}) {
+				t.Fatalf("record = %+v, want both device numbers", got)
+			}
+		})
+		t.Run("the same drive, new to both, "+name, func(t *testing.T) {
+			f := setup(t)
+			onceVisited(t, map[string]func(){"1.mp4": func() { scanDrive(f, files[0]) }})
+			f.scan()
+			if got := record(f); !got.Equal(store.ScanMount{Filesystem: drive, Devices: []int64{901}, Scanned: true}) {
+				t.Fatalf("record = %+v, want the drive, Scanned", got)
+			}
+		})
+		for when, entry := range map[string]string{"after": "z.mp4", "during": "2.mp4"} {
+			t.Run("another drive "+when+" its walk, "+name, func(t *testing.T) {
+				f := scanned(t)
+				onceVisited(t, map[string]func(){entry: func() {
+					f.changeDrive("nas", "first", "second", &fakeDrive{902, otherDrive})
+					f.write(second...)
+					scanDrive(f, second[0])
+				}})
+				f.scan()
+				if got := record(f); got.Filesystem != otherDrive || got.Scanned {
+					t.Fatalf("record = %+v, want the other drive, not Scanned", got)
+				}
+				f.wantPresent(append([]string{second[0]}, all...)...)
+				f.changeDrive("nas", "second", "first", &fakeDrive{901, drive})
+				f.scan()
+				f.wantPresent(append([]string{second[0]}, all...)...)
+			})
 		}
+		for when, entry := range map[string]string{"unnoticed": "2.mp4", "noticed": "3.mp4"} {
+			t.Run("another drive and back, "+when+", "+name, func(t *testing.T) {
+				f := scanned(t)
+				hooks := map[string]func(){"2.mp4": func() {
+					f.changeDrive("nas", "first", "second", &fakeDrive{902, otherDrive})
+					f.write(second...)
+					scanDrive(f, second[0])
+				}}
+				before := hooks[entry]
+				hooks[entry] = func() {
+					if before != nil {
+						before()
+					}
+					f.changeDrive("nas", "second", "first", &fakeDrive{903, drive})
+				}
+				onceVisited(t, hooks)
+				for range 2 {
+					f.scan()
+					if got := record(f); got.Filesystem != drive || !slices.Contains(got.Devices, 903) {
+						t.Fatalf("record = %+v, want the first drive with its new number", got)
+					}
+					f.wantPresent(append([]string{second[0]}, all...)...)
+				}
+				f.remove(files[0])
+				f.scan()
+				f.wantPresent(append([]string{second[0]}, all[1:]...)...)
+				f.changeDrive("nas", "first", "second", &fakeDrive{902, otherDrive})
+				f.scan()
+				f.wantPresent(append(slices.Clone(second), all[1:]...)...)
+			})
+		}
+		writeHeld := func(f *driveFixture, files ...string) {
+			held := heldFiles{}
+			for _, name := range files {
+				held.add(f.path(name))
+			}
+			writeRecord(f, func(nas *store.ScanMount) { nas.Held = held.bytes() })
+		}
+		// The other scan could not know a file that this one had yet to catalog.
+		for when, entry := range map[string]string{"after": "z.mp4", "during": "2.mp4"} {
+			t.Run("another drive "+when+" its walk, first file not cataloged, "+name, func(t *testing.T) {
+				f := scanned(t)
+				onceVisited(t, map[string]func(){entry: func() {
+					f.changeDrive("nas", "first", "second", &fakeDrive{902, otherDrive})
+					f.write(second...)
+					writeHeld(f, files[1:]...)
+					writeRecord(f, func(nas *store.ScanMount) {
+						*nas = store.ScanMount{Filesystem: otherDrive, Devices: []int64{902}, Others: []store.ScanMount{*nas}}
+					})
+				}})
+				f.scan()
+				f.scan()
+				f.wantPresent(append(slices.Clone(second), all...)...)
+			})
+		}
+		// Only one of the scans can tell that the first file is on the drive: the other
+		// one misses the drive once that file is cataloged from the folder below.
+		for who, seen := range map[string]struct {
+			entry string
+			held  []string
+		}{"the other scan": {"nas", files}, "this scan": {"2.mp4", files[1:]}} {
+			t.Run("no drive, first file known to "+who+", "+name, func(t *testing.T) {
+				f := scanned(t)
+				below, err := folderDevice(f.root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				onceVisited(t, map[string]func(){seen.entry: func() {
+					f.unmount("nas")
+					f.write(files[0])
+					f.recordAs(files[0], below)
+					writeHeld(f, seen.held...)
+				}})
+				f.scan()
+				f.changeDrive("nas", "folder", "second", &fakeDrive{902, otherDrive})
+				f.write(second...)
+				for range 2 {
+					f.scan()
+					f.wantPresent(append(slices.Clone(second), all...)...)
+				}
+			})
+		}
+		t.Run("files moved to the folder, "+name, func(t *testing.T) {
+			f := scanned(t)
+			onceVisited(t, map[string]func(){"z.mp4": func() {
+				f.changeDrive("nas", "first", "folder", nil)
+				f.write(files...)
+				scanDrive(f, files[0])
+			}})
+			f.scan()
+			f.wantPresent(all...)
+			f.remove(files[1])
+			f.scan()
+			f.wantPresent(files[0], files[2], last)
+		})
 	}
 }
 
