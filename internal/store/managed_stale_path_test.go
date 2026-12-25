@@ -235,6 +235,75 @@ func TestRestoreManagedPathOntoExternallyDeletedPath(t *testing.T) {
 			assertMediaFileState(t, st, stale.ContentFingerprint, origPath, true)
 		})
 	}
+
+	t.Run("preserves already-reactivated identical bytes row", func(t *testing.T) {
+		for _, kind := range []string{"file", "folder"} {
+			t.Run(kind, func(t *testing.T) {
+				st, root, filter := setupManagedStalePathTest(t)
+				ctx := t.Context()
+
+				dir := filepath.Join(root, "films")
+				if err := os.Mkdir(dir, 0o750); err != nil {
+					t.Fatal(err)
+				}
+				origPath := filepath.Join(dir, "harbor.mkv")
+				body := []byte("identical-harbor-bytes")
+				if err := os.WriteFile(origPath, body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				orig := versionImport("library-local", origPath, "Harbor")
+				fp, err := HashMediaFileContent(origPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				orig.ContentFingerprint = fp
+				if _, _, err := st.ImportMediaFile(ctx, orig); err != nil {
+					t.Fatal(err)
+				}
+				target := origPath
+				if kind == "folder" {
+					target = dir
+				}
+				now := time.Now().UTC().Truncate(time.Millisecond)
+				trash, err := st.DeleteManagedPath(ctx, "library-local", target, filter, now)
+				if err != nil {
+					t.Fatalf("DeleteManagedPath: %v", err)
+				}
+
+				// Recreate identical bytes at the original path and re-import
+				// (mirroring a scan), which reuses the original fingerprint and
+				// clears missing_at_ms. Then delete that replacement externally.
+				if err := os.MkdirAll(dir, 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(origPath, body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := st.ImportMediaFile(ctx, orig); err != nil {
+					t.Fatal(err)
+				}
+				assertMediaFileState(t, st, orig.ContentFingerprint, origPath, false)
+				if kind == "folder" {
+					if err := os.RemoveAll(dir); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if err := os.Remove(origPath); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				restored, err := st.RestoreManagedPath(ctx, "library-local", trash.TrashID, filter, now.Add(time.Minute))
+				if err != nil {
+					t.Fatalf("RestoreManagedPath: %v", err)
+				}
+				if restored.Path != target {
+					t.Fatalf("restored.Path = %q, want %q", restored.Path, target)
+				}
+				assertMediaFileState(t, st, orig.ContentFingerprint, origPath, false)
+			})
+		}
+	})
 }
 
 func TestBatchRenameAndExcludedSiblingPreserveMovingRows(t *testing.T) {

@@ -2309,26 +2309,25 @@ func restoreManagedMediaAliasesTx(ctx context.Context, tx *sql.Tx, paths []strin
 // file edited in place keeps its superseded row, missing, at the same path, and
 // only one row per path may be live: the last seen row is the one that was.
 // Callers invoke this only after a disk check has confirmed path did not exist
-// on disk, so any live row still at (or under) path is stale and is marked
-// missing before the deleted rows are brought back, except rows whose
+// on disk, so any live row still occupying a path being restored is stale and
+// is marked missing before that deleted row is brought back, except rows whose
 // content_fingerprint is in exclude (rows being restored across alias spellings).
+// Paths with no row matching deletedAt are left untouched so a row already
+// reactivated by a scan of identical bytes stays live.
 func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, deletedAt, now time.Time, exclude map[string]bool) error {
 	rows, err := managedMediaRows(ctx, tx, `missing_at_ms = ?`, []any{timeToMillis(deletedAt.UTC())}, path, kind, foldCase)
 	if err != nil {
 		return err
 	}
-	skip := exclude
-	if len(rows) > 0 {
-		skip = make(map[string]bool, len(exclude)+len(rows))
-		for fp := range exclude {
-			skip[fp] = true
-		}
-		for _, row := range rows {
-			skip[row.fingerprint] = true
-		}
+	if len(rows) == 0 {
+		return nil
 	}
-	if err := markStaleManagedMediaMissingTx(ctx, tx, path, kind, foldCase, now, skip); err != nil {
-		return err
+	skip := make(map[string]bool, len(exclude)+len(rows))
+	for fp := range exclude {
+		skip[fp] = true
+	}
+	for _, row := range rows {
+		skip[row.fingerprint] = true
 	}
 	restored := make(map[string]bool, len(rows))
 	for _, row := range rows {
@@ -2336,6 +2335,9 @@ func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, f
 			continue
 		}
 		restored[row.path] = true
+		if err := markStaleManagedMediaMissingTx(ctx, tx, row.path, "file", false, now, skip); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms = NULL WHERE content_fingerprint = ?`, row.fingerprint); err != nil {
 			return err
 		}
