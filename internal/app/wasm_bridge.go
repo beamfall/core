@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -632,8 +633,19 @@ func resolveWASMGrantScope(ctx context.Context, st *store.Store, pluginID sdk.ID
 	if matched == nil {
 		return store.LibraryFilter{}, "", fmt.Errorf("%w: grant %q not approved for %s", integrationhost.ErrPermissionDenied, strings.Join(kinds, "/"), pid)
 	}
+	return narrowWASMGrantFilter(ctx, st, *matched)
+}
+
+func narrowWASMGrantFilter(ctx context.Context, st *store.Store, matched store.PluginGrantRow) (store.LibraryFilter, store.ProfileID, error) {
 	if matched.AllLibraries {
-		return store.LibraryFilter{AllLibraries: true, Revealed: false}, matched.BoundProfileID, nil
+		if matched.BoundProfileID == "" {
+			return store.LibraryFilter{AllLibraries: true, Revealed: false}, "", nil
+		}
+		profileFilter, err := profileUnrevealedFilter(ctx, st, string(matched.BoundProfileID))
+		if err != nil {
+			return store.LibraryFilter{}, "", err
+		}
+		return profileFilter, matched.BoundProfileID, nil
 	}
 	if matched.BoundProfileID == "" {
 		return store.LibraryFilter{}, "", fmt.Errorf("%w: grant %q has no scope binding", integrationhost.ErrPermissionDenied, matched.Kind)
@@ -1081,24 +1093,37 @@ func (c *compositePluginSurfaceService) InvokePluginSurfaceAction(ctx context.Co
 // --- Subtitle search provider bridge ---
 
 const (
-	wasmSubtitlePrefix = "wasm-"
-	wasmWebhookPrefix  = "wasm-"
+	wasmSubtitlePrefix    = "wasm-"
+	wasmWebhookPrefix     = "wasm-"
+	wasmSubtitleMaxSlug   = 64
+	wasmWebhookMaxSlug    = 32
+	wasmSlugHashHexLength = 8
 )
 
-func wasmSubtitleProviderID(id sdk.ID) string {
-	raw := wasmSubtitlePrefix + strings.ToLower(string(id))
+func wasmPrefixedSlug(prefix string, id sdk.ID, maxLen int) string {
+	norm := strings.ToLower(strings.TrimSpace(string(id)))
+	sum := sha256.Sum256([]byte(norm))
+	suffix := "-" + hex.EncodeToString(sum[:])[:wasmSlugHashHexLength]
+	bodyMax := maxLen - len(prefix) - len(suffix)
 	var b strings.Builder
-	for i := 0; i < len(raw) && b.Len() < 64; i++ {
-		c := raw[i]
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && b.Len() > 0) {
+	b.WriteString(prefix)
+	written := 0
+	for i := 0; i < len(norm) && written < bodyMax; i++ {
+		c := norm[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && written > 0) {
 			b.WriteByte(c)
+			written++
 		}
 	}
-	slug := strings.TrimRight(b.String(), "-")
-	if slug == "" || slug == strings.TrimRight(wasmSubtitlePrefix, "-") {
-		return wasmSubtitlePrefix + "addon"
+	base := strings.TrimRight(b.String(), "-")
+	if base == "" || base == strings.TrimRight(prefix, "-") {
+		base = prefix + "addon"
 	}
-	return slug
+	return base + suffix
+}
+
+func wasmSubtitleProviderID(id sdk.ID) string {
+	return wasmPrefixedSlug(wasmSubtitlePrefix, id, wasmSubtitleMaxSlug)
 }
 
 type wasmSubtitleProvider struct {
@@ -1895,7 +1920,7 @@ func (s *wasmMatchScorer) ScoreBatch(ctx context.Context, libraryID store.Librar
 		if s.logger != nil {
 			s.logger.Warn("WASM batch match scorer failed", "plugin", s.pluginID, "library", libraryID, "error", err)
 		}
-		return make([]float64, len(candidates))
+		return nil
 	}
 	return scores
 }
@@ -1928,19 +1953,7 @@ type wasmWebhookFormatter struct {
 }
 
 func wasmWebhookFormatSlug(id sdk.ID) webhook.Format {
-	raw := "wasm-" + strings.ToLower(string(id))
-	var b strings.Builder
-	for i := 0; i < len(raw) && b.Len() < 32; i++ {
-		c := raw[i]
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && b.Len() > 0) {
-			b.WriteByte(c)
-		}
-	}
-	slug := strings.TrimRight(b.String(), "-")
-	if slug == "" {
-		return webhook.Format("wasm-addon")
-	}
-	return webhook.Format(slug)
+	return webhook.Format(wasmPrefixedSlug(wasmWebhookPrefix, id, wasmWebhookMaxSlug))
 }
 
 func (w *wasmWebhookFormatter) Format() webhook.Format {

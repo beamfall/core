@@ -1014,18 +1014,20 @@ func TestWASMBridgeEmptyHostAdapters(t *testing.T) {
 		t.Fatalf("input fallback = %v %v", withInputs.calls, withInputs.inputs)
 	}
 
-	// Webhook formatter slugs.
-	for id, want := range map[sdk.ID]string{
-		"My.Plugin":                             "wasm-myplugin",
-		"abc-":                                  "wasm-abc",
-		"averyveryveryverylongpluginidentifier": "wasm-averyveryveryverylongplugin",
-	} {
-		if got := string(wasmWebhookFormatSlug(id)); got != want {
-			t.Fatalf("wasmWebhookFormatSlug(%q) = %q, want %q", id, got, want)
-		}
+	// Webhook formatter slugs carry a deterministic hash suffix so distinct IDs
+	// that normalize alike (or share a long prefix) never collide.
+	slugA := string(wasmWebhookFormatSlug("com.example.foo"))
+	slugB := string(wasmWebhookFormatSlug("comexample.foo"))
+	if slugA == slugB || !strings.HasPrefix(slugA, "wasm-comexamplefoo-") || len(slugA) > 32 {
+		t.Fatalf("webhook slug collision or invalid shape: a=%q b=%q", slugA, slugB)
+	}
+	longA := string(wasmWebhookFormatSlug("averyveryveryverylongpluginidentifier-a"))
+	longB := string(wasmWebhookFormatSlug("averyveryveryverylongpluginidentifier-b"))
+	if longA == longB || len(longA) > 32 || len(longB) > 32 {
+		t.Fatalf("long webhook slug collision or length overflow: a=%q b=%q", longA, longB)
 	}
 	fm := &wasmWebhookFormatter{format: wasmWebhookFormatSlug("x")}
-	if fm.Format() != "wasm-x" {
+	if fm.Format() != wasmWebhookFormatSlug("x") || !strings.HasPrefix(string(fm.Format()), "wasm-x-") {
 		t.Fatalf("Format() = %q", fm.Format())
 	}
 
@@ -1039,8 +1041,13 @@ func TestWASMBridgeEmptyHostAdapters(t *testing.T) {
 	if wasmSubtitleProviderIDs(nil) != nil || len(wasmSubtitleProviderIDs(host)) != 0 {
 		t.Fatal("unexpected subtitle provider IDs")
 	}
+	subA := wasmSubtitleProviderID("com.example.foo")
+	subB := wasmSubtitleProviderID("comexample.foo")
+	if subA == subB || !strings.HasPrefix(subA, "wasm-comexamplefoo-") || len(subA) > 64 {
+		t.Fatalf("subtitle provider ID collision or invalid shape: a=%q b=%q", subA, subB)
+	}
 	sp := &wasmSubtitleProvider{host: host, pluginID: "Subs.Plugin"}
-	if sp.ID() != "wasm-subsplugin" || sp.Ready(ctx) {
+	if sp.ID() != wasmSubtitleProviderID("Subs.Plugin") || !strings.HasPrefix(sp.ID(), "wasm-subsplugin-") || sp.Ready(ctx) {
 		t.Fatalf("subtitle provider id=%q ready=%v", sp.ID(), sp.Ready(ctx))
 	}
 	if (&wasmSubtitleProvider{}).Ready(ctx) {
@@ -1183,7 +1190,8 @@ func TestWASMCatalogAdapterProfileBoundary(t *testing.T) {
 		t.Fatal("expected catalog read audit entry to record callerProfileID")
 	}
 
-	// (c) Background task (callerProfileID == "") with AllLibraries: true still accesses all unrevealed libraries (never restricted hidden lib).
+	// (c) Background task (callerProfileID == "") with AllLibraries: true and NO BoundProfileID
+	// still accesses all unrevealed libraries (never restricted hidden lib).
 	bgItems, err := a.SearchMedia(ctx, wasmTestPluginID, "", "Zephyr", 10)
 	if err != nil {
 		t.Fatal(err)
@@ -1195,6 +1203,31 @@ func TestWASMCatalogAdapterProfileBoundary(t *testing.T) {
 		if it.ID == string(f.hidden.ID) {
 			t.Fatalf("background SearchMedia leaked restricted item %s", it.ID)
 		}
+	}
+
+	// (d) AllLibraries: true + BoundProfileID != "" is rejected by the store AND,
+	// as defense-in-depth, narrowWASMGrantFilter never widens it beyond BoundProfileID.
+	if err := f.st.SetPluginGrant(ctx, store.PluginGrantRow{
+		PluginID: wasmTestPluginID, Kind: integrationhost.PermReadCatalog, Approved: true,
+		BoundProfileID: f.profile.ID, AllLibraries: true,
+	}, time.Now()); !errors.Is(err, store.ErrGrantScopeConflict) {
+		t.Fatalf("SetPluginGrant(AllLibraries+BoundProfileID) = %v, want ErrGrantScopeConflict", err)
+	}
+	narrowed, boundProf, err := narrowWASMGrantFilter(ctx, f.st, store.PluginGrantRow{
+		PluginID: wasmTestPluginID, Kind: integrationhost.PermReadCatalog, Approved: true,
+		BoundProfileID: f.profile.ID, AllLibraries: true,
+	})
+	if err != nil || narrowed.AllLibraries || narrowed.Revealed || boundProf != f.profile.ID || narrowed.ViewerProfileID != f.profile.ID {
+		t.Fatalf("narrowWASMGrantFilter(AllLibraries+BoundProfileID) = (%+v, %q, %v)", narrowed, boundProf, err)
+	}
+	if len(narrowed.AllowedIDs) != 1 || narrowed.AllowedIDs[0] != f.lib.ID {
+		t.Fatalf("narrowWASMGrantFilter allowed libs = %v, want [%s]", narrowed.AllowedIDs, f.lib.ID)
+	}
+	if _, err := f.st.Media(ctx, f.otherMedia.ID, narrowed); err == nil {
+		t.Fatal("narrowed grant allowed reading otherLib media")
+	}
+	if _, err := f.st.Media(ctx, f.hidden.ID, narrowed); err == nil {
+		t.Fatal("narrowed grant allowed reading restricted hidden media")
 	}
 
 	// (b) Mismatched boundProfile != callerProfileID fails closed with ErrPermissionDenied.
@@ -1552,13 +1585,15 @@ func TestWASMHotReloaderUpdatesSubtitleAndWebhookRegistries(t *testing.T) {
 		webhooks:  whMgr,
 	}
 
+	wantSubID := wasmSubtitleProviderID("alpha-addon")
+	wantHookFmt := wasmWebhookFormatSlug("alpha-addon")
 	stageTestWASMBFP(t, inv, "alpha-addon", "1.0.0", []string{"subtitle", "webhook", "outbound"}, wasmBytes)
 	res, err := reloader.ApplyStagedPlugins(ctx)
 	if err != nil || !res.Applied {
 		t.Fatalf("ApplyStagedPlugins(alpha) = (%+v, %v)", res, err)
 	}
-	if !slices.Contains(subReg.IDs(), "wasm-alpha-addon") {
-		t.Fatalf("expected wasm-alpha-addon in subtitle registry, got %v", subReg.IDs())
+	if !slices.Contains(subReg.IDs(), wantSubID) {
+		t.Fatalf("expected %s in subtitle registry, got %v", wantSubID, subReg.IDs())
 	}
 	subStatuses := subSvc.Status(ctx)
 	hasBuiltin := false
@@ -1571,22 +1606,22 @@ func TestWASMHotReloaderUpdatesSubtitleAndWebhookRegistries(t *testing.T) {
 		t.Fatalf("built-in opensubtitles lost after hot reload: %+v", subStatuses)
 	}
 	whFormats := whMgr.Formats()
-	if !slices.Contains(whFormats, webhook.Format("static-fmt")) || !slices.Contains(whFormats, webhook.Format("wasm-alpha-addon")) {
+	if !slices.Contains(whFormats, webhook.Format("static-fmt")) || !slices.Contains(whFormats, wantHookFmt) {
 		t.Fatalf("unexpected webhook formats after hot reload: %v", whFormats)
 	}
 
-	// Disable alpha-addon and apply: wasm-alpha-addon is dropped, built-ins remain intact.
+	// Disable alpha-addon and apply: alpha-addon entries are dropped, built-ins remain intact.
 	if err := st.SetPluginActivation(ctx, "alpha-addon", false, time.Now().UTC()); err != nil {
 		t.Fatalf("SetPluginActivation: %v", err)
 	}
 	if _, err := reloader.ApplyStagedPlugins(ctx); err != nil {
 		t.Fatalf("ApplyStagedPlugins(disable alpha): %v", err)
 	}
-	if slices.Contains(subReg.IDs(), "wasm-alpha-addon") {
-		t.Fatalf("expected wasm-alpha-addon removed from subtitle registry, got %v", subReg.IDs())
+	if slices.Contains(subReg.IDs(), wantSubID) {
+		t.Fatalf("expected %s removed from subtitle registry, got %v", wantSubID, subReg.IDs())
 	}
-	if slices.Contains(whMgr.Formats(), webhook.Format("wasm-alpha-addon")) {
-		t.Fatalf("expected wasm-alpha-addon removed from webhook formats, got %v", whMgr.Formats())
+	if slices.Contains(whMgr.Formats(), wantHookFmt) {
+		t.Fatalf("expected %s removed from webhook formats, got %v", wantHookFmt, whMgr.Formats())
 	}
 	if !slices.Contains(whMgr.Formats(), webhook.Format("static-fmt")) {
 		t.Fatalf("static-fmt should remain intact after wasm unload: %v", whMgr.Formats())

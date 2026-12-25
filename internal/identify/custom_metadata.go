@@ -74,14 +74,23 @@ func (s *Service) HasCustomMetadataProvider(pluginID string) bool {
 	return src != nil && pluginID != "" && src.HasMetadataProvider(pluginID)
 }
 
-func (s *Service) usesCustomMetadata(pluginID, scraperID string) bool {
+func (s *Service) customMetadataFor(pluginID, scraperID string) (CustomMetadataSource, bool) {
 	if pluginID == "" {
-		return false
+		return nil, false
 	}
 	if scraperID != "" && scraperID != pluginID && scraperID != DefaultCustomMetadataScraperID {
-		return false
+		return nil, false
 	}
-	return s.HasCustomMetadataProvider(pluginID)
+	src := s.customMetadataSource()
+	if src == nil || !src.HasMetadataProvider(pluginID) {
+		return nil, false
+	}
+	return src, true
+}
+
+func (s *Service) usesCustomMetadata(pluginID, scraperID string) bool {
+	_, ok := s.customMetadataFor(pluginID, scraperID)
+	return ok
 }
 
 func effectiveCustomScraperID(scraperID string) string {

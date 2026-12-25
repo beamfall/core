@@ -34,13 +34,14 @@ import {
   type ThemeInfo,
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import { useRegister } from "@/lib/register";
 import {
   isThemeRejection,
   type ResolvedTheme,
   THEME_SCHEMES,
   type ThemeRepair,
 } from "@/lib/theme/resolver";
-import { THEME_PREF_KEYS } from "@/lib/theme/runtime";
+import { isPluginSkinId, THEME_PREF_KEYS } from "@/lib/theme/runtime";
 import {
   clampName,
   isEditable,
@@ -101,10 +102,9 @@ const MOOD_LABELS: Record<Mood, StringKey> = {
 };
 
 const NO_SERVER_LAYER: ServerThemeInfo = { document: "", accentColor: "" };
-const PLUGIN_SKIN_PREFIX = "bfp:";
 
 function isPluginSkin(themeID?: string): boolean {
-  return typeof themeID === "string" && themeID.startsWith(PLUGIN_SKIN_PREFIX);
+  return isPluginSkinId(themeID);
 }
 
 /** The draft being edited: a stored theme (`themeID`) or a new one not yet saved. */
@@ -130,6 +130,7 @@ function errorText(err: unknown): string {
 
 export function ThemeStudioPage() {
   const t = useT();
+  const { setPreset, setSavedTheme } = useRegister();
   const [themes, setThemes] = useState<ThemeInfo[] | null>(null);
   const [server, setServer] = useState<ServerThemeInfo>(NO_SERVER_LAYER);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -199,11 +200,16 @@ export function ThemeStudioPage() {
   const applyPluginSkin = async () => {
     const themeID = draft?.themeID;
     if (!themeID || !isPluginSkin(themeID)) return;
+    const skin = themes?.find((theme) => theme.themeID === themeID);
     setBusy(true);
     setError("");
     try {
-      await setClientPref(THEME_PREF_KEYS.preset, themeID);
       await setClientPref(THEME_PREF_KEYS.selected, "");
+      await setClientPref(THEME_PREF_KEYS.preset, themeID);
+      if (skin) {
+        setPreset(themeID);
+        setSavedTheme({ id: themeID, document: skin.document });
+      }
       setThemes((list) =>
         (list ?? []).map((theme) => ({
           ...theme,

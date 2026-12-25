@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as tooltip from "@/components/ui/tooltip";
+import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import {
   fetchEntity,
   fetchItemState,
@@ -14,7 +15,6 @@ import {
   fetchSubscriptionFollow,
   setFollow,
 } from "@/lib/graphql";
-import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { fetchMediaRows, type MediaRow } from "@/lib/graphql/browse";
 import { fetchPluginSurfaces, queryPluginSurface } from "@/lib/graphql/pluginSurfaces";
 import type { EntityInfo, Layout, Section, SourceItem } from "@/lib/graphql/types";

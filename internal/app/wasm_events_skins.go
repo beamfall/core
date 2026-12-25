@@ -181,7 +181,6 @@ func (q *wasmEventQueue) Stop(ctx context.Context) error {
 		if cancel != nil {
 			cancel()
 		}
-		<-done
 		return ctx.Err()
 	}
 }

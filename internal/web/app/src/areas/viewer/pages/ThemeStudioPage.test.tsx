@@ -11,6 +11,7 @@ import {
   setClientPref,
 } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
+import { RegisterProvider } from "@/lib/register";
 import { ThemeStudioPage } from "./ThemeStudioPage";
 
 vi.mock("@/components/chrome/AppShell", () => ({
@@ -25,6 +26,7 @@ vi.mock("@/lib/graphql", () => ({
 }));
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.mocked(fetchServerDefaultTheme).mockResolvedValue({ document: "", accentColor: "" });
   vi.mocked(setClientPref).mockResolvedValue({ key: "theme.preset" });
 });
@@ -34,7 +36,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("renders bfp plugin skins read-only and applies via theme.preset", async () => {
+it("renders bfp plugin skins read-only and applies immediately via theme.preset", async () => {
   vi.mocked(fetchThemes).mockResolvedValue([
     {
       themeID: "bfp:demo.pack:sunset",
@@ -59,9 +61,11 @@ it("renders bfp plugin skins read-only and applies via theme.preset", async () =
 
   render(
     <I18nProvider>
-      <MemoryRouter>
-        <ThemeStudioPage />
-      </MemoryRouter>
+      <RegisterProvider>
+        <MemoryRouter>
+          <ThemeStudioPage />
+        </MemoryRouter>
+      </RegisterProvider>
     </I18nProvider>,
   );
 
@@ -73,8 +77,9 @@ it("renders bfp plugin skins read-only and applies via theme.preset", async () =
 
   fireEvent.click(screen.getByRole("button", { name: /apply skin/i }));
   await waitFor(() => {
-    expect(setClientPref).toHaveBeenNthCalledWith(1, "theme.preset", "bfp:demo.pack:sunset");
-    expect(setClientPref).toHaveBeenNthCalledWith(2, "theme.selected", "");
+    expect(setClientPref).toHaveBeenNthCalledWith(1, "theme.selected", "");
+    expect(setClientPref).toHaveBeenNthCalledWith(2, "theme.preset", "bfp:demo.pack:sunset");
+    expect(document.documentElement.style.getPropertyValue("--theme-dark-bg-root")).toBe("#101018");
   });
   expect(saveTheme).not.toHaveBeenCalled();
   expect(deleteTheme).not.toHaveBeenCalled();

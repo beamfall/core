@@ -21,7 +21,6 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import * as directory from "@/lib/circleDirectory";
-import { fetchPluginSurfaces, queryPluginSurface } from "@/lib/graphql/pluginSurfaces";
 import {
   calibrateWatchPartyClock,
   fetchClientPrefs,
@@ -36,6 +35,7 @@ import {
   fetchSubscriptionEntries,
   refreshMediaMetadata,
 } from "@/lib/graphql";
+import { fetchPluginSurfaces, queryPluginSurface } from "@/lib/graphql/pluginSurfaces";
 import type { GenericMediaInfo, Section, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { clearViewerCache, readViewerCache, writeViewerCache } from "@/lib/viewerCache";

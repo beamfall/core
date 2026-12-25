@@ -3,7 +3,7 @@ import { fetchThemes } from "@/lib/graphql/themes";
 import { fetchClientPrefs } from "@/lib/graphql/viewer";
 import { useRegister } from "@/lib/register";
 import { useSession } from "@/lib/session";
-import { isAccent, isPresetId, THEME_PREF_KEYS } from "./runtime";
+import { isAccent, isPluginSkinId, isPresetId, THEME_PREF_KEYS } from "./runtime";
 import { THEME_DEFAULT_PRESET } from "./theme.generated";
 
 /**
@@ -30,15 +30,27 @@ export function ThemePrefsSync() {
       const prefs = await fetchClientPrefs();
       const value = (key: string) => prefs.find((pref) => pref.key === key)?.value ?? "";
       const selected = value(THEME_PREF_KEYS.selected);
-      const saved = selected
-        ? (await fetchThemes()).find((theme) => theme.themeID === selected)
-        : undefined;
-      if (cancelled || choiceRef.current !== choiceAtStart) return;
       const storedPreset = value(THEME_PREF_KEYS.preset);
       const storedAccent = value(THEME_PREF_KEYS.accent);
-      setPreset(isPresetId(storedPreset) ? storedPreset : THEME_DEFAULT_PRESET);
+      const needsThemes = Boolean(selected) || isPluginSkinId(storedPreset);
+      const themeList = needsThemes ? await fetchThemes() : [];
+      const saved = selected ? themeList.find((theme) => theme.themeID === selected) : undefined;
+      const pluginSkin =
+        !saved && isPluginSkinId(storedPreset)
+          ? themeList.find((theme) => theme.themeID === storedPreset)
+          : undefined;
+      if (cancelled || choiceRef.current !== choiceAtStart) return;
       setAccent(isAccent(storedAccent) ? storedAccent : "");
-      setSavedTheme(saved ? { id: saved.themeID, document: saved.document } : null);
+      if (saved) {
+        setPreset(isPresetId(storedPreset) ? storedPreset : THEME_DEFAULT_PRESET);
+        setSavedTheme({ id: saved.themeID, document: saved.document });
+      } else if (pluginSkin) {
+        setPreset(pluginSkin.themeID);
+        setSavedTheme({ id: pluginSkin.themeID, document: pluginSkin.document });
+      } else {
+        setPreset(isPresetId(storedPreset) ? storedPreset : THEME_DEFAULT_PRESET);
+        setSavedTheme(null);
+      }
     })().catch(() => {});
     return () => {
       cancelled = true;

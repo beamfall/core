@@ -390,8 +390,8 @@ func (s *Service) search(ctx context.Context, pluginID, scraperID, query string,
 	if strings.TrimSpace(query) == "" && mediaID == "" {
 		return nil, errors.New("identify: query or media ID is required")
 	}
-	if s.usesCustomMetadata(pluginID, scraperID) {
-		return s.searchCustomMetadata(ctx, s.customMetadataSource(), pluginID, query, mediaID, year)
+	if src, ok := s.customMetadataFor(pluginID, scraperID); ok {
+		return s.searchCustomMetadata(ctx, src, pluginID, query, mediaID, year)
 	}
 	_, spec, err := s.spec(pluginID, scraperID)
 	if err != nil {
@@ -524,8 +524,8 @@ func (s *Service) PreviewLookup(ctx context.Context, pluginID, scraperID, candid
 // sequence and index an absolute-numbered file was placed on through the
 // candidate's absolute order (CORE-0362), nil otherwise.
 func (s *Service) lookup(ctx context.Context, pluginID, scraperID, candidateID string, mediaID store.MediaID, ordinal *store.MediaOrdinal, clearOrdinal bool) (bundle plugin.Bundle, spec plugin.ScraperSpec, result scrape.Result, placed *store.MediaOrdinal, err error) {
-	if s.usesCustomMetadata(pluginID, scraperID) {
-		result, _, _, err = s.lookupCustomMetadata(ctx, s.customMetadataSource(), pluginID, scraperID, candidateID, mediaID)
+	if src, ok := s.customMetadataFor(pluginID, scraperID); ok {
+		result, _, _, err = s.lookupCustomMetadata(ctx, src, pluginID, scraperID, candidateID, mediaID)
 		if err != nil {
 			return plugin.Bundle{}, plugin.ScraperSpec{}, scrape.Result{}, nil, err
 		}
@@ -1078,7 +1078,7 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 			ctx = store.WithArtworkOwner(ctx, owner)
 		}
 	}
-	isCustom := s.usesCustomMetadata(pluginID, scraperID)
+	customSrc, isCustom := s.customMetadataFor(pluginID, scraperID)
 	var (
 		bundle            plugin.Bundle
 		spec              plugin.ScraperSpec
@@ -1091,7 +1091,7 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 	effectiveScraperID := scraperID
 	if isCustom {
 		effectiveScraperID = effectiveCustomScraperID(scraperID)
-		result, customFields, customExternalIDs, err = s.lookupCustomMetadata(ctx, s.customMetadataSource(), pluginID, scraperID, candidateID, mediaID)
+		result, customFields, customExternalIDs, err = s.lookupCustomMetadata(ctx, customSrc, pluginID, scraperID, candidateID, mediaID)
 		spec = plugin.ScraperSpec{ID: effectiveScraperID}
 	} else {
 		bundle, spec, result, placed, err = s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, edit.OperatorOrdinal, edit.ClearOrdinal)
