@@ -65,3 +65,32 @@ func TestScanSettleWaitIsCancelable(t *testing.T) {
 		t.Fatalf("settled or future files waited: %v, %v", waited, err)
 	}
 }
+
+// A file dated far ahead of the clock is imported: its date is wrong, not
+// recent. One dated a little ahead may still be growing on a share whose clock
+// runs fast.
+func TestScanImportsAFileDatedInTheFuture(t *testing.T) {
+	root := t.TempDir()
+	clock := time.Now()
+	stubNow(t, clock)
+	for name, at := range map[string]time.Time{
+		"camera.mp4": clock.AddDate(10, 0, 0),
+		"share.mp4":  clock.Add(time.Minute),
+	} {
+		if err := os.Chtimes(writeScanFile(t, root, name, []byte(name)), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := storetest.Open(t)
+	// The preview plans what the scan then does.
+	if preview, err := PreviewRoots(context.Background(), st, "library-local", []string{root}, 10, ImagesBesideMedia); err != nil || preview.Adds != 1 {
+		t.Fatalf("preview = %+v, %v, want one add", preview, err)
+	}
+	result, err := Scan(context.Background(), st, nil, nil, nil, nil, nil, Request{LibraryID: "library-local", Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 || filepath.Base(result.Files[0].Path) != "camera.mp4" {
+		t.Fatalf("imported %+v, want camera.mp4 only", result.Files)
+	}
+}

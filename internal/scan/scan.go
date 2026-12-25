@@ -297,6 +297,18 @@ var sampleScanFile = store.SampleMediaFileContentChecked
 // a file still growing is left for a later one.
 const stabilityWindow = 5 * time.Second
 
+// clockAheadLimit is how far ahead of the clock a modification time may be and
+// still mean a file being written, as on a share whose own clock runs fast.
+// Beyond it the date is simply wrong, as a camera with a bad clock leaves it,
+// and waiting for it would keep the file out for days or years.
+const clockAheadLimit = 24 * time.Hour
+
+// settledAt reports whether a file modified at modTime counts as finished.
+func settledAt(modTime time.Time) bool {
+	age := now().Sub(modTime)
+	return age >= stabilityWindow || age < -clockAheadLimit
+}
+
 // settleSleep waits out part of the stability window; tests replace it.
 var settleSleep = func(ctx context.Context, wait time.Duration) error {
 	timer := time.NewTimer(wait)
