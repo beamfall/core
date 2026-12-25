@@ -2177,7 +2177,7 @@ func updateManagedMediaPathAliasesTx(ctx context.Context, tx *sql.Tx, oldPaths, 
 			exclude[row.fingerprint] = true
 		}
 	}
-	for i := range count {
+	for i := 0; i < len(oldPaths) && i < len(newPaths); i++ {
 		if err := updateManagedMediaPathsTx(ctx, tx, oldPaths[i], newPaths[i], kind, srcFoldCase, dstFoldCase, now, exclude); err != nil {
 			return err
 		}

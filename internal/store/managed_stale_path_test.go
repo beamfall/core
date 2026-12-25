@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -667,12 +668,7 @@ func TestBatchRenameAndExcludedSiblingPreserveMovingRows(t *testing.T) {
 		if err := os.WriteFile(origPath, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		f, err := os.Open(origPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sampleFP, err := SampleMediaFileContentAt(ctx, f, int64(len(data)))
-		_ = f.Close()
+		sampleFP, err := SampleMediaFileContentAt(ctx, bytes.NewReader(data), int64(len(data)))
 		if err != nil {
 			t.Fatal(err)
 		}
