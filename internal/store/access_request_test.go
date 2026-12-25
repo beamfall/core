@@ -185,6 +185,38 @@ func TestAccessRequestTTLSuppression(t *testing.T) {
 	}
 }
 
+// TestAccessRequestAskAgainAfterTTL: once a request goes unanswered past its
+// TTL, asking again raises a new request an adult can answer.
+func TestAccessRequestAskAgainAfterTTL(t *testing.T) {
+	st, ctx := accStore(t)
+	first, err := st.CreateAccessRequest(ctx, AccessRequestInput{
+		ProfileID: accProfile, MediaID: accMedia, Now: accNow,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := first.TTLExpiresAt
+	second, err := st.CreateAccessRequest(ctx, AccessRequestInput{
+		ProfileID: accProfile, MediaID: accMedia, Now: after,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ID == first.ID || !second.TTLExpiresAt.After(after) {
+		t.Fatalf("asking again returned %+v, want a new request", second)
+	}
+	if _, err := st.ResolveAccessRequest(ctx, second.ID, accAdult, AccessVerdictGranted, after); err != nil {
+		t.Fatalf("approve the new request: %v", err)
+	}
+	old, err := st.AccessRequestByID(ctx, first.ID, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Status != AccessResolved || old.Verdict != AccessVerdictSuppressed {
+		t.Fatalf("expired request = %+v, want suppressed", old)
+	}
+}
+
 // TestPendingAccessRequestsForProfile covers the adult inbox (all pending) and
 // the managed-Profile self-view (own pending only).
 func TestPendingAccessRequestsForProfile(t *testing.T) {

@@ -102,8 +102,9 @@ func randomAccessRequestID() (string, error) {
 // CreateAccessRequest records a new pending access request and returns it. If
 // a pending request already exists for the (profile, media) pair, the existing
 // row is returned (idempotent dedup — the unique partial index surfaces the
-// conflict; the caller treats both cases as "request is pending"). TTL defaults
-// to DefaultAccessRequestTTL when zero.
+// conflict; the caller treats both cases as "request is pending"). A request
+// whose TTL has passed is suppressed first, so asking again starts a new one.
+// TTL defaults to DefaultAccessRequestTTL when zero.
 func (s *Store) CreateAccessRequest(ctx context.Context, in AccessRequestInput) (AccessRequest, error) {
 	if in.ProfileID == "" {
 		return AccessRequest{}, ValidationError("profile ID is required")
@@ -129,15 +130,32 @@ func (s *Store) CreateAccessRequest(ctx context.Context, in AccessRequestInput) 
 	if err := s.guardLocked(); err != nil {
 		return AccessRequest{}, err
 	}
-	_, err = s.catalogW.ExecContext(ctx, `
+	tx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		return AccessRequest{}, err
+	}
+	defer tx.Rollback()
+	// An unanswered request past its TTL can no longer be answered, so it must
+	// not stand in for the new one.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE access_request
+		SET status = ?, verdict = ?
+		WHERE profile_id = ? AND media_id = ? AND status = ? AND ttl_expires_at_ms <= ?
+	`, string(AccessResolved), string(AccessVerdictSuppressed),
+		string(in.ProfileID), string(in.MediaID), string(AccessPending), timeToMillis(now)); err != nil {
+		return AccessRequest{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO access_request
 			(id, profile_id, media_id, status, verdict, created_at_ms,
 			 ttl_expires_at_ms, responder_profile_id)
 		VALUES (?, ?, ?, ?, '', ?, ?, '')
 		ON CONFLICT DO NOTHING
 	`, id, string(in.ProfileID), string(in.MediaID), string(AccessPending),
-		timeToMillis(now), timeToMillis(expires))
-	if err != nil {
+		timeToMillis(now), timeToMillis(expires)); err != nil {
+		return AccessRequest{}, err
+	}
+	if err := tx.Commit(); err != nil {
 		return AccessRequest{}, err
 	}
 	// If the INSERT was a no-op (conflict), return the existing pending row.
