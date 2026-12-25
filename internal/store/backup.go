@@ -1901,6 +1901,10 @@ func verifyBackupSnapshotFile(snapshot BackupDatabaseSnapshot, path string) erro
 // operationalFileListed runs before each listed file is read; tests set it.
 var operationalFileListed = func(string) {}
 
+// liveIdentityBeforeHash runs after entry.Info() and before hashing a file in
+// liveIdentityChecksums; tests set it to exercise late file deletion.
+var liveIdentityBeforeHash = func(string) {}
+
 func snapshotOperationalFiles(dataDir, partialDir, finalDir string) (map[string]BackupOperationalFile, error) {
 	files := map[string]BackupOperationalFile{}
 	for _, root := range []string{"config", "integration-state", "integrations", "managed-subtitles", "secrets", "tls"} {
@@ -2213,6 +2217,7 @@ func liveIdentityChecksums(dataDir string) (map[string]string, error) {
 			if !info.Mode().IsRegular() {
 				return fmt.Errorf("restore identity path is not a regular file: %s", rel)
 			}
+			liveIdentityBeforeHash(rel)
 			_, checksum, err := fileSizeAndSHA256(path)
 			if os.IsNotExist(err) {
 				return nil
