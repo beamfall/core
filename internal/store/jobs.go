@@ -175,6 +175,70 @@ func (s *Store) EnqueueJob(ctx context.Context, job Job) (Job, error) {
 	return s.enqueueJobSQL(ctx, normalized)
 }
 
+// EnqueueJobForChange is EnqueueJob for a caller whose job must see a change
+// made just before the call, such as a new file under a scanned folder. An
+// equal job still queued will see it. One already claimed may have passed it,
+// so that job is marked to be queued once more when it completes; any number of
+// changes during one job cost one more run.
+func (s *Store) EnqueueJobForChange(ctx context.Context, job Job) (Job, error) {
+	normalized, err := normalizeNewJob(job)
+	if err != nil {
+		return Job{}, err
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return Job{}, err
+	}
+	tx, err := s.eventsW.BeginTx(ctx, nil)
+	if err != nil {
+		return Job{}, err
+	}
+	defer tx.Rollback()
+	active, err := enqueueJobTx(ctx, tx, normalized)
+	if err != nil {
+		return Job{}, err
+	}
+	if active.ID != normalized.ID {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE job SET payload_json = json_set(payload_json, '`+jobRunAgainPath+`', json('true'))
+			WHERE id = ? AND status IN ('running', 'yielded')
+		`, active.ID); err != nil {
+			return Job{}, err
+		}
+	}
+	if err := s.commitOutboxTx(tx); err != nil {
+		return Job{}, err
+	}
+	s.notifyJobEnqueued()
+	return active, nil
+}
+
+// jobRunAgainPath marks, in a claimed job's payload, that an equal job must be
+// queued when this one completes (EnqueueJobForChange).
+const jobRunAgainPath = "$.runAgain"
+
+// runAgainJobTx returns the job to queue after a completed job that was marked
+// to run again. ok is false for a job that was not.
+func runAgainJobTx(ctx context.Context, tx *sql.Tx, id JobID, now time.Time) (next Job, ok bool, err error) {
+	next.CreatedAt = now
+	var dedupe sql.NullString
+	err = tx.QueryRowContext(ctx, `
+		SELECT kind, class, priority, dedupe_key, json_remove(payload_json, '`+jobRunAgainPath+`')
+		FROM job WHERE id = ? AND json_extract(payload_json, '`+jobRunAgainPath+`') = 1
+	`, id).Scan(&next.Kind, &next.Class, &next.Priority, &dedupe, &next.Payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Job{}, false, nil
+	}
+	if err != nil {
+		return Job{}, false, err
+	}
+	next.DedupeKey = dedupe.String
+	next, err = normalizeNewJob(next)
+	return next, err == nil, err
+}
+
 // verifyLiveJobLease reports whether leaseOwner is still THE live lease for id,
 // under the same predicate every fenced job mutation carries
 // (jobLiveLeaseClause). It is the ownership-succession check that
@@ -1208,7 +1272,25 @@ func (s *Store) finishJobSQL(ctx context.Context, id JobID, leaseOwner string, s
 	if err := appendJobEventSQL(ctx, tx, id, now, string(status), `{"status":"`+string(status)+`"}`); err != nil {
 		return err
 	}
-	return s.commitOutboxTx(tx)
+	again := false
+	if status == JobStatusCompleted {
+		var next Job
+		if next, again, err = runAgainJobTx(ctx, tx, id, now); err != nil {
+			return err
+		}
+		if again {
+			if _, err := enqueueJobTx(ctx, tx, next); err != nil {
+				return err
+			}
+		}
+	}
+	if err := s.commitOutboxTx(tx); err != nil {
+		return err
+	}
+	if again {
+		s.notifyJobEnqueued()
+	}
+	return nil
 }
 
 func (s *Store) cancelJobSQL(ctx context.Context, id JobID, now time.Time) (JobStatus, error) {
