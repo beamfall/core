@@ -90,22 +90,32 @@ func (s *Sessions) startErrorLocked(ctx context.Context, start *encoderStart) er
 	return ctx.Err()
 }
 
+func (s *Sessions) slotsFitLocked(h, victim *hlsSession) bool {
+	live := s.admittedCount()
+	if victim != nil {
+		live -= s.charges[victim]
+	}
+	return live == 0 || live+sessionSlotCost(h) <= s.cap
+}
+
 func (s *Sessions) admitEncoderLocked(start *encoderStart, now time.Time) (*sessionTeardown, error) {
 	h := start.session
 	if !s.profileAllowsLocked(start) {
 		return nil, ErrTranscodeCapacity
 	}
-	cost := sessionSlotCost(h)
-	live := s.admittedCount()
-	if (live == 0 || live+cost <= s.cap) && (h.degraded || s.limitsFitLocked(h, nil)) {
+	if s.slotsFitLocked(h, nil) && (h.degraded || s.limitsFitLocked(h, nil)) {
 		s.reserveEncoderLocked(h)
 		return nil, nil
 	}
-	if live <= s.cap || h.degraded {
-		if victim := s.preemptableLocked(h.key, h.priority, now); victim != nil && (h.degraded || s.limitsFitLocked(h, victim)) {
-			victim.run.transfer = start
-			return s.transitionLocked(victim, detachSession{cleanupOnRelease: true}).teardown, nil
+	var fits func(*hlsSession) bool
+	if !h.degraded {
+		fits = func(victim *hlsSession) bool {
+			return s.slotsFitLocked(h, victim) && s.limitsFitLocked(h, victim)
 		}
+	}
+	if victim := s.preemptableMatchingLocked(h.key, h.priority, now, fits); victim != nil {
+		victim.run.transfer = start
+		return s.transitionLocked(victim, detachSession{cleanupOnRelease: true}).teardown, nil
 	}
 	if h.degraded {
 		s.reserveEncoderLocked(h)
@@ -307,7 +317,7 @@ func (s *Sessions) childReapedLocked(run *encoderRun) {
 		s.releaseEncoderLocked(h)
 	}
 	if target := run.transfer; target != nil && s.liveStartLocked(target) && target.ctx.Err() == nil &&
-		(target.session.degraded || (s.admittedCount() < s.cap && s.limitsFitLocked(target.session, nil))) && s.profileAllowsLocked(target) {
+		(target.session.degraded || (s.slotsFitLocked(target.session, nil) && s.limitsFitLocked(target.session, nil))) && s.profileAllowsLocked(target) {
 		s.reserveEncoderLocked(target.session)
 	}
 	close(run.reaped)
