@@ -234,3 +234,38 @@ func TestLibraryPagesIgnoreTheHomePreference(t *testing.T) {
 		t.Fatalf("library layout = %v, want the default Home order with every shelf", ids)
 	}
 }
+
+// A saved random shelf must reach clients as a home-shelf Source, which the
+// server reseeds over time. A bare random Source without a seed keeps one order
+// for good.
+func TestSavedRandomShelfKeepsItsReshufflingSource(t *testing.T) {
+	ctx := context.Background()
+	service, authService := newTestService(t)
+	scope := homeScope(t, authService, "session-default")
+	cfg := store.DefaultHomeConfig()
+	cfg.Shelves = append(cfg.Shelves, store.HomeShelf{
+		ID: "discover", Title: "Discover",
+		Source: store.HomeShelfSource{Type: "builtin", BuiltinKind: "random"},
+	})
+	if _, err := service.SaveHomeConfig(ctx, scope, cfg); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := service.Document(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, layout := range doc.Layouts {
+		if layout.ID != HomeLayoutID {
+			continue
+		}
+		for _, section := range layout.Sections {
+			if section.ID == "discover" {
+				if section.Source.Kind != "home-shelf" || section.Source.Value != "discover" {
+					t.Fatalf("random shelf source = %+v, want home-shelf discover", section.Source)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("random shelf missing from Home")
+}
