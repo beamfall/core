@@ -28,6 +28,11 @@ const opKindMergeEntity = "merge-entity"
 // that a historical merge snapshot would otherwise overwrite.
 const ErrOperatorRelationUndoConflict = ValidationError("entity merge undo would replace a later operator relation edit")
 
+// ErrLaterEntityMergeUndoConflict indicates a later un-undone entity merge
+// touched either the winner or loser of this batch, so undoing out of order
+// would drop or duplicate relations.
+const ErrLaterEntityMergeUndoConflict = ValidationError("an entity in this merge was part of a later merge; undo that merge first")
+
 // entityRelationRow is one entity_relation row captured for the merge journal:
 // every column, so undo re-inserts it verbatim. Exactly one of ToEntityID /
 // ToMediaID is non-empty (the table's CHECK); SortOrder is nil when unordered
@@ -317,7 +322,7 @@ func (s *Store) undoEntityMergeBatch(ctx context.Context, batchID string, filter
 		if !ok {
 			continue
 		}
-		if err := undoMergeEntityItemTx(ctx, tx, s, item, live); err != nil {
+		if err := undoMergeEntityItemTx(ctx, tx, s, batchID, item, live); err != nil {
 			return BulkOpBatch{}, err
 		}
 		reverted++
@@ -433,7 +438,7 @@ func batchEntityItems(ctx context.Context, db *sql.DB, batchID string) ([]opBatc
 // inside the undo transaction: delete every relation row now touching the winner
 // or loser, re-insert both entities' journaled prior rows verbatim, un-trash the
 // loser, and resync its FTS document. Visibility was re-confirmed by UndoBatch.
-func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, item opBatchEntityItem, live LibraryFilter) error {
+func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, batchID string, item opBatchEntityItem, live LibraryFilter) error {
 	var state entityMergeItemState
 	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
 		return err
@@ -449,6 +454,36 @@ func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, item opBat
 	// Undo rewrites the winner's relations too, so a hidden winner refuses.
 	if _, err := undoEntityTargetTx(ctx, tx, winnerID, live); err != nil {
 		return err
+	}
+
+	// Undoing an earlier merge out of order while a later merge touching either
+	// entity is still active would wipe the later merge's relations or leave
+	// live relations attached to a trashed winner.
+	var laterMerge bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM op_batch b
+			JOIN op_batch_entity_item i ON i.batch_id = b.id
+			WHERE b.rowid > (SELECT rowid FROM op_batch WHERE id = ?)
+			  AND b.kind = ?
+			  AND b.undone_at_ms = 0
+			  AND (i.entity_id IN (?, ?) OR json_extract(i.prior_state, '$.winner') IN (?, ?))
+		)
+	`, batchID, opKindMergeEntity, loserID, winnerID, loserID, winnerID).Scan(&laterMerge); err != nil {
+		return err
+	}
+	if laterMerge {
+		return ErrLaterEntityMergeUndoConflict
+	}
+	var winnerTrashed bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT trashed_at_ms IS NOT NULL FROM entity WHERE id = ?
+	`, winnerID).Scan(&winnerTrashed); err != nil {
+		return err
+	}
+	if winnerTrashed {
+		return ValidationError("entity merge winner is in Trash; restore it before undoing the merge")
 	}
 
 	// A later operator write wins over this historical snapshot, including
