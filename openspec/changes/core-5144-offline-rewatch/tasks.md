@@ -6,7 +6,8 @@
 
 ## 2. Tests
 
-- [x] 2.1 Store: two finishes, resend, delivery order, known finishes, unfinished rewatch, rebuild
+- [x] 2.1 Store: two finishes, resend, delivery order, known finishes, a late online report,
+      unfinished rewatch, rewatch of imported history, rebuild
 - [x] 2.2 Graph: the watched observer hears of each finish once
 
 ## 3. Close

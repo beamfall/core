@@ -206,7 +206,8 @@ func applyProgressProjectionEvent(ctx context.Context, tx *sql.Tx, event playbac
 // applyRewatchProjectionEvent applies an offline play of watched Media. The
 // Media stays watched. A finished rewatch adds one play, and never moves the
 // last-played time back; a rewatch no later position supersedes sets the resume
-// position, which a finish clears.
+// position, which a finish clears, and with it the row's provenance: the position
+// is a native play's, whatever import set the one before.
 func applyRewatchProjectionEvent(ctx context.Context, tx *sql.Tx, event playbackProjectionEvent) error {
 	if event.Watched {
 		if _, err := tx.ExecContext(ctx, `
@@ -224,9 +225,12 @@ func applyRewatchProjectionEvent(ctx context.Context, tx *sql.Tx, event playback
 	_, err := tx.ExecContext(ctx, `
 		UPDATE playback_progress
 		SET position_seconds = ?, duration_seconds = ?, updated_at_ms = ?, event_time_ms = ?,
-		    channel_context = 0, continue_hidden = 0
+		    channel_context = 0, continue_hidden = 0,
+		    provenance = ?, occurred_at_ms = ?, import_run_id = ?, import_importer_id = ?, import_match_method = ?
 		WHERE profile_id = ? AND media_id = ?
-	`, event.PositionSeconds, event.DurationSeconds, event.UpdatedAtMS, *event.EventTimeMS, event.ProfileID, event.MediaID)
+	`, event.PositionSeconds, event.DurationSeconds, event.UpdatedAtMS, *event.EventTimeMS,
+		event.Provenance, event.OccurredAtMS, nullString(event.ImportRunID), nullString(event.ImportImporterID),
+		nullString(event.ImportMatch), event.ProfileID, event.MediaID)
 	return err
 }
 

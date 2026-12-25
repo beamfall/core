@@ -12,11 +12,14 @@ its position. The same viewing online counts twice and keeps the position.
 ## What Changes
 
 - Each offline finish counts one play, in whatever order Devices deliver them.
-- An offline finish the server already has is not counted again: one reported online or marked
-  watched by hand at or after the time it was played, or the same instant resent by a Device that
-  came back under another ID.
+- An offline finish the server already has is not counted again: a manual mark or an online finish by
+  the same Device at or after the time it was played, the same instant resent by a Device that came back
+  under another ID, or a finish by the same Device within a quarter of the title's length, which is one
+  play that passed the watched threshold and then reached the end. An online finish is dated by when it
+  was played, not by when its report arrived.
 - An unfinished offline rewatch keeps the title watched and its plays, and stores where it stopped
-  as the resume position when that is the latest position.
+  as the resume position when that is the latest position. The new position drops the import labels of
+  the one it replaces.
 - Scrobble services hear of each counted finish at the time it was played.
 
 ## Non-goals
@@ -24,6 +27,8 @@ its position. The same viewing online counts twice and keeps the position.
 - Online reports are unchanged. An unfinished online rewatch still makes the title unwatched, and
   an unfinished offline one still does not, so it does not return to Continue Watching.
 - Plays an earlier replay did not count are not recovered.
+- Clients send no ID that ties an online report to an offline event, so one play whose end follows the
+  watched threshold after a longer pause still counts twice.
 
 ## Failure modes
 

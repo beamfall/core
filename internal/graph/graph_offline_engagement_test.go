@@ -235,11 +235,11 @@ func TestReplayOfflineEngagementReportsEachFinish(t *testing.T) {
 	event := func(id string, position int, completed bool, at int64) map[string]any {
 		return map[string]any{"eventID": id, "mediaID": "media-alpha", "positionSeconds": position, "durationSeconds": 120, "completed": completed, "playedAtMS": at}
 	}
-	body := replayBody(t, event("evt-1", 120, true, base), event("evt-2", 10, false, base+1000), event("evt-3", 120, true, base+2000))
+	body := replayBody(t, event("evt-1", 120, true, base), event("evt-2", 10, false, base+1000), event("evt-3", 120, true, base+130_000))
 	for range 2 {
 		replay(t, h, body)
 	}
-	if obs.count() != 2 || !obs.got[0].WatchedAt.Equal(time.UnixMilli(base).UTC()) || !obs.got[1].WatchedAt.Equal(time.UnixMilli(base+2000).UTC()) {
+	if obs.count() != 2 || !obs.got[0].WatchedAt.Equal(time.UnixMilli(base).UTC()) || !obs.got[1].WatchedAt.Equal(time.UnixMilli(base+130_000).UTC()) {
 		t.Fatalf("watched observer got %+v, want the two finishes at their own times", obs.got)
 	}
 	progress, ok, err := st.PlaybackProgressFor(t.Context(), "profile-default", "media-alpha")

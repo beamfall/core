@@ -288,6 +288,157 @@ func TestOfflineEngagementUnfinishedRewatchKeepsPositionAndCompletion(t *testing
 	assertRebuildKeeps(t, st)
 }
 
+// A report can arrive long after the play it describes. A finish reported online
+// is known by when it was played, so a separate offline finish between that and
+// the report's arrival is a play of its own. A Device clock ahead of the server
+// is held to the arrival time.
+func TestOfflineEngagementDelayedOnlineFinishKeepsLaterOfflinePlay(t *testing.T) {
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		online, offline time.Time
+		plays           int
+	}{
+		"offline finish after the online play": {now.Add(-2 * time.Hour), now.Add(-time.Hour), 2},
+		"offline finish at the online play":    {now.Add(-time.Hour), now.Add(-time.Hour), 1},
+		"online clock ahead":                   {now.Add(48 * time.Hour), now.Add(24 * time.Hour), 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := openSeeded(t)
+			if err := st.UpsertPlaybackProgress(t.Context(), PlaybackProgress{
+				ProfileID: "profile-default", MediaID: "media-alpha", PositionSeconds: 1000, DurationSeconds: 1000,
+				EventTimeMS: tc.online.UnixMilli(),
+			}, true, ResumePolicy{Class: MediaClassVideo}); err != nil {
+				t.Fatal(err)
+			}
+			// The offline finish syncs after the report arrived.
+			st.now = func() time.Time { return now.Add(72 * time.Hour) }
+			out, err := st.ApplyOfflineEngagementEvent(t.Context(), offlineEvent("profile-default", "evt-separate", 1000, true, tc.offline))
+			if err != nil || out.BecameWatched != (tc.plays == 2) {
+				t.Fatalf("offline finish = %+v, %v; want counted %v", out, err, tc.plays == 2)
+			}
+			assertPlays(t, name, mustProgress(t, st, "profile-default"), tc.plays, 0)
+			assertRebuildKeeps(t, st)
+		})
+	}
+}
+
+// A rewatch that sets the position is a native play, so the row no longer says
+// it came from an import. One that leaves the position alone keeps the label.
+func TestOfflineEngagementRewatchClearsImportLabels(t *testing.T) {
+	importedAt := time.Now().Add(-48 * time.Hour)
+	for name, ev := range map[string]OfflineEngagementEvent{
+		"unfinished": offlineEvent("profile-default", "evt-rewatch", 400, false, time.Now().Add(time.Hour)),
+		"finished":   offlineEvent("profile-default", "evt-finish", 1000, true, time.Now().Add(time.Hour)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := openSeeded(t)
+			if err := st.UpsertPlaybackProgressWithProvenance(t.Context(), PlaybackProgress{
+				ProfileID: "profile-default", MediaID: "media-alpha", PositionSeconds: 1000, DurationSeconds: 1000,
+			}, true, ResumePolicy{Class: MediaClassVideo}, EngagementProvenance{
+				Source: "import", OccurredAt: importedAt, RunID: "run-1", ImporterID: "importer-1", MatchMethod: "path",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := mustProgress(t, st, "profile-default"); got.Provenance != "import" || got.ImportRunID != "run-1" {
+				t.Fatalf("imported row = %+v, want import labels", got)
+			}
+			st.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+			// Older than the import's row: a play at most, never the position.
+			older := offlineEvent("profile-default", "evt-older", 1000, true, importedAt.Add(time.Hour))
+			if got := replayOffline(t, st, older); got.ImportRunID != "run-1" {
+				t.Fatalf("older finish = %+v, want import labels kept", got)
+			}
+			got := replayOffline(t, st, ev)
+			if got.Provenance != "" || !got.OccurredAt.IsZero() || got.ImportRunID != "" || got.ImportImporterID != "" || got.ImportMatchMethod != "" {
+				t.Fatalf("rewatch = %+v, want no import labels", got)
+			}
+			assertRebuildKeeps(t, st)
+		})
+	}
+}
+
+// onlineReport stores one timed online report from device.
+func onlineReport(t *testing.T, st *Store, device DeviceID, position int, finished bool, at time.Time) {
+	t.Helper()
+	if err := st.UpsertPlaybackProgress(t.Context(), PlaybackProgress{
+		ProfileID: "profile-default", MediaID: "media-alpha", DeviceID: device,
+		PositionSeconds: position, DurationSeconds: 1000, EventTimeMS: at.UnixMilli(),
+	}, finished, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Which finishes are one play (CORE-5144): a Device that passed the watched
+// threshold and then played out the end finished once, and other Devices, other
+// Devices' event IDs and imported history never hide a play.
+func TestOfflineEngagementTellsPlaysApart(t *testing.T) {
+	now := time.Now()
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	finish := func(id string, at time.Time) OfflineEngagementEvent {
+		return offlineEvent("profile-default", id, 1000, true, at)
+	}
+	tablet := finish("evt-1", ago(3*time.Hour))
+	tablet.Progress.DeviceID = "device-tablet"
+	phone := offlineEvent("", "", 0, false, now).Progress.DeviceID
+	for name, tc := range map[string]struct {
+		before func(*testing.T, *Store)
+		events []OfflineEngagementEvent
+		plays  int
+	}{
+		"threshold online, end offline": {
+			func(t *testing.T, st *Store) { onlineReport(t, st, phone, 955, false, ago(time.Hour)) },
+			[]OfflineEngagementEvent{finish("evt-1", ago(time.Hour).Add(45*time.Second))}, 1,
+		},
+		"threshold offline, end offline": {
+			nil,
+			[]OfflineEngagementEvent{offlineEvent("profile-default", "evt-1", 955, false, ago(time.Hour)), finish("evt-2", ago(time.Hour).Add(45*time.Second))}, 1,
+		},
+		"lost answer with the clock ahead": {
+			func(t *testing.T, st *Store) { onlineReport(t, st, phone, 1000, true, now.Add(30*time.Second)) },
+			[]OfflineEngagementEvent{finish("evt-1", now.Add(30*time.Second))}, 1,
+		},
+		"undated import": {
+			func(t *testing.T, st *Store) {
+				if err := st.UpsertPlaybackProgressWithProvenance(t.Context(), PlaybackProgress{
+					ProfileID: "profile-default", MediaID: "media-alpha", PositionSeconds: 1000, DurationSeconds: 1000,
+				}, true, ResumePolicy{Class: MediaClassVideo}, EngagementProvenance{Source: "import"}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			[]OfflineEngagementEvent{finish("evt-1", ago(5*time.Hour)), finish("evt-2", ago(3*time.Hour))}, 3,
+		},
+		"one event ID on two Devices": {
+			nil, []OfflineEngagementEvent{finish("evt-1", ago(5*time.Hour)), tablet}, 2,
+		},
+		"later online finish on another Device": {
+			func(t *testing.T, st *Store) { onlineReport(t, st, "device-tv", 1000, true, ago(time.Hour)) },
+			[]OfflineEngagementEvent{finish("evt-1", ago(24*time.Hour))}, 2,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := openSeeded(t)
+			if tc.before != nil {
+				tc.before(t, st)
+			}
+			st.now = func() time.Time { return now.Add(time.Hour) }
+			assertPlays(t, name, replayOffline(t, st, tc.events...), tc.plays, 0)
+			assertRebuildKeeps(t, st)
+		})
+	}
+}
+
+// A finish the server already has does not undo the online rewatch begun since.
+func TestOfflineEngagementKnownFinishKeepsOnlineRewatch(t *testing.T) {
+	st := openSeeded(t)
+	finish := offlineEvent("profile-default", "evt-1", 1000, true, time.Now().Add(-3*time.Hour))
+	onlineReport(t, st, finish.Progress.DeviceID, 1000, true, finish.PlayedAt)
+	onlineReport(t, st, finish.Progress.DeviceID, 200, false, time.Now().Add(-time.Hour))
+	if got := replayOffline(t, st, finish); got.Watched || got.PlayCount != 1 || got.PositionSeconds != 200 {
+		t.Fatalf("progress = %+v, want the rewatch kept: unwatched, one play, position 200", got)
+	}
+	assertRebuildKeeps(t, st)
+}
+
 func TestOfflineEngagementThresholdMarksWatched(t *testing.T) {
 	st := openSeeded(t)
 	out, err := st.ApplyOfflineEngagementEvent(context.Background(), offlineEvent("profile-default", "evt-1", 960, false, time.Now().Add(-time.Hour)))
