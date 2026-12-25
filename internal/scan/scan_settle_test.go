@@ -46,6 +46,9 @@ func TestScanWaitsForAJustWrittenFile(t *testing.T) {
 	if len(result.Files) != 1 || filepath.Base(result.Files[0].Path) != "finished.mp4" {
 		t.Fatalf("imported %+v, want finished.mp4 only", result.Files)
 	}
+	if result.totalFiles != 1 || result.FilesSeen != 1 {
+		t.Fatalf("progress = %d of %d files, want 1 of 1", result.FilesSeen, result.totalFiles)
+	}
 	if len(waited) != 1 || waited[0] != stabilityWindow-100*time.Millisecond {
 		t.Fatalf("waited %v, want one wait of %v", waited, stabilityWindow-100*time.Millisecond)
 	}
@@ -58,7 +61,7 @@ func TestScanSettleWaitIsCancelable(t *testing.T) {
 	if _, err := waitForSettling(ctx, []time.Time{time.Now()}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
-	if n, err := waitForSettling(ctx, []time.Time{time.Now().Add(-time.Hour), time.Now().Add(time.Hour)}); n != 0 || err != nil {
-		t.Fatalf("settled or future files waited: %d, %v", n, err)
+	if waited, err := waitForSettling(ctx, []time.Time{time.Now().Add(-time.Hour), time.Now().Add(time.Hour)}); waited || err != nil {
+		t.Fatalf("settled or future files waited: %v, %v", waited, err)
 	}
 }

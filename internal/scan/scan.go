@@ -310,9 +310,9 @@ var settleSleep = func(ctx context.Context, wait time.Duration) error {
 }
 
 // waitForSettling waits, for at most one stabilityWindow, until every file
-// modified at one of modTimes would have settled, and returns how many have. A
-// time ahead of the clock is not waited for.
-func waitForSettling(ctx context.Context, modTimes []time.Time) (int, error) {
+// modified at one of modTimes would have settled, and reports whether it
+// waited. A time ahead of the clock is not waited for.
+func waitForSettling(ctx context.Context, modTimes []time.Time) (bool, error) {
 	start := now()
 	var wait time.Duration
 	for _, modTime := range modTimes {
@@ -321,18 +321,9 @@ func waitForSettling(ctx context.Context, modTimes []time.Time) (int, error) {
 		}
 	}
 	if wait <= 0 {
-		return 0, nil
+		return false, nil
 	}
-	if err := settleSleep(ctx, wait); err != nil {
-		return 0, err
-	}
-	settled := 0
-	for _, modTime := range modTimes {
-		if now().Sub(modTime) >= stabilityWindow {
-			settled++
-		}
-	}
-	return settled, nil
+	return true, settleSleep(ctx, wait)
 }
 
 // probeTimeout is the per-file ffprobe budget. A single hung probe
