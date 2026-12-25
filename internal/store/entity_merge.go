@@ -488,6 +488,14 @@ func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, item opBat
 		}
 	}
 	for _, row := range append(append([]entityRelationRow{}, state.WinnerRelations...), state.LoserRelations...) {
+		// An end purged since the merge has no relation to restore.
+		live, err := entityRelationEndsExistTx(ctx, tx, row)
+		if err != nil {
+			return err
+		}
+		if !live {
+			continue
+		}
 		if err := insertMergedEntityRelationTx(ctx, tx, row); err != nil {
 			return err
 		}
@@ -502,6 +510,18 @@ func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, item opBat
 		}
 	}
 	return nil
+}
+
+// entityRelationEndsExistTx reports whether both ends of a journaled relation
+// row still have a row to reference.
+func entityRelationEndsExistTx(ctx context.Context, tx *sql.Tx, row entityRelationRow) (bool, error) {
+	var exist bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?)
+		   AND (? = '' OR EXISTS (SELECT 1 FROM entity WHERE id = ?))
+		   AND (? = '' OR EXISTS (SELECT 1 FROM media WHERE id = ?))
+	`, row.FromEntityID, row.ToEntityID, row.ToEntityID, row.ToMediaID, row.ToMediaID).Scan(&exist)
+	return exist, err
 }
 
 // Preserve lock metadata when the operator explicitly merges Entities. A
