@@ -304,6 +304,62 @@ func TestRestoreManagedPathOntoExternallyDeletedPath(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("folder restore clears stale extra child", func(t *testing.T) {
+		st, root, filter := setupManagedStalePathTest(t)
+		ctx := t.Context()
+
+		dir := filepath.Join(root, "films")
+		if err := os.Mkdir(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		origPath := filepath.Join(dir, "a.mkv")
+		if err := os.WriteFile(origPath, []byte("alpha-original"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		orig := versionImport("library-local", origPath, "Alpha")
+		fp, err := HashMediaFileContent(origPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		orig.ContentFingerprint = fp
+		if _, _, err := st.ImportMediaFile(ctx, orig); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		trash, err := st.DeleteManagedPath(ctx, "library-local", dir, filter, now)
+		if err != nil {
+			t.Fatalf("DeleteManagedPath: %v", err)
+		}
+
+		// Recreate the folder with an extra file whose name is absent from the
+		// trashed folder, scan it, then delete the folder externally.
+		extraPath := filepath.Join(dir, "extra.mkv")
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(extraPath, []byte("stale-extra-bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		extra := versionImport("library-local", extraPath, "Extra")
+		extraFP, err := HashMediaFileContent(extraPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		extra.ContentFingerprint = extraFP
+		if _, _, err := st.ImportMediaFile(ctx, extra); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := st.RestoreManagedPath(ctx, "library-local", trash.TrashID, filter, now.Add(time.Minute)); err != nil {
+			t.Fatalf("RestoreManagedPath: %v", err)
+		}
+		assertMediaFileState(t, st, orig.ContentFingerprint, origPath, false)
+		assertMediaFileState(t, st, extra.ContentFingerprint, extraPath, true)
+	})
 }
 
 func TestBatchRenameAndExcludedSiblingPreserveMovingRows(t *testing.T) {
@@ -448,7 +504,7 @@ func TestBatchRenameAndExcludedSiblingPreserveMovingRows(t *testing.T) {
 		// Both alias spellings match orig when foldCase is true. The first
 		// spelling marks stale missing and restores orig; the second finds no
 		// missing row but must keep orig excluded and live.
-		if err := restoreManagedMediaAliasesTx(ctx, tx, []string{upperPath, lowerPath}, "file", true, deletedAt, now); err != nil {
+		if err := restoreManagedMediaAliasesTx(ctx, tx, []string{upperPath, lowerPath}, "file", true, deletedAt, now, nil); err != nil {
 			t.Fatalf("restoreManagedMediaAliasesTx: %v", err)
 		}
 		if err := tx.Commit(); err != nil {
@@ -528,6 +584,78 @@ func TestBatchRenameAndExcludedSiblingPreserveMovingRows(t *testing.T) {
 
 		assertMediaFileState(t, st, src.ContentFingerprint, dstPath, false)
 		assertMediaFileState(t, st, sibling.ContentFingerprint, dstCaseSibling, false)
+	})
+
+	t.Run("restoreManagedMediaAliasesTx clears case-variant stale replacement on folding volume", func(t *testing.T) {
+		st, root, _ := setupManagedStalePathTest(t)
+		ctx := t.Context()
+
+		origPath := filepath.Join(root, "Harbor.mkv")
+		stalePath := filepath.Join(root, "harbor.mkv")
+		if err := os.WriteFile(origPath, []byte("original-harbor-bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		origFP, err := HashMediaFileContent(origPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Different bytes than the restored file on disk.
+		staleTmp := filepath.Join(root, "replacement.tmp")
+		if err := os.WriteFile(staleTmp, []byte("different-replacement-bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		staleFP, err := HashMediaFileContent(staleTmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(staleTmp); err != nil {
+			t.Fatal(err)
+		}
+
+		orig := versionImport("library-local", origPath, "Harbor Original")
+		orig.ContentFingerprint = origFP
+		stale := versionImport("library-local", stalePath, "Harbor Replacement")
+		stale.ContentFingerprint = staleFP
+		deletedAt := time.Now().UTC().Truncate(time.Millisecond).Add(-time.Minute)
+		now := deletedAt.Add(time.Minute)
+
+		if _, _, err := st.ImportMediaFile(ctx, orig); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.catalogW.ExecContext(ctx,
+			`UPDATE media_file SET missing_at_ms = ? WHERE content_fingerprint = ?`,
+			timeToMillis(deletedAt), orig.ContentFingerprint,
+		); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.ImportMediaFile(ctx, stale); err != nil {
+			t.Fatal(err)
+		}
+
+		libraryRoot, err := os.OpenRoot(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer libraryRoot.Close()
+
+		tx, err := st.catalogW.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+
+		preserve := func(aliasPath string, row managedMediaRow) bool {
+			return restoredMediaRowMatchesDisk(ctx, libraryRoot, "Harbor.mkv", aliasPath, row)
+		}
+		if err := restoreManagedMediaAliasesTx(ctx, tx, []string{origPath}, "file", true, deletedAt, now, preserve); err != nil {
+			t.Fatalf("restoreManagedMediaAliasesTx: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+
+		assertMediaFileState(t, st, orig.ContentFingerprint, origPath, false)
+		assertMediaFileState(t, st, stale.ContentFingerprint, stalePath, true)
 	})
 }
 

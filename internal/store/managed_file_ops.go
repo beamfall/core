@@ -1386,7 +1386,10 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 		now = time.Now().UTC()
 	}
 	foldCase := s.managedPathFoldsCase(manifest.OriginalPath)
-	if err := restoreManagedMediaAliasesTx(ctx, tx, aliases.spellings(manifest.OriginalPath), manifest.Kind, foldCase, manifest.DeletedAt, now); err != nil {
+	preserve := func(aliasPath string, row managedMediaRow) bool {
+		return restoredMediaRowMatchesDisk(ctx, libraryRoot, originalRel, aliasPath, row)
+	}
+	if err := restoreManagedMediaAliasesTx(ctx, tx, aliases.spellings(manifest.OriginalPath), manifest.Kind, foldCase, manifest.DeletedAt, now, preserve); err != nil {
 		return ManagedPath{}, rollback(err)
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
@@ -2248,6 +2251,10 @@ func updateManagedMediaPathsTx(ctx context.Context, tx *sql.Tx, oldPath, newPath
 // same batch or being restored). Callers invoke this only after confirming the
 // target path did not exist on disk.
 func markStaleManagedMediaMissingTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, now time.Time, exclude map[string]bool) error {
+	return markStaleManagedMediaMissingFilteredTx(ctx, tx, path, kind, foldCase, now, exclude, nil)
+}
+
+func markStaleManagedMediaMissingFilteredTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, now time.Time, exclude map[string]bool, preserve func(managedMediaRow) bool) error {
 	rows, err := managedMediaRows(ctx, tx, `missing_at_ms IS NULL`, nil, path, kind, foldCase)
 	if err != nil {
 		return err
@@ -2258,6 +2265,9 @@ func markStaleManagedMediaMissingTx(ctx context.Context, tx *sql.Tx, path, kind 
 	missingAt := timeToMillis(now.UTC())
 	for _, row := range rows {
 		if exclude[row.fingerprint] {
+			continue
+		}
+		if preserve != nil && preserve(row) {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms = ? WHERE content_fingerprint = ? AND missing_at_ms IS NULL`, missingAt, row.fingerprint); err != nil {
@@ -2283,10 +2293,52 @@ func markManagedMediaMissingTx(ctx context.Context, tx *sql.Tx, path, kind strin
 	return nil
 }
 
+// restoredMediaRowMatchesDisk reports whether row matches a regular file
+// actually restored on disk inside libraryRoot at originalRel (or beneath it
+// for a folder restore). Only called lazily when stale-row cleanup finds an
+// unexcluded live row at or under the restored path.
+func restoredMediaRowMatchesDisk(ctx context.Context, libraryRoot *os.Root, originalRel, aliasPath string, row managedMediaRow) bool {
+	if libraryRoot == nil {
+		return false
+	}
+	rel := originalRel
+	if len(row.path) > len(aliasPath) {
+		rel = filepath.Join(originalRel, row.path[len(aliasPath)+1:])
+	}
+	if err := managedParentsAreDirectories(libraryRoot, rel); err != nil {
+		return false
+	}
+	info, err := libraryRoot.Lstat(rel)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	file, err := libraryRoot.Open(rel)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(row.fingerprint, "sample1:"):
+		fp, err := SampleMediaFileContentAt(ctx, file, openedInfo.Size())
+		return err == nil && fp == row.fingerprint
+	case strings.HasPrefix(row.fingerprint, "sha256:"):
+		fp, err := HashMediaFileContentReader(ctx, file)
+		return err == nil && fp == row.fingerprint
+	default:
+		return false
+	}
+}
+
 // restoreManagedMediaAliasesTx brings back deleted rows across all root alias
 // spellings using one shared exclusion set so a case-only alias spelling
-// processed after the rows are restored never marks them missing again.
-func restoreManagedMediaAliasesTx(ctx context.Context, tx *sql.Tx, paths []string, kind string, foldCase bool, deletedAt, now time.Time) error {
+// processed after the rows are restored never marks them missing again. When
+// preserve is non-nil, unexcluded live rows matching the restored file bytes on
+// disk are also kept live and cached across alias spellings.
+func restoreManagedMediaAliasesTx(ctx context.Context, tx *sql.Tx, paths []string, kind string, foldCase bool, deletedAt, now time.Time, preserve func(aliasPath string, row managedMediaRow) bool) error {
 	exclude := map[string]bool{}
 	for _, path := range paths {
 		rows, err := managedMediaRows(ctx, tx, `missing_at_ms = ?`, []any{timeToMillis(deletedAt.UTC())}, path, kind, foldCase)
@@ -2298,7 +2350,18 @@ func restoreManagedMediaAliasesTx(ctx context.Context, tx *sql.Tx, paths []strin
 		}
 	}
 	for _, path := range paths {
-		if err := restoreManagedMediaTx(ctx, tx, path, kind, foldCase, deletedAt, now, exclude); err != nil {
+		var preserveAtAlias func(managedMediaRow) bool
+		if preserve != nil {
+			aliasPath := path
+			preserveAtAlias = func(row managedMediaRow) bool {
+				if preserve(aliasPath, row) {
+					exclude[row.fingerprint] = true
+					return true
+				}
+				return false
+			}
+		}
+		if err := restoreManagedMediaTx(ctx, tx, path, kind, foldCase, deletedAt, now, exclude, preserveAtAlias); err != nil {
 			return err
 		}
 	}
@@ -2309,25 +2372,28 @@ func restoreManagedMediaAliasesTx(ctx context.Context, tx *sql.Tx, paths []strin
 // file edited in place keeps its superseded row, missing, at the same path, and
 // only one row per path may be live: the last seen row is the one that was.
 // Callers invoke this only after a disk check has confirmed path did not exist
-// on disk, so any live row still occupying a path being restored is stale and
-// is marked missing before that deleted row is brought back, except rows whose
-// content_fingerprint is in exclude (rows being restored across alias spellings).
-// Paths with no row matching deletedAt are left untouched so a row already
-// reactivated by a scan of identical bytes stays live.
-func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, deletedAt, now time.Time, exclude map[string]bool) error {
+// on disk, so any live row still at (or under) path is stale and is marked
+// missing before the deleted rows are brought back, except rows whose
+// content_fingerprint is in exclude (rows being restored across alias spellings)
+// or rows preserve confirms match the restored bytes on disk (already
+// reactivated by a prior scan of identical bytes).
+func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool, deletedAt, now time.Time, exclude map[string]bool, preserve func(managedMediaRow) bool) error {
 	rows, err := managedMediaRows(ctx, tx, `missing_at_ms = ?`, []any{timeToMillis(deletedAt.UTC())}, path, kind, foldCase)
 	if err != nil {
 		return err
 	}
-	if len(rows) == 0 {
-		return nil
+	skip := exclude
+	if len(rows) > 0 {
+		skip = make(map[string]bool, len(exclude)+len(rows))
+		for fp := range exclude {
+			skip[fp] = true
+		}
+		for _, row := range rows {
+			skip[row.fingerprint] = true
+		}
 	}
-	skip := make(map[string]bool, len(exclude)+len(rows))
-	for fp := range exclude {
-		skip[fp] = true
-	}
-	for _, row := range rows {
-		skip[row.fingerprint] = true
+	if err := markStaleManagedMediaMissingFilteredTx(ctx, tx, path, kind, foldCase, now, skip, preserve); err != nil {
+		return err
 	}
 	restored := make(map[string]bool, len(rows))
 	for _, row := range rows {
@@ -2335,9 +2401,6 @@ func restoreManagedMediaTx(ctx context.Context, tx *sql.Tx, path, kind string, f
 			continue
 		}
 		restored[row.path] = true
-		if err := markStaleManagedMediaMissingTx(ctx, tx, row.path, "file", false, now, skip); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms = NULL WHERE content_fingerprint = ?`, row.fingerprint); err != nil {
 			return err
 		}
