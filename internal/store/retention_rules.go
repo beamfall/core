@@ -82,7 +82,8 @@ type retentionCandidatesConfig struct {
 
 // CreateRetentionRule persists a retention rule and creates its leaving-soon
 // Smart Collection. The Source expression is decoded up front so scheduled
-// retention never discovers malformed policy during an autonomous sweep.
+// retention never discovers malformed policy during an autonomous sweep. A rule
+// created with Enabled false removes nothing until it is enabled.
 func (s *Store) CreateRetentionRule(ctx context.Context, rule RetentionRule, now time.Time) (RetentionRule, error) {
 	rule.Name = strings.TrimSpace(rule.Name)
 	if rule.Name == "" {
@@ -127,7 +128,6 @@ func (s *Store) CreateRetentionRule(ctx context.Context, rule RetentionRule, now
 	rule.SmartCollectionID = collection.ID
 	rule.CreatedAt = now
 	rule.UpdatedAt = now
-	rule.Enabled = true
 	rules, err := s.retentionRules(ctx)
 	if err != nil {
 		return RetentionRule{}, err

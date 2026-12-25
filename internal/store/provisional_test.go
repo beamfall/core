@@ -408,6 +408,7 @@ func TestStreamedProvisionalRetentionRoutesThroughTrash(t *testing.T) {
 		t.Fatalf("CreateProvisionalMedia: %v", err)
 	}
 	if _, err := st.CreateRetentionRule(ctx, RetentionRule{
+		Enabled:             true,
 		Name:                "Streamed provisional",
 		SourceExpr:          `{"kind":"availability","value":"streamed-provisional"}`,
 		TargetLibraryID:     "library-local",
