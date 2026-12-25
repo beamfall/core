@@ -297,7 +297,7 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 		return jobs.Result{}, err
 	}
 	if err := appendScanSummary(ctx, st, job.ID, result); err != nil {
-		return jobs.Result{}, err
+		return jobs.Result{Checkpoint: data}, err
 	}
 	logIdentifyOutcomes(ctx, req.LibraryID, result.Unidentified)
 	return jobs.Result{}, st.UpdateJobCheckpoint(ctx, job.ID, job.LeaseOwner, data, store.JobProgress{

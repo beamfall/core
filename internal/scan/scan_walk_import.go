@@ -182,6 +182,11 @@ func (s *scanWalkState) relinkMovedFile(task *workerTask) error {
 	}
 	task.relinked = relinked
 	if relinked {
+		if s.relinked == nil {
+			s.relinked = map[string]bool{}
+		}
+		s.relinked[task.path] = true
+		s.noteFile(task.path, func(t *fileTally) { t.added = true })
 		slog.Debug("scan: relinked moved file", "library", string(s.req.LibraryID), "from", from, "to", task.path)
 	}
 	return nil
@@ -545,6 +550,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		var refused bool
 		parsed, parsedOK, refused = s.parseFilename(path, parseProbe)
 		if refused {
+			s.dropTallies(path)
 			return s.queueContextRefusal(path, parsed, contextRefusalReason(s.parser, path, parseProbe, s.directoryContext(path)))
 		}
 		parsedFields = parserMediaFields(s.parser, path, parseProbe)
@@ -600,7 +606,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	// another file, so only other bytes can move a counted file's row.
 	if !task.stored.OK || task.stored.ContentFingerprint != fingerprint {
 		if err := s.keepCountedMediaBeforeMove(path, fingerprint); err != nil {
-			s.dropTallies(path)
+			s.dropFailedImport(path, err)
 			return err
 		}
 	}
@@ -615,7 +621,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	}
 	media, file, err := s.st.ImportMediaFile(s.ctx, imported)
 	if err != nil {
-		s.dropTallies(path)
+		s.dropFailedImport(path, err)
 		return skipManagedAdmissionInFlight(err, path)
 	}
 	s.noteImported(path, media.ID)
@@ -847,6 +853,7 @@ func (s *scanWalkState) refreshPinnedPart(task *workerTask) (bool, error) {
 	if err != nil || !refreshed {
 		return false, err
 	}
+	s.dropTallies(task.path) // a pinned Part is never counted as added
 	if err := s.queueCompletion(task.path, mediaID, fingerprint, false); err != nil {
 		return true, err
 	}

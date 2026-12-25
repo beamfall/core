@@ -212,6 +212,15 @@ func (s *scanWalkState) dropTallies(paths ...string) {
 	}
 }
 
+// dropFailedImport forgets a file whose import failed, unless a cancel stopped
+// it after its row was relinked: the resume will not count that file.
+func (s *scanWalkState) dropFailedImport(path string, err error) {
+	if s.relinked[path] && stoppedByContext(s.ctx, err) {
+		return
+	}
+	s.dropTallies(path)
+}
+
 // noteFile records what the scan did to path. The counts reach the result
 // only when the file completes (applyTally), so a yielded scan's checkpoint
 // counts only the files it will not walk again.
@@ -236,10 +245,12 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 	checkpoint := s.result.checkpoint("scanning")
 	checkpoint.SplitVersionDirs = pendingIDs(s.splitVersionDirs)
 	recounted := s.recountedOnResume(checkpoint.LastPath)
+	carried := map[string]bool{}
 	carry := func(path string) {
-		if recounted[path] {
+		if recounted[path] || carried[path] {
 			return
 		}
+		carried[path] = true
 		tally := s.tallies[path]
 		if tally.added {
 			checkpoint.FilesAdded++
@@ -294,6 +305,9 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 		if compareWalkOrder(s.req.Root, path, checkpoint.LastPath) < 0 {
 			checkpoint.FilesSeen++
 		}
+	}
+	for path := range s.relinked {
+		carry(path)
 	}
 	return checkpoint
 }
@@ -362,7 +376,7 @@ func stoppedByContext(ctx context.Context, err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
-	return err != nil && ctx.Err() != nil && !errors.Is(err, jobs.ErrYielded)
+	return err != nil && ctx.Err() != nil && !errors.Is(err, jobs.ErrYielded) && !errors.Is(err, jobs.ErrLeaseLost)
 }
 
 func (s *scanWalkState) applyTally(path string) fileTally {

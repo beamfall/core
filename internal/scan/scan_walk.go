@@ -59,7 +59,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		progress:            progress,
 		workers:             workers,
 		workBudget:          make(chan struct{}, workers),
-		result:              Result{FilesSeen: checkpoint.FilesSeen, MediaImported: checkpoint.MediaImported, LastPath: checkpoint.LastPath, MissingCredentials: append([]string(nil), checkpoint.MissingCredentials...), FilesAdded: checkpoint.FilesAdded, FilesChanged: checkpoint.FilesChanged, FilesModifiedInPlace: checkpoint.FilesModifiedInPlace, MediaUnmatched: checkpoint.MediaUnmatched, FilesDropped: checkpoint.FilesDropped, seenMedia: mediaSetOf(checkpoint.GroupMedia), totalFiles: checkpoint.TotalFiles, unmatchedRecords: setOf(checkpoint.UnmatchedRecords), versionMedia: mediaSetOf(checkpoint.VersionMedia), countedVersionMedia: mediaSetOf(checkpoint.CountedVersionMedia), groupMedia: mediaSetOf(checkpoint.GroupMedia)},
+		result:              Result{FilesSeen: checkpoint.FilesSeen, MediaImported: checkpoint.MediaImported, LastPath: checkpoint.LastPath, MissingCredentials: append([]string(nil), checkpoint.MissingCredentials...), FilesAdded: checkpoint.FilesAdded, FilesChanged: checkpoint.FilesChanged, FilesModifiedInPlace: checkpoint.FilesModifiedInPlace, MediaUnmatched: checkpoint.MediaUnmatched, FilesDropped: checkpoint.FilesDropped, FilesMissing: checkpoint.FilesMissing, seenMedia: mediaSetOf(checkpoint.GroupMedia), totalFiles: checkpoint.TotalFiles, unmatchedRecords: setOf(checkpoint.UnmatchedRecords), versionMedia: mediaSetOf(checkpoint.VersionMedia), countedVersionMedia: mediaSetOf(checkpoint.CountedVersionMedia), groupMedia: mediaSetOf(checkpoint.GroupMedia)},
 		directoryContexts:   map[string]ParseContext{},
 		directoryPreflights: map[string]*contextualDirectoryPreflight{},
 		versionAnchors:      map[string]versionAnchor{},
@@ -272,7 +272,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		slog.Warn("scan: preserving existing media outside plugin declaration", "library", string(req.LibraryID))
 	}
 	if err := linkExtraRelationsForLibrary(ctx, st, req.LibraryID, state.extrasRoot); err != nil {
-		return Result{}, err
+		return state.stopped(err)
 	}
 	if len(state.localExtractors) == 0 {
 		unverified, err := state.mergeVerifiedCopies()
@@ -343,7 +343,7 @@ func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
 	if err := s.st.MarkMissingMediaFilesNotSeenSince(s.ctx, s.req.LibraryID, s.req.Root, scanStarted); err != nil {
 		return err
 	}
-	s.result.FilesMissing = stale
+	s.result.FilesMissing += stale
 	return nil
 }
 

@@ -111,6 +111,10 @@ type scanWalkState struct {
 	// committed is the file whose import is in the catalog but not yet queued
 	// for completion (see resumeCheckpoint).
 	committed string
+	// relinked are the moved files whose row this pass has already moved to
+	// their new path: a resume finds that row, takes the fast path and never
+	// counts them (see resumeCheckpoint).
+	relinked map[string]bool
 	// held are the files completed while a part group was pending, which the
 	// resume point has not passed yet (see completeFirst).
 	held          []heldCompletion

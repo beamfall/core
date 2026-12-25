@@ -406,6 +406,9 @@ type jobCheckpoint struct {
 	FilesModifiedInPlace int `json:"files_modified_in_place,omitempty"`
 	MediaUnmatched       int `json:"media_unmatched,omitempty"`
 	FilesDropped         int `json:"files_dropped,omitempty"`
+	// FilesMissing carries what the missing pass marked: a resumed scan finds
+	// those files already missing and would report none.
+	FilesMissing int `json:"files_missing,omitempty"`
 	// UnmatchedRecords lists the folder-level Unmatched records already
 	// counted in MediaUnmatched, so a resumed scan counts each folder once.
 	UnmatchedRecords []string `json:"unmatched_records,omitempty"`
