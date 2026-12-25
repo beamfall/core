@@ -166,7 +166,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			}
 			info, err := entry.Info()
 			if err == nil && state.isSupportedMediaFile(path, info) {
-				if now().Sub(info.ModTime()) >= stabilityWindow {
+				if settledAt(info.ModTime()) {
 					state.result.totalFiles++
 				} else {
 					unsettled = append(unsettled, path)
@@ -190,7 +190,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 					return Result{}, err
 				}
 				info, err := os.Stat(path)
-				if err == nil && state.isSupportedMediaFile(path, info) && now().Sub(info.ModTime()) >= stabilityWindow {
+				if err == nil && state.isSupportedMediaFile(path, info) && settledAt(info.ModTime()) {
 					state.result.totalFiles++
 				}
 			}
