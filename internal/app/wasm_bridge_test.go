@@ -2,16 +2,22 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/beamfall/core/internal/graph"
+	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/integrationhost"
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/plugin"
@@ -21,6 +27,8 @@ import (
 	schedulepkg "github.com/beamfall/core/internal/schedule"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
+	"github.com/beamfall/core/internal/subtitlesearch"
+	"github.com/beamfall/core/internal/webhook"
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
@@ -1032,7 +1040,7 @@ func TestWASMBridgeEmptyHostAdapters(t *testing.T) {
 		t.Fatal("unexpected subtitle provider IDs")
 	}
 	sp := &wasmSubtitleProvider{host: host, pluginID: "Subs.Plugin"}
-	if sp.ID() != "subs.plugin" || sp.Ready(ctx) {
+	if sp.ID() != "wasm-subsplugin" || sp.Ready(ctx) {
 		t.Fatalf("subtitle provider id=%q ready=%v", sp.ID(), sp.Ready(ctx))
 	}
 	if (&wasmSubtitleProvider{}).Ready(ctx) {
@@ -1045,7 +1053,11 @@ func TestWASMBridgeEmptyHostAdapters(t *testing.T) {
 	if got := mergeWASMScanParsers(nil, host, nil); got != nil {
 		t.Fatalf("empty host produced parsers %v", got)
 	}
-	registerWASMIdentifyScorers(nil, host, nil)
+	if lookup := wasmDynamicScorerLookup(host, nil); lookup != nil {
+		if _, _, ok := lookup("missing"); ok {
+			t.Fatal("empty host resolved a dynamic scorer")
+		}
+	}
 
 	// Diagnostics.
 	var nilDiag *wasmDiagnosticsProvider
@@ -1197,4 +1209,404 @@ func TestWASMCatalogAdapterProfileBoundary(t *testing.T) {
 	if _, err := a.WriteMetadata(ctx, wasmTestPluginID, string(otherProfile.ID), []string{string(f.media.ID)}, fields); !errors.Is(err, integrationhost.ErrPermissionDenied) {
 		t.Fatalf("mismatched WriteMetadata = %v, want ErrPermissionDenied", err)
 	}
+}
+
+var (
+	bridgeGuestOnce sync.Once
+	bridgeGuestWASM []byte
+	bridgeGuestErr  error
+)
+
+func compileBridgeGuestWASM(t *testing.T) []byte {
+	t.Helper()
+	bridgeGuestOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "wasm-bridge-guest-*")
+		if err != nil {
+			bridgeGuestErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		const src = `package main
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+)
+
+type req struct {
+	Operation string            ` + "`json:\"operation\"`" + `
+	Config    map[string]string ` + "`json:\"config\"`" + `
+	Payload   json.RawMessage   ` + "`json:\"payload\"`" + `
+}
+
+type resp struct {
+	OK   bool ` + "`json:\"ok\"`" + `
+	Data any  ` + "`json:\"data\"`" + `
+}
+
+func main() {
+	raw, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		os.Exit(1)
+	}
+	var r req
+	if err := json.Unmarshal(raw, &r); err != nil {
+		os.Exit(1)
+	}
+	lib := r.Config["lib"]
+	var data any
+	switch r.Operation {
+	case "parse_filename_batch":
+		var p struct {
+			Items []struct {
+				Path string ` + "`json:\"path\"`" + `
+			} ` + "`json:\"items\"`" + `
+		}
+		_ = json.Unmarshal(r.Payload, &p)
+		results := make([]map[string]any, len(p.Items))
+		for i, it := range p.Items {
+			results[i] = map[string]any{
+				"matched": true,
+				"parsed":  map[string]any{"title": lib + ":" + it.Path},
+			}
+		}
+		data = map[string]any{"results": results}
+	case "score_candidate_batch":
+		var p struct {
+			Items []json.RawMessage ` + "`json:\"items\"`" + `
+		}
+		_ = json.Unmarshal(r.Payload, &p)
+		scores := make([]float64, len(p.Items))
+		for i := range p.Items {
+			if lib == "lib-score" {
+				scores[i] = 0.91 - float64(i)*0.1
+			} else {
+				scores[i] = 0.25
+			}
+		}
+		data = map[string]any{"scores": scores}
+	case "metadata_search":
+		data = map[string]any{
+			"candidates": []map[string]any{{
+				"externalID": "ext-1",
+				"scheme":     "demo",
+				"title":      lib + ":Found Title",
+				"year":       2024,
+				"score":      0.95,
+			}},
+		}
+	case "metadata_fetch":
+		data = map[string]any{
+			"externalID":  "ext-1",
+			"title":       lib + ":Fetched Title",
+			"year":        2024,
+			"externalIDs": map[string]string{"demo": "ext-1"},
+			"fields": []map[string]any{
+				{"name": "tagline", "type": "text", "text": "hello"},
+				{"name": "homepage", "type": "url", "text": "https://example.test"},
+				{"name": "rating", "type": "number", "number": 8.5},
+				{"name": "featured", "type": "flag", "flag": true},
+				{"name": "released", "type": "date", "text": "2024-06-15"},
+				{"name": "bad_date", "type": "date", "text": "not-a-date"},
+				{"name": "unknown_kind", "type": "mystery", "text": "ignored"},
+			},
+			"tags": []string{"indie"},
+		}
+	default:
+		data = map[string]any{}
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(resp{OK: true, Data: data})
+}
+`
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module bridgeguest\n\ngo 1.24\n"), 0o600); err != nil {
+			bridgeGuestErr = err
+			return
+		}
+		srcPath := filepath.Join(dir, "main.go")
+		if err := os.WriteFile(srcPath, []byte(src), 0o600); err != nil {
+			bridgeGuestErr = err
+			return
+		}
+		outPath := filepath.Join(dir, "plugin.wasm")
+		cmd := exec.Command("go", "build", "-o", outPath, srcPath) // #nosec G204 -- test compiles wasm fixture
+		cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOTOOLCHAIN=local", "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			bridgeGuestErr = errors.New("compile bridge guest wasm: " + err.Error() + "\n" + string(out))
+			return
+		}
+		bridgeGuestWASM, bridgeGuestErr = os.ReadFile(outPath) // #nosec G304 -- test TempDir output
+	})
+	if bridgeGuestErr != nil {
+		t.Fatal(bridgeGuestErr)
+	}
+	return bridgeGuestWASM
+}
+
+func TestWASMBridgeBatchParserScorerAndCustomMetadata(t *testing.T) {
+	ctx := t.Context()
+	wasmBytes := compileBridgeGuestWASM(t)
+
+	var (
+		mu      sync.Mutex
+		seenLib []string
+	)
+	host, err := wasmrt.NewHost(ctx, wasmrt.HostOptions{
+		ConfigLookup: func(_ context.Context, _ sdk.ID, libraryID string) (map[string]string, error) {
+			mu.Lock()
+			seenLib = append(seenLib, libraryID)
+			mu.Unlock()
+			return map[string]string{"lib": libraryID}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	t.Cleanup(func() { _ = host.Close(context.Background()) })
+
+	manifest := plugin.BFPManifest{
+		PluginID:        "bridge-addon",
+		Runtime:         plugin.BFPRuntimeWasmWASIV1,
+		ABIVersion:      plugin.BFPABIVersion,
+		Capabilities:    []string{"parser", "scorer", "metadata"},
+		ScorerThreshold: 0.85,
+	}
+	if err := host.LoadModule(ctx, "bridge-addon", manifest, wasmBytes); err != nil {
+		t.Fatalf("LoadModule: %v", err)
+	}
+
+	// 1. Dynamic library-scoped batch parser uses parse_filename_batch once per flat dir.
+	parserLookup := wasmDynamicParserLookup(host, nil)
+	parser, ok := parserLookup("bridge-addon", "lib-parse")
+	if !ok {
+		t.Fatal("expected dynamic parser for bridge-addon")
+	}
+	dirParser, ok := parser.(scanpkg.DirectoryFilenameParser)
+	if !ok {
+		t.Fatal("expected wasmScanParser to implement scan.DirectoryFilenameParser")
+	}
+	parsed, reason, handled := dirParser.ParseDirectory("/media", map[string]scanpkg.ParseProbe{
+		"/media/b.mkv": {},
+		"/media/a.mkv": {},
+	}, false)
+	if !handled || reason != "" || len(parsed) != 2 {
+		t.Fatalf("ParseDirectory = (%+v, %q, %v)", parsed, reason, handled)
+	}
+	if parsed["/media/a.mkv"].Title != "lib-parse:/media/a.mkv" || parsed["/media/b.mkv"].Title != "lib-parse:/media/b.mkv" {
+		t.Fatalf("unexpected batch parsed titles: %+v", parsed)
+	}
+	if _, _, handled := dirParser.ParseDirectory("/media", nil, false); handled {
+		t.Fatal("empty ParseDirectory should return handled=false")
+	}
+	if _, _, handled := dirParser.ParseDirectory("/media", map[string]scanpkg.ParseProbe{"/media/a.mkv": {}}, true); handled {
+		t.Fatal("ParseDirectory with subdirs should return handled=false")
+	}
+
+	// 2. Dynamic library-scoped batch scorer uses score_candidate_batch once per slice.
+	scorerLookup := wasmDynamicScorerLookup(host, nil)
+	scorer, threshold, ok := scorerLookup("bridge-addon")
+	if !ok || threshold != 0.85 {
+		t.Fatalf("scorerLookup = (%T, %v, %v)", scorer, threshold, ok)
+	}
+	batchScorer, ok := scorer.(identify.BatchMatchScorer)
+	if !ok {
+		t.Fatal("expected wasmMatchScorer to implement identify.BatchMatchScorer")
+	}
+	scores := batchScorer.ScoreBatch(ctx, "lib-score", []plugin.Candidate{{ID: "c1"}, {ID: "c2"}}, plugin.ParsedMedia{})
+	if len(scores) != 2 || scores[0] < 0.90 || scores[1] < 0.80 || scores[1] > 0.82 {
+		t.Fatalf("ScoreBatch = %v, want ~[0.91, 0.81]", scores)
+	}
+
+	// 3. Custom metadata source passes libraryID and converts typed fields cleanly.
+	meta := &wasmCustomMetadataSource{host: host}
+	if !meta.HasMetadataProvider("bridge-addon") || meta.HasMetadataProvider("other") {
+		t.Fatal("HasMetadataProvider returned unexpected result")
+	}
+	cands, err := meta.SearchMetadata(ctx, "lib-meta", "bridge-addon", "Query", 2024, "video", nil)
+	if err != nil || len(cands) != 1 || cands[0].Title != "lib-meta:Found Title" {
+		t.Fatalf("SearchMetadata = (%+v, %v)", cands, err)
+	}
+	doc, err := meta.FetchMetadata(ctx, "lib-meta", "bridge-addon", "ext-1", "demo", "m1", "en")
+	if err != nil || doc.Title != "lib-meta:Fetched Title" || doc.ExternalIDs["demo"] != "ext-1" {
+		t.Fatalf("FetchMetadata = (%+v, %v)", doc, err)
+	}
+	byName := map[string]store.MediaField{}
+	for _, f := range doc.Fields {
+		byName[f.Name] = f
+	}
+	if len(byName) != 5 {
+		t.Fatalf("expected 5 valid converted fields (bad_date and unknown_kind dropped), got %+v", doc.Fields)
+	}
+	if byName["tagline"].Type != store.EntityFieldText || byName["tagline"].Text != "hello" {
+		t.Fatalf("tagline = %+v", byName["tagline"])
+	}
+	if byName["homepage"].Type != store.EntityFieldURL || byName["homepage"].Text != "https://example.test" {
+		t.Fatalf("homepage = %+v", byName["homepage"])
+	}
+	if byName["rating"].Type != store.EntityFieldNumber || byName["rating"].Number != 8.5 {
+		t.Fatalf("rating = %+v", byName["rating"])
+	}
+	if byName["featured"].Type != store.EntityFieldFlag || !byName["featured"].Flag {
+		t.Fatalf("featured = %+v", byName["featured"])
+	}
+	if byName["released"].Type != store.EntityFieldDate || byName["released"].Date.Format("2006-01-02") != "2024-06-15" {
+		t.Fatalf("released = %+v", byName["released"])
+	}
+
+	// Verify batch operations each ran once with the expected libraryIDs.
+	if diag, ok := host.Diagnostics("bridge-addon"); !ok || diag.TotalCalls != 4 {
+		t.Fatalf("expected exactly 4 total WASM calls (1 batch parse, 1 batch score, 1 search, 1 fetch), got %+v (ok=%v)", diag, ok)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{"lib-parse", "lib-score", "lib-meta"} {
+		if !slices.Contains(seenLib, want) {
+			t.Fatalf("expected ConfigLookup to observe libraryID %q, got %v", want, seenLib)
+		}
+	}
+}
+
+type staticWebhookFormatter struct{ format webhook.Format }
+
+func (f staticWebhookFormatter) Format() webhook.Format { return f.format }
+func (f staticWebhookFormatter) Render(ep webhook.Endpoint, _ webhook.Notification) (webhook.RenderedRequest, error) {
+	return webhook.RenderedRequest{Method: http.MethodPost, URL: ep.URL, Body: []byte("static")}, nil
+}
+
+type staticSubtitleProvider struct{ id string }
+
+func (p staticSubtitleProvider) ID() string                 { return p.id }
+func (p staticSubtitleProvider) Ready(context.Context) bool { return true }
+func (p staticSubtitleProvider) Search(context.Context, subtitlesearch.Query) ([]subtitlesearch.Result, error) {
+	return nil, nil
+}
+func (p staticSubtitleProvider) Download(context.Context, string) ([]byte, error) { return nil, nil }
+
+func stageTestWASMBFP(t *testing.T, inv *plugin.Inventory, pluginID, version string, caps []string, wasmBytes []byte) {
+	t.Helper()
+	bundle := sdk.Bundle{
+		ID:           sdk.ID(pluginID),
+		Version:      version,
+		SDKFloor:     sdk.Version,
+		SDKCeiling:   sdk.Version,
+		DisplayName:  sdk.LocaleString{"en": pluginID},
+		MediaLabel:   sdk.LocaleString{"en": "Entry"},
+		MediaClasses: []string{"video"},
+		Layouts:      []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+	}
+	artifact, err := plugin.BuildBFPWithOptions(bundle, wasmBytes, caps, plugin.BFPBuildOptions{
+		Outbound: []string{"https://addon.example.test"},
+	})
+	if err != nil {
+		t.Fatalf("BuildBFP(%s): %v", pluginID, err)
+	}
+	sum := sha256.Sum256(artifact)
+	if _, err := inv.Stage(plugin.StageBundleRequest{
+		Artifact: artifact,
+		Origin:   plugin.BundleOriginSideloaded,
+		Confirmation: &plugin.StageConfirmation{
+			Origin:         plugin.BundleOriginSideloaded,
+			PluginID:       bundle.ID,
+			Version:        bundle.Version,
+			ArtifactSHA256: hex.EncodeToString(sum[:]),
+		},
+	}); err != nil {
+		t.Fatalf("Stage(%s): %v", pluginID, err)
+	}
+}
+
+func TestWASMHotReloaderUpdatesSubtitleAndWebhookRegistries(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	wasmBytes := compileBridgeGuestWASM(t)
+	inv, err := plugin.OpenInventory(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("OpenInventory: %v", err)
+	}
+	host := newEmptyWASMHost(t)
+	deps := newWASMBridgeDeps(nil)
+
+	// Live subtitle service with a built-in static provider ("opensubtitles").
+	subReg := subtitlesearch.NewProviderRegistry()
+	subSvc := subtitlesearch.NewServiceWithRegistry(subReg, nil, nil, "Beamfall test", staticSubtitleProvider{id: "opensubtitles"})
+
+	// Webhook manager with a non-wasm static custom formatter.
+	dir := t.TempDir()
+	whMgr, err := webhook.OpenManager(webhook.ManagerOptions{
+		ConfigPath: filepath.Join(dir, "endpoints.json"),
+		StatePath:  filepath.Join(dir, "state.json"),
+		Secrets:    &memWebhookSecrets{values: map[string]string{}},
+		Events:     st,
+		Formatters: []webhook.Formatter{staticWebhookFormatter{format: "static-fmt"}},
+	})
+	if err != nil {
+		t.Fatalf("webhook.OpenManager: %v", err)
+	}
+
+	reloader := &wasmHotReloader{
+		inventory: inv,
+		host:      host,
+		store:     st,
+		deps:      deps,
+		subtitles: subSvc,
+		webhooks:  whMgr,
+	}
+
+	stageTestWASMBFP(t, inv, "alpha-addon", "1.0.0", []string{"subtitle", "webhook", "outbound"}, wasmBytes)
+	res, err := reloader.ApplyStagedPlugins(ctx)
+	if err != nil || !res.Applied {
+		t.Fatalf("ApplyStagedPlugins(alpha) = (%+v, %v)", res, err)
+	}
+	if !slices.Contains(subReg.IDs(), "wasm-alpha-addon") {
+		t.Fatalf("expected wasm-alpha-addon in subtitle registry, got %v", subReg.IDs())
+	}
+	subStatuses := subSvc.Status(ctx)
+	hasBuiltin := false
+	for _, s := range subStatuses {
+		if s.ID == "opensubtitles" {
+			hasBuiltin = true
+		}
+	}
+	if !hasBuiltin {
+		t.Fatalf("built-in opensubtitles lost after hot reload: %+v", subStatuses)
+	}
+	whFormats := whMgr.Formats()
+	if !slices.Contains(whFormats, webhook.Format("static-fmt")) || !slices.Contains(whFormats, webhook.Format("wasm-alpha-addon")) {
+		t.Fatalf("unexpected webhook formats after hot reload: %v", whFormats)
+	}
+
+	// Disable alpha-addon and apply: wasm-alpha-addon is dropped, built-ins remain intact.
+	if err := st.SetPluginActivation(ctx, "alpha-addon", false, time.Now().UTC()); err != nil {
+		t.Fatalf("SetPluginActivation: %v", err)
+	}
+	if _, err := reloader.ApplyStagedPlugins(ctx); err != nil {
+		t.Fatalf("ApplyStagedPlugins(disable alpha): %v", err)
+	}
+	if slices.Contains(subReg.IDs(), "wasm-alpha-addon") {
+		t.Fatalf("expected wasm-alpha-addon removed from subtitle registry, got %v", subReg.IDs())
+	}
+	if slices.Contains(whMgr.Formats(), webhook.Format("wasm-alpha-addon")) {
+		t.Fatalf("expected wasm-alpha-addon removed from webhook formats, got %v", whMgr.Formats())
+	}
+	if !slices.Contains(whMgr.Formats(), webhook.Format("static-fmt")) {
+		t.Fatalf("static-fmt should remain intact after wasm unload: %v", whMgr.Formats())
+	}
+}
+
+type memWebhookSecrets struct{ values map[string]string }
+
+func (m *memWebhookSecrets) Secret(ref string) (string, error) {
+	v, ok := m.values[ref]
+	if !ok {
+		return "", errors.New("missing secret")
+	}
+	return v, nil
+}
+func (m *memWebhookSecrets) SetSecret(ref, value string) error {
+	if value == "" {
+		delete(m.values, ref)
+		return nil
+	}
+	m.values[ref] = value
+	return nil
 }

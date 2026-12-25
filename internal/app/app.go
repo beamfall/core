@@ -144,6 +144,8 @@ type App struct {
 	// worker out-of-process under the shared jobs lifecycle.
 	integration     *integrationManager
 	wasmHost        *wasmrt.Host
+	wasmQueue       *wasmEventQueue
+	wasmEvents      *wasmOutboxEventSource
 	wasmConfigUnsub func()
 	configBus       *plugin.ConfigChangeBus
 	logger          *slog.Logger
@@ -745,8 +747,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Compiled filename-parser hooks, keyed by active plugin ID.
 	// Hook implementations live in first-party plugin modules; Core only wires
 	// hooks for bundles admitted by plugin.NewRegistry above.
+	var wasmQueue *wasmEventQueue
+	var wasmEvents *wasmOutboxEventSource
 	parsers := scanParsers(executablePlugins, hooks.Parsers)
 	parsers = mergeWASMScanParsers(parsers, wasmHost, logger)
+	if wasmHost != nil {
+		scanpkg.SetDynamicParserLookup(wasmDynamicParserLookup(wasmHost, logger))
+	}
 	// Composed-picture renditions: parsers that describe a picture
 	// for picture-less Media, discovered by their optional method.
 	composers := newPictureComposers(st, parsers)
@@ -850,6 +857,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 			// but never blocks the scan result.
 			if cacheErr := st.RefreshLibraryHealthCache(ctx, time.Now().UTC()); cacheErr != nil {
 				logger.Warn("library health cache refresh failed", "error", cacheErr)
+			}
+			if wasmEvents != nil {
+				if libID, libErr := scanpkg.JobLibraryID(job); libErr == nil {
+					wasmEvents.NotifyLibraryScanned(ctx, libID, map[string]any{
+						"jobID":  string(job.ID),
+						"status": "completed",
+					})
+				}
 			}
 			runPostScanHooks(ctx, st, executablePlugins, hooks.PostScanHooks, job, logger)
 		}
@@ -1205,7 +1220,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	identifyService.SetFingerprints(st)
 	identifyService.SetMediaTitles(parserMediaTitles{store: st, parsers: parsers})
 	registerIdentifyScorers(identifyService, executablePlugins, hooks.IdentifyScorers)
-	registerWASMIdentifyScorers(identifyService, wasmHost, logger)
+	if wasmHost != nil {
+		identifyService.SetDynamicScorerLookup(wasmDynamicScorerLookup(wasmHost, logger))
+		identifyService.SetCustomMetadataSource(&wasmCustomMetadataSource{host: wasmHost, logger: logger})
+	}
 	// Wire PIPE-1's scan-time pipeline: the Unmatched queue (below-threshold
 	// parking) + the FREEZE-3 import match-pin (rescan respects an operator fix),
 	// then hand the configured service to the scan adapter created above.
@@ -1326,9 +1344,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Online subtitle search (CORE-1690) is opt-in: with no provider configured
 	// the routes refuse and nothing dials out. The key is read per request from
 	// the 0600 secrets directory through the same credential source scrapers use.
-	subtitleRegistrations := append(activeSubtitleProviders(executablePlugins, hooks.SubtitleProviders), wasmSubtitleProviders(wasmHost)...)
-	subtitleProviderIDs := append(append([]string(nil), cfg.SubtitleSearchProviders...), wasmSubtitleProviderIDs(wasmHost)...)
-	wireSubtitleSearch(mediaHTTP, subtitleProviderIDs, secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, subtitleRegistrations...)
+	subtitleSvc := wireLiveSubtitleSearch(
+		mediaHTTP,
+		cfg.SubtitleSearchProviders,
+		secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")},
+		activeSubtitleProviders(executablePlugins, hooks.SubtitleProviders),
+		wasmSubtitlePrefix,
+		wasmSubtitleProviders(wasmHost),
+	)
 	// Encrypted-Library key model: the libencrypt.Manager
 	// persists the per-Library DEK wraps + KEK to the same 0600 secretFiles store
 	// (invariant #5 — no key material in any DB column). It uses production
@@ -1399,6 +1422,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// instead of waiting behind that Seal for the stream to finish.
 	sealedPredicate := func(libraryID store.LibraryID) bool {
 		return libEncryptManager.SealedEncrypted(string(libraryID))
+	}
+	if wasmHost != nil {
+		wasmDispatcher := &wasmEventDispatcher{host: wasmHost, store: st, logger: logger}
+		wasmQueue = newWASMEventQueue(wasmDispatcher, logger)
+		wasmEvents = newWASMOutboxEventSource(st, wasmHost, wasmQueue, sealedPredicate, logger)
 	}
 	// Encrypted (provisioned) predicate — Sealed OR Unsealed. The
 	// plaintext-derivative generators fail closed for every Encrypted Library, not
@@ -1769,6 +1797,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	})
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
 	graphHandler.SetConfigChangeBus(configBus)
+	graphHandler.SetPluginSkinSource(func(ctx context.Context) ([]graph.PluginSkinEntry, error) {
+		return activeBFPSkinEntries(ctx, inventory, st)
+	})
 	if cfg.DataDir != "" {
 		// A feed Library created without folders keeps what it saves here
 		// (CORE-4017).
@@ -2075,6 +2106,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 			store:     st,
 			deps:      wasmDeps,
 			schedules: wasmSchedules,
+			subtitles: subtitleSvc,
+			webhooks:  webhookManager,
 			logger:    logger,
 		})
 		graphHandler.SetPluginDiagnosticsProvider(&wasmDiagnosticsProvider{
@@ -2094,8 +2127,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		graphHandler.SetScrobbleStatusSource(scrobbleStatusSource{dispatcher: scrobbleDispatcher})
 		graphHandler.SetOutboundMetadataResolver(newScrobbleMetadataResolver(st, plugins))
 	}
-	if wasmHost != nil {
-		watchedObservers = append(watchedObservers, &wasmEventDispatcher{host: wasmHost, store: st, logger: logger})
+	if wasmQueue != nil {
+		watchedObservers = append(watchedObservers, wasmQueue)
 	}
 	if len(watchedObservers) == 1 {
 		graphHandler.SetWatchedObserver(watchedObservers[0])
@@ -2184,6 +2217,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		scrobble:               scrobbleDispatcher,
 		integration:            integrationMgr,
 		wasmHost:               wasmHost,
+		wasmQueue:              wasmQueue,
+		wasmEvents:             wasmEvents,
 		wasmConfigUnsub:        wasmConfigUnsub,
 		configBus:              configBus,
 		logger:                 logger,
@@ -2766,6 +2801,25 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 		go func() {
 			defer jobsDone.Done()
 			a.webhook.Run(jobsCtx)
+		}()
+	}
+	if a.wasmQueue != nil {
+		a.wasmQueue.Start(jobsCtx)
+		eventsCtx, cancelEvents := context.WithCancel(jobsCtx)
+		jobsDone.Add(1)
+		go func() {
+			defer jobsDone.Done()
+			defer cancelEvents()
+			if a.wasmEvents != nil {
+				a.wasmEvents.Run(eventsCtx)
+			} else {
+				<-eventsCtx.Done()
+			}
+			stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(jobsCtx), 5*time.Second)
+			defer stopCancel()
+			if err := a.wasmQueue.Stop(stopCtx); err != nil && a.logger != nil {
+				a.logger.Warn("WASM event queue shutdown drain timed out", "error", err)
+			}
 		}()
 	}
 	// Scrobble dispatcher: a long-lived queue-drain worker, started
