@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -295,7 +296,7 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 			if plane.encrypted {
 				archived, path, err = unfollowedSubscriptionMediaTx(ctx, tx, subscription, guid)
 			} else {
-				archived, path, err = unfollowedDownloadTx(ctx, tx, subscription, guid, title)
+				archived, path, err = unfollowedDownloadTx(ctx, tx, subscription, guid, title, entry)
 			}
 			if err != nil {
 				return nil, nil, nil, err
@@ -564,28 +565,62 @@ func unfollowedSubscriptionMediaTx(ctx context.Context, tx *sql.Tx, subscription
 	return mediaID, path, err
 }
 
-// unfollowedDownloadTx finds the download an earlier follow of a feed left for
-// guid in a plaintext Library. An unfollow trashes that feed's file-less Media
-// but keeps its downloads, so following it again binds them instead of listing
-// and downloading each of them a second time. GUIDs are unique only within one
-// feed and the old Subscription is gone, so the title has to match too.
-func unfollowedDownloadTx(ctx context.Context, tx *sql.Tx, subscription Subscription, guid, title string) (MediaID, string, error) {
-	var mediaID MediaID
-	var path string
-	err := tx.QueryRowContext(ctx, `
+// feedDateLead and feedDateLag bound how far a feed's publication instant may
+// lie from midnight UTC of the calendar date stored for it, in any time zone.
+const (
+	feedDateLead = 14 * time.Hour
+	feedDateLag  = 36 * time.Hour
+)
+
+// unfollowedDownloadTx finds the download an earlier follow of this feed left
+// for an entry in a plaintext Library. An unfollow trashes that feed's file-less
+// Media but keeps its downloads, so following it again binds them instead of
+// listing and downloading each a second time.
+//
+// Nothing stored names the feed a kept download came from, and GUIDs and titles
+// such as "1" and "Episode 1" repeat across feeds. So everything the first
+// follow did leave has to agree: the GUID, the title, the feed's own folder,
+// the description and the publication date. An entry or a download without one
+// of them, or two downloads that both fit, is not taken over.
+func unfollowedDownloadTx(ctx context.Context, tx *sql.Tx, subscription Subscription, guid, title string, entry FeedCatalogEntry) (MediaID, string, error) {
+	description := strings.TrimSpace(entry.Description)
+	if title == "" || description == "" || entry.PublishedAt.IsZero() || subscription.Root == "" {
+		return "", "", nil
+	}
+	rows, err := tx.QueryContext(ctx, `
 		SELECT m.id, mf.path
 		FROM media_external_id x
 		JOIN media m ON m.id = x.media_id
 		JOIN media_file mf ON mf.media_id = m.id AND mf.missing_at_ms IS NULL AND mf.provisional = 0
-		WHERE x.scheme = ? AND x.value = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL AND m.title = ?
+		WHERE x.scheme = ? AND x.value = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND m.title = ? AND m.summary = ?
+		  AND EXISTS (SELECT 1 FROM media_field_date d WHERE d.media_id = m.id AND d.value_ms > ? AND d.value_ms <= ?)
 		  AND NOT EXISTS (SELECT 1 FROM subscription_entry se WHERE se.media_id = m.id)
 		ORDER BY m.id, mf.path
-		LIMIT 1
-	`, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid), subscription.LibraryID, titleOrFeedFallback(title, guid)).Scan(&mediaID, &path)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", nil
+	`, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid), subscription.LibraryID, titleOrFeedFallback(title, guid), description,
+		entry.PublishedAt.Add(-feedDateLag).UnixMilli(), entry.PublishedAt.Add(feedDateLead).UnixMilli())
+	if err != nil {
+		return "", "", err
 	}
-	return mediaID, path, err
+	defer rows.Close()
+	var found MediaID
+	var foundPath string
+	for rows.Next() {
+		var mediaID MediaID
+		var path string
+		if err := rows.Scan(&mediaID, &path); err != nil {
+			return "", "", err
+		}
+		// The poller puts a download directly in its Subscription's root.
+		if filepath.Dir(path) != filepath.Clean(subscription.Root) || mediaID == found {
+			continue
+		}
+		if found != "" {
+			return "", "", nil
+		}
+		found, foundPath = mediaID, path
+	}
+	return found, foundPath, rows.Err()
 }
 
 // rebindUnfollowedSubscriptionMediaTx refreshes a rebound Media from the feed
