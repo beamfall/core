@@ -1,6 +1,6 @@
 //go:build darwin
 
-package scan
+package store
 
 import (
 	"errors"
@@ -8,9 +8,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// filesystemID names the type of the filesystem dir is on. macOS builds
+// FilesystemID names the type of the filesystem dir is on. macOS builds
 // f_fsid from the device number, so it identifies nothing across a remount.
-func filesystemID(dir string) (string, error) {
+func FilesystemID(dir string) (string, error) {
 	var stat unix.Statfs_t
 	err := unix.Statfs(dir, &stat)
 	for errors.Is(err, unix.EINTR) {

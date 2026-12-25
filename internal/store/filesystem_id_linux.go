@@ -1,6 +1,6 @@
 //go:build linux
 
-package scan
+package store
 
 import (
 	"errors"
@@ -11,11 +11,11 @@ import (
 
 const zfsSuperMagic = 0x2fc12fc1
 
-// filesystemID names the filesystem dir is on: its type, then ":" and its own
+// FilesystemID names the filesystem dir is on: its type, then ":" and its own
 // ID on the filesystems that derive that ID from the disk (ext2/3/4, Btrfs and
 // ZFS). The rest report zero (NFS, FUSE) or the device number (XFS, FAT), which
 // identifies nothing across a remount, so they are named by type alone.
-func filesystemID(dir string) (string, error) {
+func FilesystemID(dir string) (string, error) {
 	var stat unix.Statfs_t
 	err := unix.Statfs(dir, &stat)
 	for errors.Is(err, unix.EINTR) {

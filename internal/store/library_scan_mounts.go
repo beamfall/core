@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"maps"
+	"os"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -45,6 +49,55 @@ type ScanMount struct {
 func (m ScanMount) Equal(other ScanMount) bool {
 	return m.Filesystem == other.Filesystem && slices.Equal(m.Devices, other.Devices) && m.Scanned == other.Scanned &&
 		bytes.Equal(m.Held, other.Held) && slices.EqualFunc(m.Others, other.Others, ScanMount.Equal)
+}
+
+// ScanMountKey is what Held keeps of a path, as eight big-endian bytes.
+func ScanMountKey(path string) uint64 {
+	hash := fnv.New64a()
+	_, _ = hash.Write([]byte(path))
+	return hash.Sum64()
+}
+
+// hasDriveOf reports whether the drive that a scan last found the file listed at
+// path on is mounted at point now. Without it, or when that cannot be told before
+// the next scan, a file missing from disk may be on the drive that is away.
+func (m ScanMount) hasDriveOf(point, path string) bool {
+	if !mountedAt(point) || m.Filesystem == "" {
+		return false
+	}
+	// Listing the folder first makes an automounter mount it.
+	entries, listErr := os.ReadDir(point)
+	filesystem, err := FilesystemID(point)
+	if errors.Is(err, errors.ErrUnsupported) {
+		return true // No scan records a mount there.
+	}
+	if err != nil || filesystem != m.Filesystem {
+		return false
+	}
+	// The ID has a ":" when it names the drive, not only the type of it. Then
+	// the device number has to tell, and an empty folder is a drive that is away.
+	if !strings.Contains(filesystem, ":") {
+		if listErr != nil || len(entries) == 0 {
+			return false
+		}
+		info, err := os.Stat(point) //nolint:gosec // recorded by a scan of the Library.
+		if err != nil {
+			return false
+		}
+		device, _, err := mountProbeLocation(point, info)
+		if err != nil || !slices.ContainsFunc(m.Devices, func(known int64) bool { return mountProbeDeviceKey(uint64(known)) == device }) { // #nosec G115 -- raw dev_t bits.
+			return false
+		}
+	}
+	key := binary.BigEndian.AppendUint64(nil, ScanMountKey(path))
+	for _, other := range m.Others {
+		for held := range slices.Chunk(other.Held, len(key)) {
+			if bytes.Equal(held, key) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 type scanMountsRecord struct {

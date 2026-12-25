@@ -1987,6 +1987,10 @@ func (s *Store) FilePlanApply(
 					}
 				}
 				moved.add(om.oldPath, om.newPath, plan.foldsCase[filepath.Dir(om.oldPath)], om.companions)
+				if err := places.markStaleTarget(ctx, tx, src, dst, s.managedPathFoldsCase(om.oldPath), s.managedPathFoldsCase(om.newPath), now); err != nil {
+					rollbackAll()
+					return BulkOpBatch{}, nil, err
+				}
 				if err := repointMediaFileTx(ctx, tx, om.mediaID, om.oldPath, om.newPath); err != nil {
 					rollbackAll()
 					return BulkOpBatch{}, nil, err
@@ -2049,8 +2053,8 @@ func (s *Store) FilePlanApply(
 					moved.add(act.SourcePath, act.TargetPath, plan.foldsCase[filepath.Dir(act.SourcePath)], nil)
 				}
 				if isDir {
-					foldCase := s.managedPathFoldsCase(act.SourcePath)
-					movedPaths, uErr := places.repointManagedMedia(ctx, tx, src, dst, "folder", foldCase)
+					movedPaths, uErr := places.repointManagedMedia(ctx, tx, src, dst, "folder",
+						s.managedPathFoldsCase(act.SourcePath), s.managedPathFoldsCase(act.TargetPath), true, now)
 					if uErr != nil {
 						rollbackAll()
 						return BulkOpBatch{}, nil, uErr

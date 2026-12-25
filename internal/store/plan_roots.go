@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // libraryPlaces tells which Library root a path really lies in. Every check
@@ -30,9 +31,9 @@ type libraryPlaces struct {
 type libraryRoot struct {
 	library LibraryID
 	saved   string
-	real    string              // saved with symlinks resolved as far as it exists
-	info    os.FileInfo         // nil while the root is not there
-	mounts  map[string]struct{} // the mount points its scans found files on (CORE-5048)
+	real    string               // saved with symlinks resolved as far as it exists
+	info    os.FileInfo          // nil while the root is not there
+	mounts  map[string]ScanMount // the mount points its scans found files on (CORE-5048)
 }
 
 // folderPlace is where a folder that may not exist yet lies.
@@ -58,6 +59,10 @@ type ownedPath struct {
 }
 
 func (s *Store) newLibraryPlaces(ctx context.Context, q rowsQueryer) (*libraryPlaces, error) {
+	return readLibraryPlaces(ctx, q)
+}
+
+func readLibraryPlaces(ctx context.Context, q rowsQueryer) (*libraryPlaces, error) {
 	rows, err := q.QueryContext(ctx, `SELECT r.library_id, r.root, COALESCE(c.value, '{}') FROM library_roots r
 		LEFT JOIN server_config c ON c.key = ? || r.library_id ORDER BY r.library_id, r.root`, libraryScanMountsConfigPrefix)
 	if err != nil {
@@ -71,9 +76,7 @@ func (s *Store) newLibraryPlaces(ctx context.Context, q rowsQueryer) (*libraryPl
 		if err := rows.Scan(&root.library, &root.saved, &scanned); err != nil {
 			return nil, err
 		}
-		var record struct {
-			Mounts map[string]struct{} `json:"mounts"`
-		}
+		var record scanMountsRecord
 		if err := json.Unmarshal([]byte(scanned), &record); err != nil {
 			return nil, err
 		}
@@ -308,8 +311,26 @@ func (p *libraryPlaces) available(own ownedPath) error {
 	return nil
 }
 
+// awayDrive returns the mount point of the drive that a file listed at path may
+// be on while that is away, "" for none.
+func (p *libraryPlaces) awayDrive(path string) string {
+	for i, root := range p.roots {
+		for _, spelled := range []string{root.saved, root.real} {
+			if !pathWithinRoot(spelled, path) {
+				continue
+			}
+			for _, path := range p.spellings(ownedPath{path: path, root: i, spelled: spelled}) {
+				if point := nearestScanMount(root.mounts, path); point != "" && !root.mounts[point].hasDriveOf(point, path) {
+					return point
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // nearestScanMount returns the closest of mounts above path, "" for none.
-func nearestScanMount(mounts map[string]struct{}, path string) string {
+func nearestScanMount(mounts map[string]ScanMount, path string) string {
 	for dir := filepath.Dir(path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		if _, ok := mounts[dir]; ok {
 			return dir
@@ -466,16 +487,55 @@ func mediaAtPathsTx(ctx context.Context, tx *sql.Tx, paths []string) ([]MediaID,
 	return ids, nil
 }
 
-// repointManagedMedia repoints the catalog rows a move from one path to another
-// relocated, whichever way they spell their root, and returns the new paths.
-func (p *libraryPlaces) repointManagedMedia(ctx context.Context, tx *sql.Tx, from, to ownedPath, kind string, foldCase bool) ([]string, error) {
-	var moved []string
-	for _, paths := range p.repoints(from, to) {
-		pairs, err := managedMediaPathPairs(ctx, tx, paths[0], paths[1], kind, foldCase)
+// markStaleTarget marks the live rows at to missing, whichever way they spell
+// their root: the move that from came by found nothing there on disk.
+func (p *libraryPlaces) markStaleTarget(ctx context.Context, tx *sql.Tx, from, to ownedPath, foldFrom, foldTo bool, now time.Time) error {
+	moving, err := p.liveFingerprints(ctx, tx, from, "file", foldFrom)
+	if err != nil {
+		return err
+	}
+	for _, path := range p.spellings(to) {
+		if err := markStaleManagedMediaMissingTx(ctx, tx, path, "file", foldTo, now, moving); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *libraryPlaces) liveFingerprints(ctx context.Context, tx *sql.Tx, own ownedPath, kind string, foldCase bool) (map[string]bool, error) {
+	found := map[string]bool{}
+	for _, path := range p.spellings(own) {
+		rows, err := managedMediaRows(ctx, tx, path, kind, foldCase, `missing_at_ms IS NULL`)
 		if err != nil {
 			return nil, err
 		}
-		if err := updateManagedMediaPathsTx(ctx, tx, paths[0], paths[1], kind, foldCase); err != nil {
+		for _, row := range rows {
+			found[row.fingerprint] = true
+		}
+	}
+	return found, nil
+}
+
+// repointManagedMedia repoints the catalog rows a move from one path to another
+// relocated, whichever way they spell their root, and returns the new paths.
+// Without vacant, something was at to before, so the rows there may be of files
+// that are on disk, and stay.
+func (p *libraryPlaces) repointManagedMedia(ctx context.Context, tx *sql.Tx, from, to ownedPath, kind string, foldFrom, foldTo, vacant bool, now time.Time) ([]string, error) {
+	moving, err := p.liveFingerprints(ctx, tx, from, kind, foldFrom)
+	if err != nil {
+		return nil, err
+	}
+	var moved []string
+	for _, paths := range p.repoints(from, to) {
+		pairs, err := managedMediaPathPairs(ctx, tx, paths[0], paths[1], kind, foldFrom)
+		if err != nil {
+			return nil, err
+		}
+		if vacant {
+			if err := updateManagedMediaPathsTx(ctx, tx, paths[0], paths[1], kind, foldFrom, foldTo, now, moving); err != nil {
+				return nil, err
+			}
+		} else if err := repointMediaFilesTx(ctx, tx, pairs); err != nil {
 			return nil, err
 		}
 		for _, path := range pairs {

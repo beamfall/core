@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"hash/fnv"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -43,7 +42,7 @@ var (
 		}
 		return fileIdentityOf(info).Device, nil
 	}
-	folderFilesystem = filesystemID
+	folderFilesystem = store.FilesystemID
 	walkedIdentity   = func(_ string, info fs.FileInfo) store.FileIdentity { return fileIdentityOf(info) }
 )
 
@@ -582,11 +581,7 @@ func (s *scanWalkState) withLost(mount string, stored map[string]store.ScanMount
 // as eight bytes for each path, since a drive can hold a great many.
 type heldFiles map[uint64]struct{}
 
-func heldKey(path string) uint64 {
-	hash := fnv.New64a()
-	_, _ = hash.Write([]byte(path))
-	return hash.Sum64()
-}
+func heldKey(path string) uint64 { return store.ScanMountKey(path) }
 
 func (h heldFiles) add(path string) { h[heldKey(path)] = struct{}{} }
 

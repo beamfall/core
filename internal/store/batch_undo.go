@@ -289,6 +289,20 @@ func (u *batchUndo) undoFileMoveTx(ctx context.Context, item opBatchItem, librar
 			u.report(rw.OldPath, "it is back, but its text still names the moved file: "+err.Error())
 		}
 	}
+	if result == putBackDone || result == putBackGone { // Nothing was at the old path.
+		target := state.TargetLibraryID
+		if target == "" {
+			target = library
+		}
+		from, fromErr := u.places.owner(target, state.NewPath)
+		to, toErr := u.places.owner(library, state.OldPath)
+		if err := errors.Join(fromErr, toErr); err != nil {
+			return err
+		}
+		if err := u.places.markStaleTarget(ctx, u.tx, from, to, u.store.managedPathFoldsCase(state.NewPath), u.store.managedPathFoldsCase(state.OldPath), u.now); err != nil {
+			return err
+		}
+	}
 	if err := repointMediaFileTx(ctx, u.tx, item.MediaID, state.NewPath, state.OldPath); err != nil {
 		return err
 	}
@@ -514,7 +528,8 @@ func (u *batchUndo) undoPathMoveTx(ctx context.Context, item opBatchPathItem) er
 	if err := errors.Join(fromErr, toErr); err != nil {
 		return err
 	}
-	paths, err := u.places.repointManagedMedia(ctx, u.tx, from, to, "folder", u.store.managedPathFoldsCase(item.SourcePath))
+	paths, err := u.places.repointManagedMedia(ctx, u.tx, from, to, "folder",
+		u.store.managedPathFoldsCase(item.TargetPath), u.store.managedPathFoldsCase(item.SourcePath), result == putBackDone, u.now)
 	if err != nil {
 		return err
 	}
@@ -607,11 +622,13 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 	if err != nil {
 		return "", err
 	}
+	var backRel string
 	result, err := u.putBackBy(library, manifest.TrashPath, item.SourcePath, state.Stamp, func(move managedMove, target ownedPath) error {
 		rel, err := managedRootRelative(realRoot, target.real)
 		if err != nil {
 			return err
 		}
+		backRel = rel
 		return pinned.moveEntryOut(move, root, trashDirRel, rel)
 	})
 	if err != nil {
@@ -638,7 +655,13 @@ func (u *batchUndo) undoTrashTx(ctx context.Context, item opBatchPathItem, libra
 		kept = kept || companion == putBackRefused
 	}
 	if result == putBackDone || result == putBackFound {
-		if err := u.relistTrashedTx(ctx, item.SourcePath, library, kind); err != nil {
+		var onDisk func(string, managedMediaRow) bool
+		if result == putBackDone {
+			onDisk = func(aliasPath string, row managedMediaRow) bool {
+				return restoredMediaRowMatchesDisk(ctx, root, backRel, aliasPath, row)
+			}
+		}
+		if err := u.relistTrashedTx(ctx, item.SourcePath, library, kind, onDisk); err != nil {
 			return "", err
 		}
 	}
@@ -679,8 +702,10 @@ func (u *batchUndo) checkOlderCompanions(ctx context.Context, item opBatchPathIt
 }
 
 // relistTrashedTx lists a file or folder that is back from the trash again, and
-// reports one that the catalog still has as missing.
-func (u *batchUndo) relistTrashedTx(ctx context.Context, back string, library LibraryID, kind string) error {
+// reports one that the catalog still has as missing. onDisk tells which live rows
+// there are of the files that came back; the other ones are stale. It is nil when
+// the files were there before, so that every live row can be of one of them.
+func (u *batchUndo) relistTrashedTx(ctx context.Context, back string, library LibraryID, kind string, onDisk func(string, managedMediaRow) bool) error {
 	own, err := u.places.owner(library, back)
 	if err != nil {
 		return err
@@ -691,10 +716,22 @@ func (u *batchUndo) relistTrashedTx(ctx context.Context, back string, library Li
 	if kind == "folder" {
 		gone, args = `missing_at_ms = ?`, []any{timeToMillis(u.appliedAt)}
 	}
-	unlisted := false
-	for _, path := range u.places.spellings(own) {
-		if err := restoreManagedMediaTx(ctx, u.tx, path, kind, foldCase, u.appliedAt); err != nil {
+	spellings := u.places.spellings(own)
+	if onDisk != nil {
+		if err := restoreManagedMediaAliasesTx(ctx, u.tx, spellings, kind, foldCase, u.appliedAt, u.now, onDisk); err != nil {
 			return err
+		}
+	}
+	unlisted := false
+	for _, path := range spellings {
+		if onDisk == nil {
+			trashed, err := managedMediaRows(ctx, u.tx, path, kind, foldCase, `missing_at_ms = ?`, timeToMillis(u.appliedAt.UTC()))
+			if err != nil {
+				return err
+			}
+			if err := relistManagedMediaTx(ctx, u.tx, trashed); err != nil {
+				return err
+			}
 		}
 		listed, err := managedMediaPaths(ctx, u.tx, path, kind, foldCase)
 		if err != nil {

@@ -332,7 +332,7 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 		pathSeq++
 	}
 
-	moved, err := applyFileMovesTx(ctx, tx, batchID, plan)
+	moved, err := applyFileMovesTx(ctx, tx, batchID, plan, now)
 	if err != nil {
 		rollbackTrashed()
 		return BulkOpBatch{}, err
@@ -1361,7 +1361,22 @@ func loadMediaTemplateTagsSQL(ctx context.Context, q rowsQueryer, mediaID MediaI
 // applyFileMovesTx performs each planned move (and its companions) on disk and
 // repoints media_file.path, subscription_seen_entry.path, and
 // media_file_sidecar_caption.rel_path, journaling the prior state.
-func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []organizeMove) (int, error) {
+//
+// After each disk move confirms the target path did not exist on disk, any
+// stale live media_file row still occupying newPath is marked missing unless it
+// belongs to this batch (so chained renames that free and reuse a path never
+// mark a moving sibling missing).
+func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []organizeMove, now time.Time) (int, error) {
+	batchFingerprints := make(map[string]bool, len(plan))
+	for _, m := range plan {
+		rows, err := managedMediaRows(ctx, tx, m.oldPath, "file", false, `missing_at_ms IS NULL AND media_id = ?`, m.mediaID)
+		if err != nil {
+			return 0, err
+		}
+		for _, row := range rows {
+			batchFingerprints[row.fingerprint] = true
+		}
+	}
 	seq := 0
 	for _, m := range plan {
 		if err := executeManagedMove(m.move, m.oldPath, m.newPath); err != nil {
@@ -1381,6 +1396,9 @@ func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []or
 			if c.oldRel != c.newRel && c.oldRel != "" && c.newRel != "" {
 				renamedRels = append(renamedRels, [2]string{c.oldRel, c.newRel})
 			}
+		}
+		if err := markStaleManagedMediaMissingTx(ctx, tx, m.newPath, "file", false, now, batchFingerprints); err != nil {
+			return 0, compensateFileMoves(err, plan[:seq+1])
 		}
 		if err := repointMediaFileTx(ctx, tx, m.mediaID, m.oldPath, m.newPath); err != nil {
 			return 0, compensateFileMoves(err, plan[:seq+1])
