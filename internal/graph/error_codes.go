@@ -468,6 +468,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"no profile settings to update":                            ErrorCodeInvalid,
 	"no transcode config to update":                            ErrorCodeInvalid,
 	"not a date":                                               ErrorCodeInvalid,
+	"not a flag":                                               ErrorCodeInvalid,
 	"not a migration job":                                      ErrorCodeInvalid,
 	"original quality is limited to 4 GiB per item; choose high, medium or low quality": ErrorCodeInvalid,
 	"this item has several files; update the app to download it":                        ErrorCodeInvalid,
