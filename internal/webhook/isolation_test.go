@@ -1065,3 +1065,300 @@ func TestActivityAlertsSurviveRestartAndLiveEdit(t *testing.T) {
 		t.Fatal("second emitter did not exit")
 	}
 }
+
+func TestEndpointEditPreservesInFlightPlaybackAlert(t *testing.T) {
+	t.Run("canceled in-flight alert hands off to replacement", func(t *testing.T) {
+		oldEntered := make(chan struct{}, 1)
+		stopOld := make(chan struct{})
+		var stopOldOnce sync.Once
+		stop := func() { stopOldOnce.Do(func() { close(stopOld) }) }
+		oldSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			select {
+			case oldEntered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+			case <-stopOld:
+			}
+		}))
+		t.Cleanup(oldSrv.Close)
+		t.Cleanup(stop)
+
+		var newMu sync.Mutex
+		var newBodies []string
+		newSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			newMu.Lock()
+			newBodies = append(newBodies, string(body))
+			newMu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(newSrv.Close)
+
+		catalog := &syncFakeCatalog{
+			primed: make(chan struct{}),
+			media:  map[store.MediaID]store.Media{"m1": {ID: "m1", Title: "Clip"}},
+		}
+		dl, err := OpenDeadLetter(filepath.Join(t.TempDir(), "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		em := newEmitter(t, Config{
+			Endpoints: []Endpoint{
+				{ID: "ep", URL: oldSrv.URL, Secret: []byte("s1"), EventKinds: []string{KindPlaybackStarted}},
+			},
+			MaxAttempts:  3,
+			PollInterval: 5 * time.Millisecond,
+		}, &fixedEvents{}, http.DefaultClient, dl)
+		em.EnableDerivation(DeriveOptions{Catalog: catalog})
+
+		_, done := startEmitter(t, em)
+		select {
+		case <-catalog.primed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("playback loop never primed")
+		}
+
+		catalog.mu.Lock()
+		catalog.sessions = []store.ActiveSession{{SessionID: "s1", MediaID: "m1", Title: "Clip"}}
+		catalog.mu.Unlock()
+
+		select {
+		case <-oldEntered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("old endpoint never received in-flight playback.started")
+		}
+
+		// Edit endpoint URL while playback.started is actively in flight.
+		if err := em.SetEndpoints([]Endpoint{
+			{ID: "ep", URL: newSrv.URL, Secret: []byte("s1"), EventKinds: []string{KindPlaybackStarted}},
+		}); err != nil {
+			t.Fatalf("SetEndpoints: %v", err)
+		}
+
+		waitUntil(t, 5*time.Second, "replacement endpoint receives handed-off playback.started", func() bool {
+			newMu.Lock()
+			defer newMu.Unlock()
+			return len(newBodies) == 1
+		})
+		newMu.Lock()
+		got := newBodies[0]
+		newMu.Unlock()
+		if !strings.Contains(got, KindPlaybackStarted) {
+			t.Fatalf("replacement received %q, want %s", got, KindPlaybackStarted)
+		}
+
+		em.Close()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("emitter did not exit cleanly")
+		}
+	})
+
+	t.Run("successful in-flight send is not double-delivered on edit", func(t *testing.T) {
+		var oldHits atomic.Int32
+		var newHits atomic.Int32
+		oldSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			oldHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(oldSrv.Close)
+		newSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			newHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(newSrv.Close)
+
+		dl, err := OpenDeadLetter(filepath.Join(t.TempDir(), "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		em := newEmitter(t, Config{
+			Endpoints: []Endpoint{
+				{ID: "ep", URL: oldSrv.URL, Secret: []byte("s1"), EventKinds: []string{KindPlaybackStarted}},
+			},
+			MaxAttempts:  1,
+			PollInterval: 5 * time.Millisecond,
+		}, &fixedEvents{}, http.DefaultClient, dl)
+
+		_, done := startEmitter(t, em)
+		waitUntil(t, 5*time.Second, "emitter running", func() bool {
+			em.mu.RLock()
+			defer em.mu.RUnlock()
+			return em.running && len(em.workers) == 1
+		})
+
+		if err := em.notify(context.Background(), Notification{ID: "n-1", Kind: KindPlaybackStarted}); err != nil {
+			t.Fatalf("notify: %v", err)
+		}
+		waitUntil(t, 5*time.Second, "old endpoint succeeds", func() bool {
+			return oldHits.Load() == 1
+		})
+		time.Sleep(15 * time.Millisecond)
+
+		if err := em.SetEndpoints([]Endpoint{
+			{ID: "ep", URL: newSrv.URL, Secret: []byte("s1"), EventKinds: []string{KindPlaybackStarted}},
+		}); err != nil {
+			t.Fatalf("SetEndpoints: %v", err)
+		}
+		time.Sleep(25 * time.Millisecond)
+
+		if got := newHits.Load(); got != 0 {
+			t.Fatalf("replacement endpoint got %d duplicate deliveries, want 0", got)
+		}
+
+		em.Close()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("emitter did not exit cleanly")
+		}
+	})
+}
+
+type countingCursorStore struct {
+	mu                sync.Mutex
+	cursor            int64
+	activityCursor    int64
+	seeded            bool
+	epCursors         map[string]int64
+	epActivityCursors map[string]int64
+	outboxWrites      int
+	activityWrites    int
+}
+
+func (s *countingCursorStore) Record(DeadLetter) error { return nil }
+func (s *countingCursorStore) Cursor() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cursor
+}
+func (s *countingCursorStore) SetCursor(c int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c > s.cursor {
+		s.cursor = c
+	}
+	return nil
+}
+func (s *countingCursorStore) EndpointCursor(id string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v, ok := s.epCursors[id]; ok {
+		return v
+	}
+	return s.cursor
+}
+func (s *countingCursorStore) SetEndpointCursor(id string, cursor, globalMin int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.epCursors == nil {
+		s.epCursors = make(map[string]int64)
+	}
+	s.outboxWrites++
+	s.epCursors[id] = cursor
+	if globalMin > s.cursor {
+		s.cursor = globalMin
+	}
+	return nil
+}
+func (s *countingCursorStore) ActivityCursor() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activityCursor
+}
+func (s *countingCursorStore) SetActivityCursor(c int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c > s.activityCursor {
+		s.activityCursor = c
+	}
+	return nil
+}
+func (s *countingCursorStore) Seeded() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seeded
+}
+func (s *countingCursorStore) SetSeeded(b bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seeded = b
+	return nil
+}
+func (s *countingCursorStore) EndpointActivityCursor(id string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v, ok := s.epActivityCursors[id]; ok {
+		return v
+	}
+	return s.activityCursor
+}
+func (s *countingCursorStore) SetEndpointActivityCursor(id string, cursor, globalMin int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.epActivityCursors == nil {
+		s.epActivityCursors = make(map[string]int64)
+	}
+	s.activityWrites++
+	s.epActivityCursors[id] = cursor
+	if globalMin > s.activityCursor {
+		s.activityCursor = globalMin
+	}
+	return nil
+}
+
+func TestSkippedEventsCoalesceCursorWrites(t *testing.T) {
+	storeState := &countingCursorStore{seeded: true}
+	var outbox []store.OutboxEvent
+	for seq := int64(1); seq <= 10; seq++ {
+		outbox = append(outbox, mediaEvent(seq, store.MediaEventCreated))
+	}
+	catalog := &activitySyncCatalog{
+		syncFakeCatalog: syncFakeCatalog{primed: make(chan struct{})},
+		profiles:        map[store.ProfileID]store.Profile{"p1": {ID: "p1", Name: "Ada"}},
+	}
+	for id := int64(1); id <= 5; id++ {
+		catalog.activity = append(catalog.activity, store.ActivityEntry{
+			ID: id, Action: store.ActivityProfileSwitch, TargetType: "profile", TargetID: "p1",
+		})
+	}
+
+	em := newEmitter(t, Config{
+		Endpoints: []Endpoint{
+			// Rejects every outbox event (only deleted) and every activity row (only device.revoked).
+			{ID: "ep", URL: "https://example.invalid/hook", Secret: []byte("s"), EventKinds: []string{store.MediaEventDeleted, KindDeviceRevoked}},
+		},
+		PollInterval: 5 * time.Millisecond,
+	}, &fixedEvents{events: outbox}, &recordingDoer{}, storeState)
+	em.EnableDerivation(DeriveOptions{Catalog: catalog})
+
+	_, done := startEmitter(t, em)
+
+	waitUntil(t, 5*time.Second, "outbox and activity cursors advance past skipped runs", func() bool {
+		return storeState.EndpointCursor("ep") == 10 && storeState.EndpointActivityCursor("ep") == 5
+	})
+
+	storeState.mu.Lock()
+	gotOutboxWrites := storeState.outboxWrites
+	gotActivityWrites := storeState.activityWrites
+	storeState.mu.Unlock()
+	if gotOutboxWrites != 1 {
+		t.Fatalf("outbox cursor writes for 10 skipped events = %d, want 1", gotOutboxWrites)
+	}
+	if gotActivityWrites != 1 {
+		t.Fatalf("activity cursor writes for 5 skipped rows = %d, want 1", gotActivityWrites)
+	}
+
+	em.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("emitter did not exit cleanly")
+	}
+}

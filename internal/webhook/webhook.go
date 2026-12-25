@@ -200,6 +200,8 @@ type endpointWorker struct {
 	cancel           context.CancelFunc
 	wakeCh           chan struct{}
 	notifCh          chan Notification
+	handoff          []Notification
+	replacedBy       *endpointWorker
 	cursor           atomic.Int64
 	targetSeq        atomic.Int64
 	activityCursor   atomic.Int64
@@ -878,9 +880,10 @@ func (e *Emitter) reconcileWorkersLocked() []pendingWorkerStart {
 		w.activityCursor.Store(initActCur)
 		w.targetActivityID.Store(e.scanActivityCursor)
 		if old, ok := replaced[ep.ID]; ok {
+			old.replacedBy = w
 			transferQueuedNotifications(old, w)
 		}
-		if initCur < e.scanCursor || (e.derive != nil && initActCur < e.scanActivityCursor) || len(w.notifCh) > 0 {
+		if initCur < e.scanCursor || (e.derive != nil && initActCur < e.scanActivityCursor) || len(w.notifCh) > 0 || len(w.handoff) > 0 {
 			wakeWorker(w)
 		}
 		e.workers[ep.ID] = w
@@ -896,6 +899,12 @@ func (e *Emitter) reconcileWorkersLocked() []pendingWorkerStart {
 }
 
 func transferQueuedNotifications(oldW, newW *endpointWorker) {
+	for _, n := range oldW.handoff {
+		if newW.ep.matches(n.Kind) && len(newW.handoff) < defaultEndpointQueueCap {
+			newW.handoff = append(newW.handoff, n)
+		}
+	}
+	oldW.handoff = nil
 	for {
 		select {
 		case n := <-oldW.notifCh:
@@ -971,11 +980,9 @@ func (e *Emitter) runWorker(w *endpointWorker) {
 			return
 		}
 		didWork := false
-		select {
-		case n := <-w.notifCh:
+		if n, ok := e.nextWorkerNotification(w); ok {
 			didWork = true
 			e.deliverWorkerNotification(w, n)
-		default:
 		}
 		if w.ctx.Err() != nil {
 			return
@@ -1018,13 +1025,66 @@ func (e *Emitter) runWorker(w *endpointWorker) {
 	}
 }
 
+func (e *Emitter) nextWorkerNotification(w *endpointWorker) (Notification, bool) {
+	e.mu.Lock()
+	if len(w.handoff) > 0 {
+		n := w.handoff[0]
+		w.handoff[0] = Notification{}
+		w.handoff = w.handoff[1:]
+		if len(w.handoff) == 0 {
+			w.handoff = nil
+		}
+		e.mu.Unlock()
+		return n, true
+	}
+	e.mu.Unlock()
+	select {
+	case n := <-w.notifCh:
+		return n, true
+	default:
+		return Notification{}, false
+	}
+}
+
+func (e *Emitter) handoffNotification(w *endpointWorker, n Notification) {
+	var dropEP *Endpoint
+	e.mu.Lock()
+	if e.running && !e.closed && e.runCtx != nil && e.runCtx.Err() == nil {
+		live := e.workers[w.ep.ID]
+		target := w.replacedBy
+		for target != nil && target.replacedBy != nil {
+			target = target.replacedBy
+		}
+		if target != nil && target == live && target.ctx.Err() == nil && target.ep.matches(n.Kind) {
+			if len(target.handoff) < defaultEndpointQueueCap {
+				target.handoff = append(target.handoff, n)
+				wakeWorker(target)
+			} else {
+				epCopy := target.ep
+				dropEP = &epCopy
+			}
+		}
+	}
+	e.mu.Unlock()
+	if dropEP != nil {
+		e.dropFullQueueNotification(*dropEP, n)
+	}
+}
+
 func (e *Emitter) deliverWorkerNotification(w *endpointWorker, n Notification) {
 	if w.ctx.Err() != nil {
+		e.handoffNotification(w, n)
 		return
 	}
-	if err := e.deliverNotification(w.ctx, w.ep, n); err != nil && w.ctx.Err() == nil {
-		e.logger.Error("webhook notification delivery failed", "endpoint", w.ep.ID, "event_kind", n.Kind, "error", err)
+	err := e.deliverNotification(w.ctx, w.ep, n)
+	if err == nil {
+		return
 	}
+	if w.ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		e.handoffNotification(w, n)
+		return
+	}
+	e.logger.Error("webhook notification delivery failed", "endpoint", w.ep.ID, "event_kind", n.Kind, "error", err)
 }
 
 func (e *Emitter) processWorkerOutbox(w *endpointWorker) bool {
@@ -1039,12 +1099,34 @@ func (e *Emitter) processWorkerOutbox(w *endpointWorker) bool {
 	if len(events) == 0 {
 		return w.targetSeq.Load() <= cursor
 	}
-	for _, event := range events {
-		if w.ctx.Err() != nil {
+	var pendingSeq int64
+	flushPending := func() bool {
+		if pendingSeq == 0 {
+			return true
+		}
+		if err := e.persistEndpointCursor(w.ep.ID, pendingSeq); err != nil {
+			if w.ctx.Err() == nil {
+				e.logger.Error("webhook cursor write failed", "endpoint", w.ep.ID, "error", err)
+			}
 			return false
 		}
-		if err := e.deliverToEndpoint(w.ctx, w.ep, event); err != nil {
+		w.cursor.Store(pendingSeq)
+		pendingSeq = 0
+		return true
+	}
+	for _, event := range events {
+		if w.ctx.Err() != nil {
+			_ = flushPending()
 			return false
+		}
+		delivered, err := e.deliverToEndpoint(w.ctx, w.ep, event)
+		if err != nil {
+			_ = flushPending()
+			return false
+		}
+		if !delivered {
+			pendingSeq = event.Seq
+			continue
 		}
 		if err := e.persistEndpointCursor(w.ep.ID, event.Seq); err != nil {
 			if w.ctx.Err() == nil {
@@ -1053,18 +1135,14 @@ func (e *Emitter) processWorkerOutbox(w *endpointWorker) bool {
 			return false
 		}
 		w.cursor.Store(event.Seq)
+		pendingSeq = 0
 		// Interleave one queued derived notification between outbox events so
 		// a large backlog never starves playback/activity alerts for this endpoint.
-		select {
-		case n := <-w.notifCh:
-			if w.ctx.Err() != nil {
-				return false
-			}
+		if n, ok := e.nextWorkerNotification(w); ok {
 			e.deliverWorkerNotification(w, n)
-		default:
 		}
 	}
-	return true
+	return flushPending()
 }
 
 func (e *Emitter) processWorkerActivity(w *endpointWorker) bool {
@@ -1079,24 +1157,48 @@ func (e *Emitter) processWorkerActivity(w *endpointWorker) bool {
 	if len(entries) == 0 {
 		return w.targetActivityID.Load() <= cursor
 	}
-	for _, entry := range entries {
-		if w.ctx.Err() != nil {
+	var pendingID int64
+	flushPending := func() bool {
+		if pendingID == 0 {
+			return true
+		}
+		if err := e.persistEndpointActivityCursor(w.ep.ID, pendingID); err != nil {
+			if w.ctx.Err() == nil {
+				e.logger.Error("webhook activity cursor write failed", "endpoint", w.ep.ID, "error", err)
+			}
 			return false
 		}
+		w.activityCursor.Store(pendingID)
+		pendingID = 0
+		return true
+	}
+	for _, entry := range entries {
+		if w.ctx.Err() != nil {
+			_ = flushPending()
+			return false
+		}
+		delivered := false
 		if kind, ok := activityKinds[entry.Action]; ok && w.ep.matches(kind) {
 			n, emit, err := e.derive.activityEvent(w.ctx, kind, entry)
 			if err != nil {
 				if w.ctx.Err() == nil {
 					e.logger.Error("webhook activity derive failed", "endpoint", w.ep.ID, "error", err)
 				}
+				_ = flushPending()
 				return false
 			}
 			if emit {
+				delivered = true
 				n = e.withArtwork(w.ctx, n, []Endpoint{w.ep})
 				if err := e.deliverNotification(w.ctx, w.ep, n); err != nil {
+					_ = flushPending()
 					return false
 				}
 			}
+		}
+		if !delivered {
+			pendingID = entry.ID
+			continue
 		}
 		if err := e.persistEndpointActivityCursor(w.ep.ID, entry.ID); err != nil {
 			if w.ctx.Err() == nil {
@@ -1105,33 +1207,32 @@ func (e *Emitter) processWorkerActivity(w *endpointWorker) bool {
 			return false
 		}
 		w.activityCursor.Store(entry.ID)
-		select {
-		case n := <-w.notifCh:
-			if w.ctx.Err() != nil {
-				return false
-			}
+		pendingID = 0
+		if n, ok := e.nextWorkerNotification(w); ok {
 			e.deliverWorkerNotification(w, n)
-		default:
 		}
 	}
-	return true
+	return flushPending()
 }
 
-func (e *Emitter) deliverToEndpoint(ctx context.Context, ep Endpoint, event store.OutboxEvent) error {
+func (e *Emitter) deliverToEndpoint(ctx context.Context, ep Endpoint, event store.OutboxEvent) (bool, error) {
+	delivered := false
 	if ep.matches(event.Kind) {
+		delivered = true
 		if err := e.deliverTo(ctx, ep, event, wireBody(event)); err != nil {
-			return err
+			return delivered, err
 		}
 	}
 	if e.derive == nil || event.Kind != store.MediaEventCreated || !ep.matches(KindMediaAdded) {
-		return nil
+		return delivered, nil
 	}
 	n, ok, err := e.derive.mediaAdded(ctx, event)
 	if err != nil || !ok {
-		return err
+		return delivered, err
 	}
+	delivered = true
 	n = e.withArtwork(ctx, n, []Endpoint{ep})
-	return e.deliverNotification(ctx, ep, n)
+	return delivered, e.deliverNotification(ctx, ep, n)
 }
 
 func (e *Emitter) minActiveCursor() int64 {
