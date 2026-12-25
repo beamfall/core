@@ -21,6 +21,7 @@ const (
 	ErrStatusDiagnostic     DiagnosticError = "webhook endpoint rejected delivery"
 	ErrCursorDiagnostic     DiagnosticError = "webhook cursor persistence failed"
 	ErrDeadLetterDiagnostic DiagnosticError = "webhook dead-letter persistence failed"
+	ErrQueueFullDiagnostic  DiagnosticError = "webhook endpoint queue is full"
 )
 
 // ErrUnknownEndpoint is returned for an endpoint id that is not configured.
