@@ -54,9 +54,10 @@ type FileDeadLetter struct {
 // deadLetterState is the persisted form: a version stamp plus the bounded
 // feed, newest last.
 type deadLetterState struct {
-	Version int          `json:"version"`
-	Cursor  int64        `json:"cursor,omitempty"`
-	Entries []DeadLetter `json:"entries"`
+	Version         int              `json:"version"`
+	Cursor          int64            `json:"cursor,omitempty"`
+	EndpointCursors map[string]int64 `json:"endpoint_cursors,omitempty"`
+	Entries         []DeadLetter     `json:"entries"`
 	// ActivityCursor is the last activity-log id the emitter derived events
 	// from; Seeded records that both cursors were moved to the tail when the
 	// first endpoint was enabled, so a restart does not replay history.
@@ -109,6 +110,63 @@ func (dl *FileDeadLetter) SetCursor(cursor int64) error {
 		return nil
 	}
 	dl.state.Cursor = cursor
+	return dl.persistLocked()
+}
+
+// EndpointCursor returns the last completed outbox seq for endpointID, falling
+// back to the shared Cursor for endpoints that predate per-endpoint cursors.
+func (dl *FileDeadLetter) EndpointCursor(endpointID string) int64 {
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	if cursor, ok := dl.state.EndpointCursors[endpointID]; ok {
+		return cursor
+	}
+	return dl.state.Cursor
+}
+
+// SetEndpointCursor advances endpointID's outbox cursor (never backwards) and
+// optionally advances the shared Cursor floor to globalMin in one atomic write.
+func (dl *FileDeadLetter) SetEndpointCursor(endpointID string, cursor, globalMin int64) error {
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	changed := false
+	if dl.state.EndpointCursors == nil {
+		dl.state.EndpointCursors = make(map[string]int64)
+	}
+	if cur, ok := dl.state.EndpointCursors[endpointID]; !ok || cursor > cur {
+		dl.state.EndpointCursors[endpointID] = cursor
+		changed = true
+	}
+	if globalMin > dl.state.Cursor {
+		dl.state.Cursor = globalMin
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return dl.persistLocked()
+}
+
+// PruneEndpointCursors drops persisted cursors for endpoint IDs not in keep.
+func (dl *FileDeadLetter) PruneEndpointCursors(keep map[string]bool) error {
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	if len(dl.state.EndpointCursors) == 0 {
+		return nil
+	}
+	changed := false
+	for id := range dl.state.EndpointCursors {
+		if !keep[id] {
+			delete(dl.state.EndpointCursors, id)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if len(dl.state.EndpointCursors) == 0 {
+		dl.state.EndpointCursors = nil
+	}
 	return dl.persistLocked()
 }
 
