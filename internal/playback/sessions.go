@@ -1505,13 +1505,16 @@ func (b *LiveBinding) ArtifactShaped(ctx context.Context, src string, durationSe
 		if file != "index.m3u8" {
 			artifact.delivery = rung
 		}
+	} else {
+		artifact.budget = fileWaitTimeout
+		artifact.deadline = time.Now().Add(artifact.budget)
 	}
 	resolved, err := artifact.resolve(false)
 	if err != nil {
 		artifact.Release()
 		return nil, err
 	}
-	artifact.path, artifact.version = resolved.path, resolved.version
+	artifact.path, artifact.dir, artifact.version = resolved.path, resolved.dir, resolved.version
 	return artifact, nil
 }
 
@@ -1619,7 +1622,11 @@ func (s *Sessions) sessionMediaDir(h *hlsSession) string {
 func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, session *hlsSession, name string, budget time.Duration) (artifactObservation, error) {
 	var err error
 	if name == masterPlaylistName {
-		return artifactObservation{path: filepath.Join(s.sessionMediaDir(session), masterPlaylistName)}, nil
+		s.mu.Lock()
+		mediaDir := session.mediaDir()
+		version := session.artifactVersion
+		s.mu.Unlock()
+		return artifactObservation{path: filepath.Join(mediaDir, masterPlaylistName), dir: mediaDir, version: version}, nil
 	}
 	rungID, file, ok := strings.Cut(name, "/")
 	if !ok || !rungFileName.MatchString(file) {
@@ -1638,6 +1645,7 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 	s.mu.Lock()
 	leader := s.attachSharedGroupLocked(session, rung, segment)
 	mediaDir := session.mediaDir()
+	version := session.artifactVersion
 	s.mu.Unlock()
 	path := filepath.Join(mediaDir, rungID, file)
 
@@ -1645,7 +1653,7 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 	switch file {
 	case "index.m3u8":
 		if session.durationSeconds > 0 {
-			return artifactObservation{path: path}, nil // synthesized at session creation
+			return artifactObservation{path: path, dir: mediaDir, version: version}, nil // synthesized at session creation
 		}
 		// Linear mode: ffmpeg owns the variant playlist, so it must run.
 		if leader != nil && leader != session {
@@ -1815,9 +1823,18 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 		s.mu.Lock()
 		live := session.state == sessionRunning
 		stale := session.run != run || session.writing != nil && session.writing != run
+		foreign := (session.sharedGroup != nil && session.sharedGroup.leader != session) ||
+			(run != nil && run.session != session)
 		s.mu.Unlock()
 		if !live {
 			return artifactObservation{}, ErrSessionEvicted
+		}
+		if foreign {
+			// A shared-encoder follower watching the leader's directory must
+			// re-resolve instead of calling followRung/ensureRung against the
+			// leader's path, which would spawn in the follower's own dir while
+			// waiting on the leader's dir.
+			return artifactObservation{}, ErrArtifactChanged
 		}
 		if !writes || run.outcome == exitStopped {
 			// A run that was never going to write path, or that the server
