@@ -1922,7 +1922,13 @@ func snapshotOperationalFiles(dataDir, partialDir, finalDir string) (map[string]
 				}
 				return nil
 			}
+			// A file renamed or removed since its directory was listed, such
+			// as a secret's temporary file, is skipped. Returning its error
+			// would end the walk and leave out every file after it.
 			info, err := entry.Info()
+			if os.IsNotExist(err) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -1933,9 +1939,15 @@ func snapshotOperationalFiles(dataDir, partialDir, finalDir string) (map[string]
 				(!strings.EqualFold(filepath.Ext(rel), ".json") || info.Size() > 1<<20) {
 				return nil
 			}
-			return snapshotOperationalFile(path, rel, partialDir, finalDir, files)
+			err = snapshotOperationalFile(path, rel, partialDir, finalDir, files)
+			if os.IsNotExist(err) {
+				if _, statErr := os.Lstat(path); os.IsNotExist(statErr) {
+					return nil
+				}
+			}
+			return err
 		})
-		if err != nil && !os.IsNotExist(err) {
+		if err != nil {
 			return nil, err
 		}
 	}
