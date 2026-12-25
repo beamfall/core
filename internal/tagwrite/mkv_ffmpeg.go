@@ -31,6 +31,7 @@ func BuildMKVRemuxArgs(srcPath, dstPath string, metadata map[string]string) []st
 	args := []string{
 		"-y",
 		"-v", "error",
+		"-format_whitelist", "matroska,webm",
 		"-protocol_whitelist", "file",
 		"-i", srcPath,
 		"-map", "0",

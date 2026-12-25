@@ -258,7 +258,7 @@ func TestSyncMP3GZip(t *testing.T) {
 func TestMKVFFmpegAdapterArgsAndAtomicSwap(t *testing.T) {
 	args := BuildMKVRemuxArgs("/in.mkv", "/out.mkv", map[string]string{"title": "Episode 1"})
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"-protocol_whitelist file", "-map 0", "-c copy", "-map_metadata 0", "-metadata title=Episode 1"} {
+	for _, want := range []string{"-format_whitelist matroska,webm", "-protocol_whitelist file", "-map 0", "-c copy", "-map_metadata 0", "-metadata title=Episode 1"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("MKV args missing %q: %s", want, joined)
 		}
