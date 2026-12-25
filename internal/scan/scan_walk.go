@@ -212,7 +212,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 				if err := ctx.Err(); err != nil {
 					return Result{}, err
 				}
-				info, err := os.Stat(path)
+				info, err := statScanFileInRoot(req.Root, state.approvedDirs, path)
 				if err == nil && state.isSupportedMediaFile(path, info) {
 					if _, settled := counts(path, info); settled {
 						state.result.totalFiles++
