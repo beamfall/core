@@ -32,6 +32,7 @@ func (r feedStreamRegistrar) RegisterFeedStream(ctx context.Context, stream play
 		authHeader = secret
 	}
 	return r.tee.EnsureRegistered(ctx, proxytee.Registration{
+		MediaID:    stream.MediaID,
 		LibraryID:  stream.LibraryID,
 		GUID:       stream.Key,
 		Title:      stream.Title,

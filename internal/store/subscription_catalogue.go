@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -117,13 +118,54 @@ func SubscriptionEntryMediaID(libraryID LibraryID, id SubscriptionID, guid strin
 	return ProvisionalMediaID(libraryID, SubscriptionEntryStreamKey(id, guid))
 }
 
-const opaqueFeedGUIDPrefix = "urn:beamfall:feed-entry:"
+const (
+	opaqueFeedGUIDPrefix   = "urn:beamfall:feed-entry:"
+	opaqueFeedOriginPrefix = "urn:beamfall:feed:"
+)
 
 func feedGUIDExternalID(guid string) string {
 	if u, err := url.Parse(guid); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
 		return fmt.Sprintf("%s%x", opaqueFeedGUIDPrefix, sha256.Sum256([]byte("guid\x00"+guid)))
 	}
 	return guid
+}
+
+// feedOriginExternalID derives an opaque, Library-scoped identifier for a
+// Subscription's normalized FeedURL so retained downloads can be matched back
+// to the same feed on re-follow without exposing the feed URL or its credentials.
+func feedOriginExternalID(libraryID LibraryID, feedURL string) string {
+	if libraryID == "" || feedURL == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s%x", opaqueFeedOriginPrefix, sha256.Sum256([]byte("feed\x00"+string(libraryID)+"\x00"+feedURL)))
+}
+
+// stampSubscriptionFeedOriginTx ensures every live Media still associated with
+// subscription carries its opaque feed-origin external ID before the
+// Subscription and its entry/receipt rows are deleted, so downloads created
+// before a poll or reconciliation backfilled feed-origin can still be adopted
+// when the same feed is followed again.
+func stampSubscriptionFeedOriginTx(ctx context.Context, tx *sql.Tx, subscription Subscription) error {
+	origin := feedOriginExternalID(subscription.LibraryID, subscription.FeedURL)
+	if origin == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO media_external_id(media_id, scheme, value)
+		SELECT m.id, ?, ?
+		FROM (
+			SELECT se.media_id AS id
+			FROM subscription_entry se
+			WHERE se.subscription_id = ?
+			UNION
+			SELECT mf.media_id AS id
+			FROM subscription_seen_entry seen
+			JOIN media_file mf ON mf.path = seen.path AND mf.missing_at_ms IS NULL AND mf.provisional = 0
+			WHERE seen.subscription_id = ? AND seen.path <> ''
+		) refs
+		JOIN media m ON m.id = refs.id AND m.library_id = ? AND m.trashed_at_ms IS NULL
+	`, subscriptionFeedOriginScheme, origin, subscription.ID, subscription.ID, subscription.LibraryID)
+	return err
 }
 
 func feedEntryFallbackTitle(guid string) string {
@@ -267,7 +309,7 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 			if mediaID == "" {
 				continue // a duplicate GUID later in the same document
 			}
-			if err := refreshSubscriptionEntryTx(ctx, tx, subscription.ID, guid, mediaID, title, entry); err != nil {
+			if err := refreshSubscriptionEntryTx(ctx, tx, subscription, guid, mediaID, title, entry); err != nil {
 				return nil, nil, nil, err
 			}
 			known[guid] = ""
@@ -291,8 +333,13 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 			return nil, nil, nil, err
 		}
 		rebound := false
-		if archived == "" && plane.encrypted {
-			if archived, path, err = unfollowedSubscriptionMediaTx(ctx, tx, subscription, guid); err != nil {
+		if archived == "" {
+			if plane.encrypted {
+				archived, path, err = unfollowedSubscriptionMediaTx(ctx, tx, subscription, guid)
+			} else {
+				archived, path, err = unfollowedDownloadTx(ctx, tx, subscription, guid)
+			}
+			if err != nil {
 				return nil, nil, nil, err
 			}
 			rebound = archived != ""
@@ -322,6 +369,13 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 		`, row.MediaID, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid)); err != nil {
 			return nil, nil, nil, err
 		}
+		if origin := feedOriginExternalID(subscription.LibraryID, subscription.FeedURL); origin != "" {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT OR IGNORE INTO media_external_id(media_id, scheme, value) VALUES (?, ?, ?)
+			`, row.MediaID, subscriptionFeedOriginScheme, origin); err != nil {
+				return nil, nil, nil, err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO subscription_entry(subscription_id, guid, media_id, feed_position, published_at_ms,
 			  first_seen_at_ms, enclosure_url, enclosure_type, enclosure_length, download_state, download_path, link_url)
@@ -332,7 +386,7 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 			return nil, nil, nil, err
 		}
 		if rebound {
-			if err := rebindUnfollowedSubscriptionMediaTx(ctx, tx, subscription.ID, row, entry); err != nil {
+			if err := rebindUnfollowedSubscriptionMediaTx(ctx, tx, subscription, row, entry); err != nil {
 				return nil, nil, nil, err
 			}
 		}
@@ -379,7 +433,8 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 // refreshSubscriptionEntryTx updates a known entry's feed-sourced fields. The
 // Media title follows the feed unless identification locked it; probe facts
 // of a downloaded file are never overwritten by the feed's guesses.
-func refreshSubscriptionEntryTx(ctx context.Context, tx *sql.Tx, id SubscriptionID, guid string, mediaID MediaID, title string, entry FeedCatalogEntry) error {
+func refreshSubscriptionEntryTx(ctx context.Context, tx *sql.Tx, subscription Subscription, guid string, mediaID MediaID, title string, entry FeedCatalogEntry) error {
+	id := subscription.ID
 	pubMS := unixMilliOrZero(entry.PublishedAt)
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE subscription_entry
@@ -397,6 +452,13 @@ func refreshSubscriptionEntryTx(ctx context.Context, tx *sql.Tx, id Subscription
 			UPDATE media SET title = ?
 			WHERE id = ? AND title <> ? AND title_identified = 0 AND trashed_at_ms IS NULL
 		`, displayTitle, mediaID, displayTitle); err != nil {
+			return err
+		}
+	}
+	if origin := feedOriginExternalID(subscription.LibraryID, subscription.FeedURL); origin != "" {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO media_external_id(media_id, scheme, value) VALUES (?, ?, ?)
+		`, mediaID, subscriptionFeedOriginScheme, origin); err != nil {
 			return err
 		}
 	}
@@ -559,11 +621,67 @@ func unfollowedSubscriptionMediaTx(ctx context.Context, tx *sql.Tx, subscription
 	return mediaID, path, err
 }
 
-// rebindUnfollowedSubscriptionMediaTx refreshes a rebound Media from the feed
-// and, when it holds a downloaded file, records the receipt so the new
-// Subscription treats the entry as already downloaded.
-func rebindUnfollowedSubscriptionMediaTx(ctx context.Context, tx *sql.Tx, id SubscriptionID, row SubscriptionEntry, entry FeedCatalogEntry) error {
-	if err := refreshSubscriptionEntryTx(ctx, tx, id, row.GUID, row.MediaID, row.Title, entry); err != nil {
+// unfollowedDownloadTx finds the download an earlier follow of this feed left
+// for an entry in a plaintext Library. An unfollow trashes that feed's file-less
+// Media but keeps its downloads, so following the same feed again binds them
+// instead of listing and downloading each a second time.
+//
+// Matching requires both the entry's feed-guid and the opaque feed-origin
+// identifier stamped from the Subscription's normalized FeedURL, plus the
+// Subscription's root folder and a unique unbound candidate, so a different
+// feed that happens to reuse a GUID and title never takes over another feed's
+// download.
+func unfollowedDownloadTx(ctx context.Context, tx *sql.Tx, subscription Subscription, guid string) (MediaID, string, error) {
+	origin := feedOriginExternalID(subscription.LibraryID, subscription.FeedURL)
+	if origin == "" || subscription.Root == "" {
+		return "", "", nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT m.id, mf.path
+		FROM media_external_id x
+		JOIN media_external_id o ON o.media_id = x.media_id AND o.scheme = ? AND o.value = ?
+		JOIN media m ON m.id = x.media_id
+		JOIN media_file mf ON mf.media_id = m.id AND mf.missing_at_ms IS NULL AND mf.provisional = 0
+		WHERE x.scheme = ? AND x.value = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM subscription_entry se WHERE se.media_id = m.id)
+		ORDER BY m.id, mf.path
+	`, subscriptionFeedOriginScheme, origin, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid), subscription.LibraryID)
+	if err != nil {
+		return "", "", err
+	}
+	defer rows.Close()
+	var found MediaID
+	var foundPath string
+	for rows.Next() {
+		var mediaID MediaID
+		var path string
+		if err := rows.Scan(&mediaID, &path); err != nil {
+			return "", "", err
+		}
+		// The poller puts a download directly in its Subscription's root.
+		if filepath.Dir(path) != filepath.Clean(subscription.Root) || mediaID == found {
+			continue
+		}
+		if found != "" {
+			return "", "", nil
+		}
+		found, foundPath = mediaID, path
+	}
+	return found, foundPath, rows.Err()
+}
+
+// rebindUnfollowedSubscriptionMediaTx refreshes a rebound Media from the feed,
+// attaches the new Subscription's stream key so a later missing download can
+// stream through the proxy, and when it holds a downloaded file records the
+// receipt so the new Subscription treats the entry as already downloaded.
+func rebindUnfollowedSubscriptionMediaTx(ctx context.Context, tx *sql.Tx, subscription Subscription, row SubscriptionEntry, entry FeedCatalogEntry) error {
+	id := subscription.ID
+	if err := refreshSubscriptionEntryTx(ctx, tx, subscription, row.GUID, row.MediaID, row.Title, entry); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO media_external_id(media_id, scheme, value) VALUES (?, ?, ?)
+	`, row.MediaID, ProvisionalExternalIDScheme, provisionalGUIDExternalID(SubscriptionEntryStreamKey(id, row.GUID))); err != nil {
 		return err
 	}
 	if row.DownloadPath == "" {

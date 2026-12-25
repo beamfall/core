@@ -241,6 +241,10 @@ func (s *Service) relativeArchivePath(path string) (string, error) {
 
 // Registration describes a first-play provisional to stream-and-archive.
 type Registration struct {
+	// MediaID, when non-empty, registers the stream against an existing
+	// catalogued Media (such as a rebound download whose file went missing)
+	// while still keying credential and removal checks on GUID.
+	MediaID   store.MediaID
 	LibraryID store.LibraryID
 	// GUID is the feed entry's identity External ID; it keys the
 	// durable Media ID, preserved across promotion.
@@ -537,7 +541,7 @@ func (s *Service) Register(ctx context.Context, reg Registration) (store.MediaID
 	archivePath := filepath.Join(s.archiveDir, archiveRelative)
 	teeRelative := archiveRelative + ".partial"
 	teePath := archivePath + ".partial"
-	stableID := store.ProvisionalMediaID(reg.LibraryID, reg.GUID)
+	stableID := reg.targetMediaID()
 	subID := subscriptionStreamID(reg.GUID)
 
 	// A promotion owner pins its generation until the store CAS completes. Wait
@@ -588,6 +592,7 @@ func (s *Service) Register(ctx context.Context, reg Registration) (store.MediaID
 	_, existingErr := s.store.Media(ctx, stableID, store.LibraryFilter{AllLibraries: true, Revealed: true})
 	preexisting := existingErr == nil
 	mediaID, previousPath, err := s.registerProvisional(ctx, store.ProvisionalMedia{
+		MediaID:   reg.MediaID,
 		LibraryID: reg.LibraryID,
 		GUID:      reg.GUID,
 		Title:     reg.Title,
@@ -655,10 +660,17 @@ func (s *Service) Register(ctx context.Context, reg Registration) (store.MediaID
 // on, or replaces, a stream that is serving the same origin, so a repeat play
 // while the first full fetch is still teeing keeps that fetch. An empty
 // ArchivePath is chosen beneath the archive root from the Media ID.
+func (r Registration) targetMediaID() store.MediaID {
+	if r.MediaID != "" {
+		return r.MediaID
+	}
+	return store.ProvisionalMediaID(r.LibraryID, r.GUID)
+}
+
 func (s *Service) EnsureRegistered(ctx context.Context, reg Registration) (store.MediaID, error) {
-	stableID := store.ProvisionalMediaID(reg.LibraryID, reg.GUID)
+	stableID := reg.targetMediaID()
 	authHeader := scopedOriginAuth(reg.FeedURL, reg.OriginURL, reg.AuthHeader)
-	if current, ok := s.lookup(stableID); ok && current.originURL == reg.OriginURL && current.authHeader == authHeader {
+	if current, ok := s.lookupForGUID(stableID, reg.GUID); ok && current.originURL == reg.OriginURL && current.authHeader == authHeader {
 		return stableID, nil
 	}
 	if reg.ArchivePath == "" {
@@ -668,7 +680,7 @@ func (s *Service) EnsureRegistered(ctx context.Context, reg Registration) (store
 	var busy *RegistrationBusyError
 	if errors.As(err, &busy) {
 		// A promotion still owns the slot; the stream it holds keeps serving.
-		if current, ok := s.lookup(stableID); ok && current.originURL == reg.OriginURL && current.authHeader == authHeader {
+		if current, ok := s.lookupForGUID(stableID, reg.GUID); ok && current.originURL == reg.OriginURL && current.authHeader == authHeader {
 			return stableID, nil
 		}
 	}
@@ -761,6 +773,20 @@ func (s *Service) compensateRegistration(ctx context.Context, mediaID store.Medi
 		return err
 	}
 	return errors.New("provisional registration compensation lost ownership")
+}
+
+func (s *Service) lookupForGUID(mediaID store.MediaID, guid string) (*stream, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := s.slots[mediaID]
+	if slot == nil || slot.current == nil || slot.guid != guid {
+		return nil, false
+	}
+	if slot.current.live && !slot.current.expiresAt.After(s.now()) && slot.current.activeStreams == 0 {
+		s.deleteLiveSlotLocked(mediaID, slot)
+		return nil, false
+	}
+	return slot.current, true
 }
 
 func (s *Service) lookup(mediaID store.MediaID) (*stream, bool) {
