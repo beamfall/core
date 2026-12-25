@@ -138,12 +138,18 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 			t.err = err
 			return
 		}
-		info, err := os.Stat(primary)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			t.err = err
+		roots, rootErr := libraryRootsWithFallback(ctx, st, libraryID, t.scanRoot)
+		if rootErr != nil {
+			t.err = rootErr
 			return
 		}
-		statMatches = err == nil && info.Mode().IsRegular()
+		f, openErr := openRegularScanFileInRoots(roots, t.approvedDirs, primary)
+		if openErr == nil {
+			_ = f.Close()
+			statMatches = true
+		} else {
+			statMatches = false
+		}
 	}
 	// Size and mtime alone are reused only while the recorded device, inode
 	// and ctime still match: a replacement written with the same size and
@@ -265,6 +271,21 @@ func hashScanFile(ctx context.Context, path string, check store.SampleFingerprin
 }
 
 func hashScanFileInRoot(ctx context.Context, rootDir string, approved *approvedScanDirs, path string, check store.SampleFingerprintCheck) (string, error) {
+	if rootDir == "" {
+		return hashScanFileWithOpener(ctx, path, check, nil)
+	}
+	return hashScanFileWithOpener(ctx, path, check, func() (store.SampleFile, error) {
+		return openRegularScanFileInRoot(rootDir, approved, path)
+	})
+}
+
+func hashScanFileInRoots(ctx context.Context, roots []string, approved *approvedScanDirs, path string, check store.SampleFingerprintCheck) (string, error) {
+	return hashScanFileWithOpener(ctx, path, check, func() (store.SampleFile, error) {
+		return openRegularScanFileInRoots(roots, approved, path)
+	})
+}
+
+func hashScanFileWithOpener(ctx context.Context, path string, check store.SampleFingerprintCheck, open func() (store.SampleFile, error)) (string, error) {
 	done := ctx.Done()
 	select {
 	case scanHashSlot <- struct{}{}:
@@ -285,10 +306,8 @@ func hashScanFileInRoot(ctx context.Context, rootDir string, approved *approvedS
 		fingerprint string
 		err         error
 	)
-	if rootDir != "" && reflect.ValueOf(sampleScanFile).Pointer() == reflect.ValueOf(store.SampleMediaFileContentChecked).Pointer() {
-		fingerprint, err = store.SampleMediaFileContentFrom(ctx, path, func() (store.SampleFile, error) {
-			return openRegularScanFileInRoot(rootDir, approved, path)
-		}, check)
+	if open != nil && reflect.ValueOf(sampleScanFile).Pointer() == reflect.ValueOf(store.SampleMediaFileContentChecked).Pointer() {
+		fingerprint, err = store.SampleMediaFileContentFrom(ctx, path, open, check)
 	} else {
 		fingerprint, err = sampleScanFile(ctx, path, check)
 	}

@@ -112,6 +112,37 @@ func openRegularScanFileInRoot(rootDir string, approved *approvedScanDirs, path 
 	return openRegularInRoot(root, rel)
 }
 
+func openRegularScanFileInRoots(roots []string, approved *approvedScanDirs, path string) (*os.File, error) {
+	if len(roots) == 0 {
+		return nil, errScanNotRegular
+	}
+	var lastErr error
+	for _, rootDir := range roots {
+		if rootDir == "" {
+			continue
+		}
+		openBase, rel, ok := approved.resolve(rootDir, path)
+		if !ok {
+			continue
+		}
+		root, err := os.OpenRoot(openBase)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		f, err := openRegularInRoot(root, rel)
+		_ = root.Close()
+		if err == nil {
+			return f, nil
+		}
+		lastErr = err
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, errScanNotRegular
+}
+
 func openRegularScanFile(path string) (*os.File, error) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
