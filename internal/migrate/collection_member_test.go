@@ -3,6 +3,8 @@ package migrate_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -203,4 +205,67 @@ func TestImportCollectionMembersDryRun(t *testing.T) {
 	if done.Progress.Current != 1 || done.Progress.Total != 2 {
 		t.Fatalf("progress = %d of %d, want 1 of 2", done.Progress.Current, done.Progress.Total)
 	}
+}
+
+// A file a source lists twice in one collection stands at the first position
+// either row states.
+func TestImportCollectionMemberListedTwiceKeepsFirstPosition(t *testing.T) {
+	st := storetest.Open(t)
+	seedMembers(t, st, "library-local", "Alpha", "Beta")
+	runMemberImport(t, st, map[string][]migrate.ForeignItem{"alice": {
+		member("/films/Alpha.mkv", "Weekend", 5), member("/films/Beta.mkv", "Weekend", 1), member("/films/Alpha.mkv", "Weekend", 0),
+	}}, collectionsOnly, nil)
+	assertCollections(t, st, "library-local", "Weekend: Alpha, Beta")
+}
+
+// plainCipher stands in for an Encrypted Library's cipher: it only moves files.
+type plainCipher struct{}
+
+func (plainCipher) UnsealDBFile(_ context.Context, _ store.LibraryID, sealed, working string) error {
+	data, err := os.ReadFile(sealed)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(working), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(working, data, 0o600)
+}
+
+func (c plainCipher) SealDBFile(ctx context.Context, id store.LibraryID, working, sealed string) error {
+	if err := c.UnsealDBFile(ctx, id, working, sealed); err != nil {
+		return err
+	}
+	return os.Remove(working)
+}
+
+// Members in an unlocked Encrypted Library make a Collection there, beside the
+// one the same name gets in another Library.
+func TestImportCollectionMembersInEncryptedLibrary(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.OpenOwner(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, "library-local", plainCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	seedMembers(t, st, "library-local", "Quixotic")
+	seedMembers(t, st, "library-archive", "Zebrafish")
+	members := []migrate.ForeignItem{member("/films/Zebrafish.mkv", "Weekend", 0), member("/films/Quixotic.mkv", "Weekend", 1)}
+	for _, dryRun := range []bool{true, false} {
+		done := runMemberImport(t, st, map[string][]migrate.ForeignItem{"alice": members}, collectionsOnly, func(p *migrate.Payload) { p.DryRun = dryRun })
+		if done.Error != "" {
+			t.Fatalf("dry run %v failed: %s", dryRun, done.Error)
+		}
+	}
+	assertCollections(t, st, "library-archive", "Weekend: Zebrafish")
+	assertCollections(t, st, "library-local", "Weekend: Quixotic")
 }

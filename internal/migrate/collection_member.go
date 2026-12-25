@@ -35,12 +35,18 @@ type collectionPlace struct {
 type collectionMembers struct {
 	order  []memberCollection
 	places map[memberCollection][]collectionPlace
+	// index is where each Media stands in its Collection's places.
+	index map[memberCollection]map[store.MediaID]int
 	// rows is the index of the first source row that stated each membership.
 	rows map[string]int
 }
 
 func newCollectionMembers() *collectionMembers {
-	return &collectionMembers{places: map[memberCollection][]collectionPlace{}, rows: map[string]int{}}
+	return &collectionMembers{
+		places: map[memberCollection][]collectionPlace{},
+		index:  map[memberCollection]map[store.MediaID]int{},
+		rows:   map[string]int{},
+	}
 }
 
 // firstRow returns the row that first stated a membership-only item, recording
@@ -51,7 +57,7 @@ func (c *collectionMembers) firstRow(item ForeignItem, index int) (int, bool) {
 	if collectionName(item) == "" || item.WatchState.Present || item.Rating.Present || item.Favorite {
 		return index, false
 	}
-	key := fmt.Sprintf("%q %q %q", collectionName(item), item.Path, item.ExternalIDs)
+	key := fmt.Sprintf("%q %d %q %q", collectionName(item), item.CollectionMember.Position, item.Path, item.ExternalIDs)
 	if first, ok := c.rows[key]; ok {
 		return first, true
 	}
@@ -71,15 +77,19 @@ func (c *collectionMembers) add(ctx context.Context, st Store, item ForeignItem,
 		return false, err
 	}
 	collection := memberCollection{libraryID: libraryID, name: name}
-	places, known := c.places[collection]
+	index, known := c.index[collection]
 	if !known {
 		c.order = append(c.order, collection)
+		index = map[store.MediaID]int{}
+		c.index[collection] = index
 	}
+	places := c.places[collection]
 	position := item.CollectionMember.Position
-	if i := slices.IndexFunc(places, func(p collectionPlace) bool { return p.mediaID == mediaID }); i >= 0 {
+	if i, ok := index[mediaID]; ok {
 		places[i].position = min(places[i].position, position)
 		return false, nil
 	}
+	index[mediaID] = len(places)
 	c.places[collection] = append(places, collectionPlace{mediaID: mediaID, position: position})
 	return true, nil
 }

@@ -3230,12 +3230,9 @@ func (s *Store) MediaLibraryID(ctx context.Context, id MediaID) (LibraryID, erro
 	if err := s.guardLocked(); err != nil {
 		return "", err
 	}
-	var libraryID LibraryID
-	err := s.catalogR.QueryRowContext(ctx, `SELECT library_id FROM media WHERE id = ?`, id).Scan(&libraryID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", errors.New("media not found")
-	}
-	return libraryID, err
+	// An unlocked Encrypted Library holds its own Media, and matching finds them.
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	return plane.libraryID, err
 }
 
 // MediaFileExistsByFingerprint reports whether a live (non-missing) Media File

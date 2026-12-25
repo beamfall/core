@@ -5,7 +5,7 @@
 An import that includes the collections category SHALL create one Collection for each static
 collection name a mapped source user reports, holding the matched members ordered by their source
 position. Members that share a position SHALL keep the order the source lists them in. A Media the
-source lists more than once in a collection SHALL be one member.
+source lists more than once in a collection SHALL be one member, at the first position it states.
 
 #### Scenario: Several source users report the same collection
 
@@ -21,6 +21,11 @@ source lists more than once in a collection SHALL be one member.
 
 - **WHEN** an import with no target Library matches one collection's members in two Libraries
 - **THEN** each Library gets a Collection of that name with its own members
+
+#### Scenario: Members in an unlocked Encrypted Library
+
+- **WHEN** some members match Media in an unlocked Encrypted Library
+- **THEN** that Library gets the Collection with those members, and the import completes
 
 #### Scenario: An unmatched member
 
