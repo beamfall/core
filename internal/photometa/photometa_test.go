@@ -9,6 +9,9 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -698,6 +701,163 @@ func TestStripTIFFGuardsAndCycles(t *testing.T) {
 			t.Fatalf("err = %v, want ErrMalformed", err)
 		}
 	})
+}
+
+// TestStripTIFFDecodesPrimaryAndPreview builds a representative uncompressed
+// RGB TIFF/RAW-shaped file with a real JPEG preview in SubIFD, MakerNote and
+// serials in ExifIFD, and a GPS IFD. After stripping it verifies sensitive
+// metadata is gone, the embedded JPEG preview still decodes cleanly with
+// image/jpeg, and (when ffmpeg is installed) the primary TIFF pixels still
+// decode identically through an independent decoder.
+func TestStripTIFFDecodesPrimaryAndPreview(t *testing.T) {
+	bo := binary.LittleEndian
+	const w, h = 8, 8
+	pixels := make([]byte, w*h*3)
+	for y := range h {
+		for x := range w {
+			i := (y*w + x) * 3
+			pixels[i] = byte(x * 32)   //nolint:gosec // G115: x is in 0..7, so x*32 fits in a byte.
+			pixels[i+1] = byte(y * 32) //nolint:gosec // G115: y is in 0..7, so y*32 fits in a byte.
+			pixels[i+2] = 128
+		}
+	}
+	var previewBuf bytes.Buffer
+	if err := jpeg.Encode(&previewBuf, tinyImage(), nil); err != nil {
+		t.Fatal(err)
+	}
+	previewJPEG := previewBuf.Bytes()
+
+	buf := make([]byte, 8)
+	copy(buf[0:4], []byte{'I', 'I', 42, 0})
+	put := func(data []byte) uint32 {
+		off := uint32(len(buf)) //nolint:gosec // G115: tiny test buffer.
+		buf = append(buf, data...)
+		return off
+	}
+	pixelOff := put(pixels)
+	previewOff := put(previewJPEG)
+	emit := func(entries []tiffTagSpec, next uint32) (uint32, map[uint16]int) {
+		ifdOff := uint32(len(buf))                       //nolint:gosec // G115: tiny test buffer.
+		buf = bo.AppendUint16(buf, uint16(len(entries))) //nolint:gosec // G115: tiny test IFD.
+		ptrs := map[uint16]int{}
+		type patch struct {
+			at   int
+			data []byte
+		}
+		var patches []patch
+		for _, e := range entries {
+			buf = bo.AppendUint16(buf, e.tag)
+			buf = bo.AppendUint16(buf, e.typ)
+			if e.isPtr {
+				buf = bo.AppendUint32(buf, e.count)
+				ptrs[e.tag] = len(buf)
+				buf = bo.AppendUint32(buf, e.valBytes)
+				continue
+			}
+			cnt := e.count
+			if cnt == 0 {
+				unit := int64(1)
+				if int(e.typ) < len(tiffTypeSize) && tiffTypeSize[e.typ] > 0 {
+					unit = tiffTypeSize[e.typ]
+				}
+				cnt = uint32(int64(len(e.raw)) / unit) //nolint:gosec // G115: tiny test values.
+			}
+			buf = bo.AppendUint32(buf, cnt)
+			if len(e.raw) <= 4 {
+				var inline [4]byte
+				copy(inline[:], e.raw)
+				buf = append(buf, inline[:]...)
+			} else {
+				patches = append(patches, patch{at: len(buf), data: e.raw})
+				buf = bo.AppendUint32(buf, 0)
+			}
+		}
+		buf = bo.AppendUint32(buf, next)
+		for _, p := range patches {
+			bo.PutUint32(buf[p.at:p.at+4], put(p.data))
+		}
+		return ifdOff, ptrs
+	}
+
+	bps := bo.AppendUint16(bo.AppendUint16(bo.AppendUint16(nil, 8), 8), 8)
+	ifd0Off, ifd0Ptrs := emit([]tiffTagSpec{
+		shortEntry(bo, 0x0100, w),                 // ImageWidth
+		shortEntry(bo, 0x0101, h),                 // ImageLength
+		{tag: 0x0102, typ: 3, count: 3, raw: bps}, // BitsPerSample
+		shortEntry(bo, 0x0103, 1),                 // Compression: uncompressed
+		shortEntry(bo, 0x0106, 2),                 // PhotometricInterpretation: RGB
+		asciiEntry(0x010F, "Canon"),               // Make (keep)
+		asciiEntry(0x0110, "EOS R5"),              // Model (keep)
+		ptrEntry(0x0111, pixelOff),                // StripOffsets
+		shortEntry(bo, tagOrientation, 6),         // Orientation (keep)
+		shortEntry(bo, 0x0115, 3),                 // SamplesPerPixel
+		shortEntry(bo, 0x0116, h),                 // RowsPerStrip
+		ptrEntry(0x0117, uint32(len(pixels))),     //nolint:gosec // G115: tiny test buffer.
+		ptrEntry(tagSubIFDs, 0),
+		ptrEntry(tagExifIFD, 0),
+		ptrEntry(tagGPSIFD, 0),
+	}, 0)
+	subOff, _ := emit([]tiffTagSpec{
+		shortEntry(bo, 0x0103, 6),                  // Compression: old JPEG preview
+		ptrEntry(0x0201, previewOff),               // JPEGInterchangeFormat
+		ptrEntry(0x0202, uint32(len(previewJPEG))), //nolint:gosec // G115: tiny test buffer.
+		{tag: tagXMP, typ: 1, raw: []byte("SUB-XMP-SECRET")},
+	}, 0)
+	exifOff, _ := emit([]tiffTagSpec{
+		asciiEntry(0x9003, "2026:12:25 12:00:00"),
+		asciiEntry(0x9011, "-08:00"),
+		{tag: tagMakerNote, typ: 7, raw: []byte("SECRET-MAKERNOTE-PAYLOAD")},
+		asciiEntry(0xA431, "SECRET-BODY-SERIAL"),
+	}, 0)
+	gpsOff, _ := emit([]tiffTagSpec{
+		asciiEntry(0x0001, "N"),
+		asciiEntry(0x0002, "GPS-RAW-LAT"),
+	}, 0)
+
+	bo.PutUint32(buf[4:8], ifd0Off)
+	bo.PutUint32(buf[ifd0Ptrs[tagSubIFDs]:ifd0Ptrs[tagSubIFDs]+4], subOff)
+	bo.PutUint32(buf[ifd0Ptrs[tagExifIFD]:ifd0Ptrs[tagExifIFD]+4], exifOff)
+	bo.PutUint32(buf[ifd0Ptrs[tagGPSIFD]:ifd0Ptrs[tagGPSIFD]+4], gpsOff)
+
+	out := strip(t, buf)
+	for _, secret := range []string{"SECRET", "2026:12:25", "-08:00", "SUB-XMP", "GPS-RAW"} {
+		if bytes.Contains(out, []byte(secret)) {
+			t.Errorf("stripped TIFF retained %q", secret)
+		}
+	}
+	// Independently decode the embedded JPEG preview bytes from the stripped file.
+	gotPreview := out[previewOff : int(previewOff)+len(previewJPEG)]
+	img, err := jpeg.Decode(bytes.NewReader(gotPreview))
+	if err != nil {
+		t.Fatalf("embedded SubIFD JPEG preview failed to decode: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != w || b.Dy() != h {
+		t.Fatalf("decoded preview size = %v, want %dx%d", b, w, h)
+	}
+	// Confirm primary pixel strip bytes are intact at their original offset.
+	if !bytes.Equal(out[pixelOff:int(pixelOff)+len(pixels)], pixels) {
+		t.Fatal("primary TIFF pixel strip altered")
+	}
+	// Independently decode both original and stripped TIFFs through ffmpeg when available.
+	if ff, err := exec.LookPath("ffmpeg"); err == nil {
+		decodeTIFF := func(name string, data []byte) []byte {
+			tmp := filepath.Join(t.TempDir(), name)
+			if err := os.WriteFile(tmp, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), ff, "-v", "error", "-i", tmp, "-f", "rawvideo", "-pix_fmt", "rgb24", "-") //nolint:gosec // G204: invokes ffmpeg discovered on PATH with a test temp file.
+			decoded, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("ffmpeg failed to decode %s: %v", name, err)
+			}
+			return decoded
+		}
+		origDecoded := decodeTIFF("orig.tif", buf)
+		strippedDecoded := decodeTIFF("stripped.tif", out)
+		if len(strippedDecoded) != len(pixels) || !bytes.Equal(strippedDecoded, origDecoded) {
+			t.Fatalf("ffmpeg decoded pixels mismatch: stripped %d bytes, orig %d bytes", len(strippedDecoded), len(origDecoded))
+		}
+	}
 }
 
 func TestStripJPEGRejectsMissingEOIAndDropsGainMap(t *testing.T) {
