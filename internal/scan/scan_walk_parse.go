@@ -467,6 +467,7 @@ func (s *scanWalkState) flushPendingParts() error {
 	// keeps a group larger than a job's batch from yielding inside it and
 	// resuming onto it again forever (CORE-2195).
 	for _, file := range files {
+		s.recordTextReread(file.Path, media.ID, file.ContentFingerprint)
 		s.result.FilesSeen++
 		s.applyTally(file.Path)
 		s.result.Files = append(s.result.Files, ImportedFile{
@@ -536,15 +537,25 @@ func appendParsedStructuralMediaFields(fields []store.MediaField, parsed ParsedM
 	return fields
 }
 
-func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool) error {
+// A repair can read different titles from unchanged parts, even when both
+// probes succeed. Splitting an existing group would mark earlier parts missing.
+func (s *scanWalkState) unchangedSibling(parsed ParsedMedia, unchangedOf store.MediaID) bool {
+	last := s.pendingParts[len(s.pendingParts)-1]
+	return unchangedOf != "" && last.unchangedOf == unchangedOf &&
+		last.parsed.PartGroup == parsed.PartGroup && last.parsed.Class == parsed.Class
+}
+
+func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool, unchangedOf store.MediaID) error {
 	key := s.parsedPartKey(parsed)
-	if len(s.pendingParts) > 0 && s.pendingParts[len(s.pendingParts)-1].key != key {
+	if len(s.pendingParts) > 0 && s.pendingParts[len(s.pendingParts)-1].key != key &&
+		!s.unchangedSibling(parsed, unchangedOf) {
 		if err := s.flushPendingParts(); err != nil {
 			return err
 		}
 	}
 	s.pendingParts = append(s.pendingParts, parsedPartImport{
 		key:            key,
+		unchangedOf:    unchangedOf,
 		imported:       imported,
 		parsed:         parsed,
 		refresh:        refresh,

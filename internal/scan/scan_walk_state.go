@@ -66,6 +66,9 @@ type scanWalkState struct {
 	// durationless does the same for the Media this run found without a
 	// duration, which the first Version probed fills for them all.
 	durationless sync.Map
+	// rereadTextPaths are the files with damaged stored tag text that this
+	// scan parsed again from a probe, recorded once imported (CORE-5044).
+	rereadTextPaths map[string]struct{}
 	// localBackfill is whether unchanged video files are probed once on the
 	// fast path so local extractors can run on previously unextracted clips.
 	localBackfill bool
@@ -325,7 +328,15 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 		// probe of its own, or its path's parse would replace the original's.
 		legacy := s.parser != nil && !task.stored.FromCopy && foundThisRun(&s.legacyParsed, task.stored.MediaID, lacks.LegacyParserFields)
 		durationless := lacks.FillsDuration && foundThisRun(&s.durationless, task.stored.MediaID, lacks.Duration)
-		if s.prober != nil && (legacy || durationless || lacks.Streams || (s.localBackfill && lacks.LocalExtraction) || (stale && s.parserReadsTags)) {
+		if s.parser != nil && s.prober != nil && !task.stored.FromCopy && !imageClassForPath(task.path) {
+			damaged, err := s.st.MediaHasDamagedText(ctx, s.req.LibraryID, task.stored.MediaID, task.stored.ContentFingerprint)
+			if err != nil {
+				task.err = errors.Join(errCatalogLookup, err)
+				return
+			}
+			task.damagedText = damaged
+		}
+		if s.prober != nil && (legacy || durationless || task.damagedText || lacks.Streams || (s.localBackfill && lacks.LocalExtraction) || (stale && s.parserReadsTags)) {
 			task.probeFile(ctx, s.prober)
 		}
 		if lacks.PHash && imageClassForPath(task.path) {

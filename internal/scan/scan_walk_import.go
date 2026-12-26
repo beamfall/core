@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -253,6 +254,33 @@ func (s *scanWalkState) applyParsedMetadata(imported *store.ImportMediaFile, pat
 	}
 }
 
+// Keep the stored title when the repair probe lost the tag that named the
+// group. If a tag matches the fallback, change it on a private copy and ask
+// the parser whether the title follows it. An unrelated album can also
+// match the directory name.
+func (s *scanWalkState) partTitleIsFallback(path string, probe ParseProbe, parsed ParsedMedia) bool {
+	title := parsedMediaTitle(s.parser, path, probe, parsed.Title)
+	untagged := probe
+	untagged.Tags = nil
+	fallback, ok := s.parser.Parse(path, untagged)
+	if !ok || parsedMediaTitle(s.parser, path, untagged, fallback.Title) != title {
+		return false
+	}
+	probe.Tags = maps.Clone(probe.Tags)
+	changed := false
+	for key, value := range probe.Tags {
+		if strings.TrimSpace(value) == title {
+			probe.Tags[key] = value + " (tag)"
+			changed = true
+		}
+	}
+	if !changed {
+		return true
+	}
+	alternate, ok := s.parser.Parse(path, probe)
+	return !ok || parsedMediaTitle(s.parser, path, probe, alternate.Title) == title
+}
+
 func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	path := task.path
 	stored := task.stored
@@ -317,6 +345,12 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		}
 		parseProbe = cached
 	}
+	if task.damagedText && authoritative {
+		if s.rereadTextPaths == nil {
+			s.rereadTextPaths = map[string]struct{}{}
+		}
+		s.rereadTextPaths[path] = struct{}{}
+	}
 	if s.parser != nil {
 		var refused bool
 		parsed, parsedOK, refused = s.parseFilename(path, parseProbe)
@@ -338,7 +372,14 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// extractor outcomes (CORE-3029).
 	standalone := s.importsStandalone(imported)
 	if !standalone && s.isParsedPart(parsed, parsedOK) {
-		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, task.probe.succeeded, false); err != nil {
+		if task.damagedText && authoritative && s.parserReadsTags && !stored.FromCopy {
+			imported.KeepParsedTitle = s.partTitleIsFallback(path, parseProbe, parsed)
+		}
+		unchangedOf := stored.MediaID
+		if stored.FromCopy {
+			unchangedOf = ""
+		}
+		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, task.probe.succeeded, false, unchangedOf); err != nil {
 			return err
 		}
 		return s.ctx.Err()
@@ -353,6 +394,16 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	if mediaID, attached, err := s.attachVersion(versionKey, imported, parsed, task.stored); err != nil || attached {
 		if err != nil {
 			return err
+		}
+		if task.damagedText && authoritative && mediaID == stored.MediaID {
+			// An attach writes no title, yet this file may be the first
+			// Version, whose title the Media shows. The import writes it
+			// only then (CORE-5044). The anchor settled the hydration marker,
+			// which this import must not reopen.
+			imported.TagHydrationMarker = ""
+			if _, _, err := s.st.ImportMediaFile(s.ctx, imported); err != nil {
+				return skipManagedAdmissionInFlight(err, path)
+			}
 		}
 		if err := s.refreshAttachedSidecars(mediaID, path, stored.ContentFingerprint); err != nil {
 			return err
@@ -574,7 +625,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	// extractor outcomes (CORE-3029).
 	standalone := s.importsStandalone(imported)
 	if !standalone && s.isParsedPart(parsed, parsedOK) {
-		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, probeSucceeded, probeSucceeded); err != nil {
+		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, probeSucceeded, probeSucceeded, ""); err != nil {
 			return err
 		}
 		return s.ctx.Err()
