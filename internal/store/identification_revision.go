@@ -46,6 +46,7 @@ type IdentificationCommit struct {
 	Metadata         MediaMetadata
 	Provenance       MediaMetadataProvenance
 	Fields           []MediaField
+	ExternalIDs      []MediaExternalID
 	ClearLocalLocks  []string
 	ExpectState      string
 	ExtraChangeCount int
@@ -453,6 +454,22 @@ func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit I
 		return 0, err
 	}
 	changes += len(commit.Fields)
+	for _, ext := range commit.ExternalIDs {
+		scheme := strings.TrimSpace(ext.Scheme)
+		value := externalIDValue(scheme, ext.Value)
+		if !validExternalIDScheme(scheme) || value == "" {
+			continue
+		}
+		res, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO media_external_id(media_id, scheme, value)
+			VALUES (?, ?, ?)`, id, scheme, value)
+		if err != nil {
+			return 0, err
+		}
+		if n, rErr := res.RowsAffected(); rErr == nil && n > 0 {
+			changes++
+		}
+	}
 	if metadata.OperatorOrdinal != nil {
 		if err := syncTrackFromOrdinalTx(ctx, tx, id, *metadata.OperatorOrdinal); err != nil {
 			return 0, err
@@ -526,10 +543,11 @@ func identificationDigest(kind string, commit IdentificationCommit, extra any) (
 		Actor                     ProfileID
 		Provenance                MediaMetadataProvenance
 		Fields                    []MediaField
+		ExternalIDs               []MediaExternalID `json:",omitempty"`
 		Artwork                   map[string]string
 		Extra                     any `json:",omitempty"`
 	}{kind, m.Title, m.Summary, m.SortTitle, m.Year, m.ClearLocks, commit.ClearLocalLocks,
-		m.OperatorOrdinal, m.ClearOrdinal, m.OrdinalActor, commit.Provenance, commit.Fields, m.Artwork, extra})
+		m.OperatorOrdinal, m.ClearOrdinal, m.OrdinalActor, commit.Provenance, commit.Fields, commit.ExternalIDs, m.Artwork, extra})
 	if err != nil {
 		return "", err
 	}

@@ -138,6 +138,65 @@ func (s *Service) mediaExternalIDMap(ctx context.Context, mediaID store.MediaID)
 	return out, nil
 }
 
+type customSchemeKey struct {
+	pluginID   string
+	externalID string
+}
+
+const maxCustomCandidateSchemes = 4096
+
+type mediaIdentificationCommitter interface {
+	CommitMediaIdentification(ctx context.Context, id store.MediaID, commit store.IdentificationCommit) (store.IdentificationReceipt, error)
+}
+
+func (s *Service) recordCustomCandidateScheme(pluginID, externalID, scheme string) {
+	extID := strings.TrimSpace(externalID)
+	sch := strings.ToLower(strings.TrimSpace(scheme))
+	if pluginID == "" || extID == "" || sch == "" {
+		return
+	}
+	s.customMetaMu.Lock()
+	defer s.customMetaMu.Unlock()
+	if s.customCandidateSchemes == nil || len(s.customCandidateSchemes) >= maxCustomCandidateSchemes {
+		s.customCandidateSchemes = make(map[customSchemeKey]string)
+	}
+	s.customCandidateSchemes[customSchemeKey{pluginID: pluginID, externalID: extID}] = sch
+}
+
+func (s *Service) customCandidateScheme(pluginID, externalID string) string {
+	extID := strings.TrimSpace(externalID)
+	if pluginID == "" || extID == "" {
+		return ""
+	}
+	s.customMetaMu.RLock()
+	defer s.customMetaMu.RUnlock()
+	return s.customCandidateSchemes[customSchemeKey{pluginID: pluginID, externalID: extID}]
+}
+
+func externalIDSlice(in map[string]string) []store.MediaExternalID {
+	if len(in) == 0 {
+		return nil
+	}
+	schemes := make([]string, 0, len(in))
+	for scheme := range in {
+		schemes = append(schemes, scheme)
+	}
+	sort.Strings(schemes)
+	out := make([]store.MediaExternalID, 0, len(schemes))
+	for _, scheme := range schemes {
+		trimmedScheme := strings.TrimSpace(scheme)
+		value := strings.TrimSpace(in[scheme])
+		if trimmedScheme == "" || value == "" {
+			continue
+		}
+		out = append(out, store.MediaExternalID{Scheme: trimmedScheme, Value: value})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func (s *Service) searchCustomMetadata(ctx context.Context, src CustomMetadataSource, pluginID, query string, mediaID store.MediaID, year int) ([]Candidate, error) {
 	libraryID, err := s.mediaLibraryForID(ctx, mediaID)
 	if err != nil {
@@ -164,6 +223,9 @@ func (s *Service) searchCustomMetadata(ctx context.Context, src CustomMetadataSo
 	}
 	candidates := make([]Candidate, len(extCandidates))
 	for i, ec := range extCandidates {
+		if ec.Scheme != "" {
+			s.recordCustomCandidateScheme(pluginID, ec.ExternalID, ec.Scheme)
+		}
 		candidates[i] = candidateFromExternal(ec)
 	}
 	return candidates, nil
@@ -196,9 +258,22 @@ func (s *Service) lookupCustomMetadata(ctx context.Context, src CustomMetadataSo
 		return scrape.Result{}, nil, nil, err
 	}
 	effectiveID := effectiveCustomScraperID(scraperID)
-	scheme := s.candidateSchemes[candidateSchemeKey{pluginID: pluginID, scraperID: effectiveID}]
+	scheme := s.customCandidateScheme(pluginID, candidateID)
+	if scheme == "" {
+		scheme = s.candidateSchemes[candidateSchemeKey{pluginID: pluginID, scraperID: effectiveID}]
+	}
 	if scheme == "" {
 		scheme = s.candidateSchemes[candidateSchemeKey{pluginID: pluginID, scraperID: scraperID}]
+	}
+	if scheme == "" && mediaID != "" {
+		if existing, err := s.mediaExternalIDMap(ctx, mediaID); err == nil {
+			for existingScheme, existingValue := range existing {
+				if existingValue == strings.TrimSpace(candidateID) {
+					scheme = existingScheme
+					break
+				}
+			}
+		}
 	}
 	doc, err := src.FetchMetadata(ctx, libraryID, pluginID, candidateID, scheme, mediaID, "")
 	if err != nil {

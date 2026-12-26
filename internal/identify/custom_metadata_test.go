@@ -11,6 +11,7 @@ import (
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 type fakeCustomMetadataSource struct {
@@ -431,5 +432,120 @@ func TestAutoIdentifyPureWASMCustomMetadataAndDynamicScorer(t *testing.T) {
 	}
 	if got.Title != "Signal Resolved" || got.Summary != "Auto-applied via WASM." {
 		t.Fatalf("unexpected applied media: %+v", got)
+	}
+}
+
+func TestCustomMetadataSchemeSurvivesSearchApplyRefreshAndAtomicExternalIDs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Scheme Lib", false, "wasm-scheme", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: lib.ID, Class: store.MediaClassVideo, Path: "/lib/echo.mkv", Title: "Echo",
+		ContentFingerprint: "fp-scheme-wasm", SizeBytes: 256, Container: "mkv", Codec: "h264",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := &fakeCustomMetadataSource{
+		providers: map[string]bool{"wasm-scheme": true},
+		searchFn: func(int) ([]identify.ExternalMetadataCandidate, error) {
+			return []identify.ExternalMetadataCandidate{
+				{ExternalID: "ext-42", Scheme: "myprov", Title: "Echo", Year: 2023},
+			}, nil
+		},
+		fetchDoc: identify.ExternalMetadataDocument{
+			ExternalID:  "ext-42",
+			Title:       "Echo Resolved",
+			Year:        2023,
+			ExternalIDs: map[string]string{"myprov": "ext-42", "imdb": "tt0042042"},
+		},
+	}
+	svc := identify.NewService(&recordingEngine{}, nil, st)
+	svc.SetCustomMetadataSource(custom)
+	svc.SetExternalIDStore(st)
+
+	// 1. Search populates scheme without relying on compiled candidateSchemes map.
+	cands, err := svc.Search(ctx, "wasm-scheme", identify.DefaultCustomMetadataScraperID, "Echo", media.ID)
+	if err != nil || len(cands) != 1 || cands[0].ID != "ext-42" {
+		t.Fatalf("Search = (%+v, %v)", cands, err)
+	}
+
+	// 2. Apply forwards scheme "myprov" and commits external IDs atomically.
+	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
+	if _, err := svc.ApplyFixMatchRequestReceipt(ctx, identify.FixMatchRequest{
+		RequestID:   "req-scheme-1",
+		MediaID:     media.ID,
+		PluginID:    "wasm-scheme",
+		ScraperID:   identify.DefaultCustomMetadataScraperID,
+		CandidateID: "ext-42",
+		Filter:      filter,
+	}); err != nil {
+		t.Fatalf("ApplyFixMatchRequestReceipt: %v", err)
+	}
+	if got := custom.fetchCalls[len(custom.fetchCalls)-1].scheme; got != "myprov" {
+		t.Fatalf("FetchMetadata scheme on apply = %q, want %q", got, "myprov")
+	}
+	extIDs, err := st.MediaExternalIDs(ctx, media.ID)
+	if err != nil || len(extIDs) != 2 {
+		t.Fatalf("expected 2 atomically committed external IDs, got (%+v, %v)", extIDs, err)
+	}
+
+	// 3. Replay returns Replayed=true with external IDs already durably committed.
+	receipt, err := svc.ApplyFixMatchRequestReceipt(ctx, identify.FixMatchRequest{
+		RequestID:   "req-scheme-1",
+		MediaID:     media.ID,
+		PluginID:    "wasm-scheme",
+		ScraperID:   identify.DefaultCustomMetadataScraperID,
+		CandidateID: "ext-42",
+		Filter:      filter,
+	})
+	if err != nil || !receipt.Replayed {
+		t.Fatalf("replay = (%+v, %v), want replayed", receipt, err)
+	}
+
+	// 4. Refresh after restarting service (fresh empty in-memory scheme map) recovers scheme from stored external IDs.
+	freshSvc := identify.NewService(&recordingEngine{}, nil, st)
+	freshSvc.SetCustomMetadataSource(custom)
+	freshSvc.SetExternalIDStore(st)
+	prevCalls := len(custom.fetchCalls)
+	if err := freshSvc.Refresh(ctx, media.ID); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if len(custom.fetchCalls) != prevCalls+1 || custom.fetchCalls[len(custom.fetchCalls)-1].scheme != "myprov" {
+		t.Fatalf("FetchMetadata scheme on refresh = %+v, want myprov", custom.fetchCalls[len(custom.fetchCalls)-1])
+	}
+}
+
+func TestHealthProfileDynamicWASMScorerAndCustomMetadata(t *testing.T) {
+	t.Parallel()
+	st := storetest.Open(t)
+	bundles, err := plugin.NewRegistry([]plugin.Bundle{{
+		ID:           "wasm-hp",
+		Version:      "1.0.0",
+		SDKFloor:     sdk.Version,
+		SDKCeiling:   sdk.Version,
+		DisplayName:  plugin.L("WASM HP"),
+		MediaLabel:   plugin.L("Item"),
+		MediaClasses: []string{"video"},
+		Layouts:      []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := identify.NewService(&recordingEngine{}, bundles, st)
+	svc.SetCustomMetadataSource(&fakeCustomMetadataSource{providers: map[string]bool{"wasm-hp": true}})
+	svc.SetDynamicScorerLookup(func(pluginID string) (identify.MatchScorer, float64, bool) {
+		if pluginID == "wasm-hp" {
+			return &batchStubScorer{scores: []float64{0.9}}, 0.8, true
+		}
+		return nil, 0, false
+	})
+	profile := svc.HealthProfile("wasm-hp")
+	if !profile.Searchable || !profile.AutoIdentify {
+		t.Fatalf("expected Searchable=true and AutoIdentify=true for dynamic WASM provider+scorer, got %+v", profile)
 	}
 }

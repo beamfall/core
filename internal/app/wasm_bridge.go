@@ -1354,12 +1354,36 @@ func (r *wasmScheduleReconciler) Reconcile(ctx context.Context, now time.Time) e
 type wasmEventDispatcher struct {
 	host   *wasmrt.Host
 	store  *store.Store
+	sealed func(store.LibraryID) bool
 	logger *slog.Logger
 }
 
-// DispatchEvent fans out one Reveal-filtered lifecycle event to every active
-// WASM addon that declared "event" and subscribed to event.
+func (d *wasmEventDispatcher) isLibraryPermitted(ctx context.Context, libraryID store.LibraryID) bool {
+	if libraryID == "" {
+		return true
+	}
+	if d.sealed != nil && d.sealed(libraryID) {
+		return false
+	}
+	if d.store != nil {
+		visible, err := d.store.LibraryVisible(ctx, libraryID, store.LibraryFilter{AllLibraries: true, Revealed: false})
+		if err != nil || !visible {
+			// Never dispatch restricted/unrevealed Library events to WASM addons.
+			return false
+		}
+	}
+	return true
+}
+
+// DispatchEvent fans out one Reveal- and seal-filtered lifecycle event to every
+// active WASM addon that declared "event" and subscribed to event.
 func (d *wasmEventDispatcher) DispatchEvent(ctx context.Context, event string, mediaID string, libraryID store.LibraryID, profileID string, payload map[string]any) {
+	d.DispatchEventAt(ctx, event, time.Time{}, mediaID, libraryID, profileID, payload)
+}
+
+// DispatchEventAt is DispatchEvent preserving the event's original OccurredAt
+// timestamp (falling back to time.Now().UTC() only when occurredAt is zero).
+func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string, occurredAt time.Time, mediaID string, libraryID store.LibraryID, profileID string, payload map[string]any) {
 	if d == nil || d.host == nil {
 		return
 	}
@@ -1367,22 +1391,28 @@ func (d *wasmEventDispatcher) DispatchEvent(ctx context.Context, event string, m
 	if len(subscribers) == 0 {
 		return
 	}
-	if libraryID != "" && d.store != nil {
-		visible, err := d.store.LibraryVisible(ctx, libraryID, store.LibraryFilter{AllLibraries: true, Revealed: false})
-		if err != nil || !visible {
-			// Never dispatch restricted/unrevealed Library events to WASM addons.
-			return
-		}
+	if !d.isLibraryPermitted(ctx, libraryID) {
+		return
+	}
+	if occurredAt.IsZero() {
+		occurredAt = time.Now().UTC()
+	} else {
+		occurredAt = occurredAt.UTC()
 	}
 	req := wasmrt.EventRequest{
 		Event:      event,
-		OccurredAt: time.Now().UTC(),
+		OccurredAt: occurredAt,
 		MediaID:    mediaID,
 		LibraryID:  string(libraryID),
 		ProfileID:  profileID,
 		Payload:    payload,
 	}
 	for _, id := range subscribers {
+		// Re-check seal/visibility between subscribers in case the owner sealed
+		// the Library while an earlier subscriber was running.
+		if !d.isLibraryPermitted(ctx, libraryID) {
+			return
+		}
 		if d.store != nil {
 			active, err := d.store.PluginActivation(ctx, string(id))
 			if err != nil || !active {
@@ -1952,6 +1982,22 @@ type wasmWebhookFormatter struct {
 	format   webhook.Format
 }
 
+func wasmLegacyWebhookFormatSlug(id sdk.ID) webhook.Format {
+	raw := wasmWebhookPrefix + strings.ToLower(strings.TrimSpace(string(id)))
+	var b strings.Builder
+	for i := 0; i < len(raw) && b.Len() < wasmWebhookMaxSlug; i++ {
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && b.Len() > 0) {
+			b.WriteByte(c)
+		}
+	}
+	slug := strings.TrimRight(b.String(), "-")
+	if slug == "" || slug == strings.TrimRight(wasmWebhookPrefix, "-") {
+		return webhook.Format("wasm-addon")
+	}
+	return webhook.Format(slug)
+}
+
 func wasmWebhookFormatSlug(id sdk.ID) webhook.Format {
 	return webhook.Format(wasmPrefixedSlug(wasmWebhookPrefix, id, wasmWebhookMaxSlug))
 }
@@ -2003,16 +2049,33 @@ func wasmWebhookFormatters(host *wasmrt.Host) []webhook.Formatter {
 	if host == nil {
 		return nil
 	}
-	var out []webhook.Formatter
+	var ids []sdk.ID
+	legacyCount := map[webhook.Format]int{}
 	for _, id := range host.LoadedIDs() {
 		if !host.HasCapability(id, "webhook") {
 			continue
 		}
+		ids = append(ids, id)
+		legacyCount[wasmLegacyWebhookFormatSlug(id)]++
+	}
+	out := make([]webhook.Formatter, 0, len(ids)*2)
+	for _, id := range ids {
+		hashed := wasmWebhookFormatSlug(id)
 		out = append(out, &wasmWebhookFormatter{
 			host:     host,
 			pluginID: id,
-			format:   wasmWebhookFormatSlug(id),
+			format:   hashed,
 		})
+		// Preserve unambiguous unsuffixed legacy slugs so existing saved
+		// endpoints keep running across upgrades without colliding.
+		legacy := wasmLegacyWebhookFormatSlug(id)
+		if legacy != hashed && legacyCount[legacy] == 1 {
+			out = append(out, &wasmWebhookFormatter{
+				host:     host,
+				pluginID: id,
+				format:   legacy,
+			})
+		}
 	}
 	return out
 }

@@ -425,3 +425,129 @@ func TestBFPSkinToThemeDocumentAndActiveEntries(t *testing.T) {
 		t.Fatalf("expected disabled plugin skins to be excluded, got %+v", entries)
 	}
 }
+
+type cursorExpiredCatalog struct {
+	fakeWASMEventCatalog
+	expireOnce atomic.Bool
+}
+
+func (c *cursorExpiredCatalog) ReadEventOutbox(ctx context.Context, afterSeq int64, limit int) ([]store.OutboxEvent, error) {
+	if c.expireOnce.CompareAndSwap(true, false) {
+		return nil, store.ErrEventCursorTooOld
+	}
+	return c.fakeWASMEventCatalog.ReadEventOutbox(ctx, afterSeq, limit)
+}
+
+func TestWASMEventDispatcherSealGateAndOccurredAt(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Seal Lib", false, "demo", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasmBytes := compileBridgeGuestWASM(t)
+	host := newEmptyWASMHost(t)
+	manifest := plugin.BFPManifest{
+		PluginID:           "ev-sub",
+		Runtime:            plugin.BFPRuntimeWasmWASIV1,
+		ABIVersion:         plugin.BFPABIVersion,
+		Capabilities:       []string{"event"},
+		EventSubscriptions: []string{"media.added"},
+	}
+	if err := host.LoadModule(ctx, "ev-sub", manifest, wasmBytes); err != nil {
+		t.Fatal(err)
+	}
+
+	var sealed atomic.Bool
+	dispatcher := &wasmEventDispatcher{
+		host:   host,
+		store:  st,
+		sealed: func(id store.LibraryID) bool { return id == lib.ID && sealed.Load() },
+	}
+	q := newWASMEventQueue(dispatcher, slog.Default())
+	occurred := time.Date(2025, 11, 2, 14, 30, 0, 0, time.UTC)
+
+	// Enqueue while unsealed, then seal before delivery starts -> 0 plugin invocations.
+	q.Enqueue(wasmEventItem{Event: "media.added", MediaID: "m1", LibraryID: lib.ID, OccurredAt: occurred})
+	sealed.Store(true)
+	q.Start(ctx)
+	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := q.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if diag, ok := host.Diagnostics("ev-sub"); ok && diag.TotalCalls != 0 {
+		t.Fatalf("expected 0 invocations for library sealed before delivery, got %d", diag.TotalCalls)
+	}
+
+	// Unseal and dispatch directly with preserved OccurredAt -> 1 invocation.
+	sealed.Store(false)
+	dispatcher.DispatchEventAt(ctx, "media.added", occurred, "m2", lib.ID, "", map[string]any{"k": "v"})
+	if diag, ok := host.Diagnostics("ev-sub"); !ok || diag.TotalCalls != 1 {
+		t.Fatalf("expected 1 invocation after unsealing, got %+v (ok=%v)", diag, ok)
+	}
+}
+
+func TestWASMOutboxEventSourceRecoversFromCursorTooOld(t *testing.T) {
+	ctx := context.Background()
+	subs := &stubEventSubscribers{}
+	subs.set("media.added", "watcher")
+
+	occurred := time.Date(2025, 12, 1, 9, 15, 0, 0, time.UTC)
+	cat := &cursorExpiredCatalog{
+		fakeWASMEventCatalog: fakeWASMEventCatalog{
+			latestSeq: 10,
+			media: map[store.MediaID]store.Media{
+				"m-new": {ID: "m-new", LibraryID: "lib-open", Title: "Fresh", Class: store.MediaClassVideo},
+			},
+			visible: map[store.LibraryID]bool{"lib-open": true},
+		},
+	}
+	cat.expireOnce.Store(true)
+
+	var gotMu sync.Mutex
+	var got []wasmEventItem
+	q := newWASMEventQueueWithDispatch(16, 1, time.Second, subs, func(_ context.Context, item wasmEventItem) {
+		gotMu.Lock()
+		got = append(got, item)
+		gotMu.Unlock()
+	}, slog.Default())
+	q.Start(ctx)
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = q.Stop(stopCtx)
+	}()
+
+	src := newWASMOutboxEventSource(cat, subs, q, nil, slog.Default())
+	if err := src.PollOnce(ctx); err != nil {
+		t.Fatalf("PollOnce should recover from ErrEventCursorTooOld, got %v", err)
+	}
+
+	// Next event after reseed is delivered with its original OccurredAt preserved.
+	cat.mu.Lock()
+	cat.latestSeq = 11
+	cat.outbox = append(cat.outbox, store.OutboxEvent{
+		Seq: 11, Kind: store.MediaEventCreated, AggregateID: "m-new", OccurredAt: occurred,
+	})
+	cat.mu.Unlock()
+
+	if err := src.PollOnce(ctx); err != nil {
+		t.Fatalf("PollOnce after reseed: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		gotMu.Lock()
+		n := len(got)
+		gotMu.Unlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	gotMu.Lock()
+	defer gotMu.Unlock()
+	if len(got) != 1 || got[0].MediaID != "m-new" || !got[0].OccurredAt.Equal(occurred) {
+		t.Fatalf("expected 1 event with preserved OccurredAt %v, got %+v", occurred, got)
+	}
+}

@@ -260,3 +260,51 @@ func TestHostNewOpsCapabilityDenialAndValidation(t *testing.T) {
 		t.Fatalf("sanitizeLibrarySetupRefusals = %+v", refusals)
 	}
 }
+
+type stubOutboundChecker struct {
+	allowOrigin string
+}
+
+func (c stubOutboundChecker) CheckOutbound(_ context.Context, _, rawURL string) error {
+	if c.allowOrigin != "" && len(rawURL) >= len(c.allowOrigin) && rawURL[:len(c.allowOrigin)] == c.allowOrigin {
+		return nil
+	}
+	return errors.New("outbound denied")
+}
+
+func (c stubOutboundChecker) RequestOutbound(context.Context, string, WASMOutboundRequest) (WASMOutboundResponse, error) {
+	return WASMOutboundResponse{}, errors.New("not implemented")
+}
+
+func TestSanitizeMetadataArtworkURL(t *testing.T) {
+	ctx := context.Background()
+	h, err := NewHost(ctx, HostOptions{
+		OutboundHTTP: stubOutboundChecker{allowOrigin: "https://cdn.example.test/"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Close(context.Background()) })
+
+	h.modules["meta-with-net"] = loadedModule{caps: map[string]bool{"metadata": true, "outbound": true}}
+	h.modules["meta-no-net"] = loadedModule{caps: map[string]bool{"metadata": true}}
+
+	if got := h.sanitizeMetadataArtworkURL(ctx, "meta-with-net", "https://cdn.example.test/poster.jpg"); got != "https://cdn.example.test/poster.jpg" {
+		t.Fatalf("approved https artwork URL stripped: %q", got)
+	}
+	for _, bad := range []string{
+		"https://evil.example.test/poster.jpg",
+		"http://cdn.example.test/poster.jpg",
+		"https://user:pass@cdn.example.test/poster.jpg",
+		"javascript:alert(1)",
+		"file:///etc/passwd",
+		"/relative/poster.jpg",
+	} {
+		if got := h.sanitizeMetadataArtworkURL(ctx, "meta-with-net", bad); got != "" {
+			t.Fatalf("expected %q rejected, got %q", bad, got)
+		}
+	}
+	if got := h.sanitizeMetadataArtworkURL(ctx, "meta-no-net", "https://cdn.example.test/poster.jpg"); got != "" {
+		t.Fatalf("expected plugin without outbound cap rejected, got %q", got)
+	}
+}

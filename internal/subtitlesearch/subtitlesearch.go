@@ -508,7 +508,7 @@ func (s *Service) activeProviders() []Provider {
 				}
 			}
 			s.mu.Lock()
-			if s.registry == reg && s.regVersion != snapVer {
+			if s.registry == reg && snapVer > s.regVersion {
 				s.regProviders = next
 				s.regOrder = order
 				s.regVersion = snapVer

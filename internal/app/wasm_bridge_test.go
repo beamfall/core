@@ -1381,13 +1381,15 @@ func TestWASMBridgeBatchParserScorerAndCustomMetadata(t *testing.T) {
 	wasmBytes := compileBridgeGuestWASM(t)
 
 	var (
-		mu      sync.Mutex
-		seenLib []string
+		mu          sync.Mutex
+		seenLib     []string
+		seenProfile []string
 	)
 	host, err := wasmrt.NewHost(ctx, wasmrt.HostOptions{
-		ConfigLookup: func(_ context.Context, _ sdk.ID, libraryID string) (map[string]string, error) {
+		ConfigLookup: func(callCtx context.Context, _ sdk.ID, libraryID string) (map[string]string, error) {
 			mu.Lock()
 			seenLib = append(seenLib, libraryID)
+			seenProfile = append(seenProfile, wasmrt.ProfileIDFromContext(callCtx))
 			mu.Unlock()
 			return map[string]string{"lib": libraryID}, nil
 		},
@@ -1450,16 +1452,17 @@ func TestWASMBridgeBatchParserScorerAndCustomMetadata(t *testing.T) {
 		t.Fatalf("ScoreBatch = %v, want ~[0.91, 0.81]", scores)
 	}
 
-	// 3. Custom metadata source passes libraryID and converts typed fields cleanly.
+	// 3. Custom metadata source passes libraryID and profileID and converts typed fields cleanly.
 	meta := &wasmCustomMetadataSource{host: host}
 	if !meta.HasMetadataProvider("bridge-addon") || meta.HasMetadataProvider("other") {
 		t.Fatal("HasMetadataProvider returned unexpected result")
 	}
-	cands, err := meta.SearchMetadata(ctx, "lib-meta", "bridge-addon", "Query", 2024, "video", nil)
+	metaCtx := wasmrt.WithProfileID(ctx, "profile-user-42")
+	cands, err := meta.SearchMetadata(metaCtx, "lib-meta", "bridge-addon", "Query", 2024, "video", nil)
 	if err != nil || len(cands) != 1 || cands[0].Title != "lib-meta:Found Title" {
 		t.Fatalf("SearchMetadata = (%+v, %v)", cands, err)
 	}
-	doc, err := meta.FetchMetadata(ctx, "lib-meta", "bridge-addon", "ext-1", "demo", "m1", "en")
+	doc, err := meta.FetchMetadata(metaCtx, "lib-meta", "bridge-addon", "ext-1", "demo", "m1", "en")
 	if err != nil || doc.Title != "lib-meta:Fetched Title" || doc.ExternalIDs["demo"] != "ext-1" {
 		t.Fatalf("FetchMetadata = (%+v, %v)", doc, err)
 	}
@@ -1496,6 +1499,49 @@ func TestWASMBridgeBatchParserScorerAndCustomMetadata(t *testing.T) {
 		if !slices.Contains(seenLib, want) {
 			t.Fatalf("expected ConfigLookup to observe libraryID %q, got %v", want, seenLib)
 		}
+	}
+	if !slices.Contains(seenProfile, "profile-user-42") {
+		t.Fatalf("expected ConfigLookup to observe profileID %q, got %v", "profile-user-42", seenProfile)
+	}
+}
+
+func TestWASMWebhookFormattersLegacyAliasAndCollisionSafety(t *testing.T) {
+	ctx := t.Context()
+	wasmBytes := compileBridgeGuestWASM(t)
+	host := newEmptyWASMHost(t)
+	makeManifest := func(id string) plugin.BFPManifest {
+		return plugin.BFPManifest{
+			PluginID:     id,
+			Runtime:      plugin.BFPRuntimeWasmWASIV1,
+			ABIVersion:   plugin.BFPABIVersion,
+			Capabilities: []string{"webhook"},
+		}
+	}
+	if err := host.LoadModule(ctx, "solo-hook", makeManifest("solo-hook"), wasmBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.LoadModule(ctx, "com.example.foo", makeManifest("com.example.foo"), wasmBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.LoadModule(ctx, "comexample.foo", makeManifest("comexample.foo"), wasmBytes); err != nil {
+		t.Fatal(err)
+	}
+
+	fmts := wasmWebhookFormatters(host)
+	got := make([]webhook.Format, 0, len(fmts))
+	for _, f := range fmts {
+		got = append(got, f.Format())
+	}
+	// Unambiguous plugin keeps BOTH its hash-suffixed slug and unsuffixed legacy alias.
+	if !slices.Contains(got, wasmWebhookFormatSlug("solo-hook")) || !slices.Contains(got, wasmLegacyWebhookFormatSlug("solo-hook")) {
+		t.Fatalf("expected solo-hook hashed + legacy alias, got %v", got)
+	}
+	// Colliding plugins get ONLY distinct hash-suffixed slugs, never the ambiguous legacy slug.
+	if !slices.Contains(got, wasmWebhookFormatSlug("com.example.foo")) || !slices.Contains(got, wasmWebhookFormatSlug("comexample.foo")) {
+		t.Fatalf("expected distinct hashed slugs for colliding plugins, got %v", got)
+	}
+	if slices.Contains(got, wasmLegacyWebhookFormatSlug("com.example.foo")) {
+		t.Fatalf("ambiguous legacy slug must not be registered: %v", got)
 	}
 }
 

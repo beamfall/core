@@ -225,8 +225,9 @@ type Service struct {
 	scorers             map[string]scorerBinding
 	dynamicScorerLookup func(pluginID string) (MatchScorer, float64, bool)
 	// customMeta serves dynamic metadata provider plugins (e.g. WASM plugins).
-	customMetaMu sync.RWMutex
-	customMeta   CustomMetadataSource
+	customMetaMu           sync.RWMutex
+	customMeta             CustomMetadataSource
+	customCandidateSchemes map[customSchemeKey]string
 	// queue parks below-threshold scan-time matches; pins
 	// reads the FREEZE-3 import match-pin so rescans respect an operator fix. Both
 	// nil until SetAutoStores wires them — the manual flow never touches them.
@@ -1141,6 +1142,10 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 	if len(fields)+len(result.Entities)+len(metadata.Artwork)+len(edit.ClearLocks) > store.MaxIdentificationChanges {
 		return store.IdentificationReceipt{}, store.ErrIdentificationTooManyChanges
 	}
+	var externalIDs []store.MediaExternalID
+	if isCustom {
+		externalIDs = externalIDSlice(customExternalIDs)
+	}
 	var receipt store.IdentificationReceipt
 	if committer, ok := s.store.(fixMatchCommitter); fix != nil && ok {
 		commit := store.FixMatchCommit{
@@ -1149,6 +1154,7 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 				Metadata:         metadata,
 				Provenance:       provenance,
 				Fields:           fields,
+				ExternalIDs:      externalIDs,
 				ClearLocalLocks:  fix.resolvedClearLocalLocks,
 				ExpectState:      fix.expectState,
 				ExtraChangeCount: len(result.Entities),
@@ -1163,12 +1169,25 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 			return store.IdentificationReceipt{}, err
 		}
 		s.clearArtworkLockFiles(ctx, mediaID, fix)
-	} else if err := s.store.ApplyMediaIdentification(ctx, mediaID, metadata, provenance, fields); err != nil {
-		return store.IdentificationReceipt{}, err
-	}
-	if isCustom {
-		s.persistCustomExternalIDs(ctx, mediaID, customExternalIDs)
+	} else if committer, ok := s.store.(mediaIdentificationCommitter); isCustom && ok {
+		receipt, err = committer.CommitMediaIdentification(ctx, mediaID, store.IdentificationCommit{
+			Metadata:    metadata,
+			Provenance:  provenance,
+			Fields:      fields,
+			ExternalIDs: externalIDs,
+		})
+		if err != nil {
+			return store.IdentificationReceipt{}, err
+		}
 	} else {
+		if err := s.store.ApplyMediaIdentification(ctx, mediaID, metadata, provenance, fields); err != nil {
+			return store.IdentificationReceipt{}, err
+		}
+		if isCustom {
+			s.persistCustomExternalIDs(ctx, mediaID, customExternalIDs)
+		}
+	}
+	if !isCustom {
 		links, err := s.applyEntities(ctx, mediaID, bundle, spec, result, manual)
 		if err != nil {
 			return store.IdentificationReceipt{}, err

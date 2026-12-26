@@ -85,7 +85,7 @@ func newWASMEventQueue(dispatcher *wasmEventDispatcher, logger *slog.Logger) *wa
 			subs = dispatcher.host
 		}
 		dispatch = func(ctx context.Context, item wasmEventItem) {
-			dispatcher.DispatchEvent(ctx, item.Event, item.MediaID, item.LibraryID, item.ProfileID, item.Payload)
+			dispatcher.DispatchEventAt(ctx, item.Event, item.OccurredAt, item.MediaID, item.LibraryID, item.ProfileID, item.Payload)
 		}
 	}
 	return newWASMEventQueueWithDispatch(defaultWASMEventQueueCap, defaultWASMEventWorkers, defaultWASMEventCallTimeout, subs, dispatch, logger)
@@ -395,6 +395,8 @@ func (s *wasmOutboxEventSource) PollOnce(ctx context.Context) error {
 	playbackWanted := s.anyPlaybackSubscriber()
 	if !outboxWanted && !playbackWanted {
 		s.mu.Lock()
+		s.seeded = false
+		s.cursor = 0
 		s.sessions = nil
 		s.primed = false
 		s.mu.Unlock()
@@ -412,6 +414,11 @@ func (s *wasmOutboxEventSource) PollOnce(ctx context.Context) error {
 		if err := s.pollOutbox(ctx); err != nil {
 			return err
 		}
+	} else {
+		s.mu.Lock()
+		s.seeded = false
+		s.cursor = 0
+		s.mu.Unlock()
 	}
 	if playbackWanted {
 		return s.pollPlayback(ctx)
@@ -430,6 +437,16 @@ func (s *wasmOutboxEventSource) pollOutbox(ctx context.Context) error {
 		s.mu.Unlock()
 
 		events, err := s.catalog.ReadEventOutbox(ctx, after, s.batchLimit)
+		if errors.Is(err, store.ErrEventCursorTooOld) {
+			if s.logger != nil {
+				s.logger.WarnContext(ctx, "WASM outbox event cursor expired; reseeding to tail", "cursor", after)
+			}
+			s.mu.Lock()
+			s.seeded = false
+			s.cursor = 0
+			s.mu.Unlock()
+			return s.SeedTail(ctx)
+		}
 		if err != nil {
 			return err
 		}

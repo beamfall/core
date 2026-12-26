@@ -38,6 +38,7 @@ import (
 	"github.com/beamfall/core/internal/observability"
 	"github.com/beamfall/core/internal/offlinepack"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/plugin/wasmrt"
 	"github.com/beamfall/core/internal/pluginsurface"
 	"github.com/beamfall/core/internal/scan"
 	schedulepkg "github.com/beamfall/core/internal/schedule"
@@ -7087,6 +7088,7 @@ func (h *Handler) identifySearch(ctx context.Context, scope auth.Scope, req requ
 			return nil, clientError("unknown media")
 		}
 	}
+	ctx = wasmrt.WithProfileID(ctx, string(scope.ProfileID))
 	candidates, err := h.identify.Search(ctx, pluginID, scraperID, text, store.MediaID(mediaID))
 	if err != nil {
 		return nil, err
@@ -7119,6 +7121,7 @@ func (h *Handler) identifyApply(ctx context.Context, scope auth.Scope, req reque
 	if err != nil {
 		return MediaInfo{}, clientError("unknown media")
 	}
+	ctx = wasmrt.WithProfileID(ctx, string(scope.ProfileID))
 	if err := h.identify.Apply(store.WithArtworkOwner(ctx, media.LibraryID), store.MediaID(mediaID), pluginID, scraperID, candidateID); err != nil {
 		return MediaInfo{}, err
 	}

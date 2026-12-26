@@ -77,8 +77,8 @@ it("renders bfp plugin skins read-only and applies immediately via theme.preset"
 
   fireEvent.click(screen.getByRole("button", { name: /apply skin/i }));
   await waitFor(() => {
-    expect(setClientPref).toHaveBeenNthCalledWith(1, "theme.selected", "");
-    expect(setClientPref).toHaveBeenNthCalledWith(2, "theme.preset", "bfp:demo.pack:sunset");
+    expect(setClientPref).toHaveBeenNthCalledWith(1, "theme.preset", "bfp:demo.pack:sunset");
+    expect(setClientPref).toHaveBeenNthCalledWith(2, "theme.selected", "");
     expect(document.documentElement.style.getPropertyValue("--theme-dark-bg-root")).toBe("#101018");
   });
   expect(saveTheme).not.toHaveBeenCalled();

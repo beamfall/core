@@ -204,8 +204,8 @@ export function ThemeStudioPage() {
     setBusy(true);
     setError("");
     try {
-      await setClientPref(THEME_PREF_KEYS.selected, "");
       await setClientPref(THEME_PREF_KEYS.preset, themeID);
+      await setClientPref(THEME_PREF_KEYS.selected, "");
       if (skin) {
         setPreset(themeID);
         setSavedTheme({ id: themeID, document: skin.document });

@@ -21,6 +21,7 @@ import (
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/l10n"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/plugin/wasmrt"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
 )
@@ -249,6 +250,7 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 	}
 	// The identification, match pin, Unmatched-queue resolution and the
 	// fix-match audit revision commit together on the Media's own plane.
+	ctx = wasmrt.WithProfileID(ctx, string(scope.ProfileID))
 	receipt, err := h.identify.ApplyFixMatchRequestReceipt(store.WithArtworkOwner(ctx, media.LibraryID), fixReq)
 	if err != nil {
 		if errors.Is(err, store.ValidationError("unknown lockable field")) {
@@ -427,20 +429,28 @@ func (h *Handler) fixMatchSources(ctx context.Context, scope auth.Scope, req req
 	if err != nil {
 		return nil, err
 	}
-	if pluginID == "" || h.plugins == nil {
+	if pluginID == "" {
 		return sources, nil
 	}
-	bundle, ok := h.plugins.Bundle(plugin.ID(pluginID))
-	if !ok {
+	hasCustom := h.identify != nil && h.identify.HasCustomMetadataProvider(pluginID)
+	var bundle plugin.Bundle
+	hasBundle := false
+	if h.plugins != nil {
+		bundle, hasBundle = h.plugins.Bundle(plugin.ID(pluginID))
+	}
+	if !hasBundle && !hasCustom {
 		return sources, nil
 	}
 	current, _, err := h.store.MediaMetadataProvenance(ctx, media.ID)
 	if err != nil {
 		return nil, err
 	}
-	class, err := h.fixMatchMediaClass(ctx, media.ID, bundle)
-	if err != nil {
-		return nil, err
+	var class string
+	if hasBundle {
+		class, err = h.fixMatchMediaClass(ctx, media.ID, bundle)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defaultIndex, classIndex := -1, -1
 	for _, scraper := range bundle.Scrapers {
@@ -470,6 +480,24 @@ func (h *Handler) fixMatchSources(ctx context.Context, scope auth.Scope, req req
 			classIndex = len(sources)
 		}
 		sources = append(sources, source)
+	}
+	if hasCustom && !slices.ContainsFunc(sources, func(s FixMatchSourceInfo) bool {
+		return s.ScraperID == identify.DefaultCustomMetadataScraperID
+	}) {
+		label := bundle.DisplayName.Resolve("")
+		if label == "" {
+			label = pluginID
+		}
+		if current.PluginID == pluginID && current.ScraperID == identify.DefaultCustomMetadataScraperID {
+			defaultIndex = len(sources)
+		}
+		sources = append(sources, FixMatchSourceInfo{
+			PluginID:        pluginID,
+			ScraperID:       identify.DefaultCustomMetadataScraperID,
+			Label:           label,
+			ChildLevels:     []string{},
+			AcceptsPastedID: true,
+		})
 	}
 	if len(sources) == 0 {
 		return sources, nil
@@ -637,6 +665,7 @@ func (h *Handler) fixMatchCandidates(ctx context.Context, scope auth.Scope, req 
 			return nil, err
 		}
 	}
+	ctx = wasmrt.WithProfileID(ctx, string(scope.ProfileID))
 	candidates, err := h.identify.SearchYear(ctx, pluginID, scraperID, query, store.MediaID(mediaID), parsed.Year)
 	if err != nil {
 		return nil, err
@@ -772,6 +801,7 @@ func (h *Handler) identifyLookup(ctx context.Context, scope auth.Scope, req requ
 			return IdentifyCandidate{}, clientError("unknown media")
 		}
 	}
+	ctx = wasmrt.WithProfileID(ctx, string(scope.ProfileID))
 	candidate, err := h.identify.Lookup(ctx, pluginID, scraperID, candidateID, store.MediaID(mediaID))
 	if err != nil {
 		return IdentifyCandidate{}, err
@@ -831,6 +861,7 @@ func (h *Handler) fixMatchPreview(ctx context.Context, scope auth.Scope, req req
 			return nil, err
 		}
 	}
+	ctx = wasmrt.WithProfileID(ctx, string(scope.ProfileID))
 	candidate, title, err := h.identify.PreviewLookup(ctx, pluginID, scraperID, candidateID, media.ID, clearLocks, ordinal)
 	if err != nil {
 		return nil, fixMatchLookupError(err)

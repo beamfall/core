@@ -145,3 +145,60 @@ func TestLibraryHealthFollowsPluginScraper(t *testing.T) {
 		}
 	}
 }
+
+type stubGraphCustomMetadata struct {
+	providers map[string]bool
+}
+
+func (s stubGraphCustomMetadata) HasMetadataProvider(pluginID string) bool {
+	return s.providers[pluginID]
+}
+func (s stubGraphCustomMetadata) SearchMetadata(context.Context, store.LibraryID, string, string, int, string, map[string]string) ([]identify.ExternalMetadataCandidate, error) {
+	return nil, nil
+}
+func (s stubGraphCustomMetadata) FetchMetadata(context.Context, store.LibraryID, string, string, string, store.MediaID, string) (identify.ExternalMetadataDocument, error) {
+	return identify.ExternalMetadataDocument{}, nil
+}
+
+func TestFixMatchSourcesIncludesWASMCustomMetadataProvider(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	registry, err := newTestPluginRegistry([]plugin.Bundle{{
+		ID:          "wasm-only",
+		Version:     "1.0.0",
+		DisplayName: plugin.L("WASM Meta"),
+		MediaLabel:  plugin.L("Item"),
+		Layouts:     []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(
+		manifest.NewService(st, func() time.Time { return time.Unix(0, 0).UTC() }, registry),
+		auth.NewService(st),
+		st,
+		registry,
+	)
+	service := identify.NewService(identifyTestEngine{}, registry, st)
+	service.SetCustomMetadataSource(stubGraphCustomMetadata{providers: map[string]bool{"wasm-only": true}})
+	handler.SetIdentify(service)
+	if err := st.SetAdminPassword(ctx, "correct horse battery", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := st.CreateLibraryWithRoots(ctx, "WASM Lib", false, "wasm-only", "profile-default", []string{"/media/wasm"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediaID := bulkOpsImport(t, st, string(lib.ID), "item one", "/media/wasm/one.mp4", "sha256:wasm-one", "aaaa0000000000w1")
+	openAdmin(t, handler)
+
+	data, errs := post(t, handler, `{"query":"query Q($mediaID:ID!){ fixMatchSources(mediaID:$mediaID){ pluginID scraperID label acceptsPastedID isDefault } }","variables":{"mediaID":"`+string(mediaID)+`"}}`, authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("fixMatchSources errors = %#v", errs)
+	}
+	var got []FixMatchSourceInfo
+	mustUnmarshal(t, data["fixMatchSources"], &got)
+	if len(got) != 1 || got[0].PluginID != "wasm-only" || got[0].ScraperID != identify.DefaultCustomMetadataScraperID || !got[0].AcceptsPastedID || !got[0].IsDefault {
+		t.Fatalf("fixMatchSources = %+v, want single default WASM custom metadata source", got)
+	}
+}

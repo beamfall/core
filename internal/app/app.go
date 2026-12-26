@@ -1424,7 +1424,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return libEncryptManager.SealedEncrypted(string(libraryID))
 	}
 	if wasmHost != nil {
-		wasmDispatcher := &wasmEventDispatcher{host: wasmHost, store: st, logger: logger}
+		wasmDispatcher := &wasmEventDispatcher{host: wasmHost, store: st, sealed: sealedPredicate, logger: logger}
 		wasmQueue = newWASMEventQueue(wasmDispatcher, logger)
 		wasmEvents = newWASMOutboxEventSource(st, wasmHost, wasmQueue, sealedPredicate, logger)
 	}

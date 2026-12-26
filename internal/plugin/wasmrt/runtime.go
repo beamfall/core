@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -1111,7 +1112,7 @@ func (h *Host) MetadataFetch(ctx context.Context, pluginID sdk.ID, req MetadataF
 	}
 	resp.Title = pluginsurface.StripUnsafeMarkup(resp.Title, pluginsurface.MaxTitleRunes)
 	resp.Summary = pluginsurface.StripUnsafeMarkup(resp.Summary, pluginsurface.MaxBodyRunes)
-	resp.ImageURL = pluginsurface.SanitizeImageURL(resp.ImageURL)
+	resp.ImageURL = h.sanitizeMetadataArtworkURL(ctx, pluginID, resp.ImageURL)
 	if len(resp.Tags) > 64 {
 		resp.Tags = resp.Tags[:64]
 	}
@@ -1119,6 +1120,35 @@ func (h *Host) MetadataFetch(ctx context.Context, pluginID sdk.ID, req MetadataF
 		resp.Tags[i] = pluginsurface.StripUnsafeMarkup(resp.Tags[i], 64)
 	}
 	return resp, nil
+}
+
+// sanitizeMetadataArtworkURL validates a server-fetched artwork URL returned
+// by OpMetadataFetch. Unlike viewer-facing SanitizeImageURL (which permits
+// only same-origin relative paths), metadata artwork is downloaded by Core's
+// SSRF-hardened FetchResource client, so absolute https:// URLs are allowed
+// ONLY when the plugin declares "outbound" and CheckOutbound approves the origin.
+func (h *Host) sanitizeMetadataArtworkURL(ctx context.Context, pluginID sdk.ID, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return ""
+	}
+	if !h.HasCapability(pluginID, "outbound") || h.opts.OutboundHTTP == nil {
+		return ""
+	}
+	checker, ok := h.opts.OutboundHTTP.(interface {
+		CheckOutbound(ctx context.Context, pluginID, rawURL string) error
+	})
+	if !ok {
+		return ""
+	}
+	if err := checker.CheckOutbound(ctx, string(pluginID), parsed.String()); err != nil {
+		return ""
+	}
+	return parsed.String()
 }
 
 // WriteSidecar invokes OpWriteSidecar on a write-metadata-capable WASM addon,

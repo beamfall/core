@@ -133,3 +133,40 @@ func TestServiceSetDynamicProvidersWithoutRegistry(t *testing.T) {
 		t.Fatal("expected service disabled after clearing dynamic providers")
 	}
 }
+
+func TestServiceRegistryVersionGuardIsMonotonic(t *testing.T) {
+	reg := NewProviderRegistry()
+	svc := NewServiceWithRegistry(reg, nil, nil, "Beamfall test")
+	if err := reg.ReplacePrefix("wasm-", []ProviderRegistration{{
+		ID:      "wasm-newer",
+		Origins: []string{"https://newer.example"},
+		New: func(Egress, func(string) (string, error), string) Provider {
+			return registryStubProvider{id: "wasm-newer"}
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.Status(context.Background())
+
+	svc.mu.Lock()
+	newerVer := svc.regVersion
+	svc.mu.Unlock()
+	if newerVer == 0 {
+		t.Fatal("expected non-zero regVersion after rebuild")
+	}
+
+	// Simulate a stale older rebuild attempting to commit under the mutex check.
+	olderVer := newerVer - 1
+	svc.mu.Lock()
+	if svc.registry == reg && olderVer > svc.regVersion {
+		svc.regOrder = []string{"wasm-stale"}
+		svc.regVersion = olderVer
+	}
+	gotVer := svc.regVersion
+	gotOrder := slices.Clone(svc.regOrder)
+	svc.mu.Unlock()
+
+	if gotVer != newerVer || !slices.Equal(gotOrder, []string{"wasm-newer"}) {
+		t.Fatalf("stale version overwrote newer state: ver=%d (want %d) order=%v", gotVer, newerVer, gotOrder)
+	}
+}

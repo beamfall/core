@@ -226,10 +226,8 @@ export function ProfileSettingsPage() {
       return persist(PREF_KEYS.themeSelected, choice.slice(SAVED_PREFIX.length), {});
     }
     if (isPluginSkinId(choice)) {
-      if (previous.startsWith(SAVED_PREFIX) && !(await persist(PREF_KEYS.themeSelected, "", {}))) {
-        return false;
-      }
-      return persist(PREF_KEYS.themePreset, choice, {});
+      if (!(await persist(PREF_KEYS.themePreset, choice, {}))) return false;
+      return previous.startsWith(SAVED_PREFIX) ? persist(PREF_KEYS.themeSelected, "", {}) : true;
     }
     if (!(await persist(PREF_KEYS.themePreset, choice, {}))) return false;
     return previous.startsWith(SAVED_PREFIX) ? persist(PREF_KEYS.themeSelected, "", {}) : true;

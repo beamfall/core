@@ -435,6 +435,53 @@ describe("ProfileSettingsPage", () => {
     SLOW_FLOW_TIMEOUT,
   );
 
+  it(
+    "does not clear theme.selected when saving a bfp plugin skin preset fails",
+    async () => {
+      const user = userEvent.setup();
+      vi.mocked(fetchThemes).mockResolvedValue([
+        {
+          themeID: "t1",
+          document: JSON.stringify({
+            schema_version: 3,
+            name: "Dusk",
+            color_overrides: { dark: { accent: "#e07a5f" }, light: { accent: "#e07a5f" } },
+          }),
+          selected: true,
+          ...THEME_TIMES,
+        },
+        {
+          themeID: "bfp:demo.pack:sunset",
+          document: JSON.stringify({
+            schema_version: 3,
+            name: "Sunset Skin",
+            color_overrides: { dark: { "bg-root": "#101018" } },
+          }),
+          selected: false,
+          ...THEME_TIMES,
+        },
+      ]);
+      vi.mocked(setClientPref).mockImplementation(async (key) => {
+        if (key === "theme.preset") throw new Error("write failed");
+        return undefined as never;
+      });
+      renderPage();
+
+      await user.click(await screen.findByLabelText("Theme"));
+      await user.click(await screen.findByRole("option", { name: "Dusk" }));
+      vi.mocked(setClientPref).mockClear();
+
+      await user.click(screen.getByLabelText("Theme"));
+      await user.click(await screen.findByRole("option", { name: "Sunset Skin" }));
+      await waitFor(() =>
+        expect(setClientPref).toHaveBeenCalledWith("theme.preset", "bfp:demo.pack:sunset"),
+      );
+      expect(setClientPref).not.toHaveBeenCalledWith("theme.selected", "");
+      localStorage.clear();
+    },
+    SLOW_FLOW_TIMEOUT,
+  );
+
   it("picks an accent over the theme, saves it to the Profile and clears it (CORE-1184)", async () => {
     const user = userEvent.setup();
     vi.mocked(setClientPref).mockResolvedValue(undefined as never);
