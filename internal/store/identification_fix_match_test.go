@@ -431,3 +431,55 @@ func TestIdentificationReconcilesOwnedExternalIDsAndPreservesUnrelated(t *testin
 		}
 	}
 }
+
+func TestIdentificationEmptyOwnershipDoesNotFallbackToCandidateID(t *testing.T) {
+	ctx := t.Context()
+	st, media := seededSharedMedia(t)
+	defer func() { _ = st.Close() }()
+	filter := LibraryFilter{AllLibraries: true, Revealed: true}
+
+	// Pre-existing external ID that was NOT applied by any identification revision.
+	if err := st.AddMediaExternalID(ctx, media.ID, "anidb", "777"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Match returns only the pre-existing ID, so owned is empty and detail_json must record appliedExternalIDs: [].
+	title1 := "Preexisting Match"
+	if _, err := st.CommitFixMatch(ctx, media.ID, FixMatchCommit{
+		IdentificationCommit: IdentificationCommit{
+			RequestID:   "ext-empty-owned-1",
+			Metadata:    MediaMetadata{Title: &title1},
+			Provenance:  MediaMetadataProvenance{PluginID: "wasm-meta", ScraperID: "custom", CandidateID: "bfscheme:anidb:777"},
+			ExternalIDs: []MediaExternalID{{Scheme: "anidb", Value: "777"}},
+		},
+		Filter: filter,
+	}); err != nil {
+		t.Fatalf("first CommitFixMatch: %v", err)
+	}
+
+	// Replacing with a different match must NOT delete pre-existing anidb=777.
+	title2 := "Replacement Match"
+	if _, err := st.CommitFixMatch(ctx, media.ID, FixMatchCommit{
+		IdentificationCommit: IdentificationCommit{
+			RequestID:   "ext-empty-owned-2",
+			Metadata:    MediaMetadata{Title: &title2},
+			Provenance:  MediaMetadataProvenance{PluginID: "wasm-meta", ScraperID: "custom", CandidateID: "bfscheme:tmdb:30"},
+			ExternalIDs: []MediaExternalID{{Scheme: "tmdb", Value: "30"}},
+		},
+		Filter: filter,
+	}); err != nil {
+		t.Fatalf("second CommitFixMatch: %v", err)
+	}
+
+	got, err := st.MediaExternalIDs(ctx, media.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []MediaExternalID{
+		{Scheme: "anidb", Value: "777"},
+		{Scheme: "tmdb", Value: "30"},
+	}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("MediaExternalIDs = %+v, want %+v", got, want)
+	}
+}

@@ -470,18 +470,17 @@ func previousAppliedExternalIDsTx(ctx context.Context, tx *sql.Tx, id MediaID) (
 }
 
 func withAppliedExternalIDsDetail(detail string, owned []MediaExternalID) (string, error) {
-	if len(owned) == 0 {
-		return detail, nil
-	}
 	payload := map[string]any{}
 	if strings.TrimSpace(detail) != "" {
 		if err := json.Unmarshal([]byte(detail), &payload); err != nil {
 			return "", err
 		}
 	}
+	// Always record appliedExternalIDs (including []) so later commits never
+	// fall back to candidate_id when a match only matched pre-existing IDs.
 	encoded := make([]revisionExternalID, len(owned))
 	for i, ext := range owned {
-		encoded[i] = revisionExternalID{Scheme: ext.Scheme, Value: ext.Value}
+		encoded[i] = revisionExternalID(ext)
 	}
 	payload["appliedExternalIDs"] = encoded
 	b, err := json.Marshal(payload)
