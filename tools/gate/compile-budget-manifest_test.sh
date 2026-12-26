@@ -49,7 +49,13 @@ if [[ "$1" == "test" ]]; then
       echo "injected failure: $target" >&2
       exit 1
     fi
-    [[ "$target" == "${SKIP_FUZZ_TARGET:-}" ]] || printf '=== RUN   %s\n' "$target"
+    [[ "$target" != "${OMIT_FUZZ_TARGET:-}" ]] || continue
+    printf '=== RUN   %s\n' "$target"
+    if [[ "$target" == "${SKIP_FUZZ_TARGET:-}" ]]; then
+      printf '%s\n' "--- SKIP: $target (0.00s)"
+    else
+      printf '%s\n' "--- PASS: $target (0.00s)"
+    fi
   done
   exit 0
 fi
@@ -113,11 +119,18 @@ for target in "${fuzz_targets[@]}"; do
 done
 
 # A successful package command cannot stand in for a target it never ran.
-if SKIP_FUZZ_TARGET=FuzzValidateBundleJSON "$ROOT/script/fuzz-seed.sh" >"$TMP/skipped.out" 2>&1; then
+if OMIT_FUZZ_TARGET=FuzzValidateBundleJSON "$ROOT/script/fuzz-seed.sh" >"$TMP/skipped.out" 2>&1; then
   echo "missing fuzz target was accepted" >&2
   exit 1
 fi
 grep -Fq "fuzz seed target did not execute: ./internal/plugin FuzzValidateBundleJSON" "$TMP/skipped.out"
+
+# Go also exits zero when a target starts but skips its corpus.
+if SKIP_FUZZ_TARGET=FuzzValidateBundleJSON "$ROOT/script/fuzz-seed.sh" >"$TMP/skip.out" 2>&1; then
+  echo "skipped fuzz target was accepted" >&2
+  exit 1
+fi
+grep -Fq "fuzz seed target did not pass: ./internal/plugin FuzzValidateBundleJSON" "$TMP/skip.out"
 
 export CAP_ROOT="$TMP/capability-root"
 mkdir -p "$CAP_ROOT/bin" "$CAP_ROOT/script"

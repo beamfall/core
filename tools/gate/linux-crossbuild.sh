@@ -6,6 +6,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# The two compiler trees must retire together even on direct invocation.
+if [[ "${LINUX_CROSSBUILD_SUPERVISED:-0}" != 1 ]]; then
+  exec python3 "$ROOT/script/test-process-supervisor.py" LINUX_CROSSBUILD_SUPERVISED "$0" "$@"
+fi
 cd "$ROOT"
 
 status=0

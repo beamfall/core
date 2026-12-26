@@ -80,10 +80,14 @@ def main() -> int:
             sys.stdout.write(proc.stdout)
             sys.stderr.write(proc.stderr)
             raise subprocess.CalledProcessError(proc.returncode, command, proc.stdout, proc.stderr)
+        lines = proc.stdout.splitlines()
         for name in names:
-            if f"=== RUN   {name}\n" not in proc.stdout:
+            if f"=== RUN   {name}" not in lines:
                 sys.stdout.write(proc.stdout)
                 raise RuntimeError(f"fuzz seed target did not execute: {pkg} {name}")
+            if not any(line.startswith(f"--- PASS: {name} (") for line in lines):
+                sys.stdout.write(proc.stdout)
+                raise RuntimeError(f"fuzz seed target did not pass: {pkg} {name}")
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         if active:
