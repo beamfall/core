@@ -3,7 +3,6 @@ package graph
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"slices"
 	"time"
@@ -47,16 +46,6 @@ import (
 // so the per-session Reveal contract is the only thing that has to
 // hold — and it does, because every accept is gated on the accepting session's
 // own filter.
-
-// newPartyNotificationID mints an ephemeral id for one Watch Party invite
-// notification. Like the conductor group id it is not a durable key — the invite
-// lives only as long as the in-memory party — so a crypto-random hex string is
-// sufficient and collision-free in practice.
-func newPartyNotificationID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	return "wp-" + hex.EncodeToString(b[:])
-}
 
 // WatchPartyParticipant is the minimal participant record exposed on the wire for
 // a Watch Party member (ADR-0111 §1 participant-exposure minimization). A
@@ -229,7 +218,7 @@ func (h *Handler) inviteToWatchParty(ctx context.Context, scope auth.Scope, req 
 	// enforced on accept, not by hiding the invite.
 	if h.store != nil {
 		if err := h.store.CreateNotification(ctx, store.Notification{
-			ID:                 newPartyNotificationID(),
+			ID:                 rand.Text(),
 			RecipientProfileID: invitee,
 			Kind:               store.NotificationWatchPartyInvite,
 			Title:              storedNotificationTitle(store.NotificationWatchPartyInvite),
@@ -496,7 +485,7 @@ func (h *Handler) requestWatchPartyTransport(ctx context.Context, scope auth.Sco
 // `request` row on the host's Profile so the player can offer Approve and
 // Decline. The timeline is not mutated.
 func (h *Handler) holdPartyRequest(ctx context.Context, partyID string, from store.SessionID, item store.MediaID, position time.Duration, paused bool) error {
-	requestID := newPartyNotificationID()
+	requestID := rand.Text()
 	host, err := h.conductor.AddRequest(partyID, conductor.PartyRequest{
 		ID: requestID, From: from, Item: item, Position: position, Paused: paused,
 	})
@@ -520,7 +509,7 @@ func (h *Handler) holdPartyRequest(ctx context.Context, partyID string, from sto
 	}
 	now := time.Now().UTC()
 	if err := h.store.CreateNotification(ctx, store.Notification{
-		ID:                 newPartyNotificationID(),
+		ID:                 rand.Text(),
 		RecipientProfileID: host,
 		Kind:               store.NotificationWatchPartyRequest,
 		Title:              storedNotificationTitle(store.NotificationWatchPartyRequest),

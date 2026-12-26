@@ -113,6 +113,8 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodPost, Pattern: "/api/moderation/block", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/moderation/blocks", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/moderation/contact"},
+		{Method: http.MethodGet, Pattern: "/api/notifications/targets", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/notifications/send", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/push/notifications/{id}", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/media/direct/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/media/artwork-candidate/", RevealClass: reveal.ContentBytes},

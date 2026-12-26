@@ -84,3 +84,131 @@ func TestDeviceMessageAuthorization(t *testing.T) {
 		}
 	}
 }
+
+func TestDeviceMessageRetryLifecycle(t *testing.T) {
+	ctx := t.Context()
+	dir := migratedDataDir(t)
+	open := func() *Store {
+		st, err := OpenOwner(ctx, dir, Options{SeedDevelopmentData: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		return st
+	}
+	st := open()
+	req := deviceMessage()
+	for _, device := range []DeviceID{"device-mac", "device-tv"} {
+		if err := st.UpsertDevicePushToken(ctx, DevicePushToken{ProfileID: req.ProfileID, DeviceID: device, Platform: "apns", Token: string(device)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := st.SendNotification(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	next := func(want bool) NotificationDelivery {
+		d, ok, err := st.NextNotificationDelivery(ctx, now)
+		if err != nil || ok != want || ok && (d.ID != id || d.DeviceID != req.DeviceID) {
+			t.Fatalf("delivery %+v ok=%v err=%v", d, ok, err)
+		}
+		return d
+	}
+	first := next(true)
+	next(false)
+	if err := st.FinishNotificationDelivery(ctx, first, false, now); err != nil {
+		t.Fatal(err)
+	}
+	next(false)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = open()
+	now = now.Add(time.Minute)
+	second := next(true)
+	if second.attempt != 2 {
+		t.Fatal(second.attempt)
+	}
+	if err := st.FinishNotificationDelivery(ctx, first, true, now); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(3 * time.Minute)
+	third := next(true)
+	if err := st.FinishNotificationDelivery(ctx, third, true, now); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(4 * time.Minute)
+	next(false)
+	req.IdempotencyKey = "second"
+	if _, err := st.SendNotification(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetNotificationPreference(ctx, req.ProfileID, NotificationPreference{Kind: NotificationEvent, Inbox: true, Push: false}); err != nil {
+		t.Fatal(err)
+	}
+	next(false)
+	if err := st.SetNotificationPreference(ctx, req.ProfileID, NotificationPreference{Kind: NotificationEvent, Inbox: false}); err != nil {
+		t.Fatal(err)
+	}
+	req.IdempotencyKey = "third"
+	if _, err := st.SendNotification(ctx, req); err == nil {
+		t.Fatal("muted event accepted")
+	}
+	if err := st.ExpireNotifications(ctx, now.Add(8*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.NotificationByID(ctx, id, req.ProfileID, LibraryFilter{InboxDeviceID: req.DeviceID}); err != nil || ok {
+		t.Fatal("expired entry still present", err)
+	}
+}
+
+func TestDeviceMessageRefreshesDestinationBeforeRetry(t *testing.T) {
+	for _, change := range []string{"revoked", "switched", "read", "expired", "refreshed"} {
+		t.Run(change, func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := t.Context()
+			req := deviceMessage()
+			register := func(token string) {
+				if err := st.UpsertDevicePushToken(ctx, DevicePushToken{ProfileID: req.ProfileID, DeviceID: req.DeviceID, Platform: "apns", Token: token}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			register("old")
+			id, err := st.SendNotification(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			d, ok, err := st.NextNotificationDelivery(ctx, now)
+			if err != nil || !ok || d.ID != id || d.Token != "old" {
+				t.Fatalf("initial lease %+v err=%v", d, err)
+			}
+			if err := st.FinishNotificationDelivery(ctx, d, false, now); err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "revoked":
+				err = st.RevokeDevice(ctx, req.DeviceID)
+			case "switched":
+				err = st.SetSessionProfile(ctx, "session-manager", "profile-managed")
+			case "read":
+				ok, err = st.MarkNotificationRead(ctx, id, req.ProfileID, LibraryFilter{InboxDeviceID: req.DeviceID})
+				if !ok {
+					t.Fatal("failed to mark read")
+				}
+			case "expired":
+				now = now.Add(8 * 24 * time.Hour)
+			case "refreshed":
+				register("new")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, ok, err = st.NextNotificationDelivery(ctx, now.Add(time.Minute))
+			if err != nil || ok != (change == "refreshed") || ok && d.Token != "new" {
+				t.Fatalf("retry %+v ok=%v err=%v", d, ok, err)
+			}
+		})
+	}
+}

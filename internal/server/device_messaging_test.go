@@ -2,11 +2,12 @@ package server
 
 import (
 	"encoding/json"
-	"github.com/beamfall/core/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/beamfall/core/internal/store"
 )
 
 func TestDeviceMessageRoutes(t *testing.T) {

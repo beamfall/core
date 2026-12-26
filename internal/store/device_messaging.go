@@ -40,6 +40,7 @@ type NotificationTarget struct {
 
 const receivingDevices = `
     SELECT DISTINCT d.id, d.name FROM device d JOIN auth_session a ON d.id = a.device_id
+    JOIN profile p ON p.id=a.profile_id AND p.disabled=0
     WHERE a.profile_id = ? AND d.revoked = 0 AND d.player_profile_id IS NULL
       AND COALESCE(a.kind, 'enrolled') = 'enrolled'
       AND (a.expires_at_ms IS NULL OR a.expires_at_ms > ?)`
@@ -181,9 +182,7 @@ func (s *Store) SendNotification(ctx context.Context, r SendNotificationRequest)
 		return "", err
 	}
 	if push {
-		_, err = tx.ExecContext(ctx, `INSERT INTO notification_push_work(notification_id,device_id,due_ms)
-          SELECT ?,t.device_id,? FROM device_push_token t JOIN (`+receivingDevices+`) target ON t.device_id=target.id
-          WHERE t.profile_id=? AND (?='' OR t.device_id=?)`, id, ms, r.ProfileID, ms, r.ProfileID, r.DeviceID, r.DeviceID)
+		err = queueNotification(ctx, tx, id, r.ProfileID, r.DeviceID, ms)
 		if err != nil {
 			return "", err
 		}

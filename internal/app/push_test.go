@@ -101,3 +101,36 @@ func TestNewPushRegistrarNeedsABackend(t *testing.T) {
 		t.Fatal("registrar enabled with config off")
 	}
 }
+
+func TestDeviceMessageDelivery(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	recorder := make(pushRecorder, 2)
+	dispatcher := push.NewDispatcher(map[push.PushPlatform]push.Backend{push.PlatformAPNs: recorder})
+	registrar := pushRegistrarAdapter{dispatcher: dispatcher, registrar: newPushRegistrar(pushTokenStore{store: st}, true, dispatcher)}
+	if err := registrar.Register(ctx, "device-tv", "profile-default", "fcm", "unsupported"); err == nil {
+		t.Fatal("accepted unsupported platform")
+	}
+	for _, device := range []string{"device-tv", "device-mac"} {
+		if err := registrar.Register(ctx, device, "profile-default", "apns", device+"-token"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := st.SendNotification(ctx, store.SendNotificationRequest{
+		Source: "device:device-tv", SessionID: "session-default", ProfileID: "profile-default", DeviceID: "device-mac",
+		Title: "private", IdempotencyKey: "a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deliverNotifications(ctx, st, dispatcher, slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if len(recorder) != 1 {
+		t.Fatalf("deliveries=%d", len(recorder))
+	}
+	d := <-recorder
+	if d.token != "device-mac-token" || d.payload.Type != "message" || d.payload.EventID != id {
+		t.Fatalf("unexpected delivery: %+v", d)
+	}
+}

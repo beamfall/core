@@ -146,7 +146,12 @@ func (s *Store) insertNotification(ctx context.Context, n Notification, legacyID
 	if !n.CreatedAt.IsZero() {
 		createdMS = n.CreatedAt.UTC().UnixMilli()
 	}
-	result, err := s.catalogW.ExecContext(ctx, `
+	tx, release, err := beginCatalogPolicyTx(ctx, s.catalogW)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO notification
 			(id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms)
 		SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL
@@ -170,6 +175,20 @@ func (s *Store) insertNotification(ctx context.Context, n Notification, legacyID
 	}
 	if count == 0 {
 		return false, nil
+	}
+	if n.Kind == NotificationWatchPartyInvite || n.Kind == NotificationWatchPartyRequest {
+		_, push, err := readNotificationDelivery(ctx, tx, n.RecipientProfileID, n.Kind)
+		if err != nil {
+			return false, err
+		}
+		if push {
+			if err := queueNotification(ctx, tx, n.ID, n.RecipientProfileID, "", createdMS); err != nil {
+				return false, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
 	}
 	if eventErr := s.appendNotificationEventLocked(ctx, n.RecipientProfileID, time.Now().UTC()); eventErr != nil {
 		slog.Warn("notification invalidation outbox event append failed", "profile", n.RecipientProfileID, "error", eventErr)
