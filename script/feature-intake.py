@@ -19,6 +19,7 @@ Shared conventions:
   script/feature-intake.py --id offline-downloads --area playback --summary "..." --release 1.0 --add-to-release --apply
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -46,7 +47,6 @@ FULL_TICKET_ID_RE = re.compile(r"ticket:[a-z0-9_-]+:[a-z0-9_-]+:[A-Z][A-Z0-9]*-\
 
 DECISION_ORDER = ["unsupported", "tickets", "release", "distributions"]
 VALID_PRIORITIES = ("P0", "P1", "P2", "P3")
-CLOSED_STATUSES = ("COMPLETED", "CLOSED", "ARCHIVED", "CANCELLED")
 
 # Area default inference profiles.
 VIEWER_ALL_AREAS = frozenset({
@@ -173,16 +173,15 @@ def requirement_ref(feature_id):
     return f"feature:{feature_id}"
 
 
-def safe_request_id(base, suffix=""):
+def safe_request_id(base):
     """Keep Corvint --request-id within MAX_REQUEST_ID_BYTES deterministically."""
-    raw = f"{base}{suffix}"
+    raw = base
     if len(raw.encode("utf-8")) <= MAX_REQUEST_ID_BYTES:
         return raw
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
-    suffix_bytes = len(suffix.encode("utf-8"))
-    budget = MAX_REQUEST_ID_BYTES - 1 - len(digest) - suffix_bytes
+    budget = MAX_REQUEST_ID_BYTES - 1 - len(digest)
     prefix = truncate_utf8(base, max(1, budget)).rstrip(":-_")
-    return f"{prefix}-{digest}{suffix}"
+    return f"{prefix}-{digest}"
 
 
 def milestone_for(target, release):
@@ -727,13 +726,12 @@ class Tasks:
         )
 
     def tickets_with_key(self, key):
-        """Return [(ticketId, status)] whose body carries `Ledger key: <key>` exactly."""
+        """Return [(ticketId, status, title)] whose body carries `Ledger key: <key>` exactly."""
         res = self.run([
             "ticket", "search",
-            "--label", "surface-ledger",
             "--text", key,
             "--limit", "all",
-            "--fields", "ticketId,status,record.body",
+            "--fields", "ticketId,status,title,record.body",
         ])
         if res.get("outcome") != "OK":
             raise RuntimeError(f"ticket search {key}: {res.get('warnings')}")
@@ -742,7 +740,7 @@ class Tasks:
         for item in res.get("items", []):
             body = (item.get("record") or {}).get("body") or ""
             if marker in body.splitlines():
-                found.append((item["ticketId"], item.get("status")))
+                found.append((item["ticketId"], item.get("status"), item.get("title")))
         return found
 
     def is_intake_ticket(self, ticket_id):
@@ -790,9 +788,14 @@ def ensure_one_ticket(tasks, key, payload, log):
 
     # Fallback: parity-gap-tickets.py idempotent search + ticket create pattern.
     existing = tasks.tickets_with_key(key)
-    open_ids = [t for t, status in existing if status not in CLOSED_STATUSES]
-    if open_ids:
-        chosen = sorted(open_ids)[0]
+    if existing:
+        if len(existing) != 1:
+            log(f"HOLD {key}: multiple tickets carry this exact ledger key")
+            return None
+        chosen, _, title = existing[0]
+        if not title or title != payload["title"]:
+            log(f"HOLD {key}: {chosen} has a conflicting or missing title")
+            return None
         return {
             "fullTicketId": chosen,
             "shortId": short_id(chosen),
@@ -800,8 +803,7 @@ def ensure_one_ticket(tasks, key, payload, log):
             "reused": True,
         }
 
-    suffix = "" if not existing else f"-r{len(existing) + 1}"
-    req_id = safe_request_id(key, suffix)
+    req_id = safe_request_id(key)
     create_res = tasks.create(req_id, payload)
     if create_res.get("outcome") != "OK" and "DUPLICATE_ID" in (create_res.get("codes") or []):
         matches = duplicate_matches(create_res)
@@ -932,9 +934,15 @@ def publish_entry(path, expected, entry):
         staged = pathlib.Path(directory) / path.name
         staged.write_text(updated)
         staged.chmod(path.stat().st_mode)
-        if path.read_text() != expected:
-            raise RuntimeError("feature registry changed during intake; rerun with the same arguments")
-        staged.replace(path)
+        # Renaming changes the file inode. Cooperating writers lock its stable parent.
+        directory_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            fcntl.flock(directory_fd, fcntl.LOCK_EX)
+            if path.read_text() != expected:
+                raise RuntimeError("feature registry changed during intake; rerun with the same arguments")
+            staged.replace(path)
+        finally:
+            os.close(directory_fd)
 
 
 def apply_plan(plan, registry_path, tasks, log, tasks_dir=None, registry_root=None):

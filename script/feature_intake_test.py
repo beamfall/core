@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Focused tests for script/feature-intake.py. No live store access."""
+import fcntl
 import importlib.util
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import pathlib
@@ -84,7 +88,7 @@ class FakeTasks:
         if key in self.existing:
             return self.existing[key]
         if key in self._by_key:
-            return [(self._by_key[key], "OPEN")]
+            return [(self._by_key[key], "OPEN", None)]
         return []
 
     def is_intake_ticket(self, ticket_id):
@@ -103,7 +107,7 @@ class FakeTasks:
             if line.startswith("Ledger key: "):
                 key = line.split("Ledger key: ", 1)[1].strip()
                 self._by_key[key] = tid
-                self.existing[key] = [(tid, "OPEN")]
+                self.existing[key] = [(tid, "OPEN", payload["title"])]
                 break
         return {"outcome": "OK", "items": [{"ticketId": tid}]}
 
@@ -396,6 +400,51 @@ class YamlAndCliTest(unittest.TestCase):
         self.assertIn("      web: CORE-9002\n", updated)
         self.assertIn("      windows: CORE-9005\n", updated)
         self.assertIn('      web: "1.0"\n', updated)
+
+    def test_legacy_exact_key_reuses_closed_and_holds_conflicts(self):
+        key, tid = "feature:foo:web", "ticket:core:main:CORE-9012"
+        for matches, reuse in [
+            ([(tid, "CLOSED", "Foo")], True),
+            ([(tid, "OPEN", "Different")], False),
+            ([(tid, "OPEN", "Foo"), ("ticket:core:main:CORE-9013", "CLOSED", "Foo")], False),
+        ]:
+            tasks = FakeTasks(supports_ensure=False, existing={key: matches})
+            logs = []
+            result = fi.ensure_one_ticket(tasks, key, {"title": "Foo"}, logs.append)
+            self.assertEqual(tasks.creates, [])
+            if reuse:
+                self.assertTrue(result["reused"])
+                self.assertEqual(result["fullTicketId"], tid)
+            else:
+                self.assertIsNone(result)
+                self.assertTrue(logs[0].startswith("HOLD "))
+
+    def test_competing_writers_lock_registry_directory_until_replace(self):
+        start = threading.Barrier(2)
+        original = pathlib.Path.replace
+
+        def verify_lock(staged, target):
+            directory = os.open(target.parent, os.O_RDONLY)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(directory)
+            return original(staged, target)
+
+        def publish(name):
+            start.wait(timeout=5)
+            try:
+                fi.publish_entry(self.reg, REGISTRY, "  - id: " + name)
+            except RuntimeError as exc:
+                self.assertIn("registry changed", str(exc))
+                return None
+            return name
+
+        with mock.patch.object(pathlib.Path, "replace", verify_lock), ThreadPoolExecutor(2) as pool:
+            winners = [name for name in pool.map(publish, ["alpha", "beta"]) if name]
+        self.assertEqual(len(winners), 1)
+        self.assertEqual(self.reg.read_text(), fi.append_feature_entry(REGISTRY, "  - id: " + winners[0]))
 
     def test_retry_after_lost_ensure_response(self):
         args = ["--id", "intake-retry", "--area", "manage", "--summary", "Retry.", "--apply", "--json"]
