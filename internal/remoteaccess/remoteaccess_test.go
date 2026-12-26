@@ -28,7 +28,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/beamfall/core/internal/config"
-	"github.com/beamfall/core/internal/relaysecret"
+	"github.com/beamfall/core/internal/privatetoken"
 )
 
 // feature:direct-https-acme — disabled config yields no DirectHTTPS path.
@@ -1058,7 +1058,7 @@ func newConfiguredRelay(t *testing.T, secretDir string) *RelayClient {
 
 func writeSecret(t *testing.T, dir, value string) {
 	t.Helper()
-	if err := relaysecret.Write(filepath.Join(dir, relayTokenFile), []byte(value+"\n")); err != nil {
+	if err := privatetoken.Write(filepath.Join(dir, relayTokenFile), []byte(value+"\n")); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/beamfall/core/internal/relaysecret"
+	"github.com/beamfall/core/internal/privatetoken"
 	"golang.org/x/sys/windows"
 )
 
@@ -19,7 +19,7 @@ func TestWindowsRelayTokenStageAndSave(t *testing.T) {
 	_, secretDir := stage.Config()
 	check := func(dir string) {
 		t.Helper()
-		got, err := relaysecret.ReadForDial(filepath.Join(dir, savedRelayTokenFile))
+		got, err := privatetoken.ReadForDial(filepath.Join(dir, savedRelayTokenFile))
 		if err != nil || string(got) != c.Secret {
 			t.Fatal("saved relay token did not round trip")
 		}
@@ -45,7 +45,7 @@ func TestWindowsRelayTokenStageAndSave(t *testing.T) {
 	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := LoadSavedRelay(dir); !found || !errors.Is(err, relaysecret.ErrPrivateToken) {
+	if _, found, err := LoadSavedRelay(dir); !found || !errors.Is(err, privatetoken.ErrPrivateToken) {
 		t.Fatal("unsafe saved token accepted")
 	}
 	if !errors.Is(CheckRelayConnectionReplace(dir, c), ErrRelayConnectionExists) {

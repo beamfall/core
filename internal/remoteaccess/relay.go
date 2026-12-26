@@ -21,7 +21,7 @@ import (
 	"github.com/quic-go/quic-go"
 
 	"github.com/beamfall/core/internal/config"
-	"github.com/beamfall/core/internal/relaysecret"
+	"github.com/beamfall/core/internal/privatetoken"
 )
 
 // RelayState is the honest relay-carrier connection state surfaced to the
@@ -715,7 +715,7 @@ func (c *RelayClient) clearBackendDialError(generation uint64) {
 // resolveToken reads the operator-provisioned shared secret. Windows checks
 // the file's DACL while POSIX systems use the permission bits.
 func (c *RelayClient) resolveToken() ([]byte, error) {
-	return relaysecret.ReadForDial(filepath.Join(c.secretDir, relayTokenFile))
+	return privatetoken.ReadForDial(filepath.Join(c.secretDir, relayTokenFile))
 }
 
 // dialTLS13 dials the relay over TLS 1.3 (ADR-0018 §1: TLS 1.3 over TCP). The

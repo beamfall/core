@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/beamfall/core/internal/relaysecret"
+	"github.com/beamfall/core/internal/privatetoken"
 )
 
 // A saved relay connection is three owner-only files in <DataDir>/secrets.
@@ -178,7 +178,7 @@ func StageRelayConnection(dataDir string, c RelayConnection) (*StagedRelay, erro
 	saved, err := json.Marshal(SavedRelay{c.Version, c.Endpoint, c.Hostname})
 	if err == nil {
 		err = errors.Join(
-			relaysecret.Write(filepath.Join(dir, savedRelayTokenFile), []byte(c.Secret)),
+			privatetoken.Write(filepath.Join(dir, savedRelayTokenFile), []byte(c.Secret)),
 			writeOwnerOnly(filepath.Join(dir, savedRelayCAFile), []byte(c.CA)),
 			writeOwnerOnly(filepath.Join(dir, savedRelayFile), append(saved, '\n')),
 		)
@@ -245,13 +245,13 @@ func CheckRelayConnectionReplace(dataDir string, c RelayConnection) error {
 	for name, want := range map[string]string{savedRelayTokenFile: c.Secret, savedRelayCAFile: c.CA} {
 		read := os.ReadFile
 		if name == savedRelayTokenFile {
-			read = relaysecret.ReadSaved
+			read = privatetoken.ReadSaved
 		}
 		current, err := read(filepath.Join(dataDir, "secrets", name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if errors.Is(err, relaysecret.ErrPrivateToken) {
+		if errors.Is(err, privatetoken.ErrPrivateToken) {
 			return ErrRelayConnectionExists
 		}
 		if err != nil {
@@ -288,7 +288,7 @@ func checkSavedRelaySecrets(secretsDir string) error {
 	if err == nil {
 		err = validateRelayCA(ca)
 	}
-	secret, secretErr := relaysecret.ReadSaved(filepath.Join(secretsDir, savedRelayTokenFile))
+	secret, secretErr := privatetoken.ReadSaved(filepath.Join(secretsDir, savedRelayTokenFile))
 	if secretErr == nil && len(bytes.TrimSpace(secret)) < minRelaySecretBytes {
 		secretErr = errors.New("the relay secret is incomplete")
 	}

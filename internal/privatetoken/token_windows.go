@@ -1,10 +1,12 @@
-package relaysecret
+package privatetoken
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -31,8 +33,8 @@ func ReadSaved(path string) ([]byte, error) {
 		return nil, ErrPrivateToken
 	}
 	// Open the final component itself and keep the handle through validation
-	// and reading. Do not allow concurrent writes or replacement while open.
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	// and reading. Allow removal of a first-boot temporary hard link.
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, os.ErrNotExist
 	}
@@ -41,19 +43,19 @@ func ReadSaved(path string) ([]byte, error) {
 	}
 	file := os.NewFile(uintptr(handle), path)
 	defer file.Close()
-	if !privateRelayToken(handle) {
+	if !privateToken(handle) {
 		return nil, ErrPrivateToken
 	}
 	data, err := io.ReadAll(file)
 	if err != nil {
-		return nil, errors.New("relay token unreadable")
+		return nil, errors.New("token unreadable")
 	}
 	return data, nil
 }
 
 // Match the private-file policy in internal/store. For files Windows maps
 // GENERIC_ALL to FILE_ALL_ACCESS when persisting an ACL on NTFS.
-func privateRelayToken(handle windows.Handle) bool {
+func privateToken(handle windows.Handle) bool {
 	kind, err := windows.GetFileType(handle)
 	if err != nil || kind != windows.FILE_TYPE_DISK {
 		return false
@@ -63,10 +65,10 @@ func privateRelayToken(handle windows.Handle) bool {
 		return false
 	}
 	sd, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	return err == nil && privateRelayDescriptor(sd)
+	return err == nil && privateDescriptor(sd)
 }
 
-func privateRelayDescriptor(sd *windows.SECURITY_DESCRIPTOR) bool {
+func privateDescriptor(sd *windows.SECURITY_DESCRIPTOR) bool {
 	if sd == nil {
 		return false
 	}
@@ -141,9 +143,17 @@ func createToken(path string) (*os.File, error) {
 		return nil, ErrPrivateToken
 	}
 	f := os.NewFile(uintptr(handle), path)
-	if !privateRelayToken(handle) {
+	if !privateToken(handle) {
 		_ = f.Close()
 		return nil, ErrPrivateToken
 	}
 	return f, nil
+}
+
+func ReadStreamKey(path string) ([]byte, error) {
+	return ReadSaved(path)
+}
+
+func CreateStreamTemp(dataDir string) (*os.File, error) {
+	return createToken(filepath.Join(dataDir, ".stream-token.key."+rand.Text()))
 }

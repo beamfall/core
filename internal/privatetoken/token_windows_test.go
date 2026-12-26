@@ -1,4 +1,4 @@
-package relaysecret
+package privatetoken
 
 import (
 	"golang.org/x/sys/windows"
@@ -6,7 +6,7 @@ import (
 )
 
 func TestWindowsRelayTokenIndeterminateSecurity(t *testing.T) {
-	if privateRelayToken(windows.InvalidHandle) || privateRelayDescriptor(nil) {
+	if privateToken(windows.InvalidHandle) || privateDescriptor(nil) {
 		t.Fatal("indeterminate security accepted")
 	}
 	for _, sddl := range []string{"O:SYD:PNO_ACCESS_CONTROL", "O:SYD:P", "O:SYD:(A;;FA;;;SY)"} {
@@ -14,7 +14,7 @@ func TestWindowsRelayTokenIndeterminateSecurity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if privateRelayDescriptor(sd) {
+		if privateDescriptor(sd) {
 			t.Fatal("null, empty or inheriting DACL accepted")
 		}
 	}
