@@ -281,9 +281,23 @@ func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProg
 			} else if event.EventTimeMS != nil && hasRow {
 				position = event
 				position.Watched = true
+				position.ChannelContext = false
 			}
-		case playbackProjectionOperationImport, playbackProjectionOperationCombineParts:
+		case playbackProjectionOperationImport:
 			hasRow = true
+			continue
+		case playbackProjectionOperationCombineParts:
+			// Match applyCombinePartsProjectionEvent: initialize an empty row,
+			// or replace position, duration and watched while keeping event
+			// time and channel context.
+			if !hasRow {
+				position = event
+				hasRow = true
+			} else {
+				position.PositionSeconds = event.PositionSeconds
+				position.DurationSeconds = event.DurationSeconds
+				position.Watched = event.Watched
+			}
 			continue
 		case playbackProjectionOperationVersionMerge:
 			// A version merge initializes an empty survivor's position and

@@ -888,3 +888,130 @@ func TestOfflineEngagementVersionMergeEventTime(t *testing.T) {
 		})
 	}
 }
+
+// CORE-5144: combine-parts initializes an empty row (including event_time_ms)
+// and on an existing row updates position, duration and watched while keeping
+// event_time_ms and channel_context, matching applyCombinePartsProjectionEvent.
+func TestOfflineEngagementCombinePartsState(t *testing.T) {
+	appendAndApply := func(t *testing.T, st *Store, event playbackProjectionEvent) {
+		t.Helper()
+		ctx := t.Context()
+		tx, err := st.eventsW.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+		if err := applyPlaybackProjectionEvent(ctx, tx, event); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dropUncounted := func(t *testing.T, st *Store) {
+		t.Helper()
+		result, err := st.eventsW.ExecContext(t.Context(), `UPDATE engagement_event SET payload=json_remove(payload,'$.uncountedFinish') WHERE json_extract(payload,'$.uncountedFinish')=1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := result.RowsAffected(); n != 1 || err != nil {
+			t.Fatalf("legacy rows = %d, %v", n, err)
+		}
+	}
+
+	t.Run("empty target", func(t *testing.T) {
+		st := openSeeded(t)
+		base := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+		eventTime := base.UnixMilli()
+		appendAndApply(t, st, playbackProjectionEvent{
+			Operation: playbackProjectionOperationCombineParts, ProfileID: "profile-default", MediaID: "media-alpha",
+			PositionSeconds: 300, DurationSeconds: 1000, UpdatedAtMS: eventTime, EventTimeMS: &eventTime,
+		})
+		onlineReport(t, st, "device-phone", 955, false, base.Add(-10*time.Second))
+		dropUncounted(t, st)
+		outcome, err := st.ApplyOfflineEngagementEvent(t.Context(), offlineEvent("profile-default", "evt-end", 1000, true, base.Add(30*time.Second)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !outcome.BecameWatched {
+			t.Fatalf("outcome = %+v, want BecameWatched=true", outcome)
+		}
+		got := mustProgress(t, st, "profile-default")
+		if got.PlayCount != 1 || !got.Watched || got.PositionSeconds != 0 {
+			t.Fatalf("got %+v, want PlayCount=1 Watched=true PositionSeconds=0", got)
+		}
+		assertRebuildKeeps(t, st)
+	})
+
+	t.Run("existing row preserves event time and channel while updating position", func(t *testing.T) {
+		st := openSeeded(t)
+		ctx := t.Context()
+		base := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+		onlineReport(t, st, "device-tv", 0, false, base.Add(-20*time.Second))
+		eventTime := base.UnixMilli()
+		// Sets position to 300 while keeping event_time_ms=T-20s and channel_context=false.
+		appendAndApply(t, st, playbackProjectionEvent{
+			Operation: playbackProjectionOperationCombineParts, ProfileID: "profile-default", MediaID: "media-alpha",
+			PositionSeconds: 300, DurationSeconds: 1000, UpdatedAtMS: eventTime, EventTimeMS: &eventTime, ChannelContext: true,
+		})
+		// A channel graze at T must be ignored because position became 300 with channel_context=false.
+		if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+			ProfileID: "profile-default", MediaID: "media-alpha", DeviceID: "device-tv",
+			PositionSeconds: 50, DurationSeconds: 1000, EventTimeMS: eventTime, ChannelContext: true,
+		}, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+			t.Fatal(err)
+		}
+		// Accepted at T-10s because event_time_ms stayed at T-20s.
+		onlineReport(t, st, "device-phone", 955, false, base.Add(-10*time.Second))
+		outcome, err := st.ApplyOfflineEngagementEvent(ctx, offlineEvent("profile-default", "evt-end", 1000, true, base.Add(30*time.Second)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome.BecameWatched {
+			t.Fatalf("outcome = %+v, want BecameWatched=false", outcome)
+		}
+		got := mustProgress(t, st, "profile-default")
+		if got.PlayCount != 1 || !got.Watched {
+			t.Fatalf("got %+v, want PlayCount=1 Watched=true", got)
+		}
+		assertRebuildKeeps(t, st)
+	})
+
+	t.Run("existing row updates watched allowing channel progress", func(t *testing.T) {
+		st := openSeeded(t)
+		ctx := t.Context()
+		base := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+		onlineReport(t, st, "device-tv", 300, false, base.Add(-20*time.Second))
+		eventTime := base.UnixMilli()
+		// Sets watched=true, position=0, duration=1200; live row stays watched while keeping event_time_ms=T-20s.
+		appendAndApply(t, st, playbackProjectionEvent{
+			Operation: playbackProjectionOperationCombineParts, ProfileID: "profile-default", MediaID: "media-alpha",
+			PositionSeconds: 0, DurationSeconds: 1200, Watched: true, UpdatedAtMS: eventTime, EventTimeMS: &eventTime,
+		})
+		// Not blocked as a channel graze because watched is now true, so event_time_ms advances to T.
+		if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+			ProfileID: "profile-default", MediaID: "media-alpha", DeviceID: "device-tv",
+			PositionSeconds: 50, DurationSeconds: 1200, EventTimeMS: eventTime, ChannelContext: true,
+		}, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+			t.Fatal(err)
+		}
+		onlineReport(t, st, "device-phone", 955, false, base.Add(-10*time.Second))
+		dropUncounted(t, st)
+		outcome, err := st.ApplyOfflineEngagementEvent(ctx, offlineEvent("profile-default", "evt-end", 1000, true, base.Add(30*time.Second)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !outcome.BecameWatched {
+			t.Fatalf("outcome = %+v, want BecameWatched=true", outcome)
+		}
+		got := mustProgress(t, st, "profile-default")
+		if got.PlayCount != 1 || !got.Watched || got.PositionSeconds != 0 {
+			t.Fatalf("got %+v, want PlayCount=1 Watched=true PositionSeconds=0", got)
+		}
+		assertRebuildKeeps(t, st)
+	})
+}
