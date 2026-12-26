@@ -256,3 +256,18 @@ func TestEventsStreamHeaderCursorWinsOverQuery(t *testing.T) {
 // relock would require a live server with a controllable reveal clock and a
 // reader interleaved with a store mutation — out of scope for this unit harness.
 // Flagged for the integrator.
+
+func TestEventsStreamUnknownAggregateDeniedFailClosed(t *testing.T) {
+	srv, _ := newTestServerWithStore(t)
+	event := store.OutboxEvent{
+		Kind:          "mystery.created",
+		AggregateType: "mystery",
+		AggregateID:   "mystery-1",
+		OccurredAt:    time.Unix(0, 0).UTC(),
+	}
+	for _, profile := range []store.ProfileID{"", "profile-default", "profile-managed"} {
+		if srv.eventPermitted(context.Background(), event, profile, eventsActionRevealedFilter()) {
+			t.Fatalf("unknown aggregate delivered to profile %q", profile)
+		}
+	}
+}

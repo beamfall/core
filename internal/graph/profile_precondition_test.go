@@ -50,7 +50,7 @@ func TestScopeResolvedBeforeSwitchCannotRevealOrEndPlaybackAfterIt(t *testing.T)
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	ctx := t.Context()
-	if err := st.SetProfileRevealPIN(ctx, "profile-default", "2468"); err != nil {
+	if err := st.SetProfileRevealPIN(ctx, "profile-default", "246810"); err != nil {
 		t.Fatalf("SetProfileRevealPIN: %v", err)
 	}
 	scope := auth.Scope{SessionID: "session-default", ProfileID: "profile-default"}
@@ -59,7 +59,7 @@ func TestScopeResolvedBeforeSwitchCannotRevealOrEndPlaybackAfterIt(t *testing.T)
 	}
 
 	_, err := h.revealOps(ctx, scope, map[string]bool{"reveal": true},
-		request{Variables: map[string]any{"pin": "2468"}})
+		request{Variables: map[string]any{"pin": "246810"}})
 	if !errors.Is(err, errProfileMismatch) {
 		t.Fatalf("reveal err = %v, want the Profile mismatch", err)
 	}

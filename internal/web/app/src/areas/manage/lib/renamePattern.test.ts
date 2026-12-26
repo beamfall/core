@@ -293,6 +293,13 @@ describe("diffFilename", () => {
   });
 });
 
+describe("padding", () => {
+  it("never pads past four digits", () => {
+    const [first] = previewRenames(sources, { ...DEFAULT_PATTERN, prefix: "{n}-", pad: 1e9 });
+    expect(first.newName).toBe("0001-clip one.mp4");
+  });
+});
+
 describe("changedRenames", () => {
   it("emits only the (path, name) pairs that actually change", () => {
     const previews = previewRenames(sources, {

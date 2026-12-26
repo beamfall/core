@@ -14,6 +14,7 @@ updated: 2026-12-25
 - LAN discovery and pairing (private client surface): [`lan-pairing.md`](lan-pairing.md)
 - Live TV gating, visible live Libraries, lineup and guide pages (private client surface):
   [`live-pages.md`](live-pages.md)
+- Offline Pack device key registration (private client surface): [`offline-packs.md`](offline-packs.md)
 - Compact AI reference: [`llms.txt`](llms.txt)
 - Full AI reference: [`llms-full.txt`](llms-full.txt)
 - Machine contract: [`openapi.json`](openapi.json)

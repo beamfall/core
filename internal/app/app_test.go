@@ -461,8 +461,11 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 		t.Fatalf("New returned error: %v", err)
 	}
 	defer beamfall.Close()
+	if beamfall.store.EmbeddedTagWrites() {
+		t.Error("the server writes tags into media files, want that off in this release")
+	}
 
-	// 99 = 53 plus the web session renewal, admin sign-in and sign-in security
+	// 120 = 53 plus the web session renewal, admin sign-in and sign-in security
 	// routes (CORE-1106, CORE-1110), the /v1 playback-info and progress
 	// client routes (CORE-1694), the /v1 external-ID lookup (CORE-1698),
 	// the API reference and its OpenAPI document (CORE-1714) and the six
@@ -481,11 +484,13 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 	// (CORE-3103), the native admin sign-in route (CORE-2540), the three
 	// Unified Media Manager routes (smart upload plan + folder cover upload/serve)
 	// and the three speculative playback pre-warm routes (playback-prewarm +
-	// console prewarm-config GET/PUT), plus six notification routes (CORE-5170)
-	// for device targets and send, service grant GET/POST and the two public POSTs.
+	// console prewarm-config GET/PUT), plus transfer mint/content and
+	// attestation challenge/device key registration (CORE-5053), and six
+	// notification routes (CORE-5170) for device targets and send, service grant
+	// GET/POST and the two public POSTs.
 	// This constant is rebase-hidden coupling: git keeps it as common context,
 	// so every lane that adds a route must bump it explicitly.
-	if got, want := len(beamfall.Routes()), 122; got != want {
+	if got, want := len(beamfall.Routes()), 126; got != want {
 		t.Fatalf("len(Routes) = %d, want %d", got, want)
 	}
 	if got := len(beamfall.Surfaces().All()); got < 5 {
@@ -733,7 +738,7 @@ func TestAppCompatIdentityAndRefreshSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, profile.ID, "2468"); err != nil {
+	if err := st.SetProfileEntryPIN(ctx, profile.ID, "246813"); err != nil {
 		t.Fatal(err)
 	}
 	enabled := true
@@ -763,7 +768,7 @@ func TestAppCompatIdentityAndRefreshSurviveRestart(t *testing.T) {
 		return rec.Body.Bytes()
 	}
 	var login struct{ AccessToken string }
-	if err := json.Unmarshal(call(http.MethodPost, "Users/AuthenticateByName", "", `{"Username":"Integration","Pw":"2468"}`, http.StatusOK), &login); err != nil || login.AccessToken == "" {
+	if err := json.Unmarshal(call(http.MethodPost, "Users/AuthenticateByName", "", `{"Username":"Integration","Pw":"246813"}`, http.StatusOK), &login); err != nil || login.AccessToken == "" {
 		t.Fatal("login did not return an integration bearer")
 	}
 	public := call(http.MethodGet, "System/Info/Public", "", "", http.StatusOK)
@@ -771,7 +776,7 @@ func TestAppCompatIdentityAndRefreshSurviveRestart(t *testing.T) {
 	if err := json.Unmarshal(public, &identity); err != nil || identity.ID == "" || identity.ProductName != "Beamfall" || identity.ServerName != cfg.ServerName || identity.Version != capabilities.ReleaseVersion {
 		t.Fatalf("invalid server identity: %s", public)
 	}
-	if err := st.SetSessionRevealed(ctx, store.SessionID(login.AccessToken), true); err != nil {
+	if err := st.SetSessionRevealed(ctx, store.IntegrationSessionID(login.AccessToken), true); err != nil {
 		t.Fatal(err)
 	}
 	call(http.MethodPost, "Library/Refresh", login.AccessToken, "", http.StatusNoContent)
@@ -817,7 +822,7 @@ func TestCompatRefreshQueuesEligibleRoots(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := st.SetProfileEntryPIN(ctx, profile.ID, "2468"); err != nil {
+			if err := st.SetProfileEntryPIN(ctx, profile.ID, "246813"); err != nil {
 				t.Fatal(err)
 			}
 			enabled := true
@@ -889,11 +894,11 @@ func TestCompatRefreshQueuesEligibleRoots(t *testing.T) {
 			handler := newHandler(st, service)
 			tokens := make([]string, 2)
 			for i := range tokens {
-				session, err := service.AuthenticateIntegrationByName(ctx, "Integration", "2468", "127.0.0.1", []store.IntegrationScope{store.IntegrationScopeRefresh})
+				session, err := service.AuthenticateIntegrationByName(ctx, "Integration", "246813", "127.0.0.1", []store.IntegrationScope{store.IntegrationScopeRefresh})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := st.SetSessionRevealed(ctx, store.SessionID(session.Token), true); err != nil {
+				if err := st.SetSessionRevealed(ctx, store.IntegrationSessionID(session.Token), true); err != nil {
 					t.Fatal(err)
 				}
 				tokens[i] = session.Token

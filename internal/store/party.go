@@ -486,7 +486,7 @@ func (s *Store) partyHostFilterLocked(ctx context.Context, host LibraryFilter, l
 	}
 	return LibraryFilter{
 		AllowedIDs:      allowed,
-		Revealed:        host.Revealed,
+		Revealed:        false,
 		SealedIDs:       slices.Clone(host.SealedIDs),
 		Certification:   slices.Clone(host.Certification),
 		PlaybackGate:    true,
@@ -711,6 +711,10 @@ func (s *Store) readPartyView(ctx context.Context, screenPlaybackFilters map[str
 	return view, nil
 }
 
+// loadPartyState reads entries and screens in the order they were added. Their
+// IDs are random, so rowid breaks a tie within one millisecond: nothing sets it,
+// so each insert takes one above the highest in the table, and VACUUM keeps the
+// order. A migration that rebuilds either table must copy it ORDER BY rowid.
 func loadPartyState(ctx context.Context, q partyQuerier, session PartySession, nowMS int64) (partyState, error) {
 	state := partyState{session: session, participants: map[string]partyParticipantRow{}}
 	rows, err := q.QueryContext(ctx, `SELECT participant_id, name, guest, host, COALESCE(removed_at_ms, 0)
@@ -734,7 +738,7 @@ func loadPartyState(ctx context.Context, q partyQuerier, session PartySession, n
 	rows, err = q.QueryContext(ctx, `SELECT entry_id, participant_id, media_id, state, COALESCE(pinned_position, 0),
 			pitch_semitones, added_at_ms, COALESCE(current_at_ms, 0), COALESCE(played_at_ms, 0), COALESCE(finished_at_ms, 0),
 			COALESCE(removed_at_ms, 0)
-		FROM party_entry WHERE session_id = ? ORDER BY added_at_ms, entry_id`, session.ID)
+		FROM party_entry WHERE session_id = ? ORDER BY added_at_ms, rowid`, session.ID)
 	if err != nil {
 		return partyState{}, err
 	}
@@ -753,7 +757,7 @@ func loadPartyState(ctx context.Context, q partyQuerier, session PartySession, n
 	rows, err = q.QueryContext(ctx, `SELECT screen_id, profile_id, auth_session_id, device_id, binding_generation, chosen_lead,
 			name, kind, carrier, ticker, qr_corner, muted, offset_ms, rtt_ms, registered_at_ms, COALESCE(reported_at_ms, 0)
 		FROM party_screen WHERE session_id = ? AND dropped_at_ms IS NULL
-		ORDER BY registered_at_ms, screen_id`, session.ID)
+		ORDER BY registered_at_ms, rowid`, session.ID)
 	if err != nil {
 		return partyState{}, err
 	}

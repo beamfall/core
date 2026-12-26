@@ -714,6 +714,8 @@ func (h *Handler) scoreFixMatchCandidates(pluginID, scraperID string, parsed ide
 	sort.SliceStable(order, func(a, b int) bool {
 		return decisions[order[a]].Score > decisions[order[b]].Score
 	})
+	margin := h.identify.AmbiguityMargin()
+	tied := tiedAtTop(decisions, order, candidates, margin)
 	out := make([]FixMatchCandidateInfo, 0, len(order))
 	for rank, index := range order {
 		candidate, decision := candidates[index], decisions[index]
@@ -728,16 +730,30 @@ func (h *Handler) scoreFixMatchCandidates(pluginID, scraperID string, parsed ide
 			Confidence: decision.Score,
 			Threshold:  decision.Threshold,
 			Scored:     decision.Scored,
-			Reason:     candidateReason(decision, rank == 0 && !tiedAtTop(decisions, order)),
+			Reason:     candidateReason(decision, rank == 0 && !tied),
 		})
 	}
 	return out
 }
 
-// tiedAtTop reports whether the two best-scoring candidates share a score — the
-// ADR-0068 fail-closed ambiguity the pipeline refuses to auto-apply.
-func tiedAtTop(decisions []identify.MatchDecision, order []int) bool {
-	return len(order) > 1 && decisions[order[0]].Score == decisions[order[1]].Score
+// tiedAtTop reports whether the top candidate is within the ambiguity margin
+// of the runner-up distinct candidate — the ADR-0068 fail-closed ambiguity the
+// pipeline refuses to auto-apply.
+func tiedAtTop(decisions []identify.MatchDecision, order []int, candidates []identify.Candidate, margin float64) bool {
+	if len(order) <= 1 {
+		return false
+	}
+	topIdx := order[0]
+	topScore := decisions[topIdx].Score
+	topID := candidates[topIdx].ID
+	for _, idx := range order[1:] {
+		if candidates[idx].ID == topID {
+			continue
+		}
+		secondScore := decisions[idx].Score
+		return identify.TooClose(topScore, secondScore, margin)
+	}
+	return false
 }
 
 // candidateReason names why one candidate is not the automatic answer, or ""

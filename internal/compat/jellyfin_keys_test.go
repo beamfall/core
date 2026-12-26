@@ -136,7 +136,10 @@ func TestJellyfinAPIKeysEchoOnlyTheSetupToken(t *testing.T) {
 	if rec := sendCompat(handler, seerrRequest(t, http.MethodPost, "Sessions/Logout", revoked)); rec.Code != http.StatusNoContent {
 		t.Fatalf("setup logout = %d", rec.Code)
 	}
-	for name, token := range map[string]string{"profile": profile, "invalid": "not-a-token", "revoked setup": revoked} {
+	for name, token := range map[string]string{
+		"profile": profile, "invalid": "not-a-token", "revoked setup": revoked,
+		"setup session ID": string(store.IntegrationSessionID(setup)),
+	} {
 		assertLikeMissingToken(t, handler, name, token)
 	}
 

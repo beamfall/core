@@ -161,6 +161,7 @@ func TestManagedProfileBlockedFromDestructiveMutationsAndCrossProfileActivityLog
 		"createmediafromunmatched", "dismissunmatched", "suppressunmatched", "resetunmatchedsuppression",
 		"clearmediaordinal", "setmediaordinal",
 		"linkmediarelation", "setmediarelation", "removemediarelation", "reorderparts", "upsertentityrelation",
+		"fileplanapply", "parsefilenamesapply", "setfilemanagementpolicy", "setlibraryfilemanagementpolicy",
 	}
 	for _, field := range adultGatedFields {
 		handler, ok := fieldHandlerRegistry[field]

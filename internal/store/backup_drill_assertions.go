@@ -105,11 +105,11 @@ func compareWithSnapshot(ctx context.Context, restored *sql.DB, snapshotPath str
 		return 0, err
 	}
 	defer snapshot.Close()
-	want, err := tableChecksums(ctx, snapshot)
+	want, err := tableChecksums(ctx, snapshot, restored)
 	if err != nil {
 		return 0, err
 	}
-	got, err := tableChecksums(ctx, restored)
+	got, err := tableChecksums(ctx, restored, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -202,20 +202,61 @@ type tableChecksum struct {
 
 // tableChecksums hashes every user table's rows, in a stable order over all
 // columns, so two databases with the same schema compare value by value.
-func tableChecksums(ctx context.Context, db *sql.DB) (map[string]tableChecksum, error) {
+func tableChecksums(ctx context.Context, db, restored *sql.DB) (map[string]tableChecksum, error) {
 	tables, err := userTables(ctx, db)
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[string]tableChecksum, len(tables))
 	for _, table := range tables {
-		sum, err := checksumTable(ctx, db, table)
+		var sum tableChecksum
+		if table == "offline_pack" && restored != nil {
+			sum, err = expectedRestoredPackChecksum(ctx, db, restored)
+		} else {
+			sum, err = checksumTable(ctx, db, table)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("checksum %s: %w", table, err)
 		}
 		out[table] = sum
 	}
 	return out, nil
+}
+
+func expectedRestoredPackChecksum(ctx context.Context, snapshot, restored *sql.DB) (tableChecksum, error) {
+	columns, err := tableColumnNames(ctx, snapshot, "offline_pack")
+	if err != nil {
+		return tableChecksum{}, err
+	}
+	rows, err := expectedRestoredPackRows(ctx, snapshot, restored, columns)
+	if err != nil {
+		return tableChecksum{}, err
+	}
+	return checksumRows(rows)
+}
+
+// Restore updates all active rows in one statement. Predict every value
+// from the snapshot except the shared wall-clock time of that statement.
+func expectedRestoredPackRows(ctx context.Context, snapshot, restored *sql.DB, columns []string) (*sql.Rows, error) {
+	const active = `state IN ('pending', 'building', 'ready')`
+	var at sql.NullInt64
+	if err := restored.QueryRowContext(ctx, `SELECT max(updated_at_ms) FROM offline_pack WHERE `+active).Scan(&at); err != nil {
+		return nil, err
+	}
+	projection := make([]string, len(columns))
+	order := make([]string, len(columns))
+	for i, name := range columns {
+		order[i] = quoteSQLiteIdentifier(name)
+		switch name {
+		case "rev_backup":
+			projection[i] = `CASE WHEN ` + active + ` THEN rev_backup + 1 ELSE rev_backup END AS rev_backup`
+		case "updated_at_ms":
+			projection[i] = `CASE WHEN ` + active + ` THEN ? ELSE updated_at_ms END AS updated_at_ms`
+		default:
+			projection[i] = order[i]
+		}
+	}
+	return snapshot.QueryContext(ctx, `SELECT `+strings.Join(projection, ",")+` FROM offline_pack ORDER BY `+strings.Join(order, ","), at) //nolint:gosec // G202: quoted schema columns and fixed expressions.
 }
 
 func userTables(ctx context.Context, db *sql.DB) ([]string, error) {
@@ -270,6 +311,10 @@ func checksumTable(ctx context.Context, db *sql.DB, table string) (tableChecksum
 	if err != nil {
 		return tableChecksum{}, err
 	}
+	return checksumRows(rows)
+}
+
+func checksumRows(rows *sql.Rows) (tableChecksum, error) {
 	defer rows.Close()
 	columns, err := rows.Columns()
 	if err != nil {

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"mime"
 	"net"
+	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"github.com/beamfall/core/internal/graph"
 	"github.com/beamfall/core/internal/jsonstate"
 	"github.com/beamfall/core/internal/scrape"
+	feeds "github.com/beamfall/plugin-podcasts"
 	"golang.org/x/net/html"
 	"golang.org/x/net/idna"
 )
@@ -340,11 +343,68 @@ func (s *feedDirectorySearcher) admitRequest() error {
 	return nil
 }
 
+var _ feeds.ResponseDoer = (*feedDirectorySearcher)(nil)
+
 // FetchDocument keeps the signed extended directory on the same budget,
 // response cap and fetcher as the primary directory.
 func (s *feedDirectorySearcher) FetchDocument(ctx context.Context, rawURL string, headers map[string]string) ([]byte, error) {
 	data, _, err := s.fetchDocument(ctx, rawURL, headers)
 	return data, err
+}
+
+// FetchResponse implements feeds.ResponseDoer so the extended directory client
+// receives HTTP status codes and headers (Cache-Control, Expires, Retry-After)
+// for non-2xx responses as well as 2xx responses.
+func (s *feedDirectorySearcher) FetchResponse(ctx context.Context, rawURL string, headers map[string]string) (feeds.Response, error) {
+	type responseFetcher interface {
+		FetchDocumentResponseLimited(context.Context, string, map[string]string, int64, func() error) (scrape.DocumentResponse, error)
+	}
+	if rf, ok := s.engine.(responseFetcher); ok {
+		resp, err := rf.FetchDocumentResponseLimited(ctx, rawURL, headers, feedDocumentMaxBytes, s.admitRequest)
+		if err != nil {
+			return feeds.Response{}, err
+		}
+		header := resp.Header.Clone()
+		boundDirectoryRetryAfter(header, s.now())
+		return feeds.Response{
+			StatusCode: resp.StatusCode,
+			Header:     header,
+			Body:       resp.Body,
+		}, nil
+	}
+	data, _, err := s.fetchDocument(ctx, rawURL, headers)
+	if err != nil {
+		return feeds.Response{}, err
+	}
+	return feeds.Response{
+		StatusCode: http.StatusOK,
+		Body:       data,
+	}, nil
+}
+
+// Saturate before converting to a duration. Even a decimal too large for
+// uint64 is a valid delay, while signs and fractional seconds are not.
+func boundDirectoryRetryAfter(header http.Header, now time.Time) {
+	const maxSeconds = 15 * 60
+	values := header.Values("Retry-After")
+	if len(values) != 1 {
+		header.Del("Retry-After")
+		return
+	}
+	raw := strings.Trim(values[0], " \t")
+	seconds := 0
+	if raw != "" && strings.Trim(raw, "0123456789") == "" {
+		for _, digit := range raw {
+			seconds = min(maxSeconds, seconds*10+int(digit-'0'))
+		}
+	} else if at, err := http.ParseTime(raw); err == nil {
+		delay := min(15*time.Minute, max(0, at.Sub(now)))
+		seconds = int((delay + time.Second - 1) / time.Second)
+	} else {
+		header.Del("Retry-After")
+		return
+	}
+	header.Set("Retry-After", strconv.Itoa(seconds))
 }
 
 func (s *feedDirectorySearcher) fetchDocument(ctx context.Context, rawURL string, headers map[string]string) ([]byte, *url.URL, error) {

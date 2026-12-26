@@ -6,7 +6,9 @@ unset ALLOW_MISSING_NATIVE_REPOS GATE_MODE GITHUB_WORKFLOW
 CASE_ENV=()
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TMP="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/beamfall-crossrepo-pin-test.XXXXXX")" && pwd -P)"
+# Two steps: `cd ""` after a failed mktemp stays here, and the trap would delete the checkout.
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/beamfall-crossrepo-pin-test.XXXXXX")"
+TMP="$(cd "${TMP:?}" && pwd -P)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 commit_all() {

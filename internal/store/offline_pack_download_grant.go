@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 )
 
@@ -146,13 +147,99 @@ func (s *Store) OfflinePackDownloadGrantBinding(ctx context.Context, hash [sha25
 		FROM offline_pack_download_grant AS grant
 		JOIN offline_pack AS pack ON pack.id = grant.pack_id
 		WHERE grant.secret_hash = ? AND grant.pack_id = ? AND grant.media_id = ?
-		  AND grant.part_ordinal = ? AND grant.expires_at_ms > ?
+		  AND grant.part_ordinal = ? AND grant.expires_at_ms > ? AND grant.completed = 0
 	`, hash[:], target.PackID, target.MediaID, target.PartOrdinal, now.UnixMilli()).
 		Scan(&binding.SessionID, &binding.ProfileID, &binding.DeviceID, &binding.ManifestRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return OfflinePackDownloadBinding{}, nil
 	}
 	return binding, err
+}
+
+// ReserveOfflinePackDownload charges the response before any ciphertext leaves
+// the server. A crash may overcharge an interrupted response, never erase it.
+func (s *Store) ReserveOfflinePackDownload(ctx context.Context, hash [sha256.Size]byte, binding OfflinePackDownloadBinding, now time.Time, length, limit int64) (bool, error) {
+	if length <= 0 || length > limit {
+		return false, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	args := []any{length, hash[:], binding.PackID, binding.MediaID, binding.PartOrdinal, binding.SessionID, now.UnixMilli(), limit - length}
+	args = append(args, binding.liveArgs(now)...)
+	args = append(args, binding.RequiresReveal, s.registeredDownloadLibrariesLocked())
+	result, err := s.catalogW.ExecContext(ctx, `
+		UPDATE offline_pack_download_grant AS grant SET charged_bytes = charged_bytes + ?
+		WHERE secret_hash = ? AND pack_id = ? AND media_id = ? AND part_ordinal = ?
+		  AND session_id = ? AND expires_at_ms > ? AND completed = 0 AND charged_bytes <= ?
+		  AND EXISTS (`+liveOfflinePackDownloadBinding+`? OR grant.requires_reveal`+offlinePackDownloadRevealAllowed+`)
+		  AND NOT EXISTS (SELECT 1 FROM json_each(grant.member_libraries_json`+offlinePackDownloadLibrariesUnavailable+`)`, args...)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
+}
+
+// FinishOfflinePackDownload merges delivered half-open intervals. A complete
+// row becomes unusable in this transaction even if subsequent deletion fails.
+func (s *Store) FinishOfflinePackDownload(ctx context.Context, hash [sha256.Size]byte, first, end, size, refund int64) (bool, error) {
+	if first < 0 || end < first || end > size || size <= 0 || refund < 0 {
+		return false, errors.New("invalid offline pack delivery")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	tx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var raw string
+	err = tx.QueryRowContext(ctx, `SELECT delivered_ranges FROM offline_pack_download_grant
+		WHERE secret_hash = ? AND completed = 0`, hash[:]).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var spans [][2]int64
+	if err := json.Unmarshal([]byte(raw), &spans); err != nil {
+		return false, err
+	}
+	if end > first {
+		spans = append(spans, [2]int64{first, end})
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	merged := spans[:0]
+	for _, span := range spans {
+		if n := len(merged); n > 0 && span[0] <= merged[n-1][1] {
+			merged[n-1][1] = max(merged[n-1][1], span[1])
+		} else {
+			merged = append(merged, span)
+		}
+	}
+	// Bound deliberately fragmented requests. Forgetting coverage cannot
+	// restore any budget, and never turns a gap into a completed download.
+	if len(merged) > 1024 {
+		merged = merged[:1024]
+	}
+	complete := len(merged) == 1 && merged[0] == [2]int64{0, size}
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE offline_pack_download_grant
+		SET delivered_ranges = ?, completed = ?, charged_bytes = charged_bytes - ?
+		WHERE secret_hash = ?`, string(encoded), complete, refund, hash[:]); err != nil {
+		return false, err
+	}
+	return complete, tx.Commit()
 }
 
 // ConsumeOfflinePackDownloadGrant rechecks the live binding and deletes the

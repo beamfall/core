@@ -3,12 +3,14 @@ package genassets
 import (
 	"crypto/sha256"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/beamfall/core/internal/libencrypt"
+	"github.com/beamfall/core/internal/store"
 )
 
 func newPublicationTestService(t *testing.T) *Service {
@@ -196,6 +198,40 @@ func TestReconcileEncryptedFingerprintPurgesPlaintextAndItsGeneration(t *testing
 	}
 	if len(entries) != 0 {
 		t.Fatalf("immutable generation survived purge: %v", entries)
+	}
+}
+
+type noDecryptOnCommitObjects struct {
+	encryptCalls int
+	decryptCalls int
+}
+
+func (o *noDecryptOnCommitObjects) EncryptObject(_ store.LibraryID, src io.Reader, ciphertextPath, _, _ string) error {
+	o.encryptCalls++
+	data, err := io.ReadAll(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(ciphertextPath, data, 0o600)
+}
+
+func (o *noDecryptOnCommitObjects) OpenDecryptReader(_ store.LibraryID, _, _, _ string) (io.ReadSeekCloser, error) {
+	o.decryptCalls++
+	return nil, errors.New("unexpected decrypt during commit")
+}
+
+func TestPublishDataEncryptedHashesDuringEncryptWithoutDecrypting(t *testing.T) {
+	svc := newPublicationTestService(t)
+	objects := &noDecryptOnCommitObjects{}
+	target := &encryptedTarget{libraryID: "lib-enc", objects: objects}
+	if err := svc.publishData(target, "media-enc", "sha256:enc", "waveform:v1", WaveformName, []byte("secret-waveform")); err != nil {
+		t.Fatalf("publishData encrypted: %v", err)
+	}
+	if objects.encryptCalls != 1 {
+		t.Fatalf("encryptCalls = %d, want 1", objects.encryptCalls)
+	}
+	if objects.decryptCalls != 0 {
+		t.Fatalf("decryptCalls = %d, want 0 (hash should be computed while streaming into EncryptObject)", objects.decryptCalls)
 	}
 }
 

@@ -361,3 +361,52 @@ func TestSynchronousOfflinePackHandsBackAHybridPack(t *testing.T) {
 			pack.DeviceKeyThumbprint, len(pack.WrappedCEK), kid, offlinepack.HybridEnvelopeSize)
 	}
 }
+
+// TestValidatePackWrapBindingDispatchesBySuite checks the synchronous binding
+// helper against a real hybrid pack: it accepts the hybrid suite and KID, and
+// rejects a classical request, a swapped thumbprint and a WrappedCEK that does
+// not parse as the requested suite's envelope.
+func TestValidatePackWrapBindingDispatchesBySuite(t *testing.T) {
+	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
+	registry.Register(offlinepack.BuildJobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		return jobs.Result{}, svc.RunBuildJob(ctx, st, job)
+	})
+	private, err := hpke.MLKEM768P256().NewPrivateKey(bytes.Repeat([]byte{0x4d}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid := private.PublicKey().Bytes()
+	classical := hybrid[len(hybrid)-65:]
+	req := offlinePackSyncRequest()
+	req.Variables["devicePublicKey"] = base64.RawURLEncoding.EncodeToString(classical)
+	req.Variables["deviceAttestation"] = base64.RawURLEncoding.EncodeToString([]byte("attested"))
+	req.Variables["wrapSuite"] = offlinepack.HybridWrapSuite
+	req.Variables["hybridDevicePublicKey"] = base64.RawURLEncoding.EncodeToString(hybrid)
+	info, err := handler.createOfflinePack(t.Context(), offlinePackSyncScope("device-tv"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack, err := svc.Pack(t.Context(), store.OfflinePackID(info.ID), "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := offlinepack.BuildPackRequest{
+		DevicePublicKey: classical, WrapSuite: offlinepack.HybridWrapSuite, HybridDevicePublicKey: hybrid,
+	}
+	if err := offlinepack.ValidatePackWrapBinding(build, pack); err != nil {
+		t.Fatalf("hybrid pack rejected for its own hybrid request: %v", err)
+	}
+	if err := offlinepack.ValidatePackWrapBinding(offlinepack.BuildPackRequest{DevicePublicKey: classical}, pack); err == nil {
+		t.Fatal("hybrid pack accepted for a classical request")
+	}
+	bad := pack
+	bad.DeviceKeyThumbprint = "AAAA"
+	if err := offlinepack.ValidatePackWrapBinding(build, bad); err == nil {
+		t.Fatal("swapped thumbprint accepted")
+	}
+	bad = pack
+	bad.WrappedCEK = bytes.Repeat([]byte{1}, offlinepack.BFKWEnvelopeSize)
+	if err := offlinepack.ValidatePackWrapBinding(build, bad); err == nil {
+		t.Fatal("classical-sized WrappedCEK accepted for the hybrid suite")
+	}
+}

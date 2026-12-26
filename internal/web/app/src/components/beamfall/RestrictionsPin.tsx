@@ -180,11 +180,12 @@ function RevealPinForm({
       onSaved={onSaved}
       onCancel={onCancel}
       focusOnOpen={onCancel !== undefined}
-      saveError={(error) =>
-        error instanceof Error && error.message.includes("no reveal path")
-          ? t("restrictionsPinNoRevealPath")
-          : t("restrictionsPinNotSaved")
-      }
+      saveError={(error) => {
+        const reason = error instanceof Error ? error.message : "";
+        if (reason.includes("no reveal path")) return t("restrictionsPinNoRevealPath");
+        if (reason.includes("admin session required")) return t("restrictionsPinNeedsAdmin");
+        return t("restrictionsPinNotSaved");
+      }}
     />
   );
 }

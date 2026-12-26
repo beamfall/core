@@ -37,6 +37,8 @@ const (
 	livePlaylistLimit = 4 << 20
 	// Allow a long high-bitrate run and multiple rungs while bounding scratch
 	// growth (CORE-2048). Charge per-file overhead even for an empty upload.
+	// A segment held only in memory gives its charge back when it is evicted:
+	// it no longer occupies anything the caps protect (see SegmentMemory.Evict).
 	liveRunUploadBytes     int64 = 48 << 30
 	liveSessionUploadBytes int64 = 96 << 30
 	liveUploadFileOverhead int64 = 4 << 10
@@ -667,6 +669,9 @@ type liveUploadWriter struct {
 	runBytes *int64
 	overhead int64
 	admit    func(int64) error
+	// charged totals what this writer has added to the budgets, so a memory
+	// segment can hand it back when it is evicted.
+	charged int64
 }
 
 func (w *liveUploadWriter) Write(p []byte) (int, error) {
@@ -686,6 +691,7 @@ func (w *liveUploadWriter) Write(p []byte) (int, error) {
 	s.uploadedBytes += n
 	s.uploadMu.Unlock()
 	w.overhead = 0
+	w.charged += n
 	return w.dst.Write(p)
 }
 
@@ -777,7 +783,7 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 		return nil, errors.New("encderiv: invalid live pair rung")
 	}
 	if cfg.TTL <= 0 {
-		cfg.TTL = DefaultTTL
+		cfg.TTL = LiveTTL
 	}
 	if cfg.IdleTimeout <= 0 {
 		cfg.IdleTimeout = DefaultIdleTimeout

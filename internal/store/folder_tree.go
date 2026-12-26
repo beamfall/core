@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,7 +34,7 @@ func (s *Store) FolderTree(ctx context.Context, libraryID LibraryID, root string
 	if err := s.guardLocked(); err != nil {
 		return FolderEntry{}, err
 	}
-	visible, err := s.libraryVisibleLocked(ctx, libraryID, filter)
+	library, visible, err := s.healthLibraryLocked(ctx, libraryID, filter)
 	if err != nil {
 		return FolderEntry{}, err
 	}
@@ -47,11 +48,29 @@ func (s *Store) FolderTree(ctx context.Context, libraryID LibraryID, root string
 	if len(roots) == 0 {
 		return FolderEntry{}, ValidationError("library has no roots")
 	}
+	hidden, err := s.hiddenTreeLocked(ctx, library, filter)
+	if err != nil {
+		return FolderEntry{}, err
+	}
+	places, err := s.newLibraryPlaces(ctx, s.catalogR)
+	if err != nil {
+		return FolderEntry{}, err
+	}
+	companions, err := s.hiddenLibraryMedia(ctx, s.catalogR, places, libraryID, filter)
+	if err != nil {
+		return FolderEntry{}, err
+	}
+	leaveOut := func(path string, folder bool) bool {
+		if folder {
+			return hidden.folder(path)
+		}
+		return hidden.file(path) || companions.refuse(ctx, path) != nil
+	}
 	depth = clampFolderTreeDepth(depth)
 	if strings.TrimSpace(root) == "" {
 		children := make([]FolderEntry, 0, len(roots))
 		for _, configured := range roots {
-			entry, err := folderEntry(configured, max(0, depth-1))
+			entry, err := folderEntry(configured, max(0, depth-1), leaveOut)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					children = append(children, FolderEntry{
@@ -68,14 +87,27 @@ func (s *Store) FolderTree(ctx context.Context, libraryID LibraryID, root string
 		return FolderEntry{Name: "Library roots", Kind: "folder", Children: children}, nil
 	}
 
-	selected, rootOK, err := containedFolderRoot(root, roots)
+	selected, rootOK, err := hidden.containedVisible(root, roots)
 	if err != nil {
 		return FolderEntry{}, err
 	}
 	if !rootOK {
 		return FolderEntry{}, ValidationError("folder is outside the library roots")
 	}
-	return folderEntry(selected, depth)
+	isRoot := slices.ContainsFunc(roots, func(configured string) bool {
+		base, err := canonicalExistingPath(configured)
+		return err == nil && base == selected
+	})
+	if !isRoot {
+		info, err := os.Lstat(selected)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return FolderEntry{}, err
+		}
+		if err != nil || leaveOut(selected, info.IsDir()) {
+			return FolderEntry{}, os.ErrNotExist
+		}
+	}
+	return folderEntry(selected, depth, leaveOut)
 }
 
 func clampFolderTreeDepth(depth int) int {
@@ -117,7 +149,7 @@ func canonicalExistingPath(path string) (string, error) {
 	return filepath.EvalSymlinks(abs)
 }
 
-func folderEntry(path string, depth int) (FolderEntry, error) {
+func folderEntry(path string, depth int, leaveOut func(path string, folder bool) bool) (FolderEntry, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return FolderEntry{}, err
@@ -153,7 +185,11 @@ func folderEntry(path string, depth int) (FolderEntry, error) {
 		if child.Name() == managedFileTrashDir {
 			continue
 		}
-		childEntry, err := folderEntry(filepath.Join(path, child.Name()), depth-1)
+		childPath := filepath.Join(path, child.Name())
+		if leaveOut(childPath, child.IsDir()) {
+			continue
+		}
+		childEntry, err := folderEntry(childPath, depth-1, leaveOut)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue

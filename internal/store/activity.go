@@ -64,6 +64,12 @@ const (
 	ActivityAITagAccept  = "media.ai_tag_accept"
 	ActivityArtworkPin   = "artwork.pin"
 	ActivityLibraryRoots = "library.roots"
+	// ActivityFilePolicyUpdate audits a per-library FileManagementPolicy change
+	// (ADR-0258). Carries the Library ID in TargetID.
+	ActivityFilePolicyUpdate = "file.policy.update"
+	// ActivityFilePlanApply audits an applied FilePlan batch (ADR-0258).
+	// Carries the batch ID in TargetID and Library ID in LibraryID.
+	ActivityFilePlanApply = "file.plan.apply"
 	// ActivityScanPreview audits a rescan preview (CORE-1054); its OperationID
 	// is the preview's audit id. ActivityScanPreviewCommit audits the commit
 	// that spent the preview's token, under the OperationID "<audit id>.commit".
@@ -82,6 +88,11 @@ const (
 	// retention sweep. Both carry the Library id in TargetID.
 	ActivityLibraryRestore = "library.restore"
 	ActivityLibraryPurge   = "library.purge"
+	// ActivityProfileEntryPIN and ActivityProfileRevealPIN audit setting or
+	// clearing one of a Profile's PINs. They carry the Profile id in TargetID
+	// only — never the PIN or its grid.
+	ActivityProfileEntryPIN  = "profile.entry_pin"
+	ActivityProfileRevealPIN = "profile.reveal_pin"
 	// ActivityAccessSchedule audits a managed Profile's access-schedule write.
 	// It carries the Profile id in TargetID only —
 	// never the window contents.

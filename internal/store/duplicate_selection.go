@@ -44,9 +44,12 @@ func (s *Store) SelectedDuplicateClusters(ctx context.Context, libraryID Library
 		return nil, ValidationError("unknown library")
 	}
 
+	// Strict, as the merge these clusters lead to is.
+	certClause, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
 	selectedValues, selectedArgs := mediaIDValues(selected)
 	args := append([]any{}, selectedArgs...)
-	args = append(args, libraryID)
+	args = append(append(args, libraryID), certArgs...)
+	args = append(append(args, libraryID), certArgs...)
 	rows, err := s.catalogR.QueryContext(ctx, `
 		WITH selected(id) AS (VALUES `+selectedValues+`),
 		selected_hash(hash) AS (
@@ -55,17 +58,17 @@ func (s *Store) SelectedDuplicateClusters(ctx context.Context, libraryID Library
 			JOIN media m ON m.id = s.id
 			JOIN media_file f ON f.media_id = m.id
 			WHERE m.library_id = ? AND m.trashed_at_ms IS NULL
-			  AND m.extra = 0 AND f.missing_at_ms IS NULL AND f.oshash <> ''
+			  AND m.extra = 0 AND f.missing_at_ms IS NULL AND f.oshash <> ''`+certClause+`
 		)
 		SELECT f.oshash, MIN(m.id)
 		FROM selected_hash sh
 		JOIN media_file f ON f.oshash = sh.hash AND f.missing_at_ms IS NULL
 		JOIN media m ON m.id = f.media_id
-		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL AND m.extra = 0
+		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL AND m.extra = 0`+certClause+`
 		GROUP BY f.oshash
 		HAVING COUNT(DISTINCT m.id) > 1
 		ORDER BY f.oshash
-	`, append(args, libraryID)...)
+	`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +97,7 @@ func (s *Store) SelectedDuplicateClusters(ctx context.Context, libraryID Library
 
 	survivorValues, survivorArgs := mediaIDValues(survivors)
 	membershipArgs := append([]any{}, survivorArgs...)
-	membershipArgs = append(membershipArgs, libraryID)
+	membershipArgs = append(append(membershipArgs, libraryID), certArgs...)
 	rows, err = s.catalogR.QueryContext(ctx, `
 		WITH survivor(id) AS (VALUES `+survivorValues+`)
 		SELECT s.id, m.id
@@ -104,7 +107,7 @@ func (s *Store) SelectedDuplicateClusters(ctx context.Context, libraryID Library
 		JOIN media_file f ON f.oshash = sf.oshash
 		  AND f.missing_at_ms IS NULL AND f.oshash <> ''
 		JOIN media m ON m.id = f.media_id
-		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL AND m.extra = 0
+		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL AND m.extra = 0`+certClause+`
 		GROUP BY s.id, m.id
 		ORDER BY s.id, m.id
 	`, membershipArgs...)

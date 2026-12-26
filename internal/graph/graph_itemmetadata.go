@@ -105,6 +105,7 @@ func (h *Handler) editMediaMetadata(ctx context.Context, scope auth.Scope, req r
 		return MediaMetadataInfo{}, err
 	}
 	h.logMediaActivity(ctx, scope, store.ActivityMediaMetadataEdit, mediaID)
+	h.writeTagsOnEdit(ctx, scope, []store.MediaID{mediaID}, "")
 	return h.mediaMetadataInfo(ctx, scope, mediaID)
 }
 

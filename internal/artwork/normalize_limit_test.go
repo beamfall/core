@@ -3,6 +3,8 @@ package artwork
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -67,5 +69,75 @@ func TestNormalizeArtworkConcurrencyIsBounded(t *testing.T) {
 	}
 	if got, peak := scaler.calls.Load(), scaler.peak.Load(); got != callers || peak != maxConcurrentNormalizations {
 		t.Fatalf("normalization calls=%d peak=%d, want %d calls at peak %d", got, peak, callers, maxConcurrentNormalizations)
+	}
+}
+
+func TestFFmpegConcurrencyIsBoundedInDerivativeLocked(t *testing.T) {
+	scaler := &gatedScaler{started: make(chan struct{}), release: make(chan struct{})}
+	svc := NewService(nil, scaler, t.TempDir())
+	const callers = 3 * maxConcurrentFFmpeg
+	originals := make([]string, callers)
+	for i := range callers {
+		p := filepath.Join(t.TempDir(), "poster.jpg")
+		if err := os.WriteFile(p, []byte("src"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		originals[i] = p
+	}
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Go(func() {
+			_, _ = svc.derivativeLocked(t.Context(), originals[i], "owner", SlotPoster, "w320", unguardedArtwork)
+		})
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(scaler.release) }) }
+	defer func() { release(); wg.Wait() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for scaler.inFlight.Load() < maxConcurrentFFmpeg {
+		if time.Now().After(deadline) {
+			t.Fatalf("in-flight ffmpeg = %d, want %d", scaler.inFlight.Load(), maxConcurrentFFmpeg)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := scaler.calls.Load(); got != maxConcurrentFFmpeg {
+		t.Fatalf("ffmpeg started while slots full = %d, want %d", got, maxConcurrentFFmpeg)
+	}
+	release()
+	wg.Wait()
+	if got, peak := scaler.calls.Load(), scaler.peak.Load(); got != callers || peak != maxConcurrentFFmpeg {
+		t.Fatalf("ffmpeg calls=%d peak=%d, want %d at peak %d", got, peak, callers, maxConcurrentFFmpeg)
+	}
+}
+
+func TestImportEntityPosterNormalizesBeforeEntityPosterMu(t *testing.T) {
+	scaler := &gatedScaler{started: make(chan struct{}), release: make(chan struct{})}
+	svc := NewService(nil, scaler, t.TempDir())
+	done := make(chan error, 1)
+	go func() {
+		done <- svc.ImportEntityPoster(t.Context(), "entity-a", []byte("img"))
+	}()
+	select {
+	case <-scaler.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ImportEntityPoster did not start normalizeArtwork")
+	}
+	// entityPosterMu must NOT be held while normalizeArtwork is running.
+	acquired := make(chan struct{})
+	go func() {
+		svc.entityPosterMu.Lock()
+		close(acquired)
+		svc.entityPosterMu.Unlock()
+	}()
+	select {
+	case <-acquired:
+	case <-time.After(2 * time.Second):
+		close(scaler.release)
+		t.Fatal("entityPosterMu was held while normalizeArtwork was in flight")
+	}
+	close(scaler.release)
+	if err := <-done; err != nil {
+		t.Fatalf("ImportEntityPoster = %v", err)
 	}
 }

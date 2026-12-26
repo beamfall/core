@@ -47,3 +47,25 @@ func recoveryCatalog(t *testing.T, dataDir string) *sql.DB {
 	}
 	return db
 }
+
+// ExecCatalog runs one statement against dataDir's catalog.
+func ExecCatalog(t *testing.T, dataDir, statement string) {
+	t.Helper()
+	db := recoveryCatalog(t, dataDir)
+	defer db.Close()
+	if _, err := db.Exec(statement); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// CountCatalog returns the single number query selects from dataDir's catalog.
+func CountCatalog(t *testing.T, dataDir, query string) int {
+	t.Helper()
+	db := recoveryCatalog(t, dataDir)
+	defer db.Close()
+	var count int
+	if err := db.QueryRow(query).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}

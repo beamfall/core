@@ -21,7 +21,9 @@ func readRevealHash(t *testing.T, st *Store, id ProfileID) string {
 
 func TestSetProfileRevealPINEnrollmentPolicy(t *testing.T) {
 	st := openSeeded(t)
-	testPINEnrollmentPolicy(t, st.SetProfileRevealPIN, st.VerifyRevealPIN)
+	testPINEnrollmentPolicy(t, st.SetProfileRevealPIN, func(ctx context.Context, id ProfileID, pin string) error {
+		return st.VerifyRevealPIN(ctx, id, "", pin)
+	})
 }
 
 func TestSetProfileRevealPINRefusesManagedProfileWithWeakPIN(t *testing.T) {
@@ -45,7 +47,7 @@ func TestSetRevealPINSaltsPerProfile(t *testing.T) {
 		t.Fatalf("CreateProfile Bravo: %v", err)
 	}
 
-	const pin = "2468"
+	const pin = "246810"
 	if err := st.SetProfileRevealPIN(ctx, a.ID, pin); err != nil {
 		t.Fatalf("SetProfileRevealPIN Alpha: %v", err)
 	}
@@ -82,7 +84,7 @@ func TestVerifyRevealPINLegacyUpgradePreservesConcurrentRotation(t *testing.T) {
 		close(derived)
 		<-resume
 	})
-	go func() { verified <- st.VerifyRevealPIN(verifyCtx, profileID, oldPIN) }()
+	go func() { verified <- st.VerifyRevealPIN(verifyCtx, profileID, "", oldPIN) }()
 	select {
 	case <-derived:
 	case err := <-verified:
@@ -94,10 +96,10 @@ func TestVerifyRevealPINLegacyUpgradePreservesConcurrentRotation(t *testing.T) {
 	if rotationErr != nil || verificationErr != nil {
 		t.Fatalf("rotation: %v, concurrent verification: %v", rotationErr, verificationErr)
 	}
-	if err := st.VerifyRevealPIN(ctx, profileID, newPIN); err != nil {
+	if err := st.VerifyRevealPIN(ctx, profileID, "", newPIN); err != nil {
 		t.Fatalf("concurrent rotation was overwritten: %v", err)
 	}
-	if err := st.VerifyRevealPIN(ctx, profileID, oldPIN); !errors.Is(err, ErrRevealPINMismatch) {
+	if err := st.VerifyRevealPIN(ctx, profileID, "", oldPIN); !errors.Is(err, ErrRevealPINMismatch) {
 		t.Fatalf("old PIN after rotation: %v, want ErrRevealPINMismatch", err)
 	}
 }
@@ -110,14 +112,14 @@ func TestVerifyRevealPINCorrectAndWrong(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProfile: %v", err)
 	}
-	if err := st.SetProfileRevealPIN(ctx, p.ID, "4242"); err != nil {
+	if err := st.SetProfileRevealPIN(ctx, p.ID, "424290"); err != nil {
 		t.Fatalf("SetProfileRevealPIN: %v", err)
 	}
 
-	if err := st.VerifyRevealPIN(ctx, p.ID, "4242"); err != nil {
+	if err := st.VerifyRevealPIN(ctx, p.ID, "", "424290"); err != nil {
 		t.Fatalf("VerifyRevealPIN correct PIN: got %v, want nil", err)
 	}
-	if err := st.VerifyRevealPIN(ctx, p.ID, "0000"); !errors.Is(err, ErrRevealPINMismatch) {
+	if err := st.VerifyRevealPIN(ctx, p.ID, "", "0000"); !errors.Is(err, ErrRevealPINMismatch) {
 		t.Fatalf("VerifyRevealPIN wrong PIN: got %v, want ErrRevealPINMismatch", err)
 	}
 }
@@ -145,7 +147,7 @@ func TestVerifyRevealPINUpgradesLegacySHA256(t *testing.T) {
 	}
 
 	// A correct PIN against the legacy verifier must verify...
-	if err := st.VerifyRevealPIN(ctx, p.ID, pin); err != nil {
+	if err := st.VerifyRevealPIN(ctx, p.ID, "", pin); err != nil {
 		t.Fatalf("VerifyRevealPIN legacy correct PIN: got %v, want nil", err)
 	}
 	// ...and the verifier must be upgraded in place to the argon2id scheme.
@@ -157,10 +159,10 @@ func TestVerifyRevealPINUpgradesLegacySHA256(t *testing.T) {
 		t.Fatal("stored hash unchanged after verify — upgrade-on-verify did not run")
 	}
 	// The upgraded verifier must still accept the same PIN and reject others.
-	if err := st.VerifyRevealPIN(ctx, p.ID, pin); err != nil {
+	if err := st.VerifyRevealPIN(ctx, p.ID, "", pin); err != nil {
 		t.Fatalf("VerifyRevealPIN after upgrade: got %v, want nil", err)
 	}
-	if err := st.VerifyRevealPIN(ctx, p.ID, "0001"); !errors.Is(err, ErrRevealPINMismatch) {
+	if err := st.VerifyRevealPIN(ctx, p.ID, "", "0001"); !errors.Is(err, ErrRevealPINMismatch) {
 		t.Fatalf("VerifyRevealPIN wrong PIN after upgrade: got %v, want ErrRevealPINMismatch", err)
 	}
 }

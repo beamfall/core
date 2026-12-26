@@ -19,7 +19,7 @@ import (
 // ownerDataDir returns a data directory whose store has an owner Profile.
 func ownerDataDir(t *testing.T) (string, store.ProfileID) {
 	t.Helper()
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	ctx := context.Background()
 	st, err := store.Open(ctx, dataDir, store.Options{})
 	if err != nil {

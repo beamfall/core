@@ -92,6 +92,10 @@ func (s *Server) groupCalibrate(w http.ResponseWriter, r *http.Request) {
 		writeScopeError(w, r, err, "invalid session")
 		return
 	}
+	if scope.IsScopedKey() {
+		writeError(w, r, http.StatusForbidden, "group calibration is not available to API keys")
+		return
+	}
 	if scope.ProfileID == "" {
 		writeError(w, r, http.StatusForbidden, "a profile session is required to calibrate")
 		return

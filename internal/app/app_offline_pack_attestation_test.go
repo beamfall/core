@@ -5,10 +5,25 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/beamfall/core/internal/capabilities"
 )
+
+func TestOfflinePackAttestationVerifierRequiresAndroidAllowlist(t *testing.T) {
+	for _, config := range []string{"", "malformed"} {
+		t.Setenv(androidAttestAllowedAppsEnv, config)
+		verifier, err := offlinePackAttestationVerifier(nil, slog.Default(), nil, nil, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = verifier.VerifyDeviceKey(t.Context(), "device", nil, []byte{0x30})
+		if err == nil || !strings.Contains(err.Error(), "android key attestation is not configured") {
+			t.Fatalf("allowlist %q failed to disable Android registration: %v", config, err)
+		}
+	}
+}
 
 func TestOfflinePackAttestationVerifierApplePolicy(t *testing.T) {
 	prevVersion := capabilities.ReleaseVersion
@@ -47,7 +62,7 @@ func TestOfflinePackAttestationVerifierApplePolicy(t *testing.T) {
 	t.Run("empty app IDs fails closed on Apple attestation", func(t *testing.T) {
 		capabilities.ReleaseVersion = "development"
 		t.Setenv(appleAttestAllowedAppIDsEnv, "")
-		verifier, err := offlinePackAttestationVerifier(nil, slog.Default())
+		verifier, err := offlinePackAttestationVerifier(nil, slog.Default(), nil, nil, "", "")
 		if err != nil {
 			t.Fatalf("offlinePackAttestationVerifier startup failed: %v", err)
 		}

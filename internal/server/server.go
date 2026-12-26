@@ -115,48 +115,50 @@ type Server struct {
 	seedVersion         string
 	// capsMu guards capabilities and sourceOfferURL, which an operator flip
 	// re-publishes while /health and /source read them.
-	capsMu             sync.RWMutex
-	capabilities       []string
-	sourceOfferURL     string
-	oidcStartLimiter   *fixedWindowLimiter
-	moderationLimiter  *fixedWindowLimiter
-	ffmpegSourceDir    string
-	proxyTee           http.HandlerFunc
-	liveTune           http.HandlerFunc
-	liveRead           bool
-	remoteArtwork      RemoteArtworkServer
-	packAuthority      http.HandlerFunc
-	packManifest       http.HandlerFunc
-	packContent        http.HandlerFunc
-	packKey            http.HandlerFunc
-	packStatus         http.HandlerFunc
-	moderation         *moderation.Service
-	observability      ObservabilityController
-	baseURL            *url.URL
-	knownProxies       *KnownProxies
-	artworkImport      ArtworkImporter
-	artworkApply       artworkApplyStore
-	folderArtwork      folderArtworkStore
-	mediaUploadPlanner MediaUploadPlanner
-	mediaUploads       mediaUploadStore
-	subscriptionExport subscriptionExportStore
-	subscriptionSealed func(store.LibraryID) bool
-	profilePictures    profilePictureStore
-	oidc               *OIDCController
-	compat             *compatState
-	devBuilds          *devBuildsFile
-	compatRefusalDir   string
-	deviceSurfaces     deviceSurfaceStore
-	deviceBuilds       deviceBuildStore
-	playerCommanded    playerCommandedMediaStore
-
+	capsMu               sync.RWMutex
+	capabilities         []string
+	sourceOfferURL       string
+	oidcStartLimiter     *fixedWindowLimiter
+	moderationLimiter    *fixedWindowLimiter
+	ffmpegSourceDir      string
+	proxyTee             http.HandlerFunc
+	liveTune             http.HandlerFunc
+	liveRead             bool
+	remoteArtwork        RemoteArtworkServer
+	packAuthority        http.HandlerFunc
+	packManifest         http.HandlerFunc
+	packContent          http.HandlerFunc
+	packKey              http.HandlerFunc
+	packStatus           http.HandlerFunc
+	packTransferMint     http.HandlerFunc
+	packTransferGet      http.HandlerFunc
+	packAttestChallenge  http.HandlerFunc
+	packDeviceKey        http.HandlerFunc
+	moderation           *moderation.Service
+	observability        ObservabilityController
+	baseURL              *url.URL
+	knownProxies         *KnownProxies
+	artworkImport        ArtworkImporter
+	artworkApply         artworkApplyStore
+	folderArtwork        folderArtworkStore
+	mediaUploadPlanner   MediaUploadPlanner
+	mediaUploads         mediaUploadStore
+	subscriptionExport   subscriptionExportStore
+	subscriptionSealed   func(store.LibraryID) bool
+	profilePictures      profilePictureStore
+	oidc                 *OIDCController
+	compat               *compatState
+	devBuilds            *devBuildsFile
+	compatRefusalDir     string
+	deviceSurfaces       deviceSurfaceStore
+	deviceBuilds         deviceBuildStore
+	playerCommanded      playerCommandedMediaStore
+	prewarmConfigs       prewarmConfigStore
+	prewarmEnvMode       string
 	notificationServices notificationServiceStore
 	serviceSignupLimit   *fixedWindowLimiter
 	serviceSignupTotal   *fixedWindowLimiter
 	servicePublishLimit  *fixedWindowLimiter
-
-	prewarmConfigs prewarmConfigStore
-	prewarmEnvMode string
 	// eventStreams counts open /api/events and /v1/events streams for the
 	// per-principal cap and the open-streams gauge.
 	eventStreams eventStreamState
@@ -526,6 +528,12 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodGet, "/api/pack/content/", reveal.ContentBytes, s.packContentStream)
 	s.handle(http.MethodGet, "/api/pack/key/", reveal.ContentBytes, s.packKeyStream)
 	s.handle(http.MethodGet, "/api/pack/status/", reveal.ContentJSON, s.packStatusStream)
+	// Range-resumable download leases (CORE-5053): an enrolled device session mints a
+	// grant for one Part, and a background transfer presents it in the path.
+	s.handle(http.MethodPost, "/api/pack/transfer", reveal.ContentJSON, s.packTransferMintStream)
+	s.handle(http.MethodGet, "/api/pack/transfer/", reveal.ContentBytes, s.packTransferStream)
+	s.handle(http.MethodPost, "/api/pack/attestation-challenge", reveal.ContentJSON, s.packAttestationChallengeStream)
+	s.handle(http.MethodPost, "/api/pack/device-key", reveal.ContentJSON, s.packDeviceKeyStream)
 	// Process-root convenience redirect: exact-root only. First-run
 	// setup branching remains inside the Core Web UI after GET /api/setup.
 	s.handle(http.MethodGet, "/{$}", "", func(w http.ResponseWriter, r *http.Request) {
@@ -1066,6 +1074,51 @@ func (s *Server) packKeyStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.packKey(w, r)
+}
+
+// SetPackTransferHandlers wires the Offline Pack download-lease and attestation
+// challenge routes: the mint (POST /api/pack/transfer), the lease read
+// (GET|HEAD /api/pack/transfer/<grant>), the attestation challenge nonce issuer
+// (POST /api/pack/attestation-challenge), and verified device key registration
+// (POST /api/pack/device-key). Like SetPackHandlers, the routes are always
+// mounted and answer 503 until wired.
+func (s *Server) SetPackTransferHandlers(mint, transfer, attestationChallenge, deviceKey http.HandlerFunc) {
+	s.packTransferMint = mint
+	s.packTransferGet = transfer
+	s.packAttestChallenge = attestationChallenge
+	s.packDeviceKey = deviceKey
+}
+
+func (s *Server) packTransferMintStream(w http.ResponseWriter, r *http.Request) {
+	if s.packTransferMint == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "offline pack unavailable")
+		return
+	}
+	s.packTransferMint(w, r)
+}
+
+func (s *Server) packTransferStream(w http.ResponseWriter, r *http.Request) {
+	if s.packTransferGet == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "offline pack unavailable")
+		return
+	}
+	s.packTransferGet(w, r)
+}
+
+func (s *Server) packAttestationChallengeStream(w http.ResponseWriter, r *http.Request) {
+	if s.packAttestChallenge == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "offline pack unavailable")
+		return
+	}
+	s.packAttestChallenge(w, r)
+}
+
+func (s *Server) packDeviceKeyStream(w http.ResponseWriter, r *http.Request) {
+	if s.packDeviceKey == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "offline pack unavailable")
+		return
+	}
+	s.packDeviceKey(w, r)
 }
 
 func (s *Server) packStatusStream(w http.ResponseWriter, r *http.Request) {
@@ -1662,6 +1715,10 @@ func (s *Server) playbackInfo(w http.ResponseWriter, r *http.Request) {
 		writePlaybackScopeError(w, r, err)
 		return
 	}
+	if scope.IsScopedKey() {
+		writeError(w, r, http.StatusForbidden, "playback is not available to API keys")
+		return
+	}
 	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
 		return
 	}
@@ -1706,6 +1763,10 @@ func (s *Server) playbackPrewarm(w http.ResponseWriter, r *http.Request) {
 		writePlaybackScopeError(w, r, err)
 		return
 	}
+	if scope.IsScopedKey() {
+		writeError(w, r, http.StatusForbidden, "playback prewarm is not available to API keys")
+		return
+	}
 	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
 		return
 	}
@@ -1723,6 +1784,10 @@ func (s *Server) resolvePlayerSpec(w http.ResponseWriter, r *http.Request) {
 	scope, err := s.auth.ScopeFromRequest(r.Context(), r)
 	if err != nil {
 		writePlaybackScopeError(w, r, err)
+		return
+	}
+	if scope.IsScopedKey() {
+		writeError(w, r, http.StatusForbidden, "playback is not available to API keys")
 		return
 	}
 	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
@@ -1757,6 +1822,10 @@ func (s *Server) previewInfo(w http.ResponseWriter, r *http.Request) {
 	scope, err := s.auth.ScopeFromRequest(r.Context(), r)
 	if err != nil {
 		writePlaybackScopeError(w, r, err)
+		return
+	}
+	if scope.IsScopedKey() {
+		writeError(w, r, http.StatusForbidden, "playback is not available to API keys")
 		return
 	}
 	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {

@@ -3,6 +3,7 @@ package encderiv
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -595,5 +596,32 @@ func TestEndpointTokenIsFreshPerJobAndLoopbackOnly(t *testing.T) {
 	want := "http://127.0.0.1:" + strconv.Itoa(a.ep.Port()) + "/" + a.ep.token + "/" + sourcePath
 	if a.ep.URL() != want {
 		t.Fatal("URL is not the loopback source path under the token")
+	}
+}
+
+// TestEndpointPeerGoneRefusesWithoutFailingTheJob: a client that hung up
+// before its socket could be checked (the transcoder aborts a Range read to
+// seek) is refused, but nothing says a foreign process sent it, so the job
+// lives; a confirmed foreign socket still fails it.
+func TestEndpointPeerGoneRefusesWithoutFailingTheJob(t *testing.T) {
+	gone := newEndpointFixture(t, testPayload(100), 100, func(netip.AddrPort, netip.AddrPort) error {
+		return fmt.Errorf("lookup: %w", errPeerGone)
+	})
+	got := gone.do(t, http.MethodGet, gone.sourcePath(), nil)
+	if got.status != http.StatusForbidden || gone.source.opens.Load() != 0 {
+		t.Fatalf("status %d, opens %d; want 403 with the source unread", got.status, gone.source.opens.Load())
+	}
+	if err := gone.ep.Err(); err != nil {
+		t.Fatalf("an aborted request failed the job: %v", err)
+	}
+	select {
+	case <-gone.ep.Failed():
+		t.Fatal("an aborted request closed the failure channel")
+	default:
+	}
+
+	foreign := newEndpointFixture(t, testPayload(100), 100, func(netip.AddrPort, netip.AddrPort) error { return errForbidden })
+	if got := foreign.do(t, http.MethodGet, foreign.sourcePath(), nil); got.status != http.StatusForbidden || !errors.Is(foreign.ep.Err(), errForbidden) {
+		t.Fatalf("foreign socket: status %d, Err() %v; want 403 and errForbidden", got.status, foreign.ep.Err())
 	}
 }

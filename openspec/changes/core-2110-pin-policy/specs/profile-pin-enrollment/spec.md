@@ -2,16 +2,16 @@
 
 ### Requirement: Profile entry and Reveal PIN enrollment screens weak credentials
 
-For an eligible Profile, the server SHALL require at least four letters or decimal digits to enroll or rotate an entry or Reveal PIN. It SHALL reject PINs consisting entirely of one repeated character or consecutive ascending or descending digits. Digit runs SHALL use steps of one without wrapping from 9 to 0 or 0 to 9. A GraphQL request rejected for PIN strength SHALL return `INVALID` without replacing the stored verifier.
+For an eligible Profile, the server SHALL require at least six letters or decimal digits to enroll or rotate an entry or Reveal PIN. It SHALL reject PINs consisting entirely of one repeated character or consecutive ascending or descending digits. Digit runs SHALL use steps of one without wrapping from 9 to 0 or 0 to 9. A GraphQL request rejected for PIN strength SHALL return `INVALID` without replacing the stored verifier.
 
 #### Scenario: New PINs meet the enrollment policy
 
-- **WHEN** an authorized caller sets either PIN to `2468` or `Ab42x7`
+- **WHEN** an authorized caller sets either PIN to `246824` or `Ab42x7`
 - **THEN** the server accepts the new PIN
 
 #### Scenario: New PINs fail the enrollment policy
 
-- **WHEN** an authorized caller sets either PIN to `7`, `1111`, `aaaa`, `1234`, `4321`, or `9876`
+- **WHEN** an authorized caller sets either PIN to `7`, `2468`, `111111`, `aaaaaa`, `123456`, or `987654`
 - **THEN** the server returns `INVALID` and leaves any previous PIN usable
 
 ### Requirement: Profile eligibility precedes PIN strength validation

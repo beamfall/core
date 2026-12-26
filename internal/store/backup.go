@@ -798,6 +798,9 @@ func RestoreBackupWithOptions(ctx context.Context, manifestPath string, dataDir 
 	if err := restoreInto(ctx, filepath.Join(stageDir, "db"), manifest); err != nil {
 		return report, err
 	}
+	if err := bumpRestoredOfflinePackBackupGeneration(ctx, filepath.Join(stageDir, "db", "catalog.db")); err != nil {
+		return report, fmt.Errorf("bump restored offline pack backup generation: %w", err)
+	}
 	reconciliation, warnings := reconcileCatalogMediaReferences(
 		ctx,
 		filepath.Join(stageDir, "db", "catalog.db"),

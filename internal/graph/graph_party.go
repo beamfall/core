@@ -382,7 +382,9 @@ func (h *Handler) partyScreenPlaybackFilters(ctx context.Context, partySessionID
 }
 
 func (h *Handler) partyHostFilter(ctx context.Context, scope auth.Scope) (store.LibraryFilter, error) {
-	return h.sealedFilter(ctx, scope.LibraryFilter())
+	filter := scope.LibraryFilter()
+	filter.Revealed = false
+	return h.sealedFilter(ctx, filter)
 }
 
 // partySessionRead resolves partySession: the caller's live session or null.

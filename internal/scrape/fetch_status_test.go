@@ -22,19 +22,28 @@ func TestFetchDocumentLimitedClassifiesRefusals(t *testing.T) {
 		{http.StatusTooManyRequests, false, true},
 		{http.StatusServiceUnavailable, false, false},
 	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(tc.code)
-		}))
-		_, _, err := New(WithInsecureLoopback()).FetchDocumentLimited(context.Background(), srv.URL+"/doc", nil, 1<<10, func() error { return nil })
-		srv.Close()
-		if err == nil {
-			t.Fatalf("status %d: want an error", tc.code)
-		}
-		if got := errors.Is(err, ErrDocumentUnauthorized); got != tc.unauthorized {
-			t.Fatalf("status %d: unauthorized = %v, want %v (%v)", tc.code, got, tc.unauthorized, err)
-		}
-		if got := errors.Is(err, ErrDocumentThrottled); got != tc.throttled {
-			t.Fatalf("status %d: throttled = %v, want %v (%v)", tc.code, got, tc.throttled, err)
+		// The body of an error page never hides its status.
+		for name, body := range map[string]func(http.ResponseWriter){
+			"empty":     func(w http.ResponseWriter) { w.WriteHeader(tc.code) },
+			"oversized": func(w http.ResponseWriter) { w.WriteHeader(tc.code); _, _ = w.Write(make([]byte, 4<<10)) },
+			"cut off": func(w http.ResponseWriter) {
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(tc.code)
+				_, _ = w.Write([]byte("short"))
+			},
+		} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { body(w) }))
+			_, _, err := New(WithInsecureLoopback()).FetchDocumentLimited(context.Background(), srv.URL+"/doc", nil, 1<<10, func() error { return nil })
+			srv.Close()
+			if err == nil {
+				t.Fatalf("status %d, %s body: want an error", tc.code, name)
+			}
+			if got := errors.Is(err, ErrDocumentUnauthorized); got != tc.unauthorized {
+				t.Fatalf("status %d, %s body: unauthorized = %v, want %v (%v)", tc.code, name, got, tc.unauthorized, err)
+			}
+			if got := errors.Is(err, ErrDocumentThrottled); got != tc.throttled {
+				t.Fatalf("status %d, %s body: throttled = %v, want %v (%v)", tc.code, name, got, tc.throttled, err)
+			}
 		}
 	}
 }

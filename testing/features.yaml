@@ -244,7 +244,7 @@ features:
       ipad: CORE-4393
       macos: CORE-4759
       windows: CORE-4759
-    graphql: [reveal, setLibraryRestricted, setRevealPin]
+    graphql: [profilePinGrid, reveal, setLibraryRestricted, setRevealPin]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -977,7 +977,7 @@ features:
     area: manage
     summary: Bulk edit with dry-run envelope + batch undo.
     adr: ["0009"]
-    graphql: [bulkEditApply, bulkEditPreview, undoBatch]
+    graphql: [bulkEditApply, bulkEditPreview, recentBatches, undoBatch]
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
@@ -1004,7 +1004,7 @@ features:
       ipad: CORE-4384
       macos: CORE-4413
       windows: CORE-4759
-    graphql: [previewManagedMediaMove, moveManagedMedia, createManagedFolder, deleteManagedPath, importManagedFile, moveManagedPath, organizeApply, organizePreview, renameManagedPath, restoreManagedPath]
+    graphql: [auditLibraryDiskHygiene, fileManagementPolicy, filePlanApply, filePlanPreview, libraryFileManagementPolicy, parseFilenamesApply, parseFilenamesPreview, setFileManagementPolicy, setLibraryFileManagementPolicy, previewManagedMediaMove, moveManagedMedia, createManagedFolder, deleteManagedPath, importManagedFile, moveManagedPath, organizeApply, organizePreview, renameManagedPath, restoreManagedPath]
     release:
       web: "1.0"
       ipad: "1.0"

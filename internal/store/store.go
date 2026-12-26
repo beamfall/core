@@ -64,6 +64,19 @@ func ProfileEntryAttemptKey(profile ProfileID, device DeviceID) string {
 	return string(profile) + ":" + string(device)
 }
 
+// ProfileEntryGlobalAttemptKey names the per-Profile throttle lane shared by
+// every Device, so rotating Devices cannot reset a PIN guess budget. The
+// "profile:" prefix cannot collide with a "<profile>:<device>" lane.
+func ProfileEntryGlobalAttemptKey(profile ProfileID) string {
+	return "profile:" + string(profile)
+}
+
+// ProfileEntryAttemptKeys is every lane a PIN attempt from a Device must
+// reserve: the per-(Profile, Device) lane and the global per-Profile lane.
+func ProfileEntryAttemptKeys(profile ProfileID, device DeviceID) []string {
+	return []string{ProfileEntryAttemptKey(profile, device), ProfileEntryGlobalAttemptKey(profile)}
+}
+
 // ValidationError rejects a caller-supplied value or reference: a bad
 // argument, a missing required field, or an unknown row the caller named.
 // The message is stable and safe to surface to clients verbatim — internal
@@ -416,6 +429,7 @@ type Device struct {
 	PlayerProfileID         ProfileID
 	PlayerDisplayName       string
 	PlayerBindingGeneration int
+	OIDCSubjectKey          string
 }
 
 // DeviceSurface is the persisted first-party client surface bound to a device.
@@ -698,6 +712,9 @@ type MediaFile struct {
 	// "not recorded" and never matches a real stat.
 	SizeBytes int64
 	ModTime   time.Time
+	// Device is the recorded stat_device (0 when unknown). Scans use it to tell
+	// which files were last seen on the same drive.
+	Device int64
 }
 
 // ImportMediaFile is a file-plane import request resolved by content identity.
@@ -1213,6 +1230,8 @@ type CertificationConstraint struct {
 // Store is the single SQL-backed catalog and events state owner.
 type Store struct {
 	mu sync.RWMutex
+	// scanProbes backs ScanProbeCache.
+	scanProbes sync.Map
 	// health latches catalog/events corruption (CORE-0483); see sqliteHealth.
 	health *sqliteHealth
 	// liveIdentityMu serializes first-use key provisioning, lineup identity
@@ -1254,6 +1273,13 @@ type Store struct {
 	// partySubtitler renders party entry subtitles from each Library
 	// plugin's MediaSubtitle template; see SetPartySubtitler.
 	partySubtitler atomic.Pointer[PartySubtitler]
+	// fileMgmtResolver looks up what a plugin contributes to file management; see SetFileManagementResolver.
+	fileMgmtResolver atomic.Pointer[FileManagementResolver]
+	// embeddedTagWrites lets a tag write change a media file itself. It is off:
+	// reviews keep finding ways a write can damage one, and a damaged file is
+	// lost for good. Tags still go to separate files beside the media. Only a
+	// test can turn it on, see AllowEmbeddedTagWritesForTest.
+	embeddedTagWrites atomic.Bool
 	// sessionBindMu holds Profile rebinds of every session (write lock) off
 	// while a write bound to a session's Profile checks the binding and
 	// commits (read lock); see RunWhileSessionBound. Take it before mu.
@@ -1282,6 +1308,8 @@ type Store struct {
 	offlinePackListHook func()
 	// libraryWriteCommitHook pauses a field lock immediately before commit in tests.
 	libraryWriteCommitHook func()
+	// unitFolderReadHook runs for each folder listed to resolve file units.
+	unitFolderReadHook func(dir string)
 	// operatorRelationWriteHook, when non-nil, fires inside an operator
 	// Media relation write after the visibility pre-check and before the
 	// write transaction opens. Test-only, like convertStepHook: it lets a
@@ -1937,7 +1965,13 @@ func (s *Store) RevokeDevice(ctx context.Context, id DeviceID) error {
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	return s.updateDeviceRevoked(ctx, id, true)
+	if err := s.updateDeviceRevoked(ctx, id, true); err != nil {
+		return err
+	}
+	// Retire the packs sealed to the Device (CORE-5052). The revoke itself has
+	// committed, so a failure here is left to the pack service's sweep.
+	_ = s.bumpOfflinePacksForDevice(ctx, id)
+	return nil
 }
 
 // SetDeviceRole changes an active Device's capability class.
@@ -2258,13 +2292,43 @@ func (s *Store) Session(ctx context.Context, id SessionID) (Session, error) {
 	return s.sessionSQL(ctx, id)
 }
 
+// IntegrationSessionID derives a public handle from a random 256-bit bearer.
+// Domain separation keeps the verifier out of scopes, listings and audits.
+func IntegrationSessionID(token string) SessionID {
+	id := sha256.Sum256([]byte("beamfall/integration-session-id/v1\x00" + token))
+	return SessionID("int_" + hex.EncodeToString(id[:]))
+}
+
+// VerifyIntegrationSession checks the verifier from the same row as the
+// session metadata. The caller still checks expiry and authorization.
+func (s *Store) VerifyIntegrationSession(ctx context.Context, token string) (Session, error) {
+	if len(token) != 64 {
+		return Session{}, ErrSessionNotFound
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return Session{}, err
+	}
+	var stored []byte
+	session, err := readSessionWithHash(ctx, s.catalogR, IntegrationSessionID(token), &stored)
+	if err != nil {
+		return Session{}, err
+	}
+	digest := sha256.Sum256([]byte(token))
+	if session.Kind != SessionKindIntegration || subtle.ConstantTimeCompare(stored, digest[:]) != 1 {
+		return Session{}, ErrSessionNotFound
+	}
+	return session, nil
+}
+
 // CreateIntegrationSession rechecks Profile eligibility, inserts a keyless,
 // non-renewable integration Session, and settles its throttle reservation in
 // one transaction. Bounded admin setup sessions may be created before opt-in;
 // now is read inside that transaction so a setup window that closed while
 // waiting for the writer refuses the insert.
-func (s *Store) CreateIntegrationSession(ctx context.Context, session Session, requireOptIn bool, reservation AuthAttemptReservation, now func() time.Time) error {
-	if session.ID == "" || session.ProfileID == "" {
+func (s *Store) CreateIntegrationSession(ctx context.Context, session Session, token string, requireOptIn bool, reservation AuthAttemptReservation, now func() time.Time) error {
+	if len(token) != 64 || session.ID != IntegrationSessionID(token) || session.ProfileID == "" {
 		return ValidationError("integration session identity is required")
 	}
 	if session.Kind != SessionKindIntegration || session.DeviceID != "" {
@@ -2329,10 +2393,11 @@ func (s *Store) CreateIntegrationSession(ctx context.Context, session Session, r
 		return ValidationError("integration setup window has closed")
 	}
 	var inserted SessionID
+	digest := sha256.Sum256([]byte(token))
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes)
-		VALUES (?, NULL, ?, 0, ?, NULL, ?, ?) RETURNING id`,
-		session.ID, session.ProfileID, timeToMillis(session.ExpiresAt), SessionKindIntegration, scopes).Scan(&inserted); err != nil {
+		INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes, integration_token_hash)
+		VALUES (?, NULL, ?, 0, ?, NULL, ?, ?, ?) RETURNING id`,
+		session.ID, session.ProfileID, timeToMillis(session.ExpiresAt), SessionKindIntegration, scopes, digest[:]).Scan(&inserted); err != nil {
 		return err
 	}
 	for _, row := range reservation.rows {
@@ -4612,6 +4677,176 @@ func (s *Store) KeepMediaFilesPresentUnder(ctx context.Context, libraryID Librar
 	}
 	_, err = plane.writer.ExecContext(ctx, keepMediaFileCopiesPresentSQL, timeToMillis(seenAt.UTC()), path, low, high, libraryID)
 	return err
+}
+
+// FastPathSnapshot holds the read-only catalog state needed by the scan's
+// fast path to decide whether an unchanged file can skip ImportMediaFile.
+type FastPathSnapshot struct {
+	Media           Media
+	TitleIdentified bool
+	YearIdentified  bool
+	Extra           bool
+	VersionLabel    string
+	Sidecars        []MediaFileSidecarCaption
+	OK              bool
+	// PartOrdinal is the file's place among its Media's Parts, and PartCount
+	// the number of live Parts in the default Version.
+	PartOrdinal int
+	PartCount   int
+	// CopyOf is the path of the file row that a further copy belongs to.
+	CopyOf string
+}
+
+// FastPathMediaSnapshot reads the current Media, file VersionLabel, and
+// recorded sidecars for an unchanged fast-path file without opening a write
+// transaction.
+func (s *Store) FastPathMediaSnapshot(ctx context.Context, libraryID LibraryID, mediaID MediaID, path, fingerprint string, fromCopy bool) (FastPathSnapshot, error) {
+	if libraryID == "" || mediaID == "" || path == "" || fingerprint == "" {
+		return FastPathSnapshot{}, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return FastPathSnapshot{}, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return FastPathSnapshot{}, err
+	}
+	var snap FastPathSnapshot
+	var summary sql.NullString
+	var year sql.NullInt64
+	var titleID, yearID, extra int
+	err = plane.reader.QueryRowContext(ctx, `
+		SELECT id, library_id, title, summary, year, duration_seconds, container, codec, video_width, video_height, media_class, title_identified, year_identified, extra, multipart_duration_ms
+		FROM media
+		WHERE id = ? AND library_id = ? AND trashed_at_ms IS NULL
+	`, mediaID, libraryID).Scan(
+		&snap.Media.ID, &snap.Media.LibraryID, &snap.Media.Title, &summary, &year,
+		&snap.Media.DurationSeconds, &snap.Media.Container, &snap.Media.Codec,
+		&snap.Media.VideoWidth, &snap.Media.VideoHeight, &snap.Media.Class,
+		&titleID, &yearID, &extra, &snap.Media.MultiPartDurationMillis,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FastPathSnapshot{}, nil
+	}
+	if err != nil {
+		return FastPathSnapshot{}, err
+	}
+	snap.Media.Summary = summary.String
+	if year.Valid {
+		snap.Media.Year = int(year.Int64)
+	}
+	snap.TitleIdentified = titleID != 0
+	snap.YearIdentified = yearID != 0
+	snap.Extra = extra != 0
+
+	if fromCopy {
+		err = plane.reader.QueryRowContext(ctx, `
+			SELECT f.path FROM media_file_copy c
+			JOIN media_file f ON f.content_fingerprint = c.content_fingerprint AND f.missing_at_ms IS NULL
+			WHERE c.path = ? AND c.content_fingerprint = ? AND f.media_id = ?
+		`, path, fingerprint, mediaID).Scan(&snap.CopyOf)
+		if errors.Is(err, sql.ErrNoRows) {
+			return FastPathSnapshot{}, nil
+		}
+		if err != nil {
+			return FastPathSnapshot{}, err
+		}
+		sidecars, err := s.mediaFileCopySidecarsSQL(ctx, path)
+		if err != nil {
+			return FastPathSnapshot{}, err
+		}
+		snap.Sidecars = sidecars
+		snap.OK = true
+		return snap, nil
+	}
+
+	err = plane.reader.QueryRowContext(ctx, `
+		SELECT version_label, part_ordinal,
+		  (SELECT COUNT(*) FROM media_file p WHERE p.media_id = f.media_id AND p.version_label = '' AND p.missing_at_ms IS NULL)
+		FROM media_file f
+		WHERE media_id = ? AND path = ? AND content_fingerprint = ? AND missing_at_ms IS NULL
+	`, mediaID, path, fingerprint).Scan(&snap.VersionLabel, &snap.PartOrdinal, &snap.PartCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FastPathSnapshot{}, nil
+	}
+	if err != nil {
+		return FastPathSnapshot{}, err
+	}
+	sidecars, err := s.mediaFileSidecarCaptionsSQL(ctx, mediaID, fingerprint)
+	if err != nil {
+		return FastPathSnapshot{}, err
+	}
+	snap.Sidecars = sidecars
+	snap.OK = true
+	return snap, nil
+}
+
+// TouchMediaFilesLastSeen batches last_seen_at_ms updates for unchanged
+// fast-path files in a single catalog transaction without rewriting media,
+// provenance, FTS5, or events.db.
+func (s *Store) TouchMediaFilesLastSeen(ctx context.Context, libraryID LibraryID, paths []string, seenAt time.Time) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	if libraryID == "" {
+		return errors.New("library ID is required")
+	}
+	if seenAt.IsZero() {
+		return errors.New("seen time is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return err
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	seenMS := timeToMillis(seenAt.UTC())
+	const batchSize = 400
+	for start := 0; start < len(paths); start += batchSize {
+		end := min(start+batchSize, len(paths))
+		batch := paths[start:end]
+		placeholders := strings.Repeat("?,", len(batch)-1) + "?"
+
+		args := make([]any, 0, len(batch)+2)
+		args = append(args, seenMS)
+		for _, p := range batch {
+			args = append(args, filepath.Clean(p))
+		}
+		args = append(args, libraryID)
+
+		// #nosec G202 -- only fixed '?' markers are interpolated; all paths are bound.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE media_file
+			SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
+			WHERE missing_at_ms IS NULL
+			  AND path IN (`+placeholders+`)
+			  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
+		`, args...); err != nil {
+			return err
+		}
+		// #nosec G202 -- only fixed '?' markers are interpolated; all paths are bound.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE media_file_copy
+			SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
+			WHERE path IN (`+placeholders+`)
+			  AND content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+			    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
+		`, args...); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // MediaFingerprints returns the content-identity values for one Media item's

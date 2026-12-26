@@ -61,7 +61,7 @@ func FailureReason(err error) string {
 		return FailureDeviceAttestation
 	case errors.Is(err, ErrTranscode):
 		return FailureTranscode
-	case errors.Is(err, ErrItemTooLarge), errors.Is(err, ErrOriginalItemTooLarge), errors.Is(err, ErrBuildBudget):
+	case errors.Is(err, ErrItemTooLarge), errors.Is(err, ErrOriginalItemTooLarge), errors.Is(err, ErrBuildBudget), errors.Is(err, ErrStorageQuota), errors.Is(err, ErrStorageFull):
 		return FailureByteBound
 	case errors.Is(err, ErrManifestPartsUnsupported):
 		return FailurePartsUnsupported

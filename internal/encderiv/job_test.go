@@ -698,3 +698,85 @@ func TestSweepStagingRemovesOnlyStagingFiles(t *testing.T) {
 		t.Fatalf("sweeping a missing root: %v", err)
 	}
 }
+
+// TestRunSkipVerifyStageOmitsTheVerificationPass: a job that never reads the
+// digest skips the extra decrypting pass over its staging file, and its result
+// still opens to the exact final layout (every chunk authenticates as it is
+// read).
+func TestRunSkipVerifyStageOmitsTheVerificationPass(t *testing.T) {
+	fx, job := newJobFixture(t)
+	verified, err := Run(context.Background(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(verified.SHA256()) != sha256.Size {
+		t.Fatalf("a verified result has a %d-byte digest", len(verified.SHA256()))
+	}
+	want := readResult(t, verified)
+	if err := verified.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	job.SkipVerifyStage = true
+	reads := countStageOpens(t, fx)
+	result, err := Run(context.Background(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reads(); got != 0 {
+		t.Fatalf("the job opened its staging file %d times to verify it, want 0", got)
+	}
+	if result.SHA256() != nil {
+		t.Fatal("a result that skipped verification reports a digest it never computed")
+	}
+	if got := readResult(t, result); !bytes.Equal(got, want) || int64(len(got)) != result.Size() {
+		t.Fatalf("skipped-verification result is %d bytes (Size %d), want the verified result's %d identical bytes", len(got), result.Size(), len(want))
+	}
+	if err := result.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertNoFiles(t, fx.stageDir)
+}
+
+func readResult(t *testing.T, r *Result) []byte {
+	t.Helper()
+	reader, err := r.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// countStageOpens returns a function reporting how many verification passes
+// ran since the call, counted through verifyStageHook.
+func countStageOpens(t *testing.T, _ *jobFixture) func() int {
+	t.Helper()
+	var n atomic.Int32
+	old := verifyStageHook
+	verifyStageHook = func() { n.Add(1) }
+	t.Cleanup(func() { verifyStageHook = old })
+	return func() int { return int(n.Load()) }
+}
+
+// TestPerKindTTLsAreBoundedBelowTheDefault: a token's life is the slowest
+// honest run of its kind, so the short-lived kinds sit far below the 12h
+// default the callers used to share.
+func TestPerKindTTLsAreBoundedBelowTheDefault(t *testing.T) {
+	if SubtitleTTL >= AssetTTL || AssetTTL >= PrecomputeTTL || PrecomputeTTL >= DefaultTTL {
+		t.Fatalf("TTLs subtitle %v asset %v precompute %v default %v are not strictly ordered", SubtitleTTL, AssetTTL, PrecomputeTTL, DefaultTTL)
+	}
+	if LiveTTL > DefaultTTL || OfflinePackTTL > DefaultTTL {
+		t.Fatalf("live %v or offline pack %v outlive the default %v", LiveTTL, OfflinePackTTL, DefaultTTL)
+	}
+	// A job that names its own TTL keeps it; one that names none gets the default.
+	job := Job{TTL: PrecomputeTTL}
+	_ = job.normalize()
+	if job.TTL != PrecomputeTTL {
+		t.Fatalf("normalize changed a named TTL to %v", job.TTL)
+	}
+}

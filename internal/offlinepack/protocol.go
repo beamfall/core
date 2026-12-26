@@ -275,11 +275,25 @@ func VerifyStatus(token string, keys map[string]ed25519.PublicKey, grant GrantCl
 	return claims, ValidationDecision{Destroy: destroy}, nil
 }
 
+// canonicalJSON marshals v without HTML escaping, so the bytes a digest covers
+// match what a non-Go verifier serializes: encoding/json would rewrite &, < and
+// > as \u0026, \u003c and \u003e inside strings (CORE-5052). The encoder's
+// trailing newline is stripped.
+func canonicalJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
 func ManifestSHA256(binding ManifestBinding) (string, error) {
 	if err := validateManifestBinding(binding); err != nil {
 		return "", err
 	}
-	payload, err := json.Marshal(binding)
+	payload, err := canonicalJSON(binding)
 	if err != nil {
 		return "", err
 	}
@@ -305,7 +319,7 @@ func GrantScopeSHA256(claims GrantClaims) string {
 		claims.LibraryIDs, claims.DeviceEnrollmentID, claims.DeviceKeyThumbprint,
 		claims.ManifestRevision, claims.ManifestSHA256, claims.Rights,
 	}
-	payload, _ := json.Marshal(scope)
+	payload, _ := canonicalJSON(scope)
 	sum := sha256.Sum256(payload)
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }

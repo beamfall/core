@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -309,6 +310,14 @@ func (s *Store) appendMediaEventLocked(ctx context.Context, kind string, mediaID
 	}
 	now = normalizeTime(now)
 	return s.appendOutboxRow(ctx, timeToMillis(now), kind, OutboxAggregateMedia, mediaID, string(payloadJSON))
+}
+
+// announceUpdatedLocked tells clients that Media changed. The change is already
+// committed, so a failure only delays them to their next read.
+func (s *Store) announceUpdatedLocked(ctx context.Context, ids []MediaID, now time.Time) {
+	if err := s.appendMediaEventsLocked(ctx, MediaEventUpdated, ids, nil, now); err != nil {
+		slog.Warn("media outbox events append failed", "kind", MediaEventUpdated, "count", len(ids), "error", err)
+	}
 }
 
 // appendMediaEventsLocked is the batched form of appendMediaEventLocked: it

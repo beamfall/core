@@ -78,14 +78,33 @@ type ABIResponse struct {
 
 // ParseFilenameRequest encodes inputs for OpParseFilename.
 type ParseFilenameRequest struct {
-	Path  string         `json:"path"`
-	Probe sdk.ParseProbe `json:"probe"`
+	Path    string         `json:"path"`
+	Probe   sdk.ParseProbe `json:"probe"`
+	Context ParseContext   `json:"context,omitzero"`
+}
+
+type ParseContext struct {
+	DirectoryMediaFileCount sdk.DirectoryMediaFileCount `json:"directoryMediaFileCount,omitempty"`
+	FamilyScope             string                      `json:"familyScope,omitempty"`
+}
+
+type ParsedTextField struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+type ParsedField struct {
+	Name string    `json:"name"`
+	Text string    `json:"text,omitempty"`
+	Date time.Time `json:"date,omitzero"`
 }
 
 // ParseFilenameResponse encodes outputs for OpParseFilename.
 type ParseFilenameResponse struct {
-	Matched bool            `json:"matched"`
-	Parsed  sdk.ParsedMedia `json:"parsed"`
+	Matched          bool              `json:"matched"`
+	Parsed           sdk.ParsedMedia   `json:"parsed"`
+	MediaFields      []ParsedTextField `json:"mediaFields,omitempty"`
+	TypedMediaFields []ParsedField     `json:"typedMediaFields,omitempty"`
 }
 
 // ParseFilenameBatchRequest encodes inputs for OpParseFilenameBatch.

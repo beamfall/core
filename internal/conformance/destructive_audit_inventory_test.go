@@ -128,6 +128,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"EditPlayQueue":                           {},
 	"EditQueueItems":                          {},
 	"EffectivePluginConfigValues":             {},
+	"EmbeddedTagWrites":                       {}, // read-only: reports the tag write switch (CORE-5042)
 	"EncryptedLibraryBackupRotationArtifacts": {},
 	"EndPlayback":                             {},
 	"EngagementEventAggregateFor":             {},
@@ -261,6 +262,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"ProfileAccessWindows":                    {},
 	"ProfileAvatars":                          {},
 	"ProfileEntryPINsSet":                     {},
+	"ProfilePINGrid":                          {},
 	"ProfileIsOwner":                          {},
 	"ProfileRevealPINSet":                     {},
 	"Profiles":                                {},
@@ -455,4 +457,13 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"MediaNumericFields": {},
 	"ProfilePlayedMedia": {},
 	"StationEngagement":  {},
+	// Unified file management read-only helpers (ADR-0258).
+	"FilePlanPreview":             {},
+	"RecentBatches":               {},
+	"LibraryFileManagementPolicy": {},
+	"AuditLibraryDiskHygiene":     {},
+	"ParseFilenamesPreview":       {},
+	"MediaDiskTags":               {},
+	"ResolveFileUnit":             {},
+	"ResolveFileUnits":            {}, // read-only: lists the files beside each media file
 }

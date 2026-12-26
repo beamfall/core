@@ -38,6 +38,7 @@ import {
 import type { ActivityRecord } from "@/lib/graphql/activity";
 import type { DuplicateCopySet, TrashEntry, TrashMergeInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import { formatDateTime } from "../lib/schedule";
 
 // Trash policy + Activity undo (WEB-5L / ADR-0005 retention / ADR-0012 §11):
@@ -178,6 +179,7 @@ export function TrashPage() {
 
   return (
     <div className="space-y-4">
+      <LegacyPageWorkbenchBanner featureLabel={t("workbenchTrash")} query="filter=trash" />
       <ManageSection
         actions={
           <div className="flex flex-wrap items-center gap-2">

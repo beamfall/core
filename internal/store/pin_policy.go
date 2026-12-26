@@ -2,13 +2,13 @@ package store
 
 import "unicode"
 
-const invalidEnrollmentPIN = ValidationError("use at least 4 letters or digits. A PIN cannot be one repeated character or a run of consecutive digits")
+const invalidEnrollmentPIN = ValidationError("use at least 6 letters or digits. A PIN cannot be one repeated character or a run of consecutive digits")
 
 // validateEnrollmentPIN applies only to new PINs. Verification must continue
 // to accept credentials enrolled under earlier rules.
 func validateEnrollmentPIN(pin string) error {
 	characters := []rune(pin)
-	if len(characters) < 4 {
+	if len(characters) < 6 {
 		return invalidEnrollmentPIN
 	}
 	repeated := true

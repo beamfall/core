@@ -8,7 +8,18 @@
   "source_exclusions": {
     "./internal/streamtoken": [],
     "./internal/webhook": [],
-    "./internal/offlinepack": []
+    "./internal/offlinepack": [
+      {
+        "path": "statfs_other.go",
+        "kind": "build-tag",
+        "reason": "Non-Unix free-space fallback; not built by the mutation host."
+      },
+      {
+        "path": "statfs_unix.go",
+        "kind": "build-tag",
+        "reason": "Unix-only statfs syscall wrapper."
+      }
+    ]
   },
   "packages": {
     "./internal/streamtoken": {

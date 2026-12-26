@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -9,11 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/oidc"
+	"github.com/beamfall/core/internal/store"
 )
 
 func signTestEdDSAJWT(t *testing.T, priv ed25519.PrivateKey, kid string, claims map[string]any) string {
@@ -71,7 +75,7 @@ func TestOIDCStatusDisabledAndEnabled(t *testing.T) {
 		RedirectURL:           "https://beamfall.example.test/api/web/oidc/callback",
 		Scopes:                []string{"openid", "profile", "email"},
 		AllowInsecureLoopback: false,
-	}, "Authelia", st, nil, nil)
+	}, "Authelia", st, keepRevokedDevice, nil, nil)
 	if err != nil {
 		t.Fatalf("NewOIDCController: %v", err)
 	}
@@ -163,7 +167,7 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 		RedirectURL:           "http://127.0.0.1/api/web/oidc/callback",
 		Scopes:                []string{"openid", "profile", "email"},
 		AllowInsecureLoopback: true,
-	}, "Pocket ID", st, idpSrv.Client(), func() time.Time { return now })
+	}, "Pocket ID", st, keepRevokedDevice, idpSrv.Client(), func() time.Time { return now })
 	if err != nil {
 		t.Fatalf("NewOIDCController: %v", err)
 	}
@@ -500,5 +504,100 @@ func TestOIDCReturnPath(t *testing.T) {
 	}
 	if got := oidcReturnPath("/n/library-1"); got != "/web/n/library-1" {
 		t.Errorf("library return = %q", got)
+	}
+}
+
+func keepRevokedDevice(context.Context, store.DeviceID, ...store.SessionID) int { return 0 }
+
+func TestOIDCUnlinkRevokesDevicesByDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, count string
+		released           []store.DeviceID
+	}{
+		{"by default", "", `"revokedDevices":1`, []store.DeviceID{"dev-oidc-http"}},
+		{"unless declined", "&revokeDevices=false", `"revokedDevices":0`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testOIDCUnlink(t, tc.query, tc.count, tc.released)
+		})
+	}
+}
+
+func testOIDCUnlink(t *testing.T, query, count string, wantReleased []store.DeviceID) {
+	t.Helper()
+	srv, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	reqCtx, cancelReq := context.WithCancel(ctx)
+	defer cancelReq()
+	var released []store.DeviceID
+	release := func(ctx context.Context, id store.DeviceID, _ ...store.SessionID) int {
+		cancelReq() // a client that leaves must not stop the release
+		if err := ctx.Err(); err != nil {
+			t.Errorf("release context: %v", err)
+		}
+		device, err := st.Device(ctx, id)
+		if err != nil || !device.Revoked {
+			t.Errorf("released Device %q before its revocation committed: %+v, %v", id, device, err)
+		}
+		released = append(released, id)
+		return 0
+	}
+	ctrl, err := NewOIDCController(oidc.ProviderConfig{
+		Issuer:       "https://idp.example",
+		ClientID:     "beamfall",
+		ClientSecret: "secret",
+		RedirectURL:  "https://beamfall.example/api/web/oidc/callback",
+	}, "IdP", st, release, http.DefaultClient, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetOIDC(ctrl)
+
+	subject := "oidc_http_unlink_0123456789"
+	if err := st.LinkOIDCSubject(ctx, subject, "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.EnrollOIDCSignInDevice(ctx, subject, store.Device{
+		ID:         "dev-oidc-http",
+		Name:       "Browser",
+		SecretHash: store.HashDeviceSecret("oidc-http-secret"),
+	}, "sess-oidc-http", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.SetSessionAdminUntil(ctx, "session-manager", time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodDelete, "/api/web/oidc/links?subjectKey="+subject+query, nil).WithContext(reqCtx)
+	req.RemoteAddr = "127.0.0.1:12345"
+	authorizeManager(req)
+	req.Header.Set("X-Beamfall-CSRF", "1")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/web/oidc/links status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), count) {
+		t.Fatalf("response body = %s, want %s", rec.Body.String(), count)
+	}
+	if !slices.Equal(released, wantReleased) {
+		t.Fatalf("released Devices = %v, want %v", released, wantReleased)
+	}
+	entries, err := st.ActivityEntries(ctx, store.ActivityQuery{Filter: store.LibraryFilter{AllLibraries: true}, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded []store.DeviceID
+	for _, entry := range entries {
+		if entry.Action != store.ActivityDeviceRevoke {
+			continue
+		}
+		if entry.TargetType != "device" || entry.SessionID != "session-manager" || entry.ProfileID != "profile-default" {
+			t.Errorf("revocation entry = %+v, want the Device as target and the admin as actor", entry)
+		}
+		recorded = append(recorded, store.DeviceID(entry.TargetID))
+	}
+	if !slices.Equal(recorded, wantReleased) {
+		t.Fatalf("recorded revocations = %v, want %v", recorded, wantReleased)
 	}
 }
