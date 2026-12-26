@@ -2407,7 +2407,7 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	// reading, so that path keeps the per-read context check as well.
 	var body io.ReadSeeker = f
 	if stripMeta {
-		stripped, ok := strippedPhoto(w, f, info.Size(), f, photoStripper(file))
+		stripped, ok := strippedPhoto(w, f, info.Size(), photoStripper(file))
 		if !ok {
 			return
 		}
@@ -2432,18 +2432,19 @@ func photoStripper(file store.MediaFile) func(io.ReaderAt, int64) (*photometa.Vi
 }
 
 // strippedPhoto returns the media in src with its location and device metadata
-// removed (CORE-3805, CORE-4303), or fallback for a format photometa serves
-// unchanged. A recognised container that does not parse is refused rather than
-// served with its metadata; ok is false once that reply is written.
-func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, fallback io.ReadSeeker, strip func(io.ReaderAt, int64) (*photometa.View, error)) (io.ReadSeeker, bool) {
+// removed (CORE-3805, CORE-4303, CORE-5045). A recognised container that does
+// not parse or an unstrippable/unrecognised format (nil view) fails closed
+// rather than serving raw bytes with metadata; ok is false once that reply is
+// written.
+func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, strip func(io.ReaderAt, int64) (*photometa.View, error)) (io.ReadSeeker, bool) {
 	view, err := strip(src, size)
-	if err != nil {
+	if err != nil || view == nil {
+		if err == nil {
+			err = photometa.ErrUnsupported
+		}
 		slog.Debug("photo metadata strip refused", "error", err)
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return nil, false
-	}
-	if view == nil {
-		return fallback, true
 	}
 	return view, true
 }
@@ -2472,7 +2473,7 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 				return
 			}
 			var ok bool
-			if body, ok = strippedPhoto(w, src, size, plain, photoStripper(file)); !ok {
+			if body, ok = strippedPhoto(w, src, size, photoStripper(file)); !ok {
 				return
 			}
 		}
@@ -2496,7 +2497,7 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 	var body io.ReadSeeker = bytes.NewReader(plain)
 	if stripMeta {
 		var ok bool
-		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), body, photoStripper(file)); !ok {
+		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), photoStripper(file)); !ok {
 			return
 		}
 	}

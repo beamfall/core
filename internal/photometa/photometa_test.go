@@ -9,6 +9,9 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -478,8 +481,6 @@ func TestStripUnstrippableAndMalformed(t *testing.T) {
 	raf := []byte("FUJIFILMCCD-RAW 0201")
 	mkv := []byte{0x1A, 0x45, 0xDF, 0xA3, 0x93, 0x42, 0x82, 0x88}
 	avi := []byte("RIFF\x20\x00\x00\x00AVI LIST")
-	eoiLessJPG := append(append([]byte{0xFF, 0xD8}, jpegSegment(0xDB, "\x00Q")...), jpegSegment(0xDA, "\x01")...)
-	eoiLessJPG = append(eoiLessJPG, 0x11, 0x22, 0x33)
 	trailingWebP := webp(riffChunk("VP8 ", []byte("simple")), riffChunk("EXIF", exifBlob(1)))
 
 	for name, in := range map[string][]byte{
@@ -490,18 +491,19 @@ func TestStripUnstrippableAndMalformed(t *testing.T) {
 		"raf":           raf,
 		"mkv":           mkv,
 		"avi":           avi,
-		"eoi-less jpeg": eoiLessJPG,
 		"trailing webp": trailingWebP,
 	} {
 		v, err := Strip(bytes.NewReader(in), int64(len(in)))
-		if v != nil || !errors.Is(err, ErrUnstrippable) {
-			t.Errorf("%s: got view=%v err=%v, want ErrUnstrippable", name, v != nil, err)
+		if v != nil || !errors.Is(err, ErrUnsupported) {
+			t.Errorf("%s: got view=%v err=%v, want ErrUnsupported", name, v != nil, err)
 		}
 	}
 	jpg := append([]byte{0xFF, 0xD8}, jpegSegment(0xE1, "Exif\x00\x00GPS")[:6]...)
 	tif := []byte{'I', 'I', 42, 0, 0xFF, 0xFF, 0, 0}
 	pngTrunc := append(append([]byte{}, pngSignature...), 0, 0, 0, 99, 'I', 'H', 'D', 'R')
-	for name, in := range map[string][]byte{"jpeg": jpg, "tiff": tif, "png": pngTrunc} {
+	eoiLessJPG := append(append([]byte{0xFF, 0xD8}, jpegSegment(0xDB, "\x00Q")...), jpegSegment(0xDA, "\x01")...)
+	eoiLessJPG = append(eoiLessJPG, 0x11, 0x22, 0x33)
+	for name, in := range map[string][]byte{"jpeg": jpg, "eoi-less jpeg": eoiLessJPG, "tiff": tif, "png": pngTrunc} {
 		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: err = %v, want ErrMalformed", name, err)
 		}
@@ -522,4 +524,621 @@ func TestSeekerReaderAt(t *testing.T) {
 	if err != nil || bytes.Contains(out, []byte("GPS")) {
 		t.Fatalf("read %v, GPS present %v", err, bytes.Contains(out, []byte("GPS")))
 	}
+}
+
+type tiffTagSpec struct {
+	tag uint16
+	typ uint16
+	raw []byte // inline if len<=4 bytes (with type size), else written out-of-line
+	// For explicit inline/pointer entries (count + value already encoded):
+	count    uint32
+	valBytes uint32
+	isPtr    bool
+}
+
+type appendByteOrder interface {
+	binary.ByteOrder
+	binary.AppendByteOrder
+}
+
+// buildTIFF builds a synthetic TIFF with caller-supplied IFDs at exact
+// offsets so tests can construct nested ExifIFD/InteropIFD/SubIFDs/GPSIFD
+// trees, cycles, and depth bombs.
+func buildTIFF(bo appendByteOrder, build func(emitIFD func(entries []tiffTagSpec, next uint32) uint32, put func([]byte) uint32)) []byte {
+	buf := make([]byte, 8)
+	if bo == binary.BigEndian {
+		copy(buf[0:4], []byte{'M', 'M', 0, 42})
+	} else {
+		copy(buf[0:4], []byte{'I', 'I', 42, 0})
+	}
+	put := func(data []byte) uint32 {
+		off := uint32(len(buf)) //nolint:gosec // G115: test buffers are tiny.
+		buf = append(buf, data...)
+		return off
+	}
+	emitIFD := func(entries []tiffTagSpec, next uint32) uint32 {
+		ifdOff := uint32(len(buf))                       //nolint:gosec // G115: test buffers are tiny.
+		buf = bo.AppendUint16(buf, uint16(len(entries))) //nolint:gosec // G115: test IFDs are tiny.
+		type patch struct {
+			at   int
+			data []byte
+		}
+		var patches []patch
+		for _, e := range entries {
+			buf = bo.AppendUint16(buf, e.tag)
+			buf = bo.AppendUint16(buf, e.typ)
+			if e.isPtr {
+				buf = bo.AppendUint32(buf, e.count)
+				buf = bo.AppendUint32(buf, e.valBytes)
+				continue
+			}
+			cnt := e.count
+			if cnt == 0 {
+				unit := int64(1)
+				if int(e.typ) < len(tiffTypeSize) && tiffTypeSize[e.typ] > 0 {
+					unit = tiffTypeSize[e.typ]
+				}
+				cnt = uint32(int64(len(e.raw)) / unit) //nolint:gosec // G115: test values are small.
+			}
+			buf = bo.AppendUint32(buf, cnt)
+			if len(e.raw) <= 4 {
+				var inline [4]byte
+				copy(inline[:], e.raw)
+				buf = append(buf, inline[:]...)
+			} else {
+				patches = append(patches, patch{at: len(buf), data: e.raw})
+				buf = bo.AppendUint32(buf, 0)
+			}
+		}
+		buf = bo.AppendUint32(buf, next)
+		for _, p := range patches {
+			off := put(p.data)
+			bo.PutUint32(buf[p.at:p.at+4], off)
+		}
+		return ifdOff
+	}
+	build(emitIFD, put)
+	bo.PutUint32(buf[4:8], 8)
+	return buf
+}
+
+func asciiEntry(tag uint16, val string) tiffTagSpec {
+	return tiffTagSpec{tag: tag, typ: 2, raw: append([]byte(val), 0)}
+}
+
+func shortEntry(bo binary.ByteOrder, tag uint16, val uint16) tiffTagSpec {
+	var b [2]byte
+	bo.PutUint16(b[:], val)
+	return tiffTagSpec{tag: tag, typ: 3, count: 1, raw: b[:]}
+}
+
+func ptrEntry(tag uint16, off uint32) tiffTagSpec {
+	return tiffTagSpec{tag: tag, typ: 4, count: 1, valBytes: off, isPtr: true}
+}
+
+func TestStripTIFFNestedAndSensitiveTags(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		bo   appendByteOrder
+	}{
+		{name: "little-endian", bo: binary.LittleEndian},
+		{name: "big-endian", bo: binary.BigEndian},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bo := tc.bo
+			// Build bottom-up by reserving placeholder pointers first and patching.
+			var in []byte
+			buf := make([]byte, 8)
+			if bo == binary.BigEndian {
+				copy(buf[0:4], []byte{'M', 'M', 0, 42})
+			} else {
+				copy(buf[0:4], []byte{'I', 'I', 42, 0})
+			}
+			put := func(data []byte) uint32 {
+				off := uint32(len(buf)) //nolint:gosec // G115: test buffers are tiny.
+				buf = append(buf, data...)
+				return off
+			}
+			emit := func(entries []tiffTagSpec, next uint32) (uint32, map[uint16]int) {
+				ifdOff := uint32(len(buf))                       //nolint:gosec // G115: test buffers are tiny.
+				buf = bo.AppendUint16(buf, uint16(len(entries))) //nolint:gosec // G115: test IFDs are tiny.
+				ptrs := map[uint16]int{}
+				type patch struct {
+					at   int
+					data []byte
+				}
+				var patches []patch
+				for _, e := range entries {
+					buf = bo.AppendUint16(buf, e.tag)
+					buf = bo.AppendUint16(buf, e.typ)
+					if e.isPtr {
+						buf = bo.AppendUint32(buf, e.count)
+						ptrs[e.tag] = len(buf)
+						buf = bo.AppendUint32(buf, e.valBytes)
+						continue
+					}
+					cnt := e.count
+					if cnt == 0 {
+						unit := int64(1)
+						if int(e.typ) < len(tiffTypeSize) && tiffTypeSize[e.typ] > 0 {
+							unit = tiffTypeSize[e.typ]
+						}
+						cnt = uint32(int64(len(e.raw)) / unit) //nolint:gosec // G115: test values are small.
+					}
+					buf = bo.AppendUint32(buf, cnt)
+					if len(e.raw) <= 4 {
+						var inline [4]byte
+						copy(inline[:], e.raw)
+						buf = append(buf, inline[:]...)
+					} else {
+						patches = append(patches, patch{at: len(buf), data: e.raw})
+						buf = bo.AppendUint32(buf, 0)
+					}
+				}
+				buf = bo.AppendUint32(buf, next)
+				for _, p := range patches {
+					off := put(p.data)
+					bo.PutUint32(buf[p.at:p.at+4], off)
+				}
+				return ifdOff, ptrs
+			}
+
+			ifd0Off, ifd0Ptrs := emit([]tiffTagSpec{
+				shortEntry(bo, 0x0100, 4000),           // ImageWidth (keep)
+				shortEntry(bo, 0x0101, 3000),           // ImageLength (keep)
+				shortEntry(bo, 0x0106, 2),              // PhotometricInterpretation (keep)
+				asciiEntry(0x010E, "SECRET-DESC"),      // ImageDescription
+				asciiEntry(0x010F, "Nikon"),            // Make (keep)
+				asciiEntry(0x0110, "Z8"),               // Model (keep)
+				shortEntry(bo, tagOrientation, 6),      // Orientation (keep)
+				asciiEntry(0x0131, "SECRET-SW"),        // Software
+				asciiEntry(0x0132, "2026:12:25 12:00"), // DateTime
+				asciiEntry(0x013B, "SECRET-ARTIST"),    // Artist
+				asciiEntry(0x013C, "SECRET-HOST"),      // HostComputer
+				{tag: tagSubIFDs, typ: 13, count: 2, isPtr: true},
+				{tag: tagXMP, typ: 1, raw: []byte("SECRET-XMP-PACKET")},
+				asciiEntry(0x8298, "SECRET-COPY"), // Copyright
+				{tag: tagIPTC, typ: 1, raw: []byte("SECRET-IPTC-DATA")},
+				ptrEntry(tagExifIFD, 0),
+			}, 0)
+
+			exifOff, exifPtrs := emit([]tiffTagSpec{
+				asciiEntry(0x9003, "2026:12:25 11:00"), // DateTimeOriginal
+				asciiEntry(0x9004, "2026:12:25 11:01"), // DateTimeDigitized
+				asciiEntry(0x9010, "-08:00"),           // OffsetTime
+				asciiEntry(0x9011, "-07:00"),           // OffsetTimeOriginal
+				asciiEntry(0x9012, "-06:00"),           // OffsetTimeDigitized
+				{tag: tagMakerNote, typ: 7, raw: []byte("SECRET-MAKERNOTE")},
+				{tag: tagUserComment, typ: 7, raw: []byte("ASCII\x00\x00\x00SECRET-COMMENT")},
+				asciiEntry(0x9290, "123"),   // SubSecTime (inline 4 bytes)
+				asciiEntry(0x9291, "45678"), // SubSecTimeOriginal
+				asciiEntry(0x9292, "78901"), // SubSecTimeDigitized
+				shortEntry(bo, 0xA001, 1),   // ColorSpace (keep)
+				ptrEntry(tagInteropIFD, 0),
+				asciiEntry(0xA430, "SECRET-OWNER"),  // CameraOwnerName
+				asciiEntry(0xA431, "SECRET-BODYSN"), // BodySerialNumber
+				asciiEntry(0xA435, "SECRET-LENSSN"), // LensSerialNumber
+			}, 0)
+
+			interopOff, _ := emit([]tiffTagSpec{
+				asciiEntry(0xA431, "SECRET-INTEROP-SN"),
+				{tag: tagXMP, typ: 1, raw: []byte("SECRET-INTEROP-XMP")},
+			}, 0)
+
+			sub1Off, sub1Ptrs := emit([]tiffTagSpec{
+				shortEntry(bo, 0x0100, 1000),
+				asciiEntry(0x013B, "SECRET-SUB1-ART"),
+				ptrEntry(tagGPSIFD, 0),
+			}, 0)
+
+			sub2Off, _ := emit([]tiffTagSpec{
+				asciiEntry(0x010E, "SECRET-SUB2-DESC"),
+				{tag: tagIPTC, typ: 1, raw: []byte("SECRET-SUB2-IPTC")},
+			}, 0)
+
+			gpsOff, _ := emit([]tiffTagSpec{
+				asciiEntry(0x0001, "N"),
+				asciiEntry(0x0002, "GPS-NESTED-LAT"),
+			}, 0)
+			gps2Off, _ := emit([]tiffTagSpec{
+				asciiEntry(0x0004, "GPS-CHAIN-LON"),
+			}, 0)
+			// Patch gps1 next pointer to gps2.
+			gps1NextAt := int(gpsOff) + 2 + 2*12
+			bo.PutUint32(buf[gps1NextAt:gps1NextAt+4], gps2Off)
+
+			subArr := bo.AppendUint32(bo.AppendUint32(nil, sub1Off), sub2Off)
+			subArrOff := put(subArr)
+
+			bo.PutUint32(buf[4:8], ifd0Off)
+			bo.PutUint32(buf[ifd0Ptrs[tagSubIFDs]:ifd0Ptrs[tagSubIFDs]+4], subArrOff)
+			bo.PutUint32(buf[ifd0Ptrs[tagExifIFD]:ifd0Ptrs[tagExifIFD]+4], exifOff)
+			bo.PutUint32(buf[exifPtrs[tagInteropIFD]:exifPtrs[tagInteropIFD]+4], interopOff)
+			bo.PutUint32(buf[sub1Ptrs[tagGPSIFD]:sub1Ptrs[tagGPSIFD]+4], gpsOff)
+			in = buf
+
+			out := strip(t, in)
+			if len(out) != len(in) {
+				t.Fatalf("TIFF length changed: %d -> %d", len(in), len(out))
+			}
+			for _, forbidden := range []string{
+				"SECRET",
+				"2026:12:25",
+				"-08:00", "-07:00", "-06:00",
+				"123", "45678", "78901",
+				"GPS-NESTED-LAT", "GPS-CHAIN-LON",
+			} {
+				if bytes.Contains(out, []byte(forbidden)) {
+					t.Errorf("output still contains %q", forbidden)
+				}
+			}
+			for _, keep := range []string{"Nikon\x00", "Z8\x00"} {
+				if !bytes.Contains(out, []byte(keep)) {
+					t.Errorf("output lost retained tag %q", keep)
+				}
+			}
+			if got := exifOrientation(out); got != 6 {
+				t.Fatalf("orientation = %d, want 6", got)
+			}
+			// Geometry and color tags remain parseable at IFD0.
+			tf, err := openTIFF(bytes.NewReader(out), 0, int64(len(out)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries, _, _, err := tf.ifd(tf.ifd0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := map[uint16]uint16{}
+			for _, e := range entries {
+				found[e.tag] = bo.Uint16(e.value[:2])
+			}
+			if found[0x0100] != 4000 || found[0x0101] != 3000 || found[0x0106] != 2 {
+				t.Fatalf("geometry/color tags altered: %+v", found)
+			}
+		})
+	}
+}
+
+func TestStripTIFFGuardsAndCycles(t *testing.T) {
+	bo := binary.LittleEndian
+
+	t.Run("ExifIFD cycle back to IFD0", func(t *testing.T) {
+		in := buildTIFF(bo, func(emit func([]tiffTagSpec, uint32) uint32, _ func([]byte) uint32) {
+			emit([]tiffTagSpec{ptrEntry(tagExifIFD, 8)}, 0)
+		})
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+
+	t.Run("SubIFD self-cycle", func(t *testing.T) {
+		in := buildTIFF(bo, func(emit func([]tiffTagSpec, uint32) uint32, _ func([]byte) uint32) {
+			emit([]tiffTagSpec{{tag: tagSubIFDs, typ: 4, count: 1, valBytes: 8, isPtr: true}}, 0)
+		})
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+
+	t.Run("GPSIFD cycle back to IFD0", func(t *testing.T) {
+		in := buildTIFF(bo, func(emit func([]tiffTagSpec, uint32) uint32, _ func([]byte) uint32) {
+			emit([]tiffTagSpec{ptrEntry(tagGPSIFD, 8)}, 0)
+		})
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+
+	t.Run("depth limit", func(t *testing.T) {
+		buf := make([]byte, 8)
+		copy(buf[0:4], []byte{'I', 'I', 42, 0})
+		bo.PutUint32(buf[4:8], 8)
+		// Chain maxIFDDepth+2 nested ExifIFDs.
+		for i := 0; i < maxIFDDepth+2; i++ {
+			off := uint32(len(buf)) //nolint:gosec // G115: tiny test buffer.
+			next := off + 2 + 12 + 4
+			if i == maxIFDDepth+1 {
+				next = 0
+			}
+			buf = bo.AppendUint16(buf, 1)
+			buf = bo.AppendUint16(buf, tagExifIFD)
+			buf = bo.AppendUint16(buf, 4)
+			buf = bo.AppendUint32(buf, 1)
+			buf = bo.AppendUint32(buf, next)
+			buf = bo.AppendUint32(buf, 0)
+		}
+		if _, err := Strip(bytes.NewReader(buf), int64(len(buf))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+
+	t.Run("bad SubIFDs type", func(t *testing.T) {
+		in := buildTIFF(bo, func(emit func([]tiffTagSpec, uint32) uint32, _ func([]byte) uint32) {
+			emit([]tiffTagSpec{{tag: tagSubIFDs, typ: 3, count: 1, valBytes: 8, isPtr: true}}, 0)
+		})
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+
+	t.Run("GPS pointer without a table", func(t *testing.T) {
+		for _, gps := range []tiffTagSpec{
+			ptrEntry(tagGPSIFD, 0),
+			{tag: tagGPSIFD, typ: 4, count: 2, valBytes: 8, isPtr: true},
+			{tag: tagGPSIFD, typ: 3, count: 1, valBytes: 8, isPtr: true},
+		} {
+			in := buildTIFF(bo, func(emit func([]tiffTagSpec, uint32) uint32, _ func([]byte) uint32) {
+				emit([]tiffTagSpec{gps}, 0)
+			})
+			if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+				t.Fatalf("%+v: err = %v, want ErrMalformed", gps, err)
+			}
+		}
+	})
+
+	t.Run("GPS pointer that claims no values", func(t *testing.T) {
+		in := buildTIFF(bo, func(emit func([]tiffTagSpec, uint32) uint32, _ func([]byte) uint32) {
+			emit([]tiffTagSpec{{tag: tagGPSIFD, typ: 4, count: 0, valBytes: 26, isPtr: true}}, 0)
+			emit([]tiffTagSpec{asciiEntry(0x0002, "GPS-LAT")}, 0)
+		})
+		if out := strip(t, in); bytes.Contains(out, []byte("GPS-LAT")) {
+			t.Fatal("location survived")
+		}
+	})
+
+	t.Run("bad ExifIFD count", func(t *testing.T) {
+		in := buildTIFF(bo, func(emit func([]tiffTagSpec, uint32) uint32, _ func([]byte) uint32) {
+			emit([]tiffTagSpec{{tag: tagExifIFD, typ: 4, count: 2, valBytes: 8, isPtr: true}}, 0)
+		})
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+}
+
+// TestStripTIFFDecodesPrimaryAndPreview builds a representative uncompressed
+// RGB TIFF/RAW-shaped file with a real JPEG preview in SubIFD, MakerNote and
+// serials in ExifIFD, and a GPS IFD. After stripping it verifies sensitive
+// metadata is gone, the embedded JPEG preview still decodes cleanly with
+// image/jpeg, and (when ffmpeg is installed) the primary TIFF pixels still
+// decode identically through an independent decoder.
+func TestStripTIFFDecodesPrimaryAndPreview(t *testing.T) {
+	bo := binary.LittleEndian
+	const w, h = 8, 8
+	pixels := make([]byte, w*h*3)
+	for y := range h {
+		for x := range w {
+			i := (y*w + x) * 3
+			pixels[i] = byte(x * 32)   //nolint:gosec // G115: x is in 0..7, so x*32 fits in a byte.
+			pixels[i+1] = byte(y * 32) //nolint:gosec // G115: y is in 0..7, so y*32 fits in a byte.
+			pixels[i+2] = 128
+		}
+	}
+	var previewBuf bytes.Buffer
+	if err := jpeg.Encode(&previewBuf, tinyImage(), nil); err != nil {
+		t.Fatal(err)
+	}
+	previewJPEG := previewBuf.Bytes()
+
+	buf := make([]byte, 8)
+	copy(buf[0:4], []byte{'I', 'I', 42, 0})
+	put := func(data []byte) uint32 {
+		off := uint32(len(buf)) //nolint:gosec // G115: tiny test buffer.
+		buf = append(buf, data...)
+		return off
+	}
+	pixelOff := put(pixels)
+	previewOff := put(previewJPEG)
+	emit := func(entries []tiffTagSpec, next uint32) (uint32, map[uint16]int) {
+		ifdOff := uint32(len(buf))                       //nolint:gosec // G115: tiny test buffer.
+		buf = bo.AppendUint16(buf, uint16(len(entries))) //nolint:gosec // G115: tiny test IFD.
+		ptrs := map[uint16]int{}
+		type patch struct {
+			at   int
+			data []byte
+		}
+		var patches []patch
+		for _, e := range entries {
+			buf = bo.AppendUint16(buf, e.tag)
+			buf = bo.AppendUint16(buf, e.typ)
+			if e.isPtr {
+				buf = bo.AppendUint32(buf, e.count)
+				ptrs[e.tag] = len(buf)
+				buf = bo.AppendUint32(buf, e.valBytes)
+				continue
+			}
+			cnt := e.count
+			if cnt == 0 {
+				unit := int64(1)
+				if int(e.typ) < len(tiffTypeSize) && tiffTypeSize[e.typ] > 0 {
+					unit = tiffTypeSize[e.typ]
+				}
+				cnt = uint32(int64(len(e.raw)) / unit) //nolint:gosec // G115: tiny test values.
+			}
+			buf = bo.AppendUint32(buf, cnt)
+			if len(e.raw) <= 4 {
+				var inline [4]byte
+				copy(inline[:], e.raw)
+				buf = append(buf, inline[:]...)
+			} else {
+				patches = append(patches, patch{at: len(buf), data: e.raw})
+				buf = bo.AppendUint32(buf, 0)
+			}
+		}
+		buf = bo.AppendUint32(buf, next)
+		for _, p := range patches {
+			bo.PutUint32(buf[p.at:p.at+4], put(p.data))
+		}
+		return ifdOff, ptrs
+	}
+
+	bps := bo.AppendUint16(bo.AppendUint16(bo.AppendUint16(nil, 8), 8), 8)
+	ifd0Off, ifd0Ptrs := emit([]tiffTagSpec{
+		shortEntry(bo, 0x0100, w),                 // ImageWidth
+		shortEntry(bo, 0x0101, h),                 // ImageLength
+		{tag: 0x0102, typ: 3, count: 3, raw: bps}, // BitsPerSample
+		shortEntry(bo, 0x0103, 1),                 // Compression: uncompressed
+		shortEntry(bo, 0x0106, 2),                 // PhotometricInterpretation: RGB
+		asciiEntry(0x010F, "Canon"),               // Make (keep)
+		asciiEntry(0x0110, "EOS R5"),              // Model (keep)
+		ptrEntry(0x0111, pixelOff),                // StripOffsets
+		shortEntry(bo, tagOrientation, 6),         // Orientation (keep)
+		shortEntry(bo, 0x0115, 3),                 // SamplesPerPixel
+		shortEntry(bo, 0x0116, h),                 // RowsPerStrip
+		ptrEntry(0x0117, uint32(len(pixels))),     //nolint:gosec // G115: tiny test buffer.
+		ptrEntry(tagSubIFDs, 0),
+		ptrEntry(tagExifIFD, 0),
+		ptrEntry(tagGPSIFD, 0),
+	}, 0)
+	subOff, _ := emit([]tiffTagSpec{
+		shortEntry(bo, 0x0103, 6),                  // Compression: old JPEG preview
+		ptrEntry(0x0201, previewOff),               // JPEGInterchangeFormat
+		ptrEntry(0x0202, uint32(len(previewJPEG))), //nolint:gosec // G115: tiny test buffer.
+		{tag: tagXMP, typ: 1, raw: []byte("SUB-XMP-SECRET")},
+	}, 0)
+	exifOff, _ := emit([]tiffTagSpec{
+		asciiEntry(0x9003, "2026:12:25 12:00:00"),
+		asciiEntry(0x9011, "-08:00"),
+		{tag: tagMakerNote, typ: 7, raw: []byte("SECRET-MAKERNOTE-PAYLOAD")},
+		asciiEntry(0xA431, "SECRET-BODY-SERIAL"),
+	}, 0)
+	gpsOff, _ := emit([]tiffTagSpec{
+		asciiEntry(0x0001, "N"),
+		asciiEntry(0x0002, "GPS-RAW-LAT"),
+	}, 0)
+
+	bo.PutUint32(buf[4:8], ifd0Off)
+	bo.PutUint32(buf[ifd0Ptrs[tagSubIFDs]:ifd0Ptrs[tagSubIFDs]+4], subOff)
+	bo.PutUint32(buf[ifd0Ptrs[tagExifIFD]:ifd0Ptrs[tagExifIFD]+4], exifOff)
+	bo.PutUint32(buf[ifd0Ptrs[tagGPSIFD]:ifd0Ptrs[tagGPSIFD]+4], gpsOff)
+
+	out := strip(t, buf)
+	for _, secret := range []string{"SECRET", "2026:12:25", "-08:00", "SUB-XMP", "GPS-RAW"} {
+		if bytes.Contains(out, []byte(secret)) {
+			t.Errorf("stripped TIFF retained %q", secret)
+		}
+	}
+	// Independently decode the embedded JPEG preview bytes from the stripped file.
+	gotPreview := out[previewOff : int(previewOff)+len(previewJPEG)]
+	img, err := jpeg.Decode(bytes.NewReader(gotPreview))
+	if err != nil {
+		t.Fatalf("embedded SubIFD JPEG preview failed to decode: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != w || b.Dy() != h {
+		t.Fatalf("decoded preview size = %v, want %dx%d", b, w, h)
+	}
+	// Confirm primary pixel strip bytes are intact at their original offset.
+	if !bytes.Equal(out[pixelOff:int(pixelOff)+len(pixels)], pixels) {
+		t.Fatal("primary TIFF pixel strip altered")
+	}
+	// Independently decode both original and stripped TIFFs through ffmpeg when available.
+	if ff, err := exec.LookPath("ffmpeg"); err == nil {
+		decodeTIFF := func(name string, data []byte) []byte {
+			tmp := filepath.Join(t.TempDir(), name)
+			if err := os.WriteFile(tmp, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), ff, "-v", "error", "-i", tmp, "-f", "rawvideo", "-pix_fmt", "rgb24", "-") //nolint:gosec // G204: invokes ffmpeg discovered on PATH with a test temp file.
+			decoded, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("ffmpeg failed to decode %s: %v", name, err)
+			}
+			return decoded
+		}
+		origDecoded := decodeTIFF("orig.tif", buf)
+		strippedDecoded := decodeTIFF("stripped.tif", out)
+		if len(strippedDecoded) != len(pixels) || !bytes.Equal(strippedDecoded, origDecoded) {
+			t.Fatalf("ffmpeg decoded pixels mismatch: stripped %d bytes, orig %d bytes", len(strippedDecoded), len(origDecoded))
+		}
+	}
+}
+
+func TestStripJPEGRejectsMissingEOIAndDropsGainMap(t *testing.T) {
+	t.Run("EOI-less scan fails closed", func(t *testing.T) {
+		in := append([]byte{0xFF, 0xD8}, jpegSegment(0xDB, "\x00Q")...)
+		in = append(in, jpegSegment(0xDA, "\x01")...)
+		in = append(in, 0x11, 0x22, 0x33)
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+
+	t.Run("EOI-less scan ending on 0xFF fails closed", func(t *testing.T) {
+		in := append([]byte{0xFF, 0xD8}, jpegSegment(0xDA, "\x01")...)
+		in = append(in, 0x11, 0xFF)
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+
+	t.Run("UltraHDR gain map and MPF dropped", func(t *testing.T) {
+		var enc bytes.Buffer
+		if err := jpeg.Encode(&enc, tinyImage(), nil); err != nil {
+			t.Fatal(err)
+		}
+		real := enc.Bytes()
+		icc := jpegSegment(0xE2, "ICC_PROFILE\x00\x01\x01ICCDATA")
+		var in []byte
+		in = append(in, 0xFF, 0xD8)
+		in = append(in, jpegSegment(0xE1, "http://ns.adobe.com/xap/1.0/\x00<hdrgm:Version>1.0</hdrgm:Version>")...)
+		in = append(in, icc...)
+		in = append(in, jpegSegment(0xE2, "MPF\x00GAINMAP_INDEX")...)
+		in = append(in, real[2:]...)
+		in = append(in, 0xFF, 0xD8)
+		in = append(in, "GAINMAP_SECONDARY_JPEG_GPS"...)
+		in = append(in, 0xFF, 0xD9)
+
+		out := strip(t, in)
+		want := append(append([]byte{0xFF, 0xD8}, icc...), real[2:]...)
+		if !bytes.Equal(out, want) {
+			t.Fatalf("stripped UltraHDR JPEG differs:\n got %x\nwant %x", out, want)
+		}
+		for _, drop := range []string{"hdrgm", "MPF", "GAINMAP"} {
+			if bytes.Contains(out, []byte(drop)) {
+				t.Errorf("output retained %q", drop)
+			}
+		}
+	})
+}
+
+func TestStripWebPRejectsTrailingAndMalformed(t *testing.T) {
+	t.Run("non-VP8X with trailing EXIF fails closed", func(t *testing.T) {
+		in := webp(riffChunk("VP8 ", []byte("simple")), riffChunk("EXIF", exifBlob(1)))
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("err = %v, want ErrUnsupported", err)
+		}
+	})
+
+	t.Run("non-VP8X VP8L with trailing bytes past RIFF fails closed", func(t *testing.T) {
+		in := append(webp(riffChunk("VP8L", []byte("simple"))), []byte("GPS-TRAILING")...)
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("err = %v, want ErrUnsupported", err)
+		}
+	})
+
+	t.Run("unexpected first chunk fails closed", func(t *testing.T) {
+		in := webp(riffChunk("EXIF", exifBlob(1)))
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+
+	t.Run("riff size smaller than header fails closed", func(t *testing.T) {
+		in := []byte{'R', 'I', 'F', 'F', 2, 0, 0, 0, 'W', 'E', 'B', 'P'}
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+
+	t.Run("duplicate EXIF chunks emit only one orientation block", func(t *testing.T) {
+		vp8x := riffChunk("VP8X", []byte{webpFlagEXIF, 0, 0, 0, 7, 0, 0, 7, 0, 0})
+		img := riffChunk("VP8L", []byte("vp8l1"))
+		in := webp(vp8x, img, riffChunk("EXIF", exifBlob(6)), riffChunk("EXIF", exifBlob(8)))
+		out := strip(t, in)
+		want := webp(vp8x, img, riffChunk("EXIF", orientationTIFF(6)))
+		if !bytes.Equal(out, want) {
+			t.Fatalf("got %x\nwant %x", out, want)
+		}
+	})
 }

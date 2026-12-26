@@ -66,7 +66,7 @@ func stripJPEG(src io.ReaderAt, size int64) (*plan, error) {
 		if inScan {
 			b, err := c.byte()
 			if errors.Is(err, io.EOF) {
-				return nil, unstrippable("jpeg: missing EOI")
+				return nil, malformed("jpeg: missing EOI")
 			}
 			if err != nil {
 				return nil, err
@@ -78,10 +78,10 @@ func stripJPEG(src io.ReaderAt, size int64) (*plan, error) {
 			for err == nil && m == 0xFF {
 				m, err = c.byte()
 			}
+			if errors.Is(err, io.EOF) {
+				return nil, malformed("jpeg: missing EOI")
+			}
 			if err != nil {
-				if errors.Is(err, io.EOF) {
-					return nil, unstrippable("jpeg: missing EOI")
-				}
 				return nil, err
 			}
 			if m == 0x00 || (m >= 0xD0 && m <= 0xD7) {

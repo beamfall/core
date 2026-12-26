@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beamfall/core/internal/photometa"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -29,8 +30,9 @@ func gpsJPEG() (original, stripped []byte) {
 	return original, stripped
 }
 
-// gpsPhotoStore is a one-item Library: a GPS JPEG still plus a motion part, with
-// the location field and membership the scan derives from a geotagged photo.
+// gpsPhotoStore is a one-item Library: a GPS JPEG still plus a minimal motion
+// part, with the location field and membership the scan derives from a
+// geotagged photo.
 func gpsPhotoStore(t *testing.T, jpegBody []byte) *fakeStore {
 	t.Helper()
 	src := t.TempDir()
@@ -94,9 +96,9 @@ func TestExportStripsPhotoMetadataWhenSettingOn(t *testing.T) {
 			if got := exportedBytes(t, dest, item.Files[0]); !bytes.Equal(got, stripped) {
 				t.Fatalf("exported still = %x, want stripped %x", got, stripped)
 			}
-			gotMotion := exportedBytes(t, dest, item.Files[1])
-			if !bytes.HasSuffix(gotMotion, []byte("frames")) || bytes.Contains(gotMotion, []byte("+37.7749")) {
-				t.Fatalf("motion part = %q, want frames intact and location stripped", gotMotion)
+			// The paired motion clip is stripped through StripMovie and exported.
+			if got := exportedBytes(t, dest, item.Files[1]); !bytes.HasSuffix(got, []byte("frames")) || bytes.Contains(got, []byte("37.7749")) {
+				t.Fatalf("motion part = %q", got)
 			}
 			if len(item.Fields) != 1 || item.Fields[0].Name != "camera-make" {
 				t.Fatalf("fields = %+v, want only camera-make", item.Fields)
@@ -242,4 +244,63 @@ func TestExportStripRefusesUnstrippablePhoto(t *testing.T) {
 	if !bytes.Equal(got, gif) {
 		t.Fatalf("exported GIF with strip=false = %q, want %q", got, gif)
 	}
+}
+
+func TestExportStripRefusesUnstrippableFormats(t *testing.T) {
+	webpVP8WithEXIF := func() []byte {
+		vp8 := append([]byte("VP8 \x06\x00\x00\x00"), []byte("simple")...)
+		exif := append([]byte("EXIF\x04\x00\x00\x00"), []byte("GPS!")...)
+		body := append(append([]byte("WEBP"), vp8...), exif...)
+		out := append([]byte("RIFF"), byte(len(body)), 0, 0, 0) // #nosec G115 -- tiny test payload
+		return append(out, body...)
+	}
+	eoilessJPEG := append([]byte{0xFF, 0xD8}, jpegSeg(0xDA, "\x01")...)
+	eoilessJPEG = append(eoilessJPEG, []byte(gpsMarker)...)
+
+	cases := []struct {
+		name    string
+		body    []byte
+		wantErr error
+	}{
+		{name: "CR3", body: []byte("\x00\x00\x00\x18ftypcrx \x00\x00\x00\x01crx isomGPS"), wantErr: photometa.ErrUnsupported},
+		{name: "RAF", body: []byte("FUJIFILMCCD-RAW GPS"), wantErr: photometa.ErrUnsupported},
+		{name: "GIF", body: []byte("GIF89a\x01\x00\x01\x00GPS"), wantErr: photometa.ErrUnsupported},
+		{name: "MKV", body: []byte("\x1a\x45\xdf\xa3\x01\x00\x00\x00matroskaGPS"), wantErr: photometa.ErrUnsupported},
+		{name: "WebM", body: []byte("\x1a\x45\xdf\xa3\x01\x00\x00\x00webmGPS"), wantErr: photometa.ErrUnsupported},
+		{name: "AVI", body: []byte("RIFF\x10\x00\x00\x00AVI GPSDATA"), wantErr: photometa.ErrUnsupported},
+		{name: "non-VP8X WebP", body: webpVP8WithEXIF(), wantErr: photometa.ErrUnsupported},
+		{name: "EOI-less JPEG", body: eoilessJPEG, wantErr: photometa.ErrMalformed},
+		{name: "unknown format", body: []byte("UNKNOWN-RAW-GPS-BYTES"), wantErr: photometa.ErrUnsupported},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := gpsPhotoStore(t, tc.body)
+			st.strip = true
+			dest := t.TempDir()
+			_, err := NewService(st, nil).Export(context.Background(), "lib", dest)
+			if err == nil || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("%s: err = %v, want wrapping %v", tc.name, err, tc.wantErr)
+			}
+			if _, statErr := os.Stat(filepath.Join(dest, manifestName)); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("%s: manifest published after refused strip: %v", tc.name, statErr)
+			}
+			// Also verify the buffered/encrypted stripPhoto path fails closed.
+			if _, err := stripPhoto(tc.body, ""); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("%s: stripPhoto err = %v, want wrapping %v", tc.name, err, tc.wantErr)
+			}
+		})
+	}
+
+	t.Run("timed metadata motion part", func(t *testing.T) {
+		box := func(typ string, body ...byte) []byte {
+			return append(append([]byte{0, 0, 0, byte(8 + len(body))}, typ...), body...) // #nosec G115 -- tiny test boxes
+		}
+		movie := box("ftyp", []byte("mp42\x00\x00\x00\x00mp42")...)
+		hdlr := box("hdlr", append([]byte{0, 0, 0, 0, 0, 0, 0, 0}, []byte("gpmd")...)...)
+		movie = append(movie, box("moov", box("trak", box("mdia", hdlr...)...)...)...)
+		if _, err := stripPhoto(movie, store.PartRoleMotion); !errors.Is(err, photometa.ErrUnsupported) {
+			t.Fatalf("gpmd motion stripPhoto err = %v, want ErrUnsupported", err)
+		}
+	})
 }

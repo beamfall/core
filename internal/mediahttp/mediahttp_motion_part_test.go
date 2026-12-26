@@ -262,6 +262,26 @@ func TestMotionPartServedWithoutLocationMetadata(t *testing.T) {
 			t.Fatalf("malformed motion Part = %d %q, want 404 without GPS marker", rec.Code, rec.Body.String())
 		}
 	})
+
+	t.Run("timed metadata track refused while stripping", func(t *testing.T) {
+		box := func(typ string, payload ...[]byte) []byte {
+			var body []byte
+			for _, p := range payload {
+				body = append(body, p...)
+			}
+			b := binary.BigEndian.AppendUint32(nil, uint32(8+len(body))) //nolint:gosec // G115: test boxes are small.
+			return append(append(b, typ...), body...)
+		}
+		mf := newPartBookFixture(t)
+		hdlr := box("hdlr", []byte("\x00\x00\x00\x00\x00\x00\x00\x00gpmd"))
+		gpmd := append(append([]byte{}, ftyp...), box("moov", box("trak", box("mdia", hdlr)))...)
+		still, _, _ := importMotionPairWithClip(t, mf, gpmd)
+		info := mf.playbackInfo(t, still, mf.allCodecs)
+		rec := mf.get(info.Streams[0].URL+"/parts/"+info.Parts[1].Selector, "")
+		if rec.Code != http.StatusNotFound || bytes.Contains(rec.Body.Bytes(), []byte("gpmd")) {
+			t.Fatalf("gpmd motion Part = %d %q, want 404 without raw bytes", rec.Code, rec.Body.String())
+		}
+	})
 }
 
 // TestEncryptedLibraryNeverServesMotionPart pins the Encrypted Library leg of

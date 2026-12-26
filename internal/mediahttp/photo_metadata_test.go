@@ -170,3 +170,50 @@ func TestDirectRefusesUnstrippablePhotoWhileStripping(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectRefusesUnstrippableFormatsWhileStripping(t *testing.T) {
+	webpVP8WithEXIF := func() []byte {
+		vp8 := append([]byte("VP8 \x06\x00\x00\x00"), []byte("simple")...)
+		exif := append([]byte("EXIF\x04\x00\x00\x00"), []byte("GPS!")...)
+		body := append(append([]byte("WEBP"), vp8...), exif...)
+		out := append([]byte("RIFF"), byte(len(body)), 0, 0, 0) //nolint:gosec // G115: tiny test payload
+		return append(out, body...)
+	}
+	eoilessJPEG := append([]byte{0xFF, 0xD8}, jpegSeg(0xDA, "\x01")...)
+	eoilessJPEG = append(eoilessJPEG, []byte("GPS-NO-EOI")...)
+
+	cases := map[string][]byte{
+		"CR3":            []byte("\x00\x00\x00\x18ftypcrx \x00\x00\x00\x01crx isomGPS"),
+		"RAF":            []byte("FUJIFILMCCD-RAW GPS"),
+		"GIF":            []byte("GIF89a\x01\x00\x01\x00GPS"),
+		"MKV":            []byte("\x1a\x45\xdf\xa3\x01\x00\x00\x00matroskaGPS"),
+		"WebM":           []byte("\x1a\x45\xdf\xa3\x01\x00\x00\x00webmGPS"),
+		"AVI":            []byte("RIFF\x10\x00\x00\x00AVI GPSDATA"),
+		"non-VP8X WebP":  webpVP8WithEXIF(),
+		"EOI-less JPEG":  eoilessJPEG,
+		"unknown format": []byte("UNKNOWN-RAW-GPS-BYTES"),
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			h, _, token := newPhotoHandler(t, body)
+			rec := httptest.NewRecorder()
+			h.Direct(rec, httptest.NewRequest(http.MethodGet, "/api/media/direct/"+token, nil))
+			if rec.Code != http.StatusNotFound || bytes.Contains(rec.Body.Bytes(), []byte("GPS")) {
+				t.Fatalf("%s: status = %d body = %q, want 404 without raw bytes", name, rec.Code, rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("stripping off still serves GIF", func(t *testing.T) {
+		gif := []byte("GIF89a\x01\x00\x01\x00GPS")
+		h, st, token := newPhotoHandler(t, gif)
+		if _, err := st.SetConsoleConfig(context.Background(), store.ConsoleConfigPatch{StripPhotoMetadata: new(false)}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		h.Direct(rec, httptest.NewRequest(http.MethodGet, "/api/media/direct/"+token, nil))
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), gif) {
+			t.Fatalf("status = %d body = %q, want 200 raw GIF", rec.Code, rec.Body.Bytes())
+		}
+	})
+}
