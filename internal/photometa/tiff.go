@@ -7,13 +7,64 @@ import (
 )
 
 const (
-	tagOrientation = 0x0112
-	tagXMP         = 0x02BC
-	tagIPTC        = 0x83BB
-	tagGPSIFD      = 0x8825
-	maxIFDEntries  = 4096
-	maxIFDs        = 64
+	tagImageDescription    = 0x010E
+	tagOrientation         = 0x0112
+	tagSoftware            = 0x0131
+	tagDateTime            = 0x0132
+	tagArtist              = 0x013B
+	tagHostComputer        = 0x013C
+	tagSubIFDs             = 0x014A
+	tagXMP                 = 0x02BC
+	tagCopyright           = 0x8298
+	tagIPTC                = 0x83BB
+	tagExifIFD             = 0x8769
+	tagGPSIFD              = 0x8825
+	tagDateTimeOriginal    = 0x9003
+	tagDateTimeDigitized   = 0x9004
+	tagOffsetTime          = 0x9010
+	tagOffsetTimeOriginal  = 0x9011
+	tagOffsetTimeDigitized = 0x9012
+	tagMakerNote           = 0x927C
+	tagUserComment         = 0x9286
+	tagSubSecTime          = 0x9290
+	tagSubSecTimeOriginal  = 0x9291
+	tagSubSecTimeDigitized = 0x9292
+	tagInteropIFD          = 0xA005
+	tagCameraOwnerName     = 0xA430
+	tagBodySerialNumber    = 0xA431
+	tagLensSerialNumber    = 0xA435
+	maxIFDEntries          = 4096
+	maxIFDs                = 64
+	maxIFDDepth            = 8
 )
+
+func shouldZeroTIFFTag(tag uint16) bool {
+	switch tag {
+	case tagImageDescription,
+		tagSoftware,
+		tagDateTime,
+		tagArtist,
+		tagHostComputer,
+		tagXMP,
+		tagCopyright,
+		tagIPTC,
+		tagDateTimeOriginal,
+		tagDateTimeDigitized,
+		tagOffsetTime,
+		tagOffsetTimeOriginal,
+		tagOffsetTimeDigitized,
+		tagMakerNote,
+		tagUserComment,
+		tagSubSecTime,
+		tagSubSecTimeOriginal,
+		tagSubSecTimeDigitized,
+		tagCameraOwnerName,
+		tagBodySerialNumber,
+		tagLensSerialNumber:
+		return true
+	}
+	return false
+}
 
 // isTIFF matches classic TIFF and the TIFF-based RAW headers that reuse its
 // IFD layout under another magic (Olympus ORF, Panasonic RW2).
@@ -82,7 +133,7 @@ func (t *tiffFile) valueRange(e tiffEntry) ([2]int64, error) {
 		return [2]int64{e.at + 8, e.at + 12}, nil
 	}
 	off := int64(t.bo.Uint32(e.value[:]))
-	if off+n > t.size {
+	if off < 0 || off > t.size || n > t.size-off {
 		return [2]int64{}, malformed("tiff value out of bounds")
 	}
 	return [2]int64{t.base + off, t.base + off + n}, nil
@@ -155,7 +206,9 @@ func orientationTIFF(o int) []byte {
 	}
 }
 
-// stripTIFF empties the GPS IFD and zeroes XMP and IPTC values in place.
+// stripTIFF walks IFD0, chained IFDs, SubIFDs, ExifIFD, InteropIFD and GPSIFD
+// with cycle and depth guards, emptying GPS IFDs and zeroing sensitive tags in
+// place while keeping Make, Model, geometry, orientation and colour tags.
 func stripTIFF(src io.ReaderAt, size int64) (*plan, error) {
 	t, err := openTIFF(src, 0, size)
 	if err != nil {
@@ -163,40 +216,125 @@ func stripTIFF(src io.ReaderAt, size int64) (*plan, error) {
 	}
 	var zero [][2]int64
 	seen := map[uint32]bool{}
-	for off, n := t.ifd0, 0; off != 0; n++ {
-		if n >= maxIFDs || seen[off] {
-			return nil, malformed("ifd chain loops")
+	visited := 0
+	if err := t.walkIFD(t.ifd0, 0, seen, &visited, &zero); err != nil {
+		return nil, err
+	}
+	return zeroRanges(size, zero), nil
+}
+
+func (t *tiffFile) readSubIFDOffsets(e tiffEntry) ([]uint32, error) {
+	if e.count == 0 {
+		return nil, nil
+	}
+	if e.typ != 4 && e.typ != 13 {
+		return nil, malformed("tiff SubIFDs unexpected type %d", e.typ)
+	}
+	if e.count > maxIFDs {
+		return nil, malformed("tiff too many SubIFDs")
+	}
+	if e.count == 1 {
+		return []uint32{t.bo.Uint32(e.value[:])}, nil
+	}
+	r, err := t.valueRange(e)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := readAt(t.src, r[0], r[1]-r[0], "tiff SubIFDs")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]uint32, e.count)
+	for i := range out {
+		out[i] = t.bo.Uint32(raw[4*i:])
+	}
+	return out, nil
+}
+
+func (t *tiffFile) stripGPSIFD(off uint32, depth int, seen map[uint32]bool, visited *int, zero *[][2]int64) error {
+	if depth > maxIFDDepth {
+		return malformed("ifd nesting too deep")
+	}
+	for off != 0 {
+		if *visited >= maxIFDs || seen[off] {
+			return malformed("ifd chain loops")
 		}
 		seen[off] = true
+		*visited++
+		gpsEntries, next, table, err := t.ifd(off)
+		if err != nil {
+			return err
+		}
+		*zero = append(*zero, table)
+		for _, g := range gpsEntries {
+			r, err := t.valueRange(g)
+			if err != nil {
+				return err
+			}
+			*zero = append(*zero, r)
+		}
+		off = next
+	}
+	return nil
+}
+
+func (t *tiffFile) walkIFD(off uint32, depth int, seen map[uint32]bool, visited *int, zero *[][2]int64) error {
+	if depth > maxIFDDepth {
+		return malformed("ifd nesting too deep")
+	}
+	for off != 0 {
+		if *visited >= maxIFDs || seen[off] {
+			return malformed("ifd chain loops")
+		}
+		seen[off] = true
+		*visited++
 		entries, next, _, err := t.ifd(off)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, e := range entries {
-			switch e.tag {
-			case tagXMP, tagIPTC:
+			if shouldZeroTIFFTag(e.tag) {
 				r, err := t.valueRange(e)
 				if err != nil {
-					return nil, err
+					return err
 				}
-				zero = append(zero, r)
+				*zero = append(*zero, r)
+				continue
+			}
+			switch e.tag {
 			case tagGPSIFD:
-				gps := t.bo.Uint32(e.value[:])
-				gpsEntries, _, table, err := t.ifd(gps)
-				if err != nil {
-					return nil, err
+				if e.count == 0 {
+					continue
 				}
-				zero = append(zero, table)
-				for _, g := range gpsEntries {
-					r, err := t.valueRange(g)
-					if err != nil {
-						return nil, err
+				if e.count != 1 || (e.typ != 4 && e.typ != 13) {
+					return malformed("tiff GPS IFD pointer")
+				}
+				if err := t.stripGPSIFD(t.bo.Uint32(e.value[:]), depth+1, seen, visited, zero); err != nil {
+					return err
+				}
+			case tagExifIFD, tagInteropIFD:
+				if e.count == 0 {
+					continue
+				}
+				if e.count != 1 || (e.typ != 4 && e.typ != 13) {
+					return malformed("tiff sub-IFD pointer")
+				}
+				if err := t.walkIFD(t.bo.Uint32(e.value[:]), depth+1, seen, visited, zero); err != nil {
+					return err
+				}
+			case tagSubIFDs:
+				subs, err := t.readSubIFDOffsets(e)
+				if err != nil {
+					return err
+				}
+				for _, sub := range subs {
+					if err := t.walkIFD(sub, depth+1, seen, visited, zero); err != nil {
+						return err
 					}
-					zero = append(zero, r)
 				}
 			}
 		}
 		off = next
 	}
-	return zeroRanges(size, zero), nil
+	return nil
 }
