@@ -177,6 +177,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `playerspec` | Plugin-declared Player Spec: vocabulary, presets, validation, resolution, digest and render model | 0246 |
 | `plugin` | Plugin contract + loader: data-only `Bundle`, strict-YAML parse, validation, composition, and activation state | 0003 |
 | `pluginsurface` | Generic Viewer plugin surface types, caller context, and worker output sanitizers (stdlib only) | 0058 |
+| `privatetoken` | Protected owner-only file creation and validation for relay credentials and stream keys (POSIX `0600` + Windows NTFS owner/SYSTEM ACLs) | CORE-5188 |
 | `producer` | Capability-safe, store-neutral producer staging/job/publication policy: bounded metadata, domain-separated bearer fingerprints, resumable bindings, quota fences, verified idempotent atomic publication seams (CORE-199; dormant until adapters are wired) | — |
 | `proxytee` | Stream-token-gated proxy-tee archive promotion for provisional media | 0052 §2 |
 | `push` | Push-registration seam and no-op stub | 0039 |
@@ -226,7 +227,9 @@ fails if production code elsewhere names those marker files. The separate scan-w
 
 | package | allowed `internal/` imports |
 |---|---|
-| `config` | serverrole (bootstrap config carries the ADR-0123 §2 attached/main `Role`) |
+| `config` | serverrole, privatetoken (bootstrap config carries the ADR-0123 §2 attached/main `Role` and uses protected owner-only credential/key file helpers, CORE-5188) |
+| `privatetoken` | — (leaf; protected owner-only credential and stream-key file helpers, CORE-5188; stdlib + `x/sys/windows` only, no internal deps) |
+| `remoteaccess` | config, privatetoken (direct-HTTPS/ACME and relay carrier client; reads config, uses `privatetoken`, owns autocert; ADR-0012/0018/0025, CORE-5188) |
 | `partyqueue` | — (leaf; pure ordering and wait-estimate math for a shared request rotation, CORE-1662; stdlib only, no internal deps) |
 | `providerfetch` | — (leaf; opaque host-issued structured provider request capabilities over consumer-owned transport and atomic secret-store seams, CORE-249) |
 | `serverrole` | — (leaf; the ADR-0123 §2 two-face authority `Role` — `Main`/`Attached` — plus the `GuardAuthority` sentinel the catalog-row / Stream-Token / engagement seams consult; stdlib only, no internal deps) |
