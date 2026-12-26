@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import pathlib
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -298,8 +299,11 @@ class YamlAndCliTest(unittest.TestCase):
         self.reg.write_text(REGISTRY)
         self._orig_registry = fi.REGISTRY
         fi.REGISTRY = self.reg
+        self._sync_patcher = mock.patch.object(fi, "sync_feature_matrix", return_value={"synced": True})
+        self.mock_sync = self._sync_patcher.start()
 
     def tearDown(self):
+        self._sync_patcher.stop()
         fi.REGISTRY = self._orig_registry
         self.tmp.cleanup()
 
@@ -472,6 +476,109 @@ class YamlAndCliTest(unittest.TestCase):
         )
         self.assertNotIn("      server:", updated)
         self.assertIn("      web: CORE-0002\n", updated)
+
+    def test_apply_records_matrix_sync_success_and_non_fatal_failure(self):
+        tasks = FakeTasks(supports_ensure=True)
+        code, out, err = self.run_cli([
+            "--id", "sync-ok",
+            "--area", "api",
+            "--summary", "Sync succeeds.",
+            "--adr", "0240",
+            "--apply",
+            "--json",
+        ], tasks=tasks)
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["matrixSync"], {"synced": True})
+        self.assertFalse(any("matrix sync" in w for w in data["warnings"]))
+        self.mock_sync.assert_called_once()
+
+        self.reg.write_text(REGISTRY)
+        self.mock_sync.reset_mock()
+        self.mock_sync.return_value = {"synced": False, "reason": "unknown feature verb sync"}
+        code2, out2, err2 = self.run_cli([
+            "--id", "sync-warn",
+            "--area", "api",
+            "--summary", "Sync fails softly.",
+            "--adr", "0240",
+            "--apply",
+            "--json",
+        ], tasks=tasks)
+        self.assertEqual(code2, 0, err2)
+        data2 = json.loads(out2)
+        self.assertEqual(data2["matrixSync"], {"synced": False, "reason": "unknown feature verb sync"})
+        self.assertTrue(any("feature matrix sync skipped: unknown feature verb sync" in w for w in data2["warnings"]))
+
+
+class MatrixSyncTest(unittest.TestCase):
+    def test_sync_feature_matrix_success(self):
+        matrix_payload = '{"profile":"taskman-feature-matrix/0","features":[]}\n'
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            if cmd[0] == "go":
+                return subprocess.CompletedProcess(cmd, 0, stdout=matrix_payload, stderr="SKIP absent\n")
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"outcome":"OK"}', stderr="")
+
+        with mock.patch.object(fi.subprocess, "run", side_effect=fake_run):
+            res = fi.sync_feature_matrix("/tasks/dir", "/repo/root")
+
+        self.assertEqual(res, {"synced": True})
+        self.assertEqual(len(calls), 2)
+        go_cmd, go_kw = calls[0]
+        self.assertEqual(go_cmd, ["go", "run", "./cmd/featurecheck", "-matrix-json"])
+        self.assertEqual(go_kw["cwd"], "/repo/root")
+        self.assertEqual(go_kw["env"]["GOWORK"], "off")
+        ct_cmd, ct_kw = calls[1]
+        self.assertEqual(ct_cmd, ["corvint-tasks", "feature", "sync", "--stdin"])
+        self.assertEqual(ct_kw["cwd"], "/tasks/dir")
+        self.assertEqual(ct_kw["input"], matrix_payload)
+
+    def test_sync_feature_matrix_handles_missing_tools_and_errors(self):
+        # Missing go binary
+        with mock.patch.object(fi.subprocess, "run", side_effect=FileNotFoundError("go")):
+            res = fi.sync_feature_matrix("/tasks", "/repo")
+        self.assertFalse(res["synced"])
+        self.assertIn("go not available", res["reason"])
+
+        # featurecheck non-zero exit
+        with mock.patch.object(
+            fi.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(["go"], 2, stdout="", stderr="parse error\n"),
+        ):
+            res = fi.sync_feature_matrix("/tasks", "/repo")
+        self.assertFalse(res["synced"])
+        self.assertIn("featurecheck -matrix-json failed", res["reason"])
+        self.assertIn("parse error", res["reason"])
+
+        # Missing corvint-tasks binary
+        def missing_ct(cmd, **kwargs):
+            if cmd[0] == "go":
+                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+            raise FileNotFoundError("corvint-tasks")
+
+        with mock.patch.object(fi.subprocess, "run", side_effect=missing_ct):
+            res = fi.sync_feature_matrix("/tasks", "/repo")
+        self.assertFalse(res["synced"])
+        self.assertIn("corvint-tasks not available", res["reason"])
+
+        # Older corvint-tasks without `feature sync`
+        def old_ct(cmd, **kwargs):
+            if cmd[0] == "go":
+                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+            return subprocess.CompletedProcess(
+                cmd,
+                1,
+                stdout='{"outcome":"ERROR","warnings":["unknown feature verb sync"]}',
+                stderr="",
+            )
+
+        with mock.patch.object(fi.subprocess, "run", side_effect=old_ct):
+            res = fi.sync_feature_matrix("/tasks", "/repo")
+        self.assertFalse(res["synced"])
+        self.assertIn("unknown feature verb sync", res["reason"])
 
 
 if __name__ == "__main__":

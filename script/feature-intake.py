@@ -21,6 +21,7 @@ Shared conventions:
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -858,8 +859,65 @@ def add_tickets_to_release(tasks, feature_id, release, ticket_ids):
     }
 
 
-def apply_plan(plan, registry_path, tasks, log):
-    """Execute the validated plan: append YAML, ensure tickets, record tickets, release membership."""
+def sync_feature_matrix(tasks_dir, registry_root, tasks_binary="corvint-tasks"):
+    """Best-effort export from `featurecheck -matrix-json` into `corvint-tasks feature sync`.
+
+    Never raises: missing tools, older corvint-tasks without `feature sync`, or
+    non-zero exits return `{"synced": False, "reason": ...}` so intake stays non-fatal.
+    """
+    env = dict(os.environ)
+    env["GOWORK"] = "off"
+    try:
+        fc = subprocess.run(
+            ["go", "run", "./cmd/featurecheck", "-matrix-json"],
+            cwd=str(registry_root),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError as exc:
+        return {"synced": False, "reason": f"go not available: {exc}"}
+    except OSError as exc:
+        return {"synced": False, "reason": f"featurecheck failed to start: {exc}"}
+    if fc.returncode != 0:
+        detail = (fc.stderr or fc.stdout or "").strip().splitlines()
+        msg = detail[-1] if detail else f"exit {fc.returncode}"
+        return {"synced": False, "reason": f"featurecheck -matrix-json failed ({msg})"}
+
+    try:
+        sync = subprocess.run(
+            [tasks_binary, "feature", "sync", "--stdin"],
+            cwd=str(tasks_dir),
+            input=fc.stdout,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError as exc:
+        return {"synced": False, "reason": f"{tasks_binary} not available: {exc}"}
+    except OSError as exc:
+        return {"synced": False, "reason": f"{tasks_binary} feature sync failed to start: {exc}"}
+
+    parsed = None
+    try:
+        parsed = json.loads(sync.stdout) if sync.stdout.strip() else None
+    except json.JSONDecodeError:
+        parsed = None
+
+    if sync.returncode != 0:
+        if isinstance(parsed, dict) and parsed.get("warnings"):
+            msg = "; ".join(str(w) for w in parsed["warnings"])
+        else:
+            detail = (sync.stderr or sync.stdout or "").strip().splitlines()
+            msg = detail[-1] if detail else f"exit {sync.returncode}"
+        return {"synced": False, "reason": f"corvint-tasks feature sync failed ({msg})"}
+    if isinstance(parsed, dict) and parsed.get("outcome") not in (None, "OK"):
+        msg = "; ".join(str(w) for w in (parsed.get("warnings") or [parsed.get("outcome")]))
+        return {"synced": False, "reason": f"corvint-tasks feature sync returned {parsed.get('outcome')} ({msg})"}
+    return {"synced": True}
+
+
+def apply_plan(plan, registry_path, tasks, log, tasks_dir=None, registry_root=None):
+    """Execute the validated plan: append YAML, ensure tickets, record tickets, release membership, matrix sync."""
     feature = plan["feature"]
     fid = feature["id"]
     targets = plan["targets"]
@@ -927,13 +985,23 @@ def apply_plan(plan, registry_path, tasks, log):
         ]
         release_membership = add_tickets_to_release(tasks, fid, feature["release"], to_add)
 
+    # Step 5: Best-effort sync of testing/features.yaml matrix into Corvint Tasks.
+    warnings = list(plan["warnings"])
+    effective_tasks_dir = tasks_dir or getattr(tasks, "tasks_dir", None) or str(ROOT)
+    effective_root = registry_root or str(ROOT)
+    tasks_binary = getattr(tasks, "binary", "corvint-tasks")
+    matrix_sync = sync_feature_matrix(effective_tasks_dir, effective_root, tasks_binary=tasks_binary)
+    if not matrix_sync.get("synced"):
+        warnings.append(f"feature matrix sync skipped: {matrix_sync.get('reason', 'unknown error')}")
+
     return {
         "mode": "apply",
         "feature": feature,
-        "warnings": plan["warnings"],
+        "warnings": warnings,
         "tickets": results,
         "held": held,
         "releaseMembership": release_membership,
+        "matrixSync": matrix_sync,
         "yaml": format_feature_yaml(feature, targets, tickets=surface_assignments),
     }
 
@@ -986,6 +1054,12 @@ def print_apply_summary(result):
             print(f"  release membership: skipped ({rm['reason']})")
         else:
             print(f"  release {rm['target']}: added {len(rm['added'])} ticket(s)")
+    ms = result.get("matrixSync")
+    if ms is not None:
+        if ms.get("synced"):
+            print("  matrix sync: ok")
+        else:
+            print(f"  matrix sync: skipped ({ms.get('reason', 'unknown error')})")
 
 
 def parse_args(argv=None):
@@ -1050,7 +1124,7 @@ def main(argv=None, tasks=None):
 
     log = (lambda msg: print(msg, file=sys.stderr)) if args.json_out else print
     client = tasks if tasks is not None else Tasks(args.tasks_dir)
-    result = apply_plan(plan, registry_path, client, log)
+    result = apply_plan(plan, registry_path, client, log, tasks_dir=args.tasks_dir, registry_root=ROOT)
     if args.json_out:
         print(json.dumps(result, indent=2))
     else:

@@ -46,6 +46,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -59,7 +60,10 @@ import (
 	"time"
 )
 
-const registryPath = "testing/features.yaml"
+const (
+	registryPath  = "testing/features.yaml"
+	matrixProfile = "taskman-feature-matrix/0"
+)
 
 // serverTarget is the core itself. It is a proof target but not a surface:
 // surface decisions (unsupported, tickets, release) never name it.
@@ -236,6 +240,7 @@ func main() {
 	gaps := flag.Bool("gaps", false, "list planned, unproven cells with no ticket, by surface and area")
 	report := flag.Bool("report", false, "with -release: print per-surface release progress and exit 0 even when cells are unproven")
 	jsonOut := flag.Bool("json", false, "with -release: write the release progress as JSON to stdout and exit 0 even when cells are unproven")
+	matrixJSON := flag.Bool("matrix-json", false, "write the feature matrix as taskman-feature-matrix/0 JSON to stdout and exit 0 even when cells are unproven or undecided")
 	record := flag.String("record-release-ratchet", "", "with -release: rewrite the release section of this ratchet file from the measured counts")
 	flag.Parse()
 
@@ -247,6 +252,7 @@ func main() {
 		gaps:        *gaps,
 		report:      *report,
 		jsonOut:     *jsonOut,
+		matrixJSON:  *matrixJSON,
 		recordPath:  *record,
 	}, os.Stdout, os.Stderr))
 }
@@ -259,15 +265,18 @@ type runOptions struct {
 	gaps        bool
 	// report, jsonOut and recordPath need release. The first two replace the
 	// ledger output and make unproven release cells exit 0; recordPath rewrites
-	// that ratchet file's release section. now stamps the JSON; nil is time.Now.
+	// that ratchet file's release section. matrixJSON writes the full
+	// taskman-feature-matrix/0 document and exits 0. now stamps JSON output;
+	// nil is time.Now.
 	report     bool
 	jsonOut    bool
+	matrixJSON bool
 	recordPath string
 	now        func() time.Time
 }
 
 func run(options runOptions, stdout, stderr io.Writer) int {
-	targets, features, err := parseRegistry(registryPath)
+	targets, fullParity, features, err := parseRegistryWithMeta(registryPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "featurecheck:", err)
 		return 2
@@ -285,6 +294,10 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "featurecheck: -report, -json and -record-release-ratchet need -release X.Y")
 		return 2
 	}
+	if options.matrixJSON && (options.jsonOut || options.report || options.recordPath != "") {
+		fmt.Fprintln(stderr, "featurecheck: -matrix-json cannot be combined with -report, -json or -record-release-ratchet")
+		return 2
+	}
 
 	if options.recordPath != "" && options.ratchetPath != "" {
 		fmt.Fprintln(stderr, "featurecheck: -record-release-ratchet rewrites the ratchet, so it cannot run with -ratchet; check first, then record")
@@ -293,11 +306,20 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 
 	// info carries everything but the JSON document, which owns stdout.
 	info := stdout
-	if options.jsonOut {
+	if options.jsonOut || options.matrixJSON {
 		info = stderr
 	}
 	// covered[target] = set of feature ids proven for that target.
 	covered, shared, assessable := scanRoots(scanJobs, info)
+
+	if options.matrixJSON {
+		matrix := buildFeatureMatrix(targets, fullParity, features, assessable, covered, options.now)
+		if err := writeFeatureMatrixJSON(stdout, matrix); err != nil {
+			fmt.Fprintln(stderr, "featurecheck:", err)
+			return 2
+		}
+		return 0
+	}
 
 	// Tally.
 	var applicable, ok, miss, unassessable int
@@ -449,6 +471,108 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// featureMatrix is the `taskman-feature-matrix/0` JSON document written by
+// `-matrix-json`.
+type featureMatrix struct {
+	Profile    string               `json:"profile"`
+	SyncedAt   string               `json:"syncedAt"`
+	Source     string               `json:"source"`
+	Targets    []string             `json:"targets"`
+	FullParity []string             `json:"fullParity"`
+	Features   []featureMatrixEntry `json:"features"`
+}
+
+type featureMatrixEntry struct {
+	FeatureID string                       `json:"featureId"`
+	Area      string                       `json:"area"`
+	Summary   string                       `json:"summary"`
+	ADR       []string                     `json:"adr"`
+	Status    string                       `json:"status"`
+	Surfaces  map[string]featureMatrixCell `json:"surfaces"`
+}
+
+type featureMatrixCell struct {
+	State         string   `json:"state"`
+	Reason        string   `json:"reason,omitempty"`
+	TicketID      string   `json:"ticketId,omitempty"`
+	Release       string   `json:"release,omitempty"`
+	Distributions []string `json:"distributions,omitempty"`
+}
+
+// buildFeatureMatrix exports the full feature x target matrix matching
+// tallyDecisions' cell classification 1-to-1.
+func buildFeatureMatrix(targets, fullParity []string, features []feature, assessable map[string]bool, covered map[string]map[string]bool, now func() time.Time) featureMatrix {
+	if now == nil {
+		now = time.Now
+	}
+	tgts := make([]string, len(targets))
+	copy(tgts, targets)
+	parity := make([]string, len(fullParity))
+	copy(parity, fullParity)
+	entries := make([]featureMatrixEntry, 0, len(features))
+	for _, f := range features {
+		applies := stringSet(f.applies)
+		adr := make([]string, 0, len(f.adr))
+		for _, a := range f.adr {
+			adr = append(adr, unquote(a))
+		}
+		surfaces := make(map[string]featureMatrixCell, len(targets))
+		for _, tgt := range targets {
+			var cell featureMatrixCell
+			switch {
+			case applies[tgt] && assessable[tgt] && covered[tgt][f.id]:
+				cell.State = "supported"
+			case applies[tgt]:
+				cell.State = "planned"
+			case tgt != serverTarget && f.unsupported[tgt] != "":
+				cell.State = "unsupported"
+				cell.Reason = f.unsupported[tgt]
+			default:
+				cell.State = "undecided"
+			}
+			if ticket := f.tickets[tgt]; ticket != "" {
+				cell.TicketID = ticket
+			}
+			if rel := f.release[tgt]; rel != "" {
+				cell.Release = rel
+			}
+			if dist := f.distributions[tgt]; dist != "" {
+				if channels := parseFlowList(dist); len(channels) > 0 {
+					cell.Distributions = channels
+				}
+			}
+			surfaces[tgt] = cell
+		}
+		entries = append(entries, featureMatrixEntry{
+			FeatureID: f.id,
+			Area:      f.area,
+			Summary:   unquote(f.summary),
+			ADR:       adr,
+			Status:    f.status,
+			Surfaces:  surfaces,
+		})
+	}
+	return featureMatrix{
+		Profile:    matrixProfile,
+		SyncedAt:   now().UTC().Format(time.RFC3339),
+		Source:     registryPath,
+		Targets:    tgts,
+		FullParity: parity,
+		Features:   entries,
+	}
+}
+
+func writeFeatureMatrixJSON(w io.Writer, matrix featureMatrix) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(matrix); err != nil {
+		return err
+	}
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
 // tallyDecisions classifies every (feature x surface) cell and collects the
@@ -854,13 +978,17 @@ func isTestSource(rel string) bool {
 // stdlib-only) and fail-closed against the scanner target vocabulary that
 // makes registry cells assessable.
 func parseRegistry(path string) (targets []string, features []feature, err error) {
+	targets, _, features, err = parseRegistryWithMeta(path)
+	return targets, features, err
+}
+
+func parseRegistryWithMeta(path string) (targets, fullParity []string, features []feature, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading registry: %w", err)
+		return nil, nil, nil, fmt.Errorf("reading registry: %w", err)
 	}
 	schemaVersion := 0
 	var cur *feature
-	var fullParity []string
 	block, blockIndent := "", 0
 	featureIDs := map[string]bool{}
 	flush := func() error {
@@ -919,12 +1047,12 @@ func parseRegistry(path string) (targets []string, features []feature, err error
 			if indent > blockIndent {
 				key, value, ok := strings.Cut(trimmed, ":")
 				if !ok {
-					return nil, nil, fmt.Errorf("feature %q %s entry %q is not `surface: value`", cur.id, block, trimmed)
+					return nil, nil, nil, fmt.Errorf("feature %q %s entry %q is not `surface: value`", cur.id, block, trimmed)
 				}
 				key, value = strings.TrimSpace(key), unquote(stripComment(value))
 				entries := *cur.block(block)
 				if _, dup := entries[key]; dup {
-					return nil, nil, fmt.Errorf("feature %q has duplicate %s surface %q", cur.id, block, key)
+					return nil, nil, nil, fmt.Errorf("feature %q has duplicate %s surface %q", cur.id, block, key)
 				}
 				entries[key] = value
 				continue
@@ -934,11 +1062,11 @@ func parseRegistry(path string) (targets []string, features []feature, err error
 		if cur != nil {
 			if name, inline, ok := blockStart(trimmed); ok {
 				if inline {
-					return nil, nil, fmt.Errorf("feature %q %s must be a block of `surface: value` lines", cur.id, name)
+					return nil, nil, nil, fmt.Errorf("feature %q %s must be a block of `surface: value` lines", cur.id, name)
 				}
 				entries := cur.block(name)
 				if *entries != nil {
-					return nil, nil, fmt.Errorf("feature %q has more than one %s block", cur.id, name)
+					return nil, nil, nil, fmt.Errorf("feature %q has more than one %s block", cur.id, name)
 				}
 				*entries = map[string]string{}
 				block, blockIndent = name, indent
@@ -947,11 +1075,11 @@ func parseRegistry(path string) (targets []string, features []feature, err error
 		}
 		if indent == 0 && strings.HasPrefix(trimmed, "fullParity:") {
 			if fullParity != nil {
-				return nil, nil, fmt.Errorf("registry has more than one fullParity list")
+				return nil, nil, nil, fmt.Errorf("registry has more than one fullParity list")
 			}
 			value := stripComment(trimmed[len("fullParity:"):])
 			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
-				return nil, nil, fmt.Errorf("registry fullParity must be a one-line flow list `[surface, ...]`, got %q", value)
+				return nil, nil, nil, fmt.Errorf("registry fullParity must be a one-line flow list `[surface, ...]`, got %q", value)
 			}
 			if fullParity = parseFlowList(value); fullParity == nil {
 				fullParity = []string{}
@@ -962,7 +1090,7 @@ func parseRegistry(path string) (targets []string, features []feature, err error
 			value := strings.TrimSpace(trimmed[len("schemaVersion:"):])
 			parsed, parseErr := strconv.Atoi(value)
 			if parseErr != nil {
-				return nil, nil, fmt.Errorf("registry schemaVersion must be 1, got %q", value)
+				return nil, nil, nil, fmt.Errorf("registry schemaVersion must be 1, got %q", value)
 			}
 			schemaVersion = parsed
 			continue
@@ -973,7 +1101,7 @@ func parseRegistry(path string) (targets []string, features []feature, err error
 		}
 		if strings.HasPrefix(trimmed, "- id:") {
 			if ferr := flush(); ferr != nil {
-				return nil, nil, ferr
+				return nil, nil, nil, ferr
 			}
 			cur = &feature{id: strings.TrimSpace(trimmed[len("- id:"):])}
 			continue
@@ -997,11 +1125,11 @@ func parseRegistry(path string) (targets []string, features []feature, err error
 		if cur != nil && strings.HasPrefix(trimmed, "graphql:") {
 			value := stripComment(trimmed[len("graphql:"):])
 			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
-				return nil, nil, fmt.Errorf("feature %q graphql must be a one-line flow list `[field, ...]`, got %q", cur.id, value)
+				return nil, nil, nil, fmt.Errorf("feature %q graphql must be a one-line flow list `[field, ...]`, got %q", cur.id, value)
 			}
 			cur.graphql = parseFlowList(value)
 			if duplicate, ok := firstDuplicate(cur.graphql); ok {
-				return nil, nil, fmt.Errorf("feature %q has duplicate graphql field %q", cur.id, duplicate)
+				return nil, nil, nil, fmt.Errorf("feature %q has duplicate graphql field %q", cur.id, duplicate)
 			}
 			continue
 		}
@@ -1010,16 +1138,16 @@ func parseRegistry(path string) (targets []string, features []feature, err error
 		}
 	}
 	if ferr := flush(); ferr != nil {
-		return nil, nil, ferr
+		return nil, nil, nil, ferr
 	}
 	if schemaVersion != 1 {
-		return nil, nil, fmt.Errorf("registry schemaVersion must be 1, got %d", schemaVersion)
+		return nil, nil, nil, fmt.Errorf("registry schemaVersion must be 1, got %d", schemaVersion)
 	}
 	if len(targets) == 0 {
-		return nil, nil, fmt.Errorf("registry has no top-level targets: list")
+		return nil, nil, nil, fmt.Errorf("registry has no top-level targets: list")
 	}
 	if duplicate, ok := firstDuplicate(targets); ok {
-		return nil, nil, fmt.Errorf("registry has duplicate top-level target %q", duplicate)
+		return nil, nil, nil, fmt.Errorf("registry has duplicate top-level target %q", duplicate)
 	}
 	registryTargets := stringSet(targets)
 	scannerTargets := map[string]bool{}
@@ -1029,22 +1157,25 @@ func parseRegistry(path string) (targets []string, features []feature, err error
 		}
 	}
 	if missing, unknown := setDifference(scannerTargets, registryTargets), setDifference(registryTargets, scannerTargets); len(missing) > 0 || len(unknown) > 0 {
-		return nil, nil, fmt.Errorf("registry targets do not match scanner targets (missing: %s; unknown: %s)", strings.Join(missing, ", "), strings.Join(unknown, ", "))
+		return nil, nil, nil, fmt.Errorf("registry targets do not match scanner targets (missing: %s; unknown: %s)", strings.Join(missing, ", "), strings.Join(unknown, ", "))
 	}
 	for _, feature := range features {
 		for _, target := range feature.applies {
 			if !registryTargets[target] {
-				return nil, nil, fmt.Errorf("feature %q applies to unknown target %q", feature.id, target)
+				return nil, nil, nil, fmt.Errorf("feature %q applies to unknown target %q", feature.id, target)
 			}
 		}
 	}
 	if len(features) == 0 {
-		return nil, nil, fmt.Errorf("registry has no features")
+		return nil, nil, nil, fmt.Errorf("registry has no features")
 	}
 	if err := validateDecisions(registryTargets, fullParity, features); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return targets, features, nil
+	if fullParity == nil {
+		fullParity = []string{}
+	}
+	return targets, fullParity, features, nil
 }
 
 // blockStart reports whether a trimmed line opens a decision block, and
