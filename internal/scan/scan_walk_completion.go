@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -40,6 +41,7 @@ func (s *scanWalkState) completeFirst() error {
 	}
 	s.result.FilesSeen++
 	tally := s.applyTally(completed.path)
+	delete(s.relinkedCounted, completed.path)
 	s.result.Files = append(s.result.Files, ImportedFile{
 		Path:               completed.path,
 		MediaID:            completed.mediaID,
@@ -211,6 +213,15 @@ func (s *scanWalkState) dropTallies(paths ...string) {
 	}
 }
 
+// dropFailedImport forgets a file whose import failed, unless a cancel stopped
+// it after its row was relinked: the resume will not count that file.
+func (s *scanWalkState) dropFailedImport(path string, err error) {
+	if s.relinked[path] && stoppedByContext(s.ctx, err) {
+		return
+	}
+	s.dropTallies(path)
+}
+
 // noteFile records what the scan did to path. The counts reach the result
 // only when the file completes (applyTally), so a yielded scan's checkpoint
 // counts only the files it will not walk again.
@@ -235,10 +246,12 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 	checkpoint := s.result.checkpoint("scanning")
 	checkpoint.SplitVersionDirs = pendingIDs(s.splitVersionDirs)
 	recounted := s.recountedOnResume(checkpoint.LastPath)
+	carried := map[string]bool{}
 	carry := func(path string) {
-		if recounted[path] {
+		if recounted[path] || carried[path] {
 			return
 		}
+		carried[path] = true
 		tally := s.tallies[path]
 		if tally.added {
 			checkpoint.FilesAdded++
@@ -294,6 +307,18 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 			checkpoint.FilesSeen++
 		}
 	}
+	for path := range s.relinked {
+		carry(path)
+		if s.tagHydrationMarker != "" && s.tallies[path].added && !recounted[path] {
+			checkpoint.RelinkedPaths = append(checkpoint.RelinkedPaths, path)
+		}
+	}
+	for path := range s.relinkedCounted {
+		if compareWalkOrder(s.req.Root, path, checkpoint.LastPath) > 0 && !slices.Contains(checkpoint.RelinkedPaths, path) {
+			checkpoint.RelinkedPaths = append(checkpoint.RelinkedPaths, path)
+		}
+	}
+	slices.Sort(checkpoint.RelinkedPaths)
 	return checkpoint
 }
 
@@ -342,7 +367,7 @@ func (s *scanWalkState) recountedOnResume(lastPath string) map[string]bool {
 // in the catalog (CORE-2040).
 func (s *scanWalkState) stopped(err error) (Result, error) {
 	err = s.flushDeferredArtworkOnYield(err)
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if stoppedByContext(s.ctx, err) {
 		// The resumed run skips the Media this one finished, so their
 		// artwork decisions are written now or lost (CORE-2430).
 		s.applyDeferredArtwork()
@@ -350,6 +375,18 @@ func (s *scanWalkState) stopped(err error) (Result, error) {
 		return Result{interrupted: &checkpoint}, err
 	}
 	return Result{}, err
+}
+
+// stoppedByContext reports whether a scan stopped with err because ctx ended.
+// A statement or transaction cut off by a cancel can fail with the database's
+// own error instead of the context's, so once ctx has ended any error but the
+// job's own yield counts as the cancel: the scan resumes, and an error that
+// was real comes back then (CORE-5164).
+func stoppedByContext(ctx context.Context, err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	return err != nil && ctx.Err() != nil && !errors.Is(err, jobs.ErrYielded) && !errors.Is(err, jobs.ErrLeaseLost)
 }
 
 func (s *scanWalkState) applyTally(path string) fileTally {

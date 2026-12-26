@@ -179,6 +179,10 @@ func (e planRichEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, id strin
 	}, nil
 }
 
+func (planRichEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
+}
+
 type planAuditSnapshot struct {
 	revisions int
 	activity  int
@@ -541,6 +545,10 @@ func (e boundsTestEngine) Search(_ context.Context, _ plugin.ScraperSpec, _ stri
 
 func (e boundsTestEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, id string, _ ...scrape.Variables) (scrape.Result, error) {
 	return scrape.Result{ID: id, Fields: e.byID[id]}, nil
+}
+
+func (boundsTestEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
 }
 
 func fields1024WithTitle(title string, pluginFields map[string]any) map[string]any {

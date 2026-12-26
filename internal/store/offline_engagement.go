@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -26,8 +27,9 @@ type OfflineEngagementEvent struct {
 }
 
 // OfflineEngagementOutcome reports what one replayed event did. Duplicate is
-// true when the event was already applied; BecameWatched when this event moved
-// the Media from unwatched to watched (a play was counted). Erased is true
+// true when the event was already applied; BecameWatched when this event
+// finished the Media and a play was counted, whether it was unwatched before or
+// this finished a rewatch (CORE-5144). Erased is true
 // when the event was ignored because the history it belongs to was erased at
 // or after the instant it was played (CORE-3838); nothing is recorded for it.
 // HistoryOff is true when the Media's Library keeps no watch history (CORE-5034);
@@ -48,8 +50,11 @@ type OfflineEngagementOutcome struct {
 // Merge rules (ADR-0157 B7): the position follows latest-timestamp-wins through
 // the ordinary event-time guard; a completed event (or one past the class
 // threshold) marks the Media watched whatever its timestamp; no offline event
-// un-completes watched Media; a play counts on the unwatched-to-watched
-// transition only.
+// un-completes watched Media. Each finish is one play session and counts one
+// play, unless the server already has that finish (offlineFinishKnownTx). An
+// unfinished rewatch of watched Media keeps it watched and its plays, and
+// stores where it stopped as the resume position when that is the latest
+// position (CORE-5144).
 func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngagementEvent) (OfflineEngagementOutcome, error) {
 	if err := s.guardAuthority(serverrole.FaceEngagement); err != nil {
 		return OfflineEngagementOutcome{}, err
@@ -74,7 +79,10 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	// UnixMilli, not UnixNano: a far-future device clock must clamp, not
 	// overflow past the bound below.
 	now := s.serverNow().UnixMilli()
-	playedAt := ev.PlayedAt.UnixMilli()
+	// The replay ledger compares Device times. Only the projection and the
+	// history erasure fence use the bounded server time.
+	sentAt := ev.PlayedAt.UnixMilli()
+	playedAt := sentAt
 	if playedAt > now {
 		// A fast device clock must not freeze the position ahead of the server.
 		playedAt = now
@@ -124,7 +132,7 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 		INSERT INTO offline_engagement_event(profile_id, device_id, event_id, media_id, played_at_ms, applied_at_ms)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(profile_id, device_id, event_id) DO NOTHING
-	`, progress.ProfileID, string(progress.DeviceID), ev.EventID, progress.MediaID, playedAt, now)
+	`, progress.ProfileID, string(progress.DeviceID), ev.EventID, progress.MediaID, sentAt, now)
 	if err != nil {
 		return OfflineEngagementOutcome{}, err
 	}
@@ -144,18 +152,46 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return OfflineEngagementOutcome{}, err
 	}
-	if priorWatched != 0 {
-		// Completion is sticky: an offline event never un-completes watched
-		// Media and a repeat completion changes nothing, so only the ledger row
-		// is kept.
-		return OfflineEngagementOutcome{}, tx.Commit()
-	}
 	priorTime := int64(0)
 	if hasPrior {
 		priorTime, err = priorPositionTimeMS(ctx, tx, progress.ProfileID, progress.MediaID, priorEventTime, priorChannel != 0)
 		if err != nil {
 			return OfflineEngagementOutcome{}, err
 		}
+	}
+	if event.Watched && hasPrior {
+		// Another Device can set a resume point between the watched threshold
+		// and the end. Even a newer end can therefore be a known finish.
+		known, err := offlineFinishKnownTx(ctx, tx, progress, sentAt)
+		if err != nil {
+			return OfflineEngagementOutcome{}, err
+		}
+		if known {
+			return OfflineEngagementOutcome{}, tx.Commit()
+		}
+	}
+	if priorWatched != 0 {
+		// Completion is sticky: an offline event never un-completes watched
+		// Media. What it can add is a play, a later position, or neither, and
+		// then only the ledger row is kept.
+		if priorTime > playedAt {
+			if !event.Watched {
+				return OfflineEngagementOutcome{}, tx.Commit()
+			}
+			// An older finish is a play, but leaves the latest position alone.
+			event.EventTimeMS = nil
+		}
+		event.Rewatch = true
+		if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
+			return OfflineEngagementOutcome{}, err
+		}
+		if err := applyPlaybackProjectionEvent(ctx, tx, event); err != nil {
+			return OfflineEngagementOutcome{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return OfflineEngagementOutcome{}, err
+		}
+		return OfflineEngagementOutcome{BecameWatched: event.Watched}, nil
 	}
 	if hasPrior && !event.Watched && priorTime > playedAt {
 		// Latest timestamp wins: a stale offline position changes nothing, not
@@ -179,6 +215,129 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 		return OfflineEngagementOutcome{}, err
 	}
 	return OfflineEngagementOutcome{BecameWatched: event.Watched}, nil
+}
+
+// offlineFinishKnownTx reports whether an offline finish is already counted.
+// An equal device timestamp identifies a resend even after a device ID change.
+// Never compare two clamped times, since separate plays may share a receipt
+// time. A later online report from the same device (or a manual mark) can
+// acknowledge a lost answer, but another device's later play is independent.
+// Imports do not establish native plays.
+//
+// A watched report from the same Device within a quarter of the Media's length
+// is the same play too: it passed the threshold there and ended here, and no
+// second viewing fits between them. Both times are the Device's own, so a clock
+// that is off does not matter.
+func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProgress, sentAt int64) (bool, error) {
+	// Reports predating UncountedFinish include stale online thresholds. Read
+	// this title in projection order so such a report cannot acknowledge a play.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT e.payload, e.occurred_at_ms, o.played_at_ms
+		FROM engagement_event e
+		LEFT JOIN offline_engagement_event o
+		  ON o.profile_id = e.profile_id AND o.media_id = e.media_id
+		  AND o.device_id = COALESCE(json_extract(e.payload, '$.deviceId'), '')
+		  AND o.event_id = json_extract(e.payload, '$.playbackId')
+		WHERE e.profile_id = ? AND e.media_id = ? AND e.kind = ?
+		ORDER BY e.rowid`, progress.ProfileID, progress.MediaID, playbackProjectionEventKind)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var position playbackProjectionEvent
+	hasRow := false
+	for rows.Next() {
+		var payload []byte
+		var occurred int64
+		var offline sql.NullInt64
+		if err := rows.Scan(&payload, &occurred, &offline); err != nil {
+			return false, err
+		}
+		var event playbackProjectionEvent
+		if err := json.Unmarshal(payload, &event); err != nil {
+			return false, err
+		}
+		switch event.Operation {
+		case playbackProjectionOperationMark:
+			if !event.Watched && !hasRow {
+				continue
+			}
+			hasRow = true
+			position.EventTimeMS = &event.UpdatedAtMS
+			position.Watched = event.Watched
+			position.PositionSeconds = 0
+		case playbackProjectionOperationProgress:
+			if !event.Rewatch {
+				// Mirror progressAdvancedPredicate, including channel grazes and
+				// legacy untimed reports that clear the event-time guard.
+				if event.ChannelContext && !event.Watched && !position.ChannelContext && !position.Watched && position.PositionSeconds > 0 {
+					continue
+				}
+				if position.EventTimeMS != nil && event.EventTimeMS != nil && *event.EventTimeMS < *position.EventTimeMS {
+					continue
+				}
+				position = event
+				hasRow = true
+			} else if event.EventTimeMS != nil && hasRow {
+				position = event
+				position.Watched = true
+				position.ChannelContext = false
+			}
+		case playbackProjectionOperationImport:
+			hasRow = true
+			continue
+		case playbackProjectionOperationCombineParts:
+			// Match applyCombinePartsProjectionEvent: initialize an empty row,
+			// or replace position, duration and watched while keeping event
+			// time and channel context.
+			if !hasRow {
+				position = event
+				hasRow = true
+			} else {
+				position.PositionSeconds = event.PositionSeconds
+				position.DurationSeconds = event.DurationSeconds
+				position.Watched = event.Watched
+			}
+			continue
+		case playbackProjectionOperationVersionMerge:
+			// A version merge initializes an empty survivor's position and
+			// event time, but leaves an existing survivor row unchanged.
+			if !hasRow {
+				position = event
+				hasRow = true
+			}
+			continue
+		default:
+			continue
+		}
+		if !event.Watched || event.UncountedFinish || event.Provenance != "" {
+			continue
+		}
+		if sameOfflineFinish(event, occurred, offline, progress, sentAt) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func sameOfflineFinish(event playbackProjectionEvent, occurred int64, offline sql.NullInt64, progress PlaybackProgress, sentAt int64) bool {
+	instant := occurred
+	if event.EventTimeMS != nil {
+		instant = *event.EventTimeMS
+	}
+	sameDevice := event.DeviceID == string(progress.DeviceID)
+	if offline.Valid {
+		instant = offline.Int64
+		if instant == sentAt {
+			return true
+		}
+	} else if event.EventTimeMS != nil && instant == sentAt {
+		return true
+	} else if min(instant, occurred) >= sentAt && (event.EventTimeMS == nil || event.DeviceID == "" || sameDevice) {
+		return true
+	}
+	window := int64(progress.DurationSeconds) * 1000 / 4
+	return event.Operation == playbackProjectionOperationProgress && sameDevice && max(instant, sentAt)-min(instant, sentAt) < window
 }
 
 // priorPositionTimeMS is when the stored position was set: its event time, or,

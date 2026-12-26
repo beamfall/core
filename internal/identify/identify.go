@@ -37,6 +37,9 @@ import (
 type Engine interface {
 	Search(ctx context.Context, spec plugin.ScraperSpec, query string, vars ...scrape.Variables) ([]scrape.Result, error)
 	Lookup(ctx context.Context, spec plugin.ScraperSpec, id string, vars ...scrape.Variables) (scrape.Result, error)
+	// ResolveID returns the scraper's own record id for an external provider's
+	// id, the candidate id Lookup takes (CORE-5110).
+	ResolveID(ctx context.Context, spec plugin.ScraperSpec, provider, id string, vars ...scrape.Variables) (string, error)
 }
 
 // Bundles resolves activated plugin bundles; *plugin.Registry satisfies it.
@@ -229,7 +232,10 @@ type Service struct {
 	pins  MatchPinStore
 	// externalIDs and candidateSchemes let an ID embedded in the file pick
 	// the candidate to apply; both empty until the composition root wires them.
-	externalIDs       ExternalIDStore
+	externalIDs ExternalIDStore
+	// providerIDs supplies the provider IDs a plugin reads outside its
+	// filename parse; nil until SetProviderIDSource.
+	providerIDs       ProviderIDSource
 	candidateSchemes  map[candidateSchemeKey]string
 	optionalAuthSkips sync.Map
 	// folderOwners maps a container kind to the relation naming the Entity
@@ -382,6 +388,15 @@ func (s *Service) SearchYear(ctx context.Context, pluginID, scraperID, query str
 // the item's named search hints; a scraper whose RequiredSearchHints they do
 // not all supply is skipped and finds no candidates.
 func (s *Service) search(ctx context.Context, pluginID, scraperID, query string, mediaID store.MediaID, year int, hints map[string]string) ([]Candidate, error) {
+	results, err := s.searchResults(ctx, pluginID, scraperID, query, mediaID, year, hints)
+	if err != nil {
+		return nil, err
+	}
+	return candidatesFromResults(results), nil
+}
+
+// searchResults is search with the scraper's mapped fields still attached.
+func (s *Service) searchResults(ctx context.Context, pluginID, scraperID, query string, mediaID store.MediaID, year int, hints map[string]string) ([]scrape.Result, error) {
 	if strings.TrimSpace(query) == "" && mediaID == "" {
 		return nil, errors.New("identify: query or media ID is required")
 	}
@@ -409,11 +424,15 @@ func (s *Service) search(ctx context.Context, pluginID, scraperID, query string,
 			return nil, err
 		}
 	}
+	return results, nil
+}
+
+func candidatesFromResults(results []scrape.Result) []Candidate {
 	candidates := make([]Candidate, len(results))
 	for i, result := range results {
 		candidates[i] = candidateFromResult(result)
 	}
-	return candidates, nil
+	return candidates
 }
 
 // ErrOrdinalNotUnderParent refuses a Fix Match whose ordinal names no row of

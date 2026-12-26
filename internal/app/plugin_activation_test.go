@@ -216,6 +216,7 @@ func TestPluginInventoryCannotReachExecutableOrLegacyAuthorizationPaths(t *testi
 		[]byte("activeFeedSearcher(executablePlugins, hooks.FeedSearcher"),
 		[]byte("scanParsers(executablePlugins, hooks.Parsers)"),
 		[]byte("registerIdentifyScorers(identifyService, executablePlugins, hooks.IdentifyScorers)"),
+		[]byte("identifyService.SetProviderIDSource(NewProviderIDSource(st, hooks.IdentifyScorers))"),
 	} {
 		if !bytes.Contains(appSource, required) {
 			t.Fatalf("staged inventory reached a compiled hook path; missing %q", required)

@@ -31,6 +31,10 @@ func (e nfoIDEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, id string, 
 	return scrape.Result{ID: id, Fields: map[string]any{"title": "The Matrix Reloaded"}}, nil
 }
 
+func (nfoIDEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
+}
+
 // TestScanIdentifierPassesNFOProviderIDs (CORE-0395): the scan adapter hands
 // the parser's sidecar NFO provider IDs to identification, so the NFO's ID
 // picks its candidate over the better-scored first result.

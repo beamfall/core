@@ -181,12 +181,23 @@ func (s *scanWalkState) relinkMovedFile(task *workerTask) error {
 		return nil
 	}
 	task.relinkFrom = ""
-	relinked, err := s.st.RelinkMovedMediaFile(s.ctx, s.req.LibraryID, task.fingerprint, from, task.path, task.info.identity, now(), s.tagHydrationMarker != "")
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	// Once started, let the single-row relink finish without cancel so a
+	// committed move cannot return an error before s.relinked records it
+	// (CORE-5164).
+	relinked, err := s.st.RelinkMovedMediaFile(context.WithoutCancel(s.ctx), s.req.LibraryID, task.fingerprint, from, task.path, task.info.identity, now(), s.tagHydrationMarker != "")
 	if err != nil {
 		return err
 	}
 	task.relinked = relinked
 	if relinked {
+		if s.relinked == nil {
+			s.relinked = map[string]bool{}
+		}
+		s.relinked[task.path] = true
+		s.noteFile(task.path, func(t *fileTally) { t.added = true })
 		slog.Debug("scan: relinked moved file", "library", string(s.req.LibraryID), "from", from, "to", task.path)
 	}
 	return nil
@@ -550,6 +561,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		var refused bool
 		parsed, parsedOK, refused = s.parseFilename(path, parseProbe)
 		if refused {
+			s.dropTallies(path)
 			return s.queueContextRefusal(path, parsed, contextRefusalReason(s.parser, path, parseProbe, s.directoryContext(path)))
 		}
 		parsedFields = parserMediaFields(s.parser, path, parseProbe)
@@ -557,9 +569,16 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		refresh = s.parserFieldRefresh(path, parseProbe, parsed, parsedOK, parsedFields, authoritative)
 	}
 	// The fast path took every file whose size and mtime are unchanged, so a
-	// file here is new to the catalog or changed on disk (CORE-2040).
+	// file here is new to the catalog or changed on disk (CORE-2040). A file
+	// relinked by an earlier tag-aware pass already carried its added count
+	// across the checkpoint while its cleared mtime forced this full read
+	// (CORE-5164).
+	relinkedCounted := s.relinkedCounted[path] && task.stored.OK && task.stored.ContentFingerprint == fingerprint && task.stored.ModTime.IsZero()
 	s.noteFile(path, func(t *fileTally) {
 		t.fingerprint = fingerprint
+		if relinkedCounted {
+			return
+		}
 		if task.stored.OK {
 			t.changed = true
 			if task.stored.ContentFingerprint != fingerprint && fingerprintScheme(task.stored.ContentFingerprint) == fingerprintScheme(fingerprint) {
@@ -590,6 +609,9 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		if err != nil {
 			return err
 		}
+		// The Version is in the catalog, so a cancel from here on must carry
+		// its count to the resume (CORE-5164).
+		s.committed = path
 		if err := s.refreshAttachedSidecars(mediaID, path, fingerprint); err != nil {
 			return err
 		}
@@ -602,7 +624,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	// another file, so only other bytes can move a counted file's row.
 	if !task.stored.OK || task.stored.ContentFingerprint != fingerprint {
 		if err := s.keepCountedMediaBeforeMove(path, fingerprint); err != nil {
-			s.dropTallies(path)
+			s.dropFailedImport(path, err)
 			return err
 		}
 	}
@@ -617,18 +639,22 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	}
 	media, file, err := s.st.ImportMediaFile(s.ctx, imported)
 	if err != nil {
-		s.dropTallies(path)
+		s.dropFailedImport(path, err)
 		return skipManagedAdmissionInFlight(err, path)
 	}
 	s.noteImported(path, media.ID)
 	s.committed = path
 	if !task.stored.OK || task.stored.FromCopy || task.stored.ContentFingerprint != fingerprint {
-		after, err := s.st.MediaFileFingerprintByPath(s.ctx, path)
+		// The import is in the catalog, so a cancel must not skip learning
+		// where its row went: the resume checkpoint would take an identical
+		// copy for a file the resume counts again, and lose it (CORE-5164).
+		ctx := context.WithoutCancel(s.ctx)
+		after, err := s.st.MediaFileFingerprintByPath(ctx, path)
 		if err != nil {
 			return err
 		}
 		if !after.OK {
-			after, err = s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, path)
+			after, err = s.st.MediaFileFingerprintInLibrary(ctx, s.req.LibraryID, path)
 			if err != nil {
 				return err
 			}
@@ -851,6 +877,7 @@ func (s *scanWalkState) refreshPinnedPart(task *workerTask) (bool, error) {
 	if err != nil || !refreshed {
 		return false, err
 	}
+	s.dropTallies(task.path) // a pinned Part is never counted as added
 	if err := s.queueCompletion(task.path, mediaID, fingerprint, false); err != nil {
 		return true, err
 	}
