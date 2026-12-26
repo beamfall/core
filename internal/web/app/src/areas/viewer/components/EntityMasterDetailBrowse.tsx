@@ -26,6 +26,7 @@ import type {
   SourceItem,
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { plainTextLine } from "@/lib/plainText";
 import { useViewerIdentity } from "@/lib/session";
 import { SessionContext } from "@/lib/sessionContext";
 import { readViewerCache, writeViewerCache } from "@/lib/viewerCache";
@@ -968,7 +969,13 @@ function DetailInspectorPane({
       ? t("entityDetailItemCount", { count: item.engagement.totalCount })
       : "";
 
-  const overview = media?.summary?.trim() || entityText?.overview || item.summary?.trim() || "";
+  // textOverview has already decoded the entity's text; a second pass would drop
+  // escaped markup that is meant to be read.
+  const mediaSummary = media?.summary?.trim();
+  const overview =
+    !mediaSummary && entityText?.overview
+      ? entityText.overview.replace(/\s+/g, " ")
+      : plainTextLine(mediaSummary || item.summary?.trim() || "");
 
   const mergedSlots = {
     ...item.artworkSlots,

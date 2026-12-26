@@ -85,6 +85,15 @@ func TestOrder(t *testing.T) {
 			},
 			want: []string{"a1", "b1", "c1", "d1"},
 		},
+		{
+			name:     "pins keep their order when the queue shrinks below them",
+			fairness: RoundRobin,
+			waiting: []Entry{
+				{ID: "b1", ParticipantID: "B", AddedAtMS: 2, Pin: 2},
+				{ID: "c1", ParticipantID: "C", AddedAtMS: 3, Pin: 3},
+			},
+			want: []string{"b1", "c1"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

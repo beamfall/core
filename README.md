@@ -85,7 +85,7 @@ Films © Blender Foundation, used under Creative Commons licences:
 | Surface | Status |
 |---|---|
 | **Server** | Linux and macOS, natively or in Docker. On Windows, WSL2 and Docker Desktop are documented but untested. Native Windows is not supported. |
-| **Web app** | Ships with the server at `/web/` and is in this repository. It covers first-run setup, browsing, playback, and the Beamfall Console for administration. It works in any modern browser, can be installed as a Progressive Web App, and casts to Chromecast from Chromium browsers over HTTPS. |
+| **Web app** | Ships with the server at `/web/` and is in this repository. It covers first-run setup, browsing, playback, and the Server and Content areas for administration. It works in any modern browser, can be installed as a Progressive Web App, and casts to Chromecast from Chromium browsers over HTTPS. |
 | **Native apps** | Apps for Mac, iPhone and iPad, Apple TV, and Android are separate products. They are in development and not yet released. They use Core's network API, and Core never needs them to run. |
 
 ## Quick start
@@ -137,6 +137,22 @@ password (see the [`Makefile`](Makefile)).
 With `serve --seed development`, profile `profile-default` is the owner, so the admin password signs in
 at `/web/enroll` and `beamfall pairing-code` works; if an owner already exists, it is left as is.
 
+### Live TV for development
+
+`make dev-run` and `docker compose -f docker-compose.dev.yml up --build` include
+**Live TV Dev** for the owner. Open the guide and tune channels 101–103. Playback
+needs network access to NOAA and Internet Archive. Local playback also needs
+FFmpeg with libx264 on PATH. The guide works offline and refreshes every six hours.
+
+For a shared development server with an existing library, build the unstamped
+Docker image with `--build-arg BEAMFALL_DEV_LIVE=1`. Mount the playout helper's
+socket directory read-only at `/run/live` with matching user IDs. The image label
+`com.beamfall.dev-live=1` identifies these builds. Only fresh setups need
+`BEAMFALL_DEV_LIVE_SEED=1`. Keep the data directory and the helper across updates.
+Build the helper from the same revision with the same argument and
+`--target dev-playout` when the schedule changes. Ordinary builds exclude the
+fixture, including when these runtime variables are set.
+
 <details>
 <summary><strong>Command-line reference</strong></summary>
 
@@ -147,9 +163,10 @@ at `/web/enroll` and `beamfall pairing-code` works; if an owner already exists, 
 | `beamfall scan` | Queue a library scan. |
 | `beamfall backup` / `beamfall restore` | Request a server-side backup; restore one while the server is stopped. |
 | `beamfall token` | Manage local API tokens. |
-| `beamfall export-config` / `apply-config` | Export or apply a Console config document: background workers, plugin activation, and Libraries with their roots. `apply-config` creates missing Libraries and roots and never removes one. |
+| `beamfall export-config` / `apply-config` | Export or apply a server config document: background workers, plugin activation, and Libraries with their roots. `apply-config` creates missing Libraries and roots and never removes one. |
 | `beamfall reset-admin-password` | Set the local admin password while the server is stopped. |
 | `beamfall pairing-code` | Mint a one-time owner pairing code to sign a browser back in. Run it on the server host while the server is stopped, then start the server to redeem it. |
+| `beamfall relay` | Connect to a [self-hosted relay](docs/operations/relay.md), show or remove the connection, or request a certificate for its hostname. Connect and disconnect while the server is stopped. |
 | `beamfall mcp` | Run a Model Context Protocol stdio server for AI agents. |
 | `beamfall capabilities` / `version` | Print runtime capabilities or build metadata. |
 

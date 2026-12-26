@@ -307,3 +307,28 @@ describe("fieldDisplayValue", () => {
     expect(fieldDisplayValue({ type: "date", value: "0001-05-09" }, "en-US")).toBe("0001-05-09");
   });
 });
+
+describe("a source's own keys and running time", () => {
+  const field = (name: string, type: string, value: string) => ({
+    name,
+    type,
+    value,
+    label: { en: name },
+  });
+
+  it("hides record keys, which a viewer cannot read", () => {
+    const fields = [
+      field("guid", "text", "https://example.com/?p=12"),
+      field("release-key", "text", "0b0f5f6d-7a4e-4d2c-9a55-0123456789ab"),
+      field("disc-id", "text", "CDG551"),
+    ];
+    expect(viewerFacingFields(fields).map((f) => f.name)).toEqual(["disc-id"]);
+  });
+
+  it("shows a running time as a clock, and only when no runtime chip has it", () => {
+    const duration = field("duration", "number", "2190");
+    expect(fieldDisplayValue(duration)).toBe("36:30");
+    expect(viewerFacingFields([duration])).toHaveLength(1);
+    expect(viewerFacingFields([duration], { runtimeSeconds: 2201 })).toHaveLength(0);
+  });
+});

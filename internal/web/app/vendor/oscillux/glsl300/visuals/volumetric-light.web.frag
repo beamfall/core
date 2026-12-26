@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -889,6 +917,20 @@ vec3 vlPane(vec2 pid, float top, VLLight lt) {
     return step(0.5, hp) + top > 0.5 ? st * (1.2 + 0.5 * hs) : lt.sun * (0.75 + 0.4 * hp);
 }
 
+// The cloud cover, band level and travelling beat agree between the
+// visible window, its reflection and its shaft of scattered light.
+float vlWindowLight(vec2 q, float k, VLLight lt) {
+    float cx0 = q.x * 0.09 - lt.tw * 0.2;
+    float cl = sin(cx0) * sin(cx0 * 0.61 + q.y * 0.11 + 1.3) + 0.4 * sin(cx0 * 1.7 - q.y * 0.07 + 0.4);
+    cl = 0.15 + 0.85 * smoothstep(-0.75, 0.25, cl);
+    float k8 = mod(k, 8.0);
+    vec4 sel = step(abs(vec4(k8) - vec4(0.0, 1.0, 2.0, 3.0)), vec4(0.5));
+    vec4 selB = step(abs(vec4(k8) - vec4(4.0, 5.0, 6.0, 7.0)), vec4(0.5));
+    float e = dot(lt.eA, sel) + dot(lt.eB, selB);
+    float sw = exp(-abs(k * VL_SP - lt.wave) * 0.15);
+    return cl * (0.8 + 0.15 * e + 0.12 * sw * lt.bass);
+}
+
 // Window glass seen at q = (z, y) on the left wall: tint times light, zero
 // on stone and lead. pen widens the edges: the sun's penumbra plus the
 // march's own footprint, so the shafts are filtered rather than sampled.
@@ -915,7 +957,7 @@ vec3 vlWindow(vec2 q, float pen, VLLight lt) {
     // neighbour in each direction, so the mosaic is filtered, not sampled
     vec2 fq = vec2(fract(cx), fract(ry));
     vec2 bw = vec2(pen / cw, pen / 0.72);
-    if (bw.x + bw.y > 0.06) {
+    if (bw.x + bw.y > 0.06 && pen < 3.0) {
         vec2 dn = vec2(fq.x < 0.5 ? -1.0 : 1.0, fq.y < 0.5 ? -1.0 : 1.0);
         vec2 eb = min(fq, 1.0 - fq);
         vec2 wb = 0.5 * (1.0 - smoothstep(vec2(0.0), max(bw, vec2(1e-3)), eb));
@@ -931,16 +973,7 @@ vec3 vlWindow(vec2 q, float pen, VLLight lt) {
     // never aliases into grain inside a wide, far shaft
     tint = mix(tint, lt.avgT, saturate(pen * 0.7 - 1.1));
     // clouds drifting past outside
-    float cx0 = q.x * 0.09 - lt.tw * 0.2;
-    float cl = sin(cx0) * sin(cx0 * 0.61 + q.y * 0.11 + 1.3) + 0.4 * sin(cx0 * 1.7 - q.y * 0.07 + 0.4);
-    cl = 0.15 + 0.85 * smoothstep(-0.75, 0.25, cl);
-    float k8 = mod(k, 8.0);
-    vec4 sel = step(abs(vec4(k8) - vec4(0.0, 1.0, 2.0, 3.0)), vec4(0.5));
-    vec4 selB = step(abs(vec4(k8) - vec4(4.0, 5.0, 6.0, 7.0)), vec4(0.5));
-    float e = dot(lt.eA, sel) + dot(lt.eB, selB);
-    float sw = exp(-abs(k * VL_SP - lt.wave) * 0.15);
-    float lvl = 0.8 + 0.15 * e + 0.12 * sw * lt.bass;
-    return tint * (inside * lead * cl * lvl);
+    return tint * (inside * lead * vlWindowLight(q, k, lt));
 }
 
 // Round clerestory window on the right wall at q = (z, y): a rose of eight
@@ -992,6 +1025,25 @@ vec3 vlSunB(vec3 p, float blur, VLLight lt) {
     return c * (vlPillarRow(p, lt.L2, VL_PX, blur) * vlPillarRow(p, lt.L2, -VL_PX, blur));
 }
 
+// Project the broad shaft footprint separately from the sharply resolved
+// windows, dust and surface shadows. Integrate tracery below the footprint.
+vec3 vlShaft(vec3 p, float blur, VLLight lt) {
+    float s = (p.x + VL_HW) / lt.L.x;
+    vec2 q = p.zy - lt.L.zy * s;
+    float pen = lt.pen * s + blur;
+    float k = floor(q.x / VL_SP);
+    float x = q.x - (k + 0.5) * VL_SP;
+    float ar = length(vec2(x, max(q.y - 6.1, 0.0)));
+    float win = (1.0 - smoothstep(0.63 - pen, 0.66 + pen, ar))
+              * smoothstep(1.8 - pen, 1.83 + pen, q.y);
+    if (win <= 0.0) return vec3(0.0);
+    float cx = (x + 0.66) * (lt.cols / 1.32);
+    vec2 pid = vec2(mod(k, 61.0) * 7.0 + floor(cx), floor((q.y - 1.8) / 0.72));
+    vec3 tint = mix(vlPane(pid, step(5.9, q.y), lt), lt.avgT, smoothstep(0.1, 1.8, pen));
+    float shadow = vlPillarRow(p, lt.L, -VL_PX, blur) * vlPillarRow(p, lt.L, VL_PX, blur);
+    return tint * (win * vlWindowLight(q, k, lt) * shadow * 0.72);
+}
+
 // Smoke density: two noise lookups, sheared with height so it reads as 3D.
 float vlHaze(vec3 p, float tw) {
     float a = vnoise(p.xz * vec2(0.7, 0.45) + vec2(tw * 0.07, -tw * 0.12));
@@ -1016,26 +1068,25 @@ float vlPillars(vec3 ro, vec3 rd, float tmax, float pix, vec2 skip, out vec2 nrm
     for (int i = 0; i < 14; i++) {
         float cz = (k0 + float(i)) * VL_SP;
         if (rd.z > 0.0 && cz > ro.z + best * rd.z + 1.0) break;
-        for (int sd = 0; sd < 2; sd++) {
-            vec2 c0 = vec2(sd == 0 ? -VL_PX : VL_PX, cz);
-            if (abs(c0.x - skip.x) + abs(c0.y - skip.y) < 0.01) continue;
-            vec2 o = ro.xz - c0;
-            float b = dot(o, rd.xz);
-            float tc = -b * ia;                       // closest approach
-            if (tc <= 0.0 || tc > best + VL_PR) continue;
-            float oo = dot(o, o);
-            float dd = sqrt(max(oo - b * b * ia, 0.0));
-            float cv = saturate(0.5 + (VL_PR - dd) / max(tc * pix, 1e-4));
-            if (cv <= 0.0) continue;
-            float disc = b * b - a * (oo - VL_PR * VL_PR);
-            float t = disc > 0.0 ? (-b - sqrt(disc)) * ia : tc;
-            if (t > 0.0 && t < best) {
-                best = t;
-                cen = c0;
-                cov = cv;
-                vec2 e = o + rd.xz * t;
-                nrm = e / max(length(e), 1e-4);
-            }
+        // From inside the nave only the row ahead of the ray can be hit.
+        vec2 c0 = vec2(rd.x < 0.0 ? -VL_PX : VL_PX, cz);
+        if (abs(c0.x - skip.x) + abs(c0.y - skip.y) < 0.01) continue;
+        vec2 o = ro.xz - c0;
+        float b = dot(o, rd.xz);
+        float tc = -b * ia;                       // closest approach
+        if (tc <= 0.0 || tc > best + VL_PR) continue;
+        float oo = dot(o, o);
+        float dd = sqrt(max(oo - b * b * ia, 0.0));
+        float cv = saturate(0.5 + (VL_PR - dd) / max(tc * pix, 1e-4));
+        if (cv <= 0.0) continue;
+        float disc = b * b - a * (oo - VL_PR * VL_PR);
+        float t = disc > 0.0 ? (-b - sqrt(disc)) * ia : tc;
+        if (t > 0.0 && t < best) {
+            best = t;
+            cen = c0;
+            cov = cv;
+            vec2 e = o + rd.xz * t;
+            nrm = e / max(length(e), 1e-4);
         }
     }
     return best < tmax ? best : 1e4;
@@ -1158,18 +1209,20 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     lt.paneA = palVisual(0.04 + 0.08 * rush, u) * boost;
     lt.paneB = palVisual(0.62 - 0.1 * rush, u) * boost;
     lt.paneC = palVisual(0.86 - 0.06 * rush, u) * boost;
-    lt.cool = palVisual(0.84 + 0.05 * sin(tw * 0.03) - 0.08 * rush, u) * 1.1;
+    float cBeat = osCalmBeat(u);
+    vec3 cool0 = palVisual(0.84 + 0.05 * sin(tw * 0.03) - 0.08 * rush, u) * 1.1;
+    lt.cool = mix(cool0, atLuma(lt.paneA, max(luma(cool0), 1e-4)), 0.35 * cBeat);
     float lev = saturate(u.level);
-    lt.eA = 0.6 * lev + 0.4 * vec4(bandAt(u, 0.04), bandAt(u, 0.30), bandAt(u, 0.12), bandAt(u, 0.46));
-    lt.eB = 0.6 * lev + 0.4 * vec4(bandAt(u, 0.21), bandAt(u, 0.55), bandAt(u, 0.08), bandAt(u, 0.38));
+    lt.eA = 0.6 * lev + 0.4 * vec4(bandAt(u, 0.04), bandAt(u, 0.30), bandAt(u, 0.12), bandAt(u, 0.46)) + 0.22 * cBeat;
+    lt.eB = 0.6 * lev + 0.4 * vec4(bandAt(u, 0.21), bandAt(u, 0.55), bandAt(u, 0.08), bandAt(u, 0.38)) + 0.22 * cBeat;
     // sunlight direction (travel), swinging slowly over minutes
     lt.L = normalize(vec3(0.7, -0.6 + 0.05 * sin(tw * 0.011), -0.15 + 0.2 * sin(tw * 0.013)));
     lt.L2 = normalize(vec3(-0.55, -0.78, 0.22 + 0.12 * sin(tw * 0.017 + 1.0)));
     lt.cols = floor(mix(2.0, 4.0, u.param1) + 0.5);
     lt.tw = tw;
     lt.wave = ro.z - 6.0 + saturate(u.beatPhase) * 40.0;
-    lt.bass = 0.15 + 0.15 * lev;
-    lt.flare = 0.12 * lev + 0.05 * bandAt(u, 0.7);
+    lt.bass = 0.15 + 0.15 * lev + 0.50 * u.bassImpact;
+    lt.flare = 0.12 * lev + 0.12 * bandAt(u, 0.7) + 0.38 * cBeat;
     lt.pen = 0.012;
     lt.avgT = (lt.sun * 0.49 + (lt.paneA * 0.4 + lt.paneB * 0.35 + lt.paneC * 0.25) * 0.75) * 1.03;
     vec3 L = lt.L;
@@ -1212,7 +1265,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float span = min(tHit, 26.0);
     // short rays (a near wall or the floor) need fewer samples for the same
     // spacing, so the budget goes to the long looks down the nave
-    int steps = int(mix(18.0, 46.0, detail) * (0.45 + 0.55 * saturate(span / 18.0)) + 0.5);
+    int steps = int(mix(9.0, 15.0, detail) * (0.45 + 0.55 * saturate(span / 18.0)) + 0.5);
     // the dither pattern steps on each frame, so the trail feedback averages
     // it into smooth shafts
     float jit = 0.5 + 0.5 * (fract(vlIGN(floor(uv * u.resolution)) + 0.618034 * mod(floor(u.time * 60.0), 977.0)) - 0.5);
@@ -1227,7 +1280,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float T = 1.0;
     float sig = 0.035 * haze;
     float fs = float(steps);
-    float bk = mix(1.0, 2.0, detail);
+    float bk = mix(0.85, 1.2, detail);
     float d = 0.0;
     float tFront = edge ? tP : 1e9;
     vec3 scatP = vec3(0.0);
@@ -1242,7 +1295,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec3 sp = ro + rd * t;
         // the smoke is low frequency: one lookup serves two samples
         if (i == (i / 2) * 2) d = vlHaze(ro + rd * (t + dt), tw) * haze;
-        vec3 sa = vlSunA(sp, dt * dq1 * bk, lt);
+        vec3 sa = vlShaft(sp, dt * dq1 * bk, lt);
         vec3 sb = vlSunB(sp, dt * dq2 * bk, lt);
         // haze right at the lens is faded out, so a shaft through the camera
         // never veils the frame
@@ -1264,7 +1317,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     }
 
     // ---- dust: motes on planes across the hall, lit only in the shafts ----
-    int planes = osSteps(6.0, 22.0, detail);
+    int planes = osSteps(5.0, 16.0, detail);
     if (rd.z > 0.05) {
         float dz = 0.45;
         float j0 = floor(ro.z / dz) + 2.0;
@@ -1286,13 +1339,16 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             vec2 wob = 0.05 * vec2(sin(tw * (0.3 + h.y) + h.x * 20.0), cos(tw * (0.23 + h.x) + h.y * 17.0));
             vec2 mp = (c + 0.3 + 0.4 * hash22(c + jid)) * 0.42 + drift + wob;
             vec3 mpos = vec3(mp, pz);
-            vec3 s = vlSunA(mpos, 0.0, lt) * ph + vlSunB(mpos, 0.0, lt) * ph2;
-            if (s.r + s.g + s.b <= 0.0) continue;
+            // Reject dust outside the Gaussian before tracing both light paths.
+            vec2 delta = q.xy - mp;
             float r = 0.003 + 0.003 * h.y;
             float coc = min(0.03 * abs(t - focus) / max(t, 0.5), 0.05);
             float w = max(max(r, t * pix * 0.8), coc);
-            float dd = length(q.xy - mp);
-            float k = exp(-dd * dd / (w * w)) * (r * r) / (w * w);
+            float d2 = dot(delta, delta);
+            if (d2 > 18.0 * w * w) continue;
+            vec3 s = vlSunA(mpos, 0.0, lt) * ph + vlSunB(mpos, 0.0, lt) * ph2;
+            if (s.r + s.g + s.b <= 0.0) continue;
+            float k = exp(-d2 / (w * w)) * (r * r) / (w * w);
             float tws = 0.5 + 0.5 * sin(tw * (0.7 + 1.0 * h.y) + h.x * 90.0);
             vec3 mc = peakWhite(s, 0.08 + 0.1 * lev * tws);
             float br = 0.25 + 1.5 * h.y * h.y;

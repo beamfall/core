@@ -4,18 +4,18 @@ export const consoleAccessLockStrings = {
     // choosing one sets it here and lands in the Console.
     consoleFirstPasswordTitle: "Set an admin password",
     consoleFirstPasswordLead:
-      "No admin password has been set yet. Choose one to protect the Console and owner-only tools, and keep it in your password manager.",
+      "No admin password has been set yet. Choose one to protect server settings and owner-only tools, and keep it in your password manager.",
     consoleFirstPasswordSubmit: "Set password and unlock",
     consoleFirstPasswordMismatch: "The passwords do not match.",
     consoleFirstPasswordRejected:
       "The admin password could not be set. Check that this is the owner’s profile on a manager device.",
     // Reason-coded Console locked states (ADR-0085 §30) + the Admin/Reveal
     // distinction (§32).
-    consoleLockedNotAdultTitle: "Console unavailable",
+    consoleLockedNotAdultTitle: "Server settings unavailable",
     consoleLockedNotAdultLead:
-      "This profile can’t administer the server. Switch to an adult owner profile to manage the Console.",
-    consoleLockedNoSessionTitle: "Console locked",
-    consoleLockedNoSessionLead: "Enter the server’s admin password to open the Console.",
+      "This profile can’t administer the server. Switch to an adult owner profile to manage it.",
+    consoleLockedNoSessionTitle: "Server settings locked",
+    consoleLockedNoSessionLead: "Enter the server’s admin password to open server settings.",
     consoleLockedExpiredTitle: "Admin session expired",
     consoleLockedExpiredLead:
       "For safety, admin access ends after a while. Enter the admin password again to pick up where you left off.",
@@ -23,7 +23,7 @@ export const consoleAccessLockStrings = {
     consoleLockedSwitchedLead:
       "You switched profiles, so admin access closed. Enter the admin password again to continue.",
     adminRevealDistinction:
-      "Admin access is separate from Reveal: unlocking here won’t show restricted content, and Reveal never unlocks admin tools.",
+      "The admin password and the Restrictions PIN are separate: unlocking here won’t show restricted content, and the PIN never unlocks admin tools.",
     apiKeysHeading: "API keys",
     apiKeysLead: "Create scoped, named keys for third-party tools. Revoke any time.",
     apiKeyNameLabel: "Key name",
@@ -47,17 +47,17 @@ export const consoleAccessLockStrings = {
   fr: {
     consoleFirstPasswordTitle: "Définir un mot de passe administrateur",
     consoleFirstPasswordLead:
-      "Aucun mot de passe administrateur n’est défini. Choisissez-en un pour protéger la console et les outils réservés au propriétaire, et conservez-le dans votre gestionnaire de mots de passe.",
+      "Aucun mot de passe administrateur n’est défini. Choisissez-en un pour protéger les réglages du serveur et les outils réservés au propriétaire, et conservez-le dans votre gestionnaire de mots de passe.",
     consoleFirstPasswordSubmit: "Définir le mot de passe et déverrouiller",
     consoleFirstPasswordMismatch: "Les mots de passe ne correspondent pas.",
     consoleFirstPasswordRejected:
       "Le mot de passe administrateur n’a pas pu être défini. Vérifiez qu’il s’agit du profil du propriétaire sur un appareil gestionnaire.",
-    consoleLockedNotAdultTitle: "Console indisponible",
+    consoleLockedNotAdultTitle: "Réglages du serveur indisponibles",
     consoleLockedNotAdultLead:
-      "Ce profil ne peut pas administrer le serveur. Passez à un profil propriétaire adulte pour gérer la console.",
-    consoleLockedNoSessionTitle: "Console verrouillée",
+      "Ce profil ne peut pas administrer le serveur. Passez à un profil propriétaire adulte pour le gérer.",
+    consoleLockedNoSessionTitle: "Réglages du serveur verrouillés",
     consoleLockedNoSessionLead:
-      "Saisissez le mot de passe administrateur du serveur pour ouvrir la Console.",
+      "Saisissez le mot de passe administrateur du serveur pour ouvrir les réglages du serveur.",
     consoleLockedExpiredTitle: "Session administrateur expirée",
     consoleLockedExpiredLead:
       "Par sécurité, l’accès administrateur prend fin après un certain temps. Saisissez à nouveau le mot de passe administrateur pour reprendre là où vous en étiez.",
@@ -65,7 +65,7 @@ export const consoleAccessLockStrings = {
     consoleLockedSwitchedLead:
       "Vous avez changé de profil, l’accès administrateur a donc été fermé. Saisissez à nouveau le mot de passe administrateur pour continuer.",
     adminRevealDistinction:
-      "L’accès administrateur est distinct de la Révélation : déverrouiller ici n’affiche pas le contenu restreint, et la Révélation ne déverrouille jamais les outils d’administration.",
+      "Le mot de passe administrateur et le PIN de restriction sont distincts : déverrouiller ici n’affiche pas le contenu restreint, et le PIN ne déverrouille jamais les outils d’administration.",
     apiKeysHeading: "Clés d’API",
     apiKeysLead:
       "Créez des clés nommées et limitées pour des outils tiers. Révocables à tout moment.",
@@ -90,16 +90,17 @@ export const consoleAccessLockStrings = {
   de: {
     consoleFirstPasswordTitle: "Admin-Passwort festlegen",
     consoleFirstPasswordLead:
-      "Es wurde noch kein Admin-Passwort festgelegt. Wähle eines, um die Console und Tools nur für den Eigentümer zu schützen, und bewahre es in deinem Passwortmanager auf.",
+      "Es wurde noch kein Admin-Passwort festgelegt. Wähle eines, um die Servereinstellungen und Tools nur für den Eigentümer zu schützen, und bewahre es in deinem Passwortmanager auf.",
     consoleFirstPasswordSubmit: "Passwort festlegen und entsperren",
     consoleFirstPasswordMismatch: "Die Passwörter stimmen nicht überein.",
     consoleFirstPasswordRejected:
       "Das Admin-Passwort konnte nicht festgelegt werden. Prüfe, ob das das Profil des Eigentümers auf einem Manager-Gerät ist.",
-    consoleLockedNotAdultTitle: "Console nicht verfügbar",
+    consoleLockedNotAdultTitle: "Servereinstellungen nicht verfügbar",
     consoleLockedNotAdultLead:
-      "Dieses Profil kann den Server nicht verwalten. Wechsle zu einem erwachsenen Eigentümerprofil, um die Console zu verwalten.",
-    consoleLockedNoSessionTitle: "Console gesperrt",
-    consoleLockedNoSessionLead: "Gib das Admin-Passwort des Servers ein, um die Konsole zu öffnen.",
+      "Dieses Profil kann den Server nicht verwalten. Wechsle zu einem erwachsenen Eigentümerprofil, um ihn zu verwalten.",
+    consoleLockedNoSessionTitle: "Servereinstellungen gesperrt",
+    consoleLockedNoSessionLead:
+      "Gib das Admin-Passwort des Servers ein, um die Servereinstellungen zu öffnen.",
     consoleLockedExpiredTitle: "Admin-Sitzung abgelaufen",
     consoleLockedExpiredLead:
       "Aus Sicherheitsgründen endet der Admin-Zugriff nach einer Weile. Gib das Admin-Passwort erneut ein, um dort weiterzumachen, wo du aufgehört hast.",
@@ -107,7 +108,7 @@ export const consoleAccessLockStrings = {
     consoleLockedSwitchedLead:
       "Du hast das Profil gewechselt, deshalb wurde der Admin-Zugriff geschlossen. Gib das Admin-Passwort erneut ein, um fortzufahren.",
     adminRevealDistinction:
-      "Der Admin-Zugriff ist von „Anzeigen“ getrennt: Das Entsperren hier zeigt keine eingeschränkten Inhalte, und „Anzeigen“ entsperrt nie die Admin-Werkzeuge.",
+      "Admin-Passwort und Einschränkungs-PIN sind getrennt: Das Entsperren hier zeigt keine eingeschränkten Inhalte, und die PIN entsperrt nie die Admin-Werkzeuge.",
     apiKeysHeading: "API-Schlüssel",
     apiKeysLead:
       "Erstelle benannte, eingeschränkte Schlüssel für Drittanbieter-Tools. Jederzeit widerrufbar.",
@@ -132,17 +133,17 @@ export const consoleAccessLockStrings = {
   es: {
     consoleFirstPasswordTitle: "Establece una contraseña de administrador",
     consoleFirstPasswordLead:
-      "Todavía no se ha establecido una contraseña de administrador. Elige una para proteger la Console y las herramientas exclusivas del propietario, y guárdala en tu gestor de contraseñas.",
+      "Todavía no se ha establecido una contraseña de administrador. Elige una para proteger los ajustes del servidor y las herramientas exclusivas del propietario, y guárdala en tu gestor de contraseñas.",
     consoleFirstPasswordSubmit: "Establecer contraseña y desbloquear",
     consoleFirstPasswordMismatch: "Las contraseñas no coinciden.",
     consoleFirstPasswordRejected:
       "No se pudo establecer la contraseña de administrador. Comprueba que este sea el perfil del propietario en un dispositivo administrador.",
-    consoleLockedNotAdultTitle: "Console no disponible",
+    consoleLockedNotAdultTitle: "Ajustes del servidor no disponibles",
     consoleLockedNotAdultLead:
-      "Este perfil no puede administrar el servidor. Cambia a un perfil de propietario adulto para gestionar la Console.",
-    consoleLockedNoSessionTitle: "Console bloqueada",
+      "Este perfil no puede administrar el servidor. Cambia a un perfil de propietario adulto para gestionarlo.",
+    consoleLockedNoSessionTitle: "Ajustes del servidor bloqueados",
     consoleLockedNoSessionLead:
-      "Introduce la contraseña de administrador del servidor para abrir la Consola.",
+      "Introduce la contraseña de administrador del servidor para abrir los ajustes del servidor.",
     consoleLockedExpiredTitle: "Sesión de administrador caducada",
     consoleLockedExpiredLead:
       "Por seguridad, el acceso de administrador termina al cabo de un tiempo. Vuelve a introducir la contraseña de administrador para continuar donde lo dejaste.",
@@ -150,7 +151,7 @@ export const consoleAccessLockStrings = {
     consoleLockedSwitchedLead:
       "Cambiaste de perfil, así que el acceso de administrador se cerró. Vuelve a introducir la contraseña de administrador para continuar.",
     adminRevealDistinction:
-      "El acceso de administrador es independiente de Revelar: desbloquear aquí no muestra contenido restringido, y Revelar nunca desbloquea las herramientas de administrador.",
+      "La contraseña de administrador y el PIN de restricción son independientes: desbloquear aquí no muestra el contenido restringido, y el PIN nunca desbloquea las herramientas de administración.",
     apiKeysHeading: "Claves de API",
     apiKeysLead:
       "Crea claves con nombre y alcance para herramientas de terceros. Revócalas cuando quieras.",
@@ -175,16 +176,17 @@ export const consoleAccessLockStrings = {
   pt: {
     consoleFirstPasswordTitle: "Defina uma senha de administrador",
     consoleFirstPasswordLead:
-      "Nenhuma senha de administrador foi definida ainda. Escolha uma para proteger o Console e as ferramentas exclusivas do proprietário, e guarde-a no seu gerenciador de senhas.",
+      "Nenhuma senha de administrador foi definida ainda. Escolha uma para proteger as configurações do servidor e as ferramentas exclusivas do proprietário, e guarde-a no seu gerenciador de senhas.",
     consoleFirstPasswordSubmit: "Definir senha e desbloquear",
     consoleFirstPasswordMismatch: "As senhas não coincidem.",
     consoleFirstPasswordRejected:
       "Não foi possível definir a senha de administrador. Verifique se este é o perfil do proprietário em um dispositivo gerente.",
-    consoleLockedNotAdultTitle: "Console indisponível",
+    consoleLockedNotAdultTitle: "Configurações do servidor indisponíveis",
     consoleLockedNotAdultLead:
-      "Este perfil não pode administrar o servidor. Mude para um perfil de proprietário adulto para gerenciar o Console.",
-    consoleLockedNoSessionTitle: "Console bloqueado",
-    consoleLockedNoSessionLead: "Digite a senha de administrador do servidor para abrir o Console.",
+      "Este perfil não pode administrar o servidor. Mude para um perfil de proprietário adulto para gerenciá-lo.",
+    consoleLockedNoSessionTitle: "Configurações do servidor bloqueadas",
+    consoleLockedNoSessionLead:
+      "Digite a senha de administrador do servidor para abrir as configurações do servidor.",
     consoleLockedExpiredTitle: "Sessão de administrador expirada",
     consoleLockedExpiredLead:
       "Por segurança, o acesso de administrador termina depois de um tempo. Digite a senha de administrador novamente para continuar de onde parou.",
@@ -192,7 +194,7 @@ export const consoleAccessLockStrings = {
     consoleLockedSwitchedLead:
       "Você trocou de perfil, então o acesso de administrador foi encerrado. Digite a senha de administrador novamente para continuar.",
     adminRevealDistinction:
-      "O acesso de administrador é separado de Revelar: desbloquear aqui não mostra conteúdo restrito, e Revelar nunca desbloqueia as ferramentas de administrador.",
+      "A senha de administrador e o PIN de restrição são separados: desbloquear aqui não mostra conteúdo restrito, e o PIN nunca desbloqueia as ferramentas de administração.",
     apiKeysHeading: "Chaves de API",
     apiKeysLead:
       "Crie chaves nomeadas e com escopo para ferramentas de terceiros. Revogue quando quiser.",

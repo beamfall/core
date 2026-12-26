@@ -648,34 +648,38 @@ func smartNegate(clause string, negate bool) string {
 	return clause
 }
 
+// smartTextPredicateSQL compares without regard to letter case in any script.
 func smartTextPredicateSQL(expr, op, value string) (string, []any) {
+	folded, args := "beamfall_fold_case("+expr+")", []any{foldCase(value)}
 	switch op {
 	case "isNot":
-		return expr + " <> ? COLLATE NOCASE", []any{value}
+		return folded + " <> ?", args
 	case "contains":
-		return "instr(lower(" + expr + "), lower(?)) > 0", []any{value}
+		return "instr(" + folded + ", ?) > 0", args
 	case "notContains":
-		return "instr(lower(" + expr + "), lower(?)) = 0", []any{value}
+		return "instr(" + folded + ", ?) = 0", args
 	case "beginsWith":
-		return "instr(lower(" + expr + "), lower(?)) = 1", []any{value}
+		return "instr(" + folded + ", ?) = 1", args
 	default:
-		return expr + " = ? COLLATE NOCASE", []any{value}
+		return folded + " = ?", args
 	}
 }
 
+// smartDatePredicateSQL is never NULL: a missing date, such as an item never
+// played, fails the rule, so a "none" group that negates it keeps the item.
 func smartDatePredicateSQL(expr string, rule smartRule, now time.Time) (string, []any) {
 	// "In the last N days" is the window [now-N days, now]; a future date is
 	// outside it, and "not in the last N days" is its complement.
 	start, end := now.Add(-time.Duration(rule.days)*24*time.Hour).UnixMilli(), now.UnixMilli()
 	switch rule.op {
 	case "inLast":
-		return expr + " BETWEEN ? AND ?", []any{start, end}
+		return "COALESCE(" + expr + " BETWEEN ? AND ?, 0)", []any{start, end}
 	case "notInLast":
 		return "(" + expr + " IS NULL OR " + expr + " NOT BETWEEN ? AND ?)", []any{start, end}
 	case "before":
-		return expr + " < ?", []any{rule.when}
+		return "COALESCE(" + expr + " < ?, 0)", []any{rule.when}
 	default:
-		return expr + " > ?", []any{rule.when}
+		return "COALESCE(" + expr + " > ?, 0)", []any{rule.when}
 	}
 }
 

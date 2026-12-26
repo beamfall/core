@@ -23,6 +23,11 @@ type folderArtworkStore interface {
 	AppendActivity(ctx context.Context, entry store.ActivityEntry) error
 }
 
+type folderArtworkLibraryPolicy interface {
+	LibraryEncrypted(ctx context.Context, id store.LibraryID) (bool, error)
+	LibraryRestricted(ctx context.Context, id store.LibraryID) (bool, error)
+}
+
 func (s *Server) uploadFolderArtwork(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, maxArtworkSlotUploadBody)
@@ -130,8 +135,17 @@ func (s *Server) serveFolderArtwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	contentType := http.DetectContentType(data)
+	cacheControl := "no-store"
+	if policy, ok := s.folderArtwork.(folderArtworkLibraryPolicy); ok {
+		encrypted, encErr := policy.LibraryEncrypted(r.Context(), libraryID)
+		restricted, resErr := policy.LibraryRestricted(r.Context(), libraryID)
+		if encErr == nil && resErr == nil && !encrypted && !restricted {
+			cacheControl = "private, max-age=31536000, immutable"
+		}
+	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("Cache-Control", cacheControl)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

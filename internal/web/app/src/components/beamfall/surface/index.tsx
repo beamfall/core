@@ -78,7 +78,7 @@ export function GlassCard({
     <Comp
       data-slot="glass-card"
       className={cn(
-        "animate-in fade-in motion-reduce:animate-none rounded-[14px] border border-foreground/10 bg-card p-5 shadow-[var(--shadow-window)] duration-200 sm:p-8 [[data-register=manage][data-theme=light]_&]:border-(--line) [[data-register=manage][data-theme=light]_&]:shadow-(--shadow-card)",
+        "animate-in fade-in motion-reduce:animate-none rounded-[14px] border border-foreground/10 bg-card bg-[image:var(--workspace-panel)] p-5 shadow-[var(--shadow-window)] duration-200 sm:p-8 [[data-register=manage][data-theme=light]_&]:border-(--line) [[data-register=manage][data-theme=light]_&]:shadow-(--shadow-card)",
         className,
       )}
       {...props}

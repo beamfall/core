@@ -28,6 +28,15 @@ const authDir = join(import.meta.dirname, "e2e", ".auth", String(E2E_PORT));
 const renderPhase = process.env.BEAMFALL_WEB_E2E_RENDER_PHASE === "1";
 const updateWebGoldens = process.env.BEAMFALL_UPDATE_WEB_GOLDENS === "1";
 const visualBaselineDir = join(import.meta.dirname, "e2e", "goldens");
+// Playwright 1.66 gave the Desktop Chrome descriptor a fixed 1920x1080 screen. Without one, the
+// screen follows each project's viewport, as under 1.49, which the finish-parity rendering
+// contract (e2e/smoke.spec.ts) pins; so every desktop Chromium project drops it.
+// DeviceDescriptor's type omits `screen`, though the 1.66 runtime value carries it.
+const { screen: _fixedScreen, ...desktopChrome } = devices[
+  "Desktop Chrome"
+] as (typeof devices)[string] & {
+  screen?: { width: number; height: number };
+};
 const archivedVisualBaselineDir = join(
   import.meta.dirname,
   "..",
@@ -79,14 +88,14 @@ const config = defineConfig({
     {
       name: "unauth",
       testMatch: /(smoke|auth|brand-splash)\.spec\.ts/,
-      use: { ...devices["Desktop Chrome"] },
+      use: { ...desktopChrome },
     },
     // VIEWER session: an enrolled browser bound to the adult Default profile.
     {
       name: "viewer",
-      testMatch: /(viewer|poster-size|profile-precondition)\.spec\.ts/,
+      testMatch: /(viewer|viewer-device|poster-size|profile-precondition)\.spec\.ts/,
       use: {
-        ...devices["Desktop Chrome"],
+        ...desktopChrome,
         storageState: join(authDir, "viewer.json"),
       },
     },
@@ -94,7 +103,7 @@ const config = defineConfig({
       name: "player-desktop",
       testMatch: /player(-tracks)?\.spec\.ts/,
       use: {
-        ...devices["Desktop Chrome"],
+        ...desktopChrome,
         storageState: join(authDir, "viewer.json"),
       },
     },
@@ -111,7 +120,7 @@ const config = defineConfig({
       name: "manage",
       testMatch: /manage\.spec\.ts/,
       use: {
-        ...devices["Desktop Chrome"],
+        ...desktopChrome,
         storageState: join(authDir, "manager.json"),
       },
     },
@@ -120,7 +129,7 @@ const config = defineConfig({
       name: "console",
       testMatch: /console\.spec\.ts/,
       use: {
-        ...devices["Desktop Chrome"],
+        ...desktopChrome,
         storageState: join(authDir, "console.json"),
       },
     },
@@ -129,7 +138,7 @@ const config = defineConfig({
       testMatch: /text-expansion\.spec\.ts/,
       grepInvert: /STRESS pseudo-locale/,
       use: {
-        ...devices["Desktop Chrome"],
+        ...desktopChrome,
         storageState: join(authDir, "console.json"),
       },
     },
@@ -145,7 +154,7 @@ const config = defineConfig({
             testMatch: /text-expansion\.spec\.ts/,
             grep: /STRESS pseudo-locale/,
             use: {
-              ...devices["Desktop Chrome"],
+              ...desktopChrome,
               storageState: join(authDir, "console.json"),
               serviceWorkers: "block" as const,
             },
@@ -156,7 +165,7 @@ const config = defineConfig({
       name: "a11y-browser",
       testMatch: /a11y-browser\.spec\.ts/,
       use: {
-        ...devices["Desktop Chrome"],
+        ...desktopChrome,
         storageState: join(authDir, "console.json"),
         // axe-core is test instrumentation injected by Playwright. The app's
         // strict CSP correctly rejects addScriptTag unless this test context
@@ -170,7 +179,7 @@ const config = defineConfig({
       name: "ui-states",
       testMatch: /ui-states\.spec\.ts/,
       use: {
-        ...devices["Desktop Chrome"],
+        ...desktopChrome,
         storageState: join(authDir, "console.json"),
       },
     },
@@ -189,7 +198,7 @@ const config = defineConfig({
       name: "catalog-desktop",
       testMatch: /catalog\.spec\.ts/,
       use: {
-        ...devices["Desktop Chrome"],
+        ...desktopChrome,
         viewport: { width: 1440, height: 900 },
         contextOptions: { reducedMotion: "reduce" },
         colorScheme: "dark",
@@ -215,7 +224,7 @@ const config = defineConfig({
             name: "responsive",
             testMatch: /responsive\.spec\.ts/,
             use: {
-              ...devices["Desktop Chrome"],
+              ...desktopChrome,
               storageState: join(authDir, "console.json"),
             },
           },
@@ -226,7 +235,7 @@ const config = defineConfig({
     {
       name: "auth-matrix",
       testMatch: /auth-matrix\.spec\.ts/,
-      use: { ...devices["Desktop Chrome"] },
+      use: { ...desktopChrome },
     },
     // MUSIC (CORE-1640): a real Music-plugin Library of generated tracks played in the
     // browser. Last among the Chromium projects so the Library it adds (and deletes
@@ -235,7 +244,7 @@ const config = defineConfig({
       name: "music",
       testMatch: /music\.spec\.ts/,
       use: {
-        ...devices["Desktop Chrome"],
+        ...desktopChrome,
         storageState: join(authDir, "viewer.json"),
       },
     },
@@ -245,7 +254,7 @@ const config = defineConfig({
       name: "photos",
       testMatch: /photos-timeline\.spec\.ts/,
       use: {
-        ...devices["Desktop Chrome"],
+        ...desktopChrome,
         storageState: join(authDir, "viewer.json"),
       },
     },

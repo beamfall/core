@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -303,6 +304,111 @@ func TestHomeLayoutSaveRejectsOversizeDocument(t *testing.T) {
 	_, err := st.SaveHomeLayout(context.Background(), homeLayoutWrite(HomeLayoutScopeProfile, "profile-default", 0), doc, time.Now())
 	if err == nil || !strings.Contains(err.Error(), "bytes") {
 		t.Fatalf("oversize save err = %v", err)
+	}
+}
+
+func TestHomeLayoutRowLimitCountsResolvedRows(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	now := time.UnixMilli(5_000)
+	const p = "profile-default"
+	addRows := func(prefix string, n int) HomeLayoutDocument {
+		var doc HomeLayoutDocument
+		for i := range n {
+			doc.Added = append(doc.Added, HomeLayoutAddedRow{
+				Key:         fmt.Sprintf("custom.%s%d", prefix, i),
+				CatalogKind: "playlist",
+				Params:      HomeLayoutParams{HomeLayoutSourceParams: HomeLayoutSourceParams{PlaylistID: "pl"}},
+			})
+		}
+		return doc
+	}
+	refused := func(name string, err error) {
+		t.Helper()
+		var invalid ValidationError
+		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), "at most 40 rows") {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+	template := func(base int64, doc HomeLayoutDocument) (int64, error) {
+		return st.SaveHomeLayout(ctx, homeLayoutWrite(HomeLayoutScopeServerTemplate, "", base), doc, now)
+	}
+	profile := func(base int64, doc HomeLayoutDocument) (int64, error) {
+		return st.SaveHomeLayout(ctx, homeLayoutWrite(HomeLayoutScopeProfile, p, base), doc, now)
+	}
+
+	// The template counts the default rows, and the Profile the template's.
+	free := MaxHomeShelves - len(HomeLayoutDefaults(nil).Rows)
+	_, err := template(0, addRows("t", free+1))
+	refused("template over the limit", err)
+	tmplRev, err := template(0, addRows("t", free-2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = profile(0, addRows("p", 3))
+	refused("profile over the limit", err)
+	if state, err := st.HomeLayout(ctx, HomeLayoutScopeProfile, p); err != nil || state.Revision != 0 {
+		t.Fatalf("refused save left %+v, %v", state, err)
+	}
+	rev, err := profile(0, addRows("p", 2))
+	if err != nil {
+		t.Fatalf("profile at the limit: %v", err)
+	}
+
+	// A removed row frees a place; a hidden one does not.
+	swap := addRows("p", 3)
+	swap.Rows = hideRows("recent").Rows
+	_, err = profile(rev, swap)
+	refused("hidden row", err)
+	swap.Removed = []string{"watchlist"}
+	if rev, err = profile(rev, swap); err != nil {
+		t.Fatalf("removed row: %v", err)
+	}
+
+	// The template grows to its own limit, which puts the Profile over it.
+	if _, err = template(tmplRev, addRows("t", free)); err != nil {
+		t.Fatal(err)
+	}
+	swap.Rows = hideRows("recent", "continue").Rows
+	if rev, err = profile(rev, swap); err != nil {
+		t.Fatalf("edit that adds no row: %v", err)
+	}
+	more := addRows("p", 4)
+	more.Removed = swap.Removed
+	_, err = profile(rev, more)
+	refused("growing a layout already over the limit", err)
+	fewer := addRows("p", 1)
+	fewer.Removed = swap.Removed
+	if rev, err = profile(rev, fewer); err != nil {
+		t.Fatalf("shrinking: %v", err)
+	}
+	_, err = st.RestoreHomeLayout(ctx, homeLayoutWrite(HomeLayoutScopeProfile, p, rev), 1, now)
+	refused("restore over the limit", err)
+
+	// Smart Collections push upstream itself over the limit. Returning to it
+	// adds the removed row back, and still passes by reset or by restore.
+	library, err := st.CreateLibrary(ctx, "Smart", false, "", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := st.CreateSmartCollection(ctx, SmartCollection{LibraryID: library.ID, Name: "Smart"}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := HomeLayoutDocument{Removed: []string{"watchlist"}}
+	if rev, err = profile(rev, remove); err != nil {
+		t.Fatalf("removing a row over the limit: %v", err)
+	}
+	resetRev, err := st.ResetHomeLayout(ctx, homeLayoutWrite(HomeLayoutScopeProfile, p, rev), now)
+	if err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if rev, err = profile(resetRev, remove); err != nil {
+		t.Fatalf("removing the row again: %v", err)
+	}
+	if _, err = st.RestoreHomeLayout(ctx, homeLayoutWrite(HomeLayoutScopeProfile, p, rev), resetRev, now); err != nil {
+		t.Fatalf("restoring a reset: %v", err)
 	}
 }
 

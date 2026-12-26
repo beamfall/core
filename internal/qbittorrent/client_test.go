@@ -255,3 +255,24 @@ func TestAuditFileAPIErrorStarvesUnrelatedTorrent(t *testing.T) {
 		t.Fatalf("healthy item = %+v, want 2 files and no error", items[1])
 	}
 }
+
+func TestQBitDialControlRefusesDisallowedClasses(t *testing.T) {
+	for _, blocked := range []string{
+		"169.254.169.254:80",
+		"0.0.0.0:80",
+		"[fe80::1]:80",
+		"[fd00:ec2::254]:80",
+		"[::7f00:1]:80",
+		"[64:ff9b::127.0.0.1]:80",
+		"224.0.0.1:80",
+	} {
+		if err := checkQBitDialAddress(blocked); err == nil {
+			t.Errorf("checkQBitDialAddress(%q) = nil, want error", blocked)
+		}
+	}
+	for _, allowed := range []string{"127.0.0.1:8080", "192.168.1.10:8080", "[::1]:8080", "[fd00::1]:8080"} {
+		if err := checkQBitDialAddress(allowed); err != nil {
+			t.Errorf("checkQBitDialAddress(%q) = %v, want nil", allowed, err)
+		}
+	}
+}

@@ -17,9 +17,7 @@ export interface SidebarLibraryGroup {
 }
 
 export type SidebarLayoutItem =
-  | { type: "library"; id: string }
-  | { type: "group"; id: string }
-  | { type: "divider"; id: string };
+  { type: "library"; id: string } | { type: "group"; id: string } | { type: "divider"; id: string };
 
 export interface SidebarLibraryPrefs {
   /** Library IDs in the Profile's order; unnamed libraries follow in server order. */
@@ -33,6 +31,9 @@ export interface SidebarLibraryPrefs {
    * of the stored value while it is empty, so older clients read it unchanged.
    */
   personal?: SidebarListPrefs;
+  hiddenServers?: string[];
+  hiddenLibraries?: Record<string, string[]>;
+  sectionOrders?: Record<string, string[]>;
   /** Collapsible Library groups defined by this Profile (web-only). */
   groups?: SidebarLibraryGroup[];
   /** Top-level ordering of Libraries, groups, and dividers (web-only). */
@@ -166,6 +167,27 @@ export function parseSidebarPrefs(raw: string | null | undefined): SidebarLibrar
       order: stringList(record.order),
       hidden: stringList(record.hidden),
     };
+    if (record.hiddenLibraries && typeof record.hiddenLibraries === "object") {
+      const lists = Object.entries(record.hiddenLibraries)
+        .filter(
+          ([key]) =>
+            key === "libraries" || key === "circle:merged" || key.startsWith("circle:peer:"),
+        )
+        .map(([key, value]) => [key, stringList(value)] as const)
+        .filter(([, ids]) => ids.length);
+      if (lists.length) prefs.hiddenLibraries = Object.fromEntries(lists);
+    }
+    const hiddenServers = stringList(record.hiddenServers).filter(
+      (key) => key === "local" || key.startsWith("peer:"),
+    );
+    if (hiddenServers.length) prefs.hiddenServers = hiddenServers;
+    if (record.sectionOrders && typeof record.sectionOrders === "object") {
+      const orders = Object.entries(record.sectionOrders)
+        .filter(([k]) => k.startsWith("circle:"))
+        .map(([k, v]) => [k, stringList(v)] as const)
+        .filter(([, v]) => v.length);
+      if (orders.length) prefs.sectionOrders = Object.fromEntries(orders);
+    }
     const personal = listPrefs(record.personal);
     if (personal) prefs.personal = personal;
     const groups = parseGroups(record.groups);
@@ -194,7 +216,15 @@ export function serializeSidebarPrefs(prefs: SidebarLibraryPrefs): string {
   const groups = parseGroups(prefs.groups);
   const layout = parseLayout(prefs.layout, groups, prefs.order);
   const structured = hasSidebarStructure(groups, layout);
-  if (prefs.order.length === 0 && prefs.hidden.length === 0 && !personal && !structured) {
+  if (
+    prefs.order.length === 0 &&
+    prefs.hidden.length === 0 &&
+    !personal &&
+    !structured &&
+    !prefs.hiddenLibraries &&
+    !prefs.hiddenServers?.length &&
+    !prefs.sectionOrders
+  ) {
     return "";
   }
   const out: SidebarLibraryPrefs = {
@@ -202,6 +232,9 @@ export function serializeSidebarPrefs(prefs: SidebarLibraryPrefs): string {
     hidden: prefs.hidden,
   };
   if (personal) out.personal = personal;
+  if (prefs.hiddenLibraries) out.hiddenLibraries = prefs.hiddenLibraries;
+  if (prefs.hiddenServers?.length) out.hiddenServers = prefs.hiddenServers;
+  if (prefs.sectionOrders) out.sectionOrders = prefs.sectionOrders;
   if (structured) {
     if (groups.length > 0) out.groups = groups;
     out.layout = layout;

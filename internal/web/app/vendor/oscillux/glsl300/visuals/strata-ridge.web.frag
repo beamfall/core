@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -741,6 +759,16 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
 }
 
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
+}
+
 // The library's palette roles, reading osPalVisual.
 vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
@@ -834,17 +862,20 @@ float srTri(float x) { return abs(fract(x) - 0.5) * 2.0; }
 
 // Crest height of range `fi` at screen x; s returns its spectrum level there.
 float srCrest(float x, float fi, float t, float shift, float drama, float oct3,
-              VisualUniforms u, out float s, out float fq) {
+              VisualUniforms u, out float fq) {
     float freq = mix(2.4, 0.9, t) * (0.85 + 0.3 * fract(fi * 0.618));
     float q = (x + shift) * freq + fi * 17.3;
     // broad massifs with ridged peaks on top
     float n0 = vnoise(vec2(q * 0.45, fi * 3.1));
-    float n1 = 1.0 - abs(2.0 * vnoise(vec2(q * 1.1 + 2.3, fi)) - 1.0);
+    // The second octave lands exactly on an integer row.
+    float rx = q * 1.1 + 2.3;
+    float x0 = floor(rx);
+    float row = mix(hash21(vec2(x0, fi)), hash21(vec2(x0 + 1.0, fi)), smoothstep(0.0, 1.0, fract(rx)));
+    float n1 = 1.0 - abs(2.0 * row - 1.0);
     float n2 = 1.0 - abs(2.0 * vnoise(vec2(q * 2.7 + 5.1, fi * 1.3)) - 1.0);
     float n = 0.55 * n0 + 0.33 * n1 * n1 * (0.4 + n0) + 0.12 * n2 * n2;
     n += oct3 * 0.05 * vnoise(vec2(q * 7.0, fi * 1.7));
     fq = srTri((x + shift) * 0.11 + fi * 0.137);
-    s = bandAt(u, fq);
     float base = mix(0.12, -0.47, pow(t, 1.1));
     float amp = mix(0.2, 0.4, t);
     // the level, not the kick, lifts the peaks, so the crests never jump
@@ -909,27 +940,38 @@ vec3 srScene(vec2 p, float camX, float tm, float drama, float glow, float detail
     float shimmerX = mix(-2.2, 2.2, shPh);
     float shimAmt = sin(3.14159 * shPh);
     shimAmt *= shimAmt * (0.4 + 0.6 * saturate(u.level));
+    vec3 mistTint = palVisual(0.97, u) * 0.08;
     float moonLit = exp(-abs(p.x - moonP.x) * 1.6);
+    // A solid face replaces every layer behind it. Evaluate the nearest
+    // crest once, then cull covered shading after the derivative operations.
+    float frontF;
+    float front = srCrest(p.x, float(ranges - 1), 1.0, camX / 1.2, drama, detail, u, frontF);
     for (int i = 0; i < MAXR; i++) {
         if (i >= ranges) break;
         float fi = float(i);
         float t = fi / max(float(ranges - 1), 1.0); // 0 = far, 1 = near
         float d = mix(16.0, 1.2, t);
         float aer = 1.0 - exp(-(d - 1.0) * 0.17);
-        float s, fq;
-        float h = srCrest(p.x, fi, t, camX / d, drama, detail, u, s, fq);
+        float fq = frontF;
+        float h = front;
+        if (i < ranges - 1) h = srCrest(p.x, fi, t, camX / d, drama, detail, u, fq);
         float dy = h - p.y;
         // screen gradient of dy: pd is the true distance to the crest in pixels
         float pxs = 2.0 / max(u.resolution.y, 1.0);
         float pgTrue = length(vec2(dFdx(dy), dFdy(dy)));
         float pg = clamp(pgTrue, 1e-6, 2.5 * pxs);
+        // No visible light remains more than ten halo widths above a
+        // crest. Derivatives have already been evaluated across the quad.
+        float haloWidth = pxs * mix(3.0, 7.0, t);
+        if (dy < -10.0 * haloWidth || (i < ranges - 1 && p.y < front)) continue;
         float pd = abs(dy) / pg;
         // the crest trace itself: thin HDR core plus a soft halo above
+        float s = bandAt(u, fq);
         float g = smoothstep(0.05, 0.7, s);
         float shim = exp(-(p.x - shimmerX) * (p.x - shimmerX) * 6.0) * shimAmt * smoothstep(0.6, 1.0, t);
         float lw = mix(0.8, 1.6, t);
-        float core = smoothstep(lw + 1.0, lw - 0.5, pd);
-        float halo = exp(max(dy, -1.0) / (pxs * mix(3.0, 7.0, t))) * step(dy, 0.0);
+        float core = 1.0 - smoothstep(lw - 0.5, lw + 1.0, pd);
+        float halo = exp(min(dy, 0.0) / haloWidth) * step(dy, 0.0);
         // the stack runs a sunset gradient: the far crests violet, the middle
         // ones magenta and coral, the near ones gold; the band each crest
         // draws nudges its hue, and loud stretches burn toward white
@@ -943,14 +985,14 @@ vec3 srScene(vec2 p, float camX, float tm, float drama, float glow, float detail
             // valley mist between this range and the next, broken into drifting wisps
             float wisp = 0.55 + 0.45 * vnoise(vec2((p.x + camX / d) * 3.0 + tm * 0.04 + fi * 9.0, dy * 7.0));
             float mist = smoothstep(mix(0.03, 0.08, t), mix(0.14, 0.32, t), dy) * wisp * mix(0.8, 0.5, t);
-            vec3 mistCol = mix(mistCool, palVisual(0.97, u) * 0.08, 0.2 + 0.3 * aer) * (0.5 + 1.2 * moonLit) * glow;
+            vec3 mistCol = mix(mistCool, mistTint, 0.2 + 0.3 * aer) * (0.5 + 1.2 * moonLit) * glow;
             fill = mix(fill, mistCol, mist * 0.6);
             // strata: faint traces echoing the crest down the face
             float sp = mix(0.014, 0.032, t);
             float k = dy / sp - tm * 0.15;
             // contours crowd together on steep flanks, so they fade out there
             float line = (1.0 - smoothstep(0.0, 1.2, abs(fract(k) - 0.5) * sp / pg)) * exp(-dy * mix(16.0, 7.0, t))
-                       * smoothstep(2.2 * pxs, 1.3 * pxs, pgTrue);
+                       * (1.0 - smoothstep(1.3 * pxs, 2.2 * pxs, pgTrue));
             fill += tc * line * (0.015 + 0.01 * saturate(u.level)) * glow * (1.0 - aer);
             // moon rim light catching the crest edge
             fill += moonGlow * exp(-pd / 5.0) * moonLit * 0.2 * (1.0 - 0.5 * aer);
@@ -984,7 +1026,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float inLake = step(p.y, lakeY);
     float zl = 1.0 / (below + 0.04);
     vec2 rq = vec2(p.x * zl * 0.6 + camX * 2.0, zl * 1.1 - tm * 0.15);
-    float rip = (vnoise(rq) - 0.5) + 0.5 * (vnoise(rq * 2.3 + 4.0) - 0.5);
+    float rip = below <= 0.0 ? 0.0 : (vnoise(rq) - 0.5) + 0.5 * (vnoise(rq * 2.3 + 4.0) - 0.5);
     vec2 q = p;
     q.y = mix(p.y, 2.0 * lakeY - p.y + rip * 0.012 * below * 2.0, inLake);
     q.x += inLake * rip * 0.01;

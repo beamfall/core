@@ -157,6 +157,33 @@ describe("MediaMetadataEditor", () => {
     expect(await screen.findByText(/Could not upload this image/)).toBeInTheDocument();
   });
 
+  it("keeps current artwork but rejects a candidate outside the preview endpoint", async () => {
+    vi.mocked(fetchArtworkCandidates).mockImplementation(async (_mediaID, slot) =>
+      slot === "poster"
+        ? [
+            {
+              id: "invalid-preview",
+              slot: "poster",
+              applied: true,
+              previewURL: "/\\elsewhere.example/api/media/artwork-candidate/token/invalid-preview",
+            },
+            {
+              id: "wrong-path",
+              slot: "poster",
+              applied: false,
+              previewURL: "/api/media/other/wrong-path",
+            },
+          ]
+        : [],
+    );
+    renderEditor();
+
+    await screen.findByText("In use");
+    expect(document.querySelector('img[src$="/artwork/poster"]')).not.toBeNull();
+    expect(document.querySelector('img[src$="/invalid-preview"]')).toBeNull();
+    expect(document.querySelector('img[src$="/wrong-path"]')).toBeNull();
+  });
+
   it("drops a candidate preview that fails to load but keeps its applied state", async () => {
     vi.mocked(fetchArtworkCandidates).mockImplementation(async (_mediaID, slot) =>
       slot === "poster"
@@ -268,6 +295,31 @@ describe("MediaMetadataEditor", () => {
 
     expect(await screen.findByDisplayValue("Edited Title")).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(fetchMediaMetadata).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the saved state again on refresh and keeps unsaved edits", async () => {
+    const editor = (refresh: number) => (
+      <I18nProvider>
+        <MediaMetadataEditor mediaID="media-1" refresh={refresh} />
+      </I18nProvider>
+    );
+    vi.mocked(fetchMediaMetadata).mockResolvedValue(info({ locks: locks() }));
+    const user = userEvent.setup();
+    const { rerender } = render(editor(0));
+    const title = await screen.findByDisplayValue("Edited Title");
+    await user.clear(title);
+    await user.type(title, "My Title");
+    expect(screen.queryByRole("button", { name: "Revert Year to provider" })).toBeNull();
+
+    vi.mocked(fetchMediaMetadata).mockResolvedValue(
+      info({ title: "Server Title", year: 1999, locks: locks(["year"]) }),
+    );
+    rerender(editor(1));
+
+    expect(await screen.findByDisplayValue("1999")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("My Title")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revert Year to provider" })).toBeInTheDocument();
     expect(fetchMediaMetadata).toHaveBeenCalledTimes(2);
   });
 });

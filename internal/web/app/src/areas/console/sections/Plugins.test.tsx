@@ -421,6 +421,19 @@ describe("Plugins", () => {
     await waitFor(() => expect(within(card).queryByText("Key needed")).not.toBeInTheDocument());
   });
 
+  it("keeps an unused plugin's keys folded while the Libraries are still loading (CORE-5036)", async () => {
+    mockConsoleConfig({ ...config, plugins: [keyedPlugin] });
+    const libraries = deferred<Awaited<ReturnType<typeof fetchLibraries>>>();
+    vi.mocked(fetchLibraries).mockReturnValue(libraries.promise);
+    renderPanel();
+
+    const card = await screen.findByRole("article", { name: "Catalog Metadata" });
+    const keys = within(card).getByRole("heading", { name: /^Provider keys/ });
+    expect(keys.closest("details")).not.toHaveAttribute("open");
+    await act(async () => libraries.resolve([]));
+    expect(keys.closest("details")).not.toHaveAttribute("open");
+  });
+
   it("labels a key the plugin can match without as optional (CORE-2311)", async () => {
     const optional = {
       ...keyedPlugin,
@@ -434,9 +447,39 @@ describe("Plugins", () => {
 
     const card = await screen.findByRole("article", { name: "Catalog Metadata" });
     await openDetails("Catalog Metadata");
+    // Nothing is missing, so the keys stay folded behind their count (CORE-5036).
+    expect(within(card).getByText(/^Keys set: \d+ of 1$/)).toBeVisible();
+    expect(within(card).getByText("Optional")).not.toBeVisible();
+    await userEvent.setup().click(within(card).getByText(/^Keys set:/));
     expect(within(card).getByText("Optional")).toBeVisible();
     expect(within(card).queryByText("Missing")).not.toBeInTheDocument();
     expect(within(card).queryByText("Key needed")).not.toBeInTheDocument();
+  });
+
+  it("tells a provider's personal key apart from its main key (CORE-5036)", async () => {
+    mockConsoleConfig({
+      ...config,
+      plugins: [
+        {
+          ...keyedPlugin,
+          scrapers: (keyedPlugin.scrapers ?? []).map((scraper) => ({
+            ...scraper,
+            clientAuth: {
+              authRef: "example-client-key",
+              authStyle: "header",
+              credentialConfigured: false,
+              credentialStatus: "missing",
+            },
+          })),
+        },
+      ],
+    });
+    renderPanel();
+
+    const card = await screen.findByRole("article", { name: "Catalog Metadata" });
+    expect(within(card).getByText("Example")).toBeVisible();
+    expect(within(card).getAllByText("Example personal key").length).toBeGreaterThan(0);
+    expect(within(card).getByLabelText("Example personal key")).toBeVisible();
   });
 
   it("shows a missing provider key in the card with a human label", async () => {
@@ -571,6 +614,8 @@ describe("Plugins", () => {
     renderPanel();
 
     const card = await screen.findByRole("article", { name: "Catalog Metadata" });
+    // Keys fold once they are all set (CORE-5036).
+    await user.click(within(card).getByRole("heading", { name: /^Provider keys/ }));
     const disable = within(card).getByRole("button", { name: "Disable" });
     expect(disable).toHaveAccessibleDescription(
       "Disable stops all requests to this provider. It does not fall back to a key built into the server.",
@@ -2235,6 +2280,49 @@ describe("Plugin store page (CORE-3966)", () => {
     ).toBeVisible();
     // A source with nothing cached is fetched on first load, not left empty until Refresh.
     expect(fetchPluginCatalog).toHaveBeenCalledWith({ refresh: true }, expect.anything());
+  });
+
+  it("updates the displayed official version in place and lets the owner retry a failure", async () => {
+    const user = userEvent.setup();
+    const entry = {
+      registryID: "official",
+      pluginID: "example",
+      version: "0.1.10",
+      sdkFloor: "0.7.1",
+      sdkCeiling: "0.7.1",
+      deliveryRef: "example.bfp",
+      artifactSHA256: "cafebabe",
+      license: "MIT",
+      official: true,
+      installed: true,
+      installedVersion: "0.1.9",
+      updateAvailable: true,
+      staged: false,
+      stale: false,
+    };
+    const catalog = { stale: false, offlineMode: false, entries: [entry] };
+    vi.mocked(fetchPluginCatalog).mockResolvedValue(catalog);
+    vi.mocked(installPluginFromCatalog).mockRejectedValueOnce(new Error("verification failed"));
+    renderStore();
+    await user.click(await screen.findByRole("button", { name: "Update" }));
+    expect(await screen.findByText("That plugin action didn't work. Try again.")).toBeVisible();
+    expect(screen.getByText("Installed (0.1.9)")).toBeVisible();
+    expect(installPluginFromCatalog).toHaveBeenCalledWith("example", {
+      registryID: "official",
+      version: "0.1.10",
+    });
+    vi.mocked(fetchPluginCatalog).mockRejectedValueOnce(new Error("reload failed"));
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Update" })).toBeNull());
+    expect(installPluginFromCatalog).toHaveBeenCalledTimes(2);
+    vi.mocked(fetchPluginCatalog).mockResolvedValue({
+      ...catalog,
+      entries: [{ ...entry, staged: true, updateAvailable: false }],
+    });
+    await user.click(screen.getByRole("button", { name: "Refresh list" }));
+    expect(await screen.findByText("Waiting to apply")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+    expect(removeInstalledPlugin).not.toHaveBeenCalled();
   });
 
   it("shows the catalog, an empty state and a link back to installed plugins", async () => {

@@ -77,8 +77,7 @@ class FakeTasks:
             self._by_key[key] = self._next_id()
         return {
             "outcome": "OK",
-            "replayed": reused,
-            "items": [{"ticketId": self._by_key[key], "reused": reused}],
+            "items": [{"ticketId": self._by_key[key], "status": "EXISTING" if reused else "CREATED"}],
         }
 
     def tickets_with_key(self, key):
@@ -398,6 +397,69 @@ class YamlAndCliTest(unittest.TestCase):
         self.assertIn("      windows: CORE-9005\n", updated)
         self.assertIn('      web: "1.0"\n', updated)
 
+    def test_retry_after_lost_ensure_response(self):
+        args = ["--id", "intake-retry", "--area", "manage", "--summary", "Retry.", "--apply", "--json"]
+        tasks = FakeTasks()
+        original = tasks.ensure
+
+        def interrupted(key, payload):
+            response = original(key, payload)
+            if key.endswith(":web"):
+                raise KeyboardInterrupt
+            return response
+
+        with mock.patch.object(tasks, "ensure", interrupted), self.assertRaises(KeyboardInterrupt):
+            self.run_cli(args, tasks=tasks)
+        self.assertEqual(len(tasks._by_key), 2)
+        self.assertEqual(self.reg.read_text(), REGISTRY)
+        self.mock_sync.assert_not_called()
+        code, out, err = self.run_cli(args, tasks=tasks)
+        self.assertEqual(code, 0, err)
+        tickets = json.loads(out)["tickets"]
+        self.assertEqual([r["status"] for r in tickets], ["reused", "reused", "created", "created", "created"])
+        self.assertEqual(tickets[1]["dependencies"][0]["ticketId"], "ticket:core:main:CORE-9001")
+        self.assertEqual(self.reg.read_text().count("      web: CORE-9002"), 1)
+        self.assertEqual(len(tasks._by_key), 5)
+
+    def test_retry_preserves_concurrent_registry_edit(self):
+        args = ["--id", "retry-edit", "--area", "api", "--summary", "Retry.", "--apply", "--json"]
+        tasks = FakeTasks(supports_ensure=False)
+        original = tasks.create
+        concurrent = REGISTRY + "# Concurrent registry edit\n"
+
+        def concurrent_edit(*args, **kwargs):
+            result = original(*args, **kwargs)
+            self.reg.write_text(concurrent)
+            return result
+
+        with mock.patch.object(tasks, "create", concurrent_edit), self.assertRaisesRegex(RuntimeError, "registry changed"):
+            self.run_cli(args, tasks=tasks)
+        self.assertEqual(self.reg.read_text(), concurrent)
+        self.mock_sync.assert_not_called()
+        code, out, err = self.run_cli(args, tasks=tasks)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["tickets"][0]["status"], "reused")
+        self.assertEqual(len(tasks.creates), 1)
+        self.assertIn("# Concurrent registry edit", self.reg.read_text())
+
+    def test_retry_after_lost_release_response(self):
+        args = ["--id", "release-retry", "--area", "manage", "--summary", "Retry.",
+                "--release", "1.0", "--add-to-release", "--apply", "--json"]
+        tasks = FakeTasks()
+        with mock.patch.object(tasks, "release_membership_add", side_effect=KeyboardInterrupt) as add:
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_cli(args, tasks=tasks)
+        members = add.call_args.args[-1]
+        self.assertEqual(len(members), 3)
+        self.assertEqual(self.reg.read_text(), REGISTRY)
+        observed = {"outcome": "OK", "items": [{"revision": "4", "ticketIds": members}]}
+        with mock.patch.object(tasks, "release_show", return_value=observed):
+            code, out, err = self.run_cli(args, tasks=tasks)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(tasks.release_adds, [])
+        self.assertTrue(json.loads(out)["releaseMembership"]["skipped"])
+        self.assertIn("      web: CORE-9002", self.reg.read_text())
+
     def test_apply_fallback_to_ticket_create_and_idempotent_rerun(self):
         tasks = FakeTasks(supports_ensure=False)
         code, _, err = self.run_cli([
@@ -467,6 +529,7 @@ class YamlAndCliTest(unittest.TestCase):
         self.assertIn("HOLD feature:dup-other:server", out2)
         # No surface tickets created when server ticket was held.
         self.assertEqual(len(tasks_other.creates), 1)
+        self.assertEqual(self.reg.read_text(), REGISTRY)
 
     def test_record_tickets_excludes_server(self):
         updated = fi.record_tickets(

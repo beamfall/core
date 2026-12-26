@@ -135,7 +135,7 @@ func OpenFileRegistry(path string) (Registry, error) {
 			Nodes:   map[string]EnrolledNode{},
 		},
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // server state file chosen by the embedding host, never request input
 	if os.IsNotExist(err) {
 		return r, nil
 	}

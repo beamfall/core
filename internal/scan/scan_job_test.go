@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -233,5 +234,60 @@ func TestScanJobQueuedForADeletedLibraryDoesNoWork(t *testing.T) {
 		if event.Type == ScanSummaryEvent {
 			t.Fatalf("scan walked a deleted library's folder: %s", event.Payload)
 		}
+	}
+}
+
+// CORE-4722: the checkpoint can detect a lost lease before the renewal loop
+// cancels the handler. No more files may be committed after that rejection.
+func TestScanStopsOnRejectedCheckpoint(t *testing.T) {
+	// feature:scan-pipeline
+	for _, workers := range []int{1, 3} {
+		t.Run(fmt.Sprintf("workers=%d", workers), func(t *testing.T) {
+			ctx := t.Context()
+			st := storetest.Open(t)
+			req := Request{LibraryID: "library-local", Root: t.TempDir()}
+			names := []string{"a.mp4", "b.mp4", "c.mp4", "d.mp4", "e.mp4"}
+			for _, name := range names {
+				writeScanFile(t, req.Root, name, []byte(name))
+			}
+			started := time.Now().UTC()
+			job, err := NewJob(JobRequest{ID: "job-fenced", LibraryID: req.LibraryID, Root: req.Root, CreatedAt: started})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = st.EnqueueJob(ctx, job); err != nil {
+				t.Fatal(err)
+			}
+			owner, err := st.ClaimNextJob(ctx, "owner", nil, time.Now().UTC())
+			if err != nil || owner.ID != job.ID {
+				t.Fatalf("claim = %q, %v", owner.ID, err)
+			}
+			attempts := 0
+			reject := func(cp jobCheckpoint, p store.JobProgress) error {
+				data, err := marshalScanCheckpoint(cp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				attempts++
+				return st.UpdateJobCheckpoint(ctx, job.ID, "stale", data, p, time.Now().UTC())
+			}
+			gov := fixedGovernor(workers)
+			_, err = scanFromCheckpoint(ctx, st, nil, nil, nil, nil, nil, nil, nil, gov, nil, req, jobCheckpoint{}, started, reject)
+			if !errors.Is(err, store.ErrJobLeaseLost) || attempts != 1 {
+				t.Fatalf("checkpoint attempts = %d, error = %v", attempts, err)
+			}
+			files, err := st.MediaFilesForLibrary(ctx, req.LibraryID)
+			// The first completion is drained when the pending queue fills.
+			if err != nil || len(files) != workers {
+				t.Fatalf("files at rejection = %d, want %d, error = %v", len(files), workers, err)
+			}
+			if _, err = runScanJob(ctx, st, nil, nil, nil, nil, nil, nil, nil, gov, nil, owner, req); err != nil {
+				t.Fatal(err)
+			}
+			files, err = st.MediaFilesForLibrary(ctx, req.LibraryID)
+			if err != nil || len(files) != len(names) {
+				t.Fatalf("files after replay = %d, want %d, error = %v", len(files), len(names), err)
+			}
+		})
 	}
 }

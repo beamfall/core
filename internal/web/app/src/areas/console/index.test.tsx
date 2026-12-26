@@ -9,6 +9,7 @@ import {
   browseServerFolders,
   fetchBackupKeyStatus,
   fetchCapabilityStates,
+  fetchConsoleConfig,
   fetchLibraries,
   fetchLibraryHealth,
   fetchSetupState,
@@ -55,7 +56,16 @@ vi.mock("./sections/SetupChecklist", async (importOriginal) => ({
   SetupChecklist: () => <section aria-label="First-run checklist">setup-panel</section>,
   fetchHasBrowsableContent: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("./sections/Libraries", () => ({ Libraries: () => <div>libraries-panel</div> }));
+vi.mock("./sections/Libraries", () => ({
+  Libraries: () => <div>libraries-panel</div>,
+  Sources: () => <div>sources-panel</div>,
+}));
+vi.mock("./sections/NavOverridePage", () => ({
+  NavOverridePage: () => <div>navigation-panel</div>,
+}));
+vi.mock("./sections/FeedDefaults", () => ({
+  FeedDefaults: () => <div>feed-defaults-panel</div>,
+}));
 vi.mock("./sections/Plugins", () => ({
   Plugins: ({ suppressAddonSurfaces = false }: { suppressAddonSurfaces?: boolean }) => (
     <div>
@@ -82,9 +92,6 @@ vi.mock("./sections/Dashboard", () => ({
 }));
 vi.mock("./sections/PlayHistory", () => ({ PlayHistory: () => <div>play-history-panel</div> }));
 vi.mock("./sections/Health", () => ({ Health: () => <div>health-panel</div> }));
-vi.mock("./sections/AudiobookHealth", () => ({
-  AudiobookHealth: () => <div>audiobook-health-panel</div>,
-}));
 vi.mock("./sections/PlaybackCache", () => ({
   PlaybackCache: () => <div>playback-cache-panel</div>,
 }));
@@ -330,7 +337,7 @@ describe("Console IA conformance", () => {
     renderConsole("/console");
 
     await screen.findByRole("heading", { name: "Common tasks" });
-    const nav = screen.getByRole("navigation", { name: "Console" });
+    const nav = screen.getByRole("navigation", { name: "Server" });
     expect(
       Array.from(nav.querySelectorAll(".console-nav-group-label")).map((n) => n.textContent),
     ).toEqual(["Monitor", "Library", "Access", "Maintain"]);
@@ -342,12 +349,21 @@ describe("Console IA conformance", () => {
     }
   });
 
+  it("opens Sources directly from the normal Console rail", async () => {
+    renderConsole("/console/sources");
+    const nav = await screen.findByRole("navigation", { name: "Server" });
+    const link = within(nav).getByRole("link", { name: "Sources" });
+    expect(link).toHaveAttribute("href", "/console/sources");
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByText("sources-panel")).toBeVisible();
+  });
+
   it("shows every destination once the Advanced switch is on (CORE-1117)", async () => {
     const user = userEvent.setup();
     renderConsole("/console");
 
     await screen.findByRole("heading", { name: "Common tasks" });
-    const nav = screen.getByRole("navigation", { name: "Console" });
+    const nav = screen.getByRole("navigation", { name: "Server" });
     await user.click(within(nav).getByRole("switch", { name: "Show advanced settings" }));
     for (const label of ADVANCED_RAIL) {
       expect(within(nav).getByRole("link", { name: label })).toBeVisible();
@@ -360,7 +376,7 @@ describe("Console IA conformance", () => {
   it("keeps an Advanced destination in the rail while it is the current page", async () => {
     renderConsole("/console/retention");
 
-    const nav = screen.getByRole("navigation", { name: "Console" });
+    const nav = screen.getByRole("navigation", { name: "Server" });
     expect(within(nav).getByRole("link", { name: "Leaving soon rules" })).toHaveAttribute(
       "aria-current",
       "page",
@@ -372,8 +388,8 @@ describe("Console IA conformance", () => {
     renderConsole("/console");
 
     await screen.findByRole("heading", { name: "Common tasks" });
-    const nav = screen.getByRole("navigation", { name: "Console" });
-    const lock = within(nav).getByRole("button", { name: "Lock Console" });
+    const nav = screen.getByRole("navigation", { name: "Server" });
+    const lock = within(nav).getByRole("button", { name: "Lock server settings" });
     expect(lock.closest(".console-session-bar")).not.toBeNull();
     expect(lock.closest(".section-menu-body")).toBeNull();
     const advanced = within(nav).getByRole("switch", { name: "Show advanced settings" });
@@ -399,7 +415,9 @@ describe("Console IA conformance", () => {
   it("renders Overview status, triage, and first-run regions with queue deep links", async () => {
     renderConsole("/console");
 
-    expect(await screen.findByRole("heading", { name: "Common tasks" })).toBeVisible();
+    const tasks = await screen.findByRole("heading", { name: "Common tasks" });
+    expect(tasks).toBeVisible();
+    if (!tasks.closest("details")?.open) await userEvent.setup().click(tasks);
     expect(screen.getByRole("button", { name: "Rescan all libraries" })).toBeVisible();
     expect(screen.getByRole("link", { name: /Fix unmatched items/ })).toHaveAttribute(
       "href",
@@ -420,6 +438,53 @@ describe("Console IA conformance", () => {
     );
     expect(screen.getByLabelText("First-run checklist")).toBeVisible();
   });
+
+  it.each([
+    ["stay folded when no Library uses the plugin", "other", false],
+    ["open when a Library's plugin needs a key", "catalog", true],
+  ])(
+    "Common tasks %s, however late the Libraries answer (CORE-5036)",
+    async (_, pluginID, open) => {
+      vi.mocked(fetchConsoleConfig).mockResolvedValueOnce({
+        plugins: [
+          {
+            id: "catalog",
+            active: true,
+            scrapers: [
+              {
+                pluginID: "catalog",
+                scraperID: "catalog-movies",
+                displayName: "Example",
+                authRef: "example-api-key",
+                authStyle: "query",
+                credentialRequired: true,
+                credentialConfigured: false,
+                credentialStatus: "missing",
+              },
+            ],
+          },
+        ],
+      } as never);
+      let answer: (value: never) => void = () => {};
+      vi.mocked(fetchLibraries).mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve as typeof answer;
+        }),
+      );
+      renderConsole("/console");
+
+      const tasks = (await screen.findByRole("heading", { name: "Common tasks" })).closest(
+        "details",
+      );
+      await act(async () => {});
+      expect(tasks).not.toHaveAttribute("open");
+      await act(async () =>
+        answer([{ id: "lib-1", title: "Films", roots: [], pluginID }] as never),
+      );
+      expect(tasks?.open).toBe(open);
+      vi.mocked(fetchLibraries).mockResolvedValue([]);
+    },
+  );
 
   it("uses the Empty state family for an empty attention queue", async () => {
     vi.mocked(fetchSetupState).mockResolvedValueOnce({
@@ -562,6 +627,41 @@ describe("Console IA conformance", () => {
   });
 });
 
+describe("Console Restrictions page (CORE-5036)", () => {
+  const LOCKED = "Enter this profile's PIN to show restricted content for this session.";
+
+  function renderRestrictions(revealPinSet?: boolean, revealed = false) {
+    vi.mocked(useSession).mockReturnValue({
+      loading: false,
+      needsEnroll: false,
+      revealed,
+      session: { deviceRole: "manager", profile: "adult", profileID: "p1", revealPinSet, revealed },
+    } as unknown as ReturnType<typeof useSession>);
+    renderConsole("/console/restrictions");
+  }
+
+  it.each([
+    [false, "Set a Restrictions PIN to control who can show restricted content."],
+    [true, LOCKED],
+    [undefined, LOCKED],
+  ])("shows the subtitle for revealPinSet=%s (CORE-2585)", async (revealPinSet, lead) => {
+    renderRestrictions(revealPinSet);
+
+    expect(await screen.findByText(lead)).toBeVisible();
+  });
+
+  it("does not ask for the PIN again in the subtitle while unlocked", async () => {
+    renderRestrictions(true, true);
+
+    expect(
+      await screen.findByText(
+        "Restricted content is showing for this session. Lock it when you're done.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(LOCKED)).toBeNull();
+  });
+});
+
 describe("Console settings search pages", () => {
   it("lists every Console menu page, and no other, in MENU_PAGES", () => {
     const nav = CONSOLE_NAV_GROUPS.flatMap((g) => g.items).map(({ path, label }) => ({
@@ -641,7 +741,7 @@ describe("Console route manifest", () => {
     for (const item of items) {
       const view = renderConsole(`/console/${item.path}`);
       const h1 = await screen.findByRole("heading", { level: 1 });
-      expect(h1.textContent, item.path).not.toBe("Console");
+      expect(h1.textContent, item.path).not.toBe("Server");
       headings.set(item.path, h1.textContent ?? "");
       view.unmount();
     }

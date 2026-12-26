@@ -369,17 +369,37 @@ func dialReason(err error) string {
 }
 
 // publicAddr is false for private, shared (RFC 6598 carrier-grade NAT),
-// loopback, link-local and unspecified addresses: a gateway reporting one of
-// those sits behind another NAT, so a mapping on it is not reachable from the
-// internet.
+// loopback, link-local, unspecified, cloud IMDS, and canonical IANA
+// special-purpose addresses: a gateway reporting one of those sits behind
+// another NAT or is not routable from the internet.
 func publicAddr(a netip.Addr) bool {
-	if a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsUnspecified() || a.IsMulticast() {
+	a = a.WithZone("").Unmap()
+	if !a.IsGlobalUnicast() {
 		return false
 	}
-	return !cgnatPrefix.Contains(a)
+	for _, prefix := range nonPublicPrefixes {
+		if prefix.Contains(a) {
+			return false
+		}
+	}
+	return true
 }
 
-var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+var nonPublicPrefixes = func() []netip.Prefix {
+	raw := []string{
+		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+		"169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+		"224.0.0.0/4", "240.0.0.0/4",
+		"::/96", "::/128", "::1/128", "::ffff:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48",
+		"2001::/23", "2002::/16",
+		"fc00::/7", "fd00:ec2::/32", "fe80::/10", "fec0::/10", "ff00::/8",
+	}
+	prefixes := make([]netip.Prefix, len(raw))
+	for i, s := range raw {
+		prefixes[i] = netip.MustParsePrefix(s)
+	}
+	return prefixes
+}()
 
 func reachNonce() (string, error) {
 	b := make([]byte, 16)

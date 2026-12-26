@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -741,6 +759,16 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
 }
 
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
+}
+
 // The library's palette roles, reading osPalVisual.
 vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
@@ -847,15 +875,16 @@ vec2 chFlight(VisualUniforms u, float cruise, float surge) {
 vec4 chBody(int i, float ph, VisualUniforms u) {
     float fi = float(i);
     float e = saturate(u.level);
+    float cBeat = osCalmBeat(u);
     if (i == 0) {
         vec3 c = 0.18 * vec3(sin(ph * 0.13), sin(ph * 0.11 + 1.0), cos(ph * 0.09));
-        return vec4(c, 0.78 * (0.98 + 0.03 * e));
+        return vec4(c, 0.78 * (0.98 + 0.03 * e + 0.015 * cBeat));
     }
     float w = (mod(fi, 2.0) < 0.5 ? 1.0 : -1.0) * (0.16 + 0.035 * fi);
     float a = ph * w + fi * 2.39996;
     float rr = 1.25 + 0.45 * sin(ph * (0.07 + 0.013 * fi) + fi * 1.7);
     vec3 c = vec3(rr * cos(a), 0.55 * sin(ph * (0.09 + 0.02 * fi) + fi * 2.1), rr * sin(a));
-    float r = (0.5 - 0.045 * fi) * (0.97 + 0.05 * e);
+    float r = (0.5 - 0.045 * fi) * (0.97 + 0.05 * e + 0.02 * cBeat);
     return vec4(c, r);
 }
 
@@ -921,20 +950,22 @@ ChRig chRigMake(VisualUniforms u) {
     k.s0 = c1; k.s1 = c4; k.s2 = c3; k.s3 = c1; k.s4 = c4;
     // beats alternate the accent between warm gold and an icy cool light
     float odd = mod(floor(u.beatCount), 2.0);
+    float cBeat = osCalmBeat(u);
     k.acc = mix(c3 * vec3(1.3, 0.95, 0.6) + vec3(0.25, 0.08, 0.0), mix(c4, vec3(0.8, 0.95, 1.0), 0.4) * 1.2, odd);
+    k.k18 = mix(c1, atLuma(k.acc, max(luma(c1), 1e-4)), 0.55 * cBeat);
+    k.k92 = mix(c4, atLuma(c2, max(luma(c4), 1e-4)), 0.55 * cBeat);
     float lv = saturate(u.level);
-    k.e1 = 0.8 + 0.2 * lv + 0.05 * bandRange(u, 0, 8);
-    k.e2 = 0.8 + 0.2 * lv + 0.05 * bandRange(u, 16, 30);
-    k.e3 = 0.8 + 0.2 * lv + 0.05 * bandRange(u, 34, 54);
+    k.e1 = 0.8 + 0.2 * lv + 0.08 * bandRange(u, 0, 8);
+    k.e2 = 0.8 + 0.2 * lv + 0.08 * bandRange(u, 16, 30);
+    k.e3 = 0.8 + 0.2 * lv + 0.08 * bandRange(u, 34, 54);
     float es = 0.5 + 0.3 * lv;
-    k.es0 = es + 0.05 * band(u, 4); k.es1 = es + 0.05 * band(u, 15); k.es2 = es + 0.05 * band(u, 26);
-    k.es3 = es + 0.05 * band(u, 37); k.es4 = es + 0.05 * band(u, 48);
-    k.ringE = 1.5 + 0.15 * lv;
-    k.flE = 0.38 + 0.12 * lv + 0.03 * bandRange(u, 8, 24);
+    k.es0 = es + 0.12 * band(u, 4); k.es1 = es + 0.12 * band(u, 15); k.es2 = es + 0.12 * band(u, 26);
+    k.es3 = es + 0.12 * band(u, 37); k.es4 = es + 0.12 * band(u, 48);
+    k.ringE = 1.5 + 0.15 * lv + 0.10 * cBeat;
+    k.flE = 0.38 + 0.12 * lv + 0.06 * bandRange(u, 8, 24);
     k.beatPh = u.beatPhase;
-    float sw = sin(3.14159265 * saturate(u.beatPhase));
-    k.beatE = 0.03 * (0.5 + 0.5 * lv) * sw * sw;
-    k.pool = 0.8 + 0.3 * lv;
+    k.beatE = 0.04 * (0.5 + 0.5 * lv) * cBeat;
+    k.pool = 0.8 + 0.3 * lv + 0.08 * u.bassImpact;
     k.chase = 0.0;
     return k;
 }
@@ -1017,7 +1048,7 @@ vec3 chEnv(vec3 d, float ph, ChRig k, float direct) {
 }
 
 vec3 osBody(vec2 uv, VisualUniforms u) {
-    vec2 p = centered(uv, u.resolution);
+    vec2 p = centered(uv, u.resolution) * mix(1.0, 1.22, smoothstep(1.0, 1.9, u.resolution.y / u.resolution.x));
     p.y = -p.y;
     float detail = osDetail(u);
     ChRig k = chRigMake(u);
@@ -1027,15 +1058,17 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     k.chase = mod(fl.x * 0.12, 64.0);
     float tb = mod(u.time, 600.0);
     float nb = floor(mix(4.0, 6.0, u.param0) + 0.5);
-    float refl = mix(0.6, 1.25, u.param1);
+    float refl = mix(0.6, 1.25, u.param1) * (0.92 + 0.16 * u.treble);
     float rip = mix(0.0, 0.012, u.param2) * (0.3 + 0.2 * saturate(u.level));
 
     // bodies drift on their own clock; the speed profile only turns the camera
     float bt = tb * 0.11 + ph * 0.11;
     vec4 b0 = chBody(0, bt, u), b1 = chBody(1, bt, u), b2 = chBody(2, bt, u), b3 = chBody(3, bt, u);
     vec4 b4 = chBody(4, bt, u), b5 = chBody(5, bt, u);
+    b0.xz *= 1.0 - 0.015 * u.bass;
+    b1.xz *= 1.0 - 0.015 * u.bass;
     vec4 b6 = vec4(1.7 * sin(bt * 0.21), 0.9 * sin(bt * 0.17 + 1.0), 1.4 * cos(bt * 0.21), 0.16);
-    vec4 wob = vec4(bt * 0.55, bt * 0.43, bt * 0.61, 0.030 * (0.8 + 0.3 * saturate(u.level)));
+    vec4 wob = vec4(bt * 0.55, bt * 0.43, bt * 0.61, 0.030 * (0.8 + 0.3 * saturate(u.level) + 0.20 * osCalmBeat(u)));
 
     float orb = ph * 0.035;
     float yaw = orb + 0.3 * sin(orb * 0.6);

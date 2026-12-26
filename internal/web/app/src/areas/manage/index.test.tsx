@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
 import { ApiError } from "@/lib/api";
 import {
-  createLibrary,
+  createManagedFolder,
   fetchCapabilityStates,
   fetchFolderTree,
   fetchLibraries,
@@ -17,7 +17,8 @@ import {
 import type { CapabilityStateInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { MENU_PAGES } from "@/lib/settingsIndex";
-import { MANAGE_NAV_GROUPS, ManageArea, MOVED_TO_CONSOLE } from ".";
+import { MANAGE_NAV_GROUPS, ManageArea, MOVED_PAGES } from ".";
+import { MOVED_TO_ITEM_EDITOR } from "./pages/item-editor/MovedToItemEditor";
 
 const sessionState = vi.hoisted(() => ({
   current: {
@@ -35,44 +36,48 @@ vi.mock("@/components/chrome/AppShell", () => ({
 vi.mock("@/lib/register", () => ({ useRegister: () => ({ setRegister }) }));
 vi.mock("@/lib/session", () => ({ useSession: () => sessionState.current }));
 vi.mock("@/lib/graphql", () => ({
-  createLibrary: vi.fn(),
   createManagedFolder: vi.fn(),
   deleteManagedPath: vi.fn(),
   fetchCapabilityStates: vi.fn(),
   fetchFolderTree: vi.fn(),
+  fetchJobs: vi.fn(),
   fetchLibraries: vi.fn(),
   fetchImporters: vi.fn().mockResolvedValue([]),
+  fetchLibraryTypes: vi.fn().mockResolvedValue([]),
   fetchPlugins: vi.fn(),
   moveManagedPath: vi.fn(),
   renameManagedPath: vi.fn(),
   restoreManagedPath: vi.fn(),
   scanLibrary: vi.fn(),
-  setLibraryPreviewClips: vi.fn(),
-  setLibraryShowOnHome: vi.fn(),
-  setLibraryRoots: vi.fn(),
 }));
-vi.mock("./pages/ArtworkPage", () => ({ ArtworkPage: () => null }));
 vi.mock("./pages/BulkOpsPage", () => ({ BulkOpsPage: () => null }));
 vi.mock("./pages/CollectionsPage", () => ({ CollectionsPage: () => null }));
 vi.mock("./pages/ConvertPage", () => ({ ConvertPage: () => <p>Conversion workflow</p> }));
-vi.mock("./pages/CurationPage", () => ({ CurationPage: () => null }));
-vi.mock("./pages/EntityPage", () => ({ EntityPage: () => null }));
-vi.mock("./pages/FieldLocksPage", () => ({ FieldLocksPage: () => null }));
-vi.mock("./pages/MarkersPage", () => ({ MarkersPage: () => null }));
+vi.mock("./pages/item-editor/ItemEditorPage", async () => {
+  const { useState } = await import("react");
+  const { Link } = await import("react-router");
+  return {
+    ItemEditorPage: () => {
+      const [draft, setDraft] = useState("");
+      return (
+        <>
+          <input aria-label="Draft" value={draft} onChange={(e) => setDraft(e.target.value)} />
+          <Link to="/manage/items/media-1/artwork">Artwork tab</Link>
+        </>
+      );
+    },
+  };
+});
 vi.mock("./pages/MediaManagerPage", () => ({ MediaManagerPage: () => null }));
-vi.mock("./pages/NavOverridePage", () => ({ NavOverridePage: () => null }));
-vi.mock("./pages/ProfilePage", () => ({ ProfilePage: () => null }));
 vi.mock("./pages/RenamePage", () => ({ RenamePage: () => <p>Rename workflow</p> }));
-vi.mock("./pages/RestrictionsPage", () => ({ RestrictionsPage: () => null }));
 vi.mock("./pages/SubscriptionsPage", () => ({ SubscriptionsPage: () => null }));
 vi.mock("./pages/TagsPage", () => ({ TagsPage: () => null }));
 vi.mock("./pages/TrashPage", () => ({ TrashPage: () => null }));
 vi.mock("./pages/UnmatchedPage", () => ({ UnmatchedPage: () => null }));
 
 const MANAGE_NAV = [
-  ["Libraries", "/manage/libraries"],
+  ["Folders", "/manage/folders"],
   ["Media Manager", "/manage/media-manager"],
-  ["Convert", "/manage/convert"],
   ["Rename", "/manage/rename"],
   ["Trash", "/manage/trash"],
   ["Subscriptions", "/manage/subscriptions"],
@@ -80,14 +85,7 @@ const MANAGE_NAV = [
   ["Collections", "/manage/collections"],
   ["Bulk edit & file operations", "/manage/bulk"],
   ["Tags", "/manage/tags"],
-  ["Versions & links", "/manage/curation"],
-  ["Entity lookup", "/manage/entities"],
-  ["Artwork candidates", "/manage/artwork"],
-  ["Markers", "/manage/markers"],
-  ["Field locks", "/manage/field-locks"],
-  ["Navigation", "/manage/navigation"],
-  ["Show restricted content", "/manage/restrictions"],
-  ["Switch profile", "/manage/profile"],
+  ["Edit item", "/manage/items"],
 ] as const;
 
 function workflowStates(conversion = true, rename = true): CapabilityStateInfo[] {
@@ -136,7 +134,7 @@ function deferred<T>() {
 
 function manageNode() {
   return (
-    <MemoryRouter initialEntries={["/libraries"]}>
+    <MemoryRouter initialEntries={["/folders"]}>
       <I18nProvider>
         <ManageArea />
       </I18nProvider>
@@ -164,21 +162,31 @@ describe("Manage identity boundary", () => {
           id: "departed-library",
           title: "Departed library",
           pluginID: null,
-          roots: [],
+          roots: ["/media"],
           previewClips: false,
           restricted: false,
         },
       ])
       .mockReturnValueOnce(currentLoad.promise);
     vi.mocked(fetchPlugins).mockResolvedValue([]);
-    vi.mocked(createLibrary).mockReturnValueOnce(departedMutation.promise);
+    vi.mocked(fetchFolderTree).mockResolvedValue({
+      name: "roots",
+      path: "",
+      kind: "folder",
+      size: 0,
+      modifiedAt: "",
+      children: [{ name: "media", path: "/media", kind: "folder", size: 0, modifiedAt: "" }],
+    });
+    vi.mocked(createManagedFolder).mockReturnValueOnce(departedMutation.promise);
 
     const user = userEvent.setup();
     const view = render(manageNode());
     expect(await screen.findByText("Departed library")).toBeVisible();
 
-    await user.type(screen.getByLabelText("Title"), "Late create");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await screen.findByRole("treeitem", { name: /media/ });
+    await user.type(screen.getByRole("textbox", { name: "New folder name" }), "Late create");
+    await user.click(screen.getByRole("button", { name: "Create folder" }));
+    expect(createManagedFolder).toHaveBeenCalledOnce();
 
     sessionState.current = { ...sessionState.current, loading: true };
     view.rerender(manageNode());
@@ -217,9 +225,8 @@ describe("Manage identity boundary", () => {
 // Each case walks every Manage route; a loaded gate host can take well past the
 // default 5s per case, so these get a wider budget (CORE-1884).
 describe("Manage navigation", { timeout: 20_000 }, () => {
-  // Regression proof (2026-08-22): with the Libraries target restored to
-  // `to="libraries"`, the focused test failed at line 218 with:
-  // "expected ['/manage/libraries', …(1)] to have a length of 1 but got 2".
+  // Regression proof (2026-08-22): a relative menu target nested itself under
+  // the current page, so its path was visited twice.
   beforeEach(() => {
     vi.clearAllMocks();
     sessionState.current = {
@@ -259,7 +266,7 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
   // CORE-0058: the rail announces where the manager is, on every route.
   it.each(MANAGE_NAV)("marks only %s as the current page at its route", async (label, path) => {
     render(manageRouter(path, []));
-    const nav = await screen.findByRole("navigation", { name: "Manage" });
+    const nav = await screen.findByRole("navigation", { name: "Content" });
     expect(await within(nav).findByRole("link", { name: label })).toHaveAttribute(
       "aria-current",
       "page",
@@ -290,11 +297,11 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
       slug: "rename",
       url: "/manage/Rename",
       label: "Rename",
-      other: "Convert",
+      other: "Trash",
       states: workflowStates(true, false),
     },
   ])(
-    "hides disabled $label in Advanced navigation and search and redirects its URL",
+    "leaves disabled $label out of navigation and search and redirects its URL",
     async ({ slug, url, label, other, states }) => {
       const pending = deferred<typeof states>();
       vi.mocked(fetchCapabilityStates).mockReturnValueOnce(pending.promise);
@@ -304,7 +311,7 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
       expect(screen.getByText("Loading...")).toBeVisible();
       expect(screen.queryByText(/^(Conversion|Rename) workflow$/)).not.toBeInTheDocument();
       await act(async () => pending.resolve(states));
-      await waitFor(() => expect(paths).toEqual([url, "/manage/libraries"]));
+      await waitFor(() => expect(paths).toEqual([url, "/manage/folders"]));
       expect(screen.getByRole("link", { name: other })).toBeVisible();
       expect(screen.queryByRole("link", { name: label })).not.toBeInTheDocument();
 
@@ -326,7 +333,6 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
 
     expect(await screen.findByText("Rename workflow")).toBeVisible();
     expect(screen.getByRole("link", { name: "Rename" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Convert" })).toBeVisible();
     expect(fetchCapabilityStates).toHaveBeenCalledWith(expect.any(AbortSignal), {
       adminUnlock: false,
     });
@@ -334,25 +340,25 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
   });
 
   it("refreshes visible workflows when returning to Manage", async () => {
-    render(manageRouter("/manage/libraries", []));
+    render(manageRouter("/manage/folders", []));
     const search = screen.getByRole("searchbox");
-    expect(await screen.findByRole("link", { name: "Convert" })).toBeVisible();
-    await userEvent.type(search, "Convert");
-    const searchLink = '.settings-search-results a[href="/manage/convert"]';
+    expect(await screen.findByRole("link", { name: "Rename" })).toBeVisible();
+    await userEvent.type(search, "Rename");
+    const searchLink = '.settings-search-results a[href="/manage/rename"]';
     expect(document.querySelector(searchLink)).toBeVisible();
 
-    vi.mocked(fetchCapabilityStates).mockResolvedValueOnce(workflowStates(false, true));
+    vi.mocked(fetchCapabilityStates).mockResolvedValueOnce(workflowStates(true, false));
     await act(async () => window.dispatchEvent(new Event("focus")));
 
-    expect(screen.queryByRole("link", { name: "Convert" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Rename" })).not.toBeInTheDocument();
     expect(document.querySelector(searchLink)).toBeNull();
-    expect(screen.getByRole("link", { name: "Rename" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Trash" })).toBeVisible();
   });
 
   it("shows workflows again when a later capability read fails (CORE-2633)", async () => {
     vi.mocked(fetchCapabilityStates).mockResolvedValueOnce(workflowStates(true, false));
-    render(manageRouter("/manage/libraries", []));
-    expect(await screen.findByRole("link", { name: "Convert" })).toBeVisible();
+    render(manageRouter("/manage/folders", []));
+    expect(await screen.findByRole("link", { name: "Trash" })).toBeVisible();
     // Every workflow shows while the first read is pending; wait for it to hide Rename.
     await waitFor(() =>
       expect(screen.queryByRole("link", { name: "Rename" })).not.toBeInTheDocument(),
@@ -364,6 +370,25 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
     await act(async () => window.dispatchEvent(new Event("focus")));
 
     expect(await screen.findByRole("link", { name: "Rename" })).toBeVisible();
+  });
+
+  it("opens Convert by its address without listing it in the menu (CORE-5036)", async () => {
+    render(manageRouter("/manage/convert", []));
+
+    expect(await screen.findByText("Conversion workflow")).toBeVisible();
+    const nav = screen.getByRole("navigation", { name: "Content" });
+    expect(within(nav).queryByRole("link", { name: "Convert" })).toBeNull();
+    await userEvent.type(screen.getByRole("searchbox"), "Convert");
+    expect(document.querySelector('.settings-search-results a[href="/manage/convert"]')).toBeNull();
+  });
+
+  it("heads the menu's three groups (CORE-5036)", async () => {
+    render(manageRouter("/manage/folders", []));
+
+    const nav = await screen.findByRole("navigation", { name: "Content" });
+    for (const heading of ["Files", "Organize", "Fix"]) {
+      expect(within(nav).getByText(heading, { exact: true })).toBeVisible();
+    }
   });
 
   it("disables File tools Rename and sends no mutation when Rename is off", async () => {
@@ -390,9 +415,8 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
       ],
     });
     const user = userEvent.setup();
-    render(manageRouter("/manage/libraries", []));
+    render(manageRouter("/manage/folders", []));
 
-    await user.click(await screen.findByText("Manage files on disk"));
     const file = await screen.findByRole("treeitem", { name: /Clip\.mkv/ });
     await user.click(file);
     expect(file).toHaveAttribute("aria-selected", "true");
@@ -404,25 +428,14 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
     expect(renameManagedPath).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [false, "Set a Restrictions PIN to control who can show restricted content."],
-    [true, "Enter this profile's PIN to show restricted content for this session."],
-    [undefined, "Enter this profile's PIN to show restricted content for this session."],
-  ])("shows the Restrictions subtitle for revealPinSet=%s (CORE-2585)", (revealPinSet, lead) => {
-    Object.assign(sessionState.current.session, { revealPinSet });
-    render(manageRouter("/manage/restrictions", []));
-
-    expect(screen.getByText(lead)).toBeVisible();
-  });
-
-  it("redirects an unknown Manage path to Libraries in one bounded hop", async () => {
+  it("redirects an unknown Manage path to Folders in one bounded hop", async () => {
     const paths: string[] = [];
     render(manageRouter("/manage/not-a-route", paths));
 
-    await waitFor(() => expect(paths.at(-1)).toBe("/manage/libraries"));
+    await waitFor(() => expect(paths.at(-1)).toBe("/manage/folders"));
 
-    expect(paths).toEqual(["/manage/not-a-route", "/manage/libraries"]);
-    expect(paths.at(-1)).not.toMatch(/\/(libraries)(?:\/\1)+$/);
+    expect(paths).toEqual(["/manage/not-a-route", "/manage/folders"]);
+    expect(paths.at(-1)).not.toMatch(/\/(folders)(?:\/\1)+$/);
     expect(Math.max(...paths.map((path) => path.length))).toBeLessThanOrEqual(
       "/manage/not-a-route".length,
     );
@@ -430,15 +443,7 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
 });
 
 describe("Manage navigation in the Normal view (CORE-1117)", () => {
-  const ADVANCED_NAV = [
-    "Convert",
-    "Rename",
-    "Bulk edit & file operations",
-    "Versions & links",
-    "Markers",
-    "Field locks",
-    "Navigation",
-  ];
+  const ADVANCED_NAV = ["Rename", "Bulk edit & file operations"];
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -456,10 +461,10 @@ describe("Manage navigation in the Normal view (CORE-1117)", () => {
 
   it("leaves expert destinations out until the switch is on", async () => {
     const user = userEvent.setup();
-    render(manageRouter("/manage/libraries", []));
+    render(manageRouter("/manage/folders", []));
 
-    expect(screen.getByRole("link", { name: "Libraries" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Show restricted content" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Folders" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Trash" })).toBeVisible();
     for (const label of ADVANCED_NAV) {
       expect(screen.queryByRole("link", { name: label })).toBeNull();
     }
@@ -472,18 +477,18 @@ describe("Manage navigation in the Normal view (CORE-1117)", () => {
   });
 
   it("keeps an Advanced page in the nav while it is the page being viewed", () => {
-    render(manageRouter("/manage/field-locks", []));
+    render(manageRouter("/manage/bulk", []));
 
-    expect(screen.getByRole("link", { name: "Field locks" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Bulk edit & file operations" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    expect(screen.queryByRole("link", { name: "Markers" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Rename" })).toBeNull();
   });
 });
 
-describe("Manage pages that moved to the Console (CORE-2014)", () => {
-  it.each(MOVED_TO_CONSOLE)("redirects /manage/$path to $to", async ({ path, to }) => {
+describe("Manage pages that moved (CORE-2014, CORE-5036)", () => {
+  it.each(MOVED_PAGES)("redirects /manage/$path to $to", async ({ path, to }) => {
     const paths: string[] = [];
     render(manageRouter(`/manage/${path}`, paths));
 
@@ -492,9 +497,33 @@ describe("Manage pages that moved to the Console (CORE-2014)", () => {
   });
 });
 
+describe("Edit item addresses (CORE-5036)", () => {
+  it.each(MOVED_TO_ITEM_EDITOR)(
+    "redirects /manage/$path to the $tab tab",
+    async ({ path, tab }) => {
+      const paths: string[] = [];
+      render(manageRouter(`/manage/${path}?open=media-1`, paths));
+
+      await waitFor(() => expect(paths.at(-1)).toBe(`/manage/items/media-1/${tab}`));
+      expect(paths).toEqual([`/manage/${path}`, `/manage/items/media-1/${tab}`]);
+    },
+  );
+
+  it("keeps the page, and so its unsaved edits, when the tab in the address changes", async () => {
+    const user = userEvent.setup();
+    const paths: string[] = [];
+    render(manageRouter("/manage/items/media-1", paths));
+
+    await user.type(await screen.findByLabelText("Draft"), "unsaved");
+    await user.click(screen.getByRole("link", { name: "Artwork tab" }));
+    expect(paths.at(-1)).toBe("/manage/items/media-1/artwork");
+    expect(screen.getByLabelText("Draft")).toHaveValue("unsaved");
+  });
+});
+
 describe("Manage settings search pages", () => {
   it("lists every named Manage menu page, and no other, in MENU_PAGES", () => {
-    const nav = MANAGE_NAV_GROUPS.flat().flatMap((item) =>
+    const nav = MANAGE_NAV_GROUPS.flatMap((group) => group.items).flatMap((item) =>
       !item.label
         ? []
         : [{ path: item.to.replace("/manage/", ""), label: item.label, lead: item.lead }],

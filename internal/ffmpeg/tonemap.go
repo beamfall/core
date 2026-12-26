@@ -725,7 +725,7 @@ func toneMapProbeArgs(render ToneMapRender) []string {
 	args := []string{"-hide_banner", "-nostdin", "-v", "error"}
 	args = append(args, render.InitArgs...)
 	args = append(args, "-f", "lavfi")
-	args = append(args, inputProtocolArgs()...)
+	args = append(args, syntheticInputArgs()...)
 	args = append(args,
 		"-i", toneMapProbeInput,
 		"-frames:v", "1",

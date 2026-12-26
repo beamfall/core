@@ -160,6 +160,7 @@ const MOCK_CONSOLE_CONFIG: ConsoleConfigInfo = {
   viewerPairingCodesDisabled: false,
   eventsRetentionDays: 180,
   sessionLifetimeDays: 30,
+  deviceExpiryDays: 30,
   adminSessionMinutes: 15,
   stripPhotoMetadata: true,
   lanViewerAutoJoin: true,

@@ -38,6 +38,7 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -272,10 +273,11 @@ func (s *Service) DetectForMedia(ctx context.Context, id store.MediaID) error {
 	}
 
 	var errs []error
-	if err := s.importChapters(ctx, id, file.Path); err != nil {
+	chapterKinds, err := s.importChapters(ctx, id, file.Path)
+	if err != nil {
 		errs = append(errs, fmt.Errorf("chapter import: %w", err))
 	}
-	if err := s.fingerprintSiblings(ctx, media, file.Path); err != nil {
+	if err := s.fingerprintSiblings(ctx, media, file.Path, chapterKinds); err != nil {
 		errs = append(errs, fmt.Errorf("fingerprint: %w", err))
 	}
 	if err := s.runExtraDetectors(ctx, media, file.Path); err != nil {
@@ -332,14 +334,18 @@ func (s *Service) runExtraDetectors(ctx context.Context, media store.Media, path
 // becomes a high-confidence `detected` segment of that kind; the first chapter
 // matching each kind wins (a file rarely has two intros). Untitled or
 // unrecognised chapters are ignored. Deterministic and cheap — the only method
-// that helps standalone films.
-func (s *Service) importChapters(ctx context.Context, id store.MediaID, path string) error {
+// that helps standalone films. It returns the kinds the chapters name, which the
+// fingerprint search then leaves alone.
+func (s *Service) importChapters(ctx context.Context, id store.MediaID, path string) (map[string]bool, error) {
 	chapters, err := s.detector.Chapters(ctx, path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	written := map[string]bool{}
 	var errs []error
+	if err := s.dropStaleChapterSegments(ctx, id, chapters); err != nil {
+		errs = append(errs, err)
+	}
 	for _, chapter := range chapters {
 		kind := kindFromChapterTitle(chapter.Title)
 		if kind == "" || written[kind] {
@@ -355,6 +361,30 @@ func (s *Service) importChapters(ctx context.Context, id store.MediaID, path str
 			errs = append(errs, err)
 		}
 	}
+	return written, errors.Join(errs...)
+}
+
+// dropStaleChapterSegments removes the segments an earlier read of the chapters
+// imported when they no longer name one of those kinds, so a chapter once taken for
+// an intro or credits stops being offered as skippable.
+func (s *Service) dropStaleChapterSegments(ctx context.Context, id store.MediaID, chapters []ffmpeg.Chapter) error {
+	named := map[string]bool{}
+	for _, chapter := range chapters {
+		if chapter.EndSeconds > chapter.StartSeconds {
+			named[kindFromChapterTitle(chapter.Title)] = true
+		}
+	}
+	existing, err := s.store.MarkersForMedia(ctx, id, serverFilter)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, m := range existing {
+		// Navigation chapters share the method and carry no kind.
+		if m.SegmentKind != "" && m.Method == MethodChapterImport && m.Provenance == store.ProvenanceDetected && !named[m.SegmentKind] {
+			errs = append(errs, s.store.DropDetectedSegment(ctx, id, m.SegmentKind, MethodChapterImport))
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -368,12 +398,16 @@ func (s *Service) importChapters(ctx context.Context, id store.MediaID, path str
 // Analysis is staged before any write: a detector error, store read error or
 // context cancellation returns with the prior detector-owned markers intact.
 // Only a completed analysis reconciles, replacing both fingerprint methods'
-// rows with the new (possibly empty) result.
-func (s *Service) fingerprintSiblings(ctx context.Context, media store.Media, path string) error {
+// rows with the new (possibly empty) result. A kind the file's own titled
+// chapters name (chapterKinds) keeps the chapter's segment: the container states
+// it, while a fingerprint is a guess, and each kind holds one detected row.
+func (s *Service) fingerprintSiblings(ctx context.Context, media store.Media, path string, chapterKinds map[string]bool) error {
 	result, err := s.analyzeFingerprints(ctx, media, path)
 	if err != nil {
 		return err
 	}
+	result.hasIntro = result.hasIntro && !chapterKinds["intro"]
+	result.hasCredits = result.hasCredits && !chapterKinds["credits"]
 	return s.reconcileFingerprints(ctx, media.ID, result)
 }
 
@@ -1285,22 +1319,34 @@ func ceilDiv(a, b int) int {
 }
 
 // kindFromChapterTitle maps a chapter title to a skip-segment kind by a
-// case-insensitive substring heuristic, or "" when the title names no skip
+// case-insensitive whole-word heuristic, or "" when the title names no skip
 // segment. The vocabulary is the closed three-kind set;
 // the matched phrases are generic English cues an authoring tool stamps on a
 // chapter, NOT domain vocabulary. "recap" and "previously on" both map to
 // recap; "intro"/"opening"/"theme" to intro; "credits"/"ending" to credits.
+// Words are matched whole, so a chapter called "Defending the Bridge" or
+// "Introducing Ada" is not offered as skippable credits or intro; digits and
+// punctuation separate words, so "Intro2" still names an intro. The other
+// languages' forms of "introduction" are those the cue "intro" stands for.
 func kindFromChapterTitle(title string) string {
-	t := strings.ToLower(strings.TrimSpace(title))
-	if t == "" {
-		return ""
+	// Accents are dropped only when written as separate marks, so both spellings
+	// of "introducción" are cues.
+	plain := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, title)
+	words := strings.FieldsFunc(plain, func(r rune) bool { return !unicode.IsLetter(r) })
+	named := func(cues ...string) bool {
+		return slices.ContainsFunc(words, func(word string) bool { return slices.Contains(cues, word) })
 	}
 	switch {
-	case strings.Contains(t, "recap"), strings.Contains(t, "previously on"):
+	case named("recap"), strings.Contains(" "+strings.Join(words, " ")+" ", " previously on "):
 		return "recap"
-	case strings.Contains(t, "intro"), strings.Contains(t, "opening"), strings.Contains(t, "theme"):
+	case named("intro", "introduction", "introducción", "introduccion", "introdução", "introducao", "introduzione", "introduktion", "opening", "theme"):
 		return "intro"
-	case strings.Contains(t, "credits"), strings.Contains(t, "ending"):
+	case named("credits", "endcredits", "ending"):
 		return "credits"
 	default:
 		return ""

@@ -812,3 +812,39 @@ func rangesOverlapSupported(nodeRange [2]Revision, supported map[Revision]bool) 
 func normalizeCode(code string) string {
 	return strings.ToUpper(strings.TrimSpace(code))
 }
+
+// ApproveBuild replaces only the authenticated node's distribution identity.
+// The operator must confirm the independently verified distribution digest.
+func (s *Service) ApproveBuild(operator bool, req SessionRequest, mainPin, verifiedBuild string, policy CompatibilityPolicy) error {
+	if !operator {
+		return ErrNotOperator
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	node, ok, err := s.reg.Node(req.NodeID)
+	if err != nil {
+		return err
+	}
+	if !ok || node.ID != req.NodeID {
+		return ErrNodeNotFound
+	}
+	if node.State != StateActive {
+		return ErrNodeRevoked
+	}
+	if err = verifyPinnedLeaf(req.PresentedLeaf, node.NodeCertSPKI); err != nil {
+		return err
+	}
+	if node.MainSPKIPin != mainPin || node.Contract.NodeCertSPKI != node.NodeCertSPKI || !policy.SupportedRevisions[req.Revision] {
+		return ErrNodeSubjectMismatch
+	}
+	node.Contract.BuildID = verifiedBuild
+	node.Contract.DistributionVerified = true
+	admission, err := admissionFor(EvaluateCompatibility(node.Contract, policy))
+	if err != nil {
+		return err
+	}
+	node.BuildID = verifiedBuild
+	node.Admission = admission
+	node.DecisionGeneration = policy.Generation
+	return s.reg.PutNode(node)
+}

@@ -310,10 +310,7 @@ func assertLegacyParserMarkers(t *testing.T, p legacyParserUpgradePlane) {
 	if _, ok := p.marker(t, "ai-genre"); ok {
 		t.Fatal("upgrade recorded provenance for an approved AI value")
 	}
-	paths, err := p.st.LibraryFilePathsWithLegacyParserFields(context.Background(), "library-local")
-	if err != nil {
-		t.Fatal(err)
-	}
+	paths := backfillPaths(t, p.st, "library-local", "", lacksSettledParserFields)
 	if len(paths) == 0 {
 		t.Fatal("upgraded Media not listed for its one-off probe")
 	}
@@ -333,10 +330,10 @@ func assertNonParserValuesKept(t *testing.T, p legacyParserUpgradePlane, fields 
 	}
 }
 
-// TestLibraryFilePathsWithLegacyParserFieldsListsLegacyScanValues: Media
+// TestMediaFileBackfillReportsLegacyScanValues: Media
 // holding only an older scan-tier value is probed once on the fast path, so
 // its next parse is authoritative and settles it (CORE-2554).
-func TestLibraryFilePathsWithLegacyParserFieldsListsLegacyScanValues(t *testing.T) {
+func TestMediaFileBackfillReportsLegacyScanValues(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
 	const id MediaID = "media-alpha"
@@ -350,10 +347,7 @@ func TestLibraryFilePathsWithLegacyParserFieldsListsLegacyScanValues(t *testing.
 	if err := st.SetPrimaryMediaFile(ctx, id, file); err != nil {
 		t.Fatal(err)
 	}
-	paths, err := st.LibraryFilePathsWithLegacyParserFields(ctx, "library-local")
-	if err != nil {
-		t.Fatal(err)
-	}
+	paths := backfillPaths(t, st, "library-local", "", lacksSettledParserFields)
 	if len(paths) != 0 {
 		t.Fatalf("paths before marking = %v, want none", paths)
 	}
@@ -361,10 +355,7 @@ func TestLibraryFilePathsWithLegacyParserFieldsListsLegacyScanValues(t *testing.
 		"UPDATE media_field_provenance SET parser_owned = ? WHERE media_id = ? AND field = 'index'", parserOwnedLegacyScan, id); err != nil {
 		t.Fatal(err)
 	}
-	paths, err = st.LibraryFilePathsWithLegacyParserFields(ctx, "library-local")
-	if err != nil {
-		t.Fatal(err)
-	}
+	paths = backfillPaths(t, st, "library-local", "", lacksSettledParserFields)
 	if _, ok := paths[file]; !ok {
 		t.Fatalf("legacy file paths = %v, want %s", paths, file)
 	}

@@ -13,6 +13,8 @@ import {
 } from "@/lib/graphql";
 import type { ProfileAdminInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
+import type { SessionState } from "@/lib/session";
+import { SessionContext } from "@/lib/sessionContext";
 import { setAdminEpochSignal } from "../adminEpoch";
 import { Profiles } from "./Profiles";
 
@@ -460,6 +462,25 @@ describe("Console Profiles lane", () => {
     expect(
       screen.queryByText("Set an Entry PIN before anyone can switch to this Profile."),
     ).not.toBeInTheDocument();
+  });
+
+  it("updates the profile switcher after a Profile is created", async () => {
+    const user = userEvent.setup();
+    const refreshProfiles = vi.fn(async () => {});
+    render(
+      <I18nProvider>
+        <SessionContext.Provider value={{ refreshProfiles } as unknown as SessionState}>
+          <Profiles />
+        </SessionContext.Provider>
+      </I18nProvider>,
+    );
+    await screen.findByDisplayValue("Owner");
+    expect(refreshProfiles).not.toHaveBeenCalled();
+
+    await user.type(screen.getAllByLabelText("Profile name")[0], "Salon");
+    await user.click(screen.getByRole("button", { name: "Create profile" }));
+
+    await waitFor(() => expect(refreshProfiles).toHaveBeenCalled());
   });
 
   it("leaves a newly created adult Profile in place when the Entry PIN dialog is cancelled", async () => {

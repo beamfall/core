@@ -51,6 +51,14 @@ payload = {
 }
 if mode == "counter-drift":
     payload["mutants_not_covered"] += 1
+if mode == "killed-higher":
+    payload["mutants_killed"] += 1
+if mode == "killed-lower":
+    payload["mutants_killed"] -= 1
+if mode == "lived-higher":
+    payload["mutants_lived"] += 1
+if mode == "not-covered-lower":
+    payload["mutants_not_covered"] -= 1
 if mode == "mutant-timeout":
     payload["files"] = [{"mutations": [{"status": "TIMED OUT"}]}]
 open(output, "w").write(json.dumps(payload))
@@ -122,7 +130,7 @@ class MutationRunnerTest(unittest.TestCase):
         self.assertIn("version mismatch", mismatch.stderr)
         self.env.pop("FAKE_VERSION")
         for fake_mode, marker in (
-            ("counter-drift", "does not match"),
+            ("counter-drift", "exceeds"),
             ("malformed", "malformed"),
             ("nonzero", "exit 9"),
             ("mutant-timeout", "1 timed-out mutants"),
@@ -133,6 +141,60 @@ class MutationRunnerTest(unittest.TestCase):
         threshold = self.invoke("streamtoken", "threshold-exit")
         self.assertEqual(threshold.returncode, 0, threshold.stderr)
         self.assertEqual(self.status()["status"], "COMPLETE")
+
+    def test_counter_ratchet_direction(self) -> None:
+        exact = self.invoke("streamtoken", "complete")
+        self.assertEqual(exact.returncode, 0, exact.stderr)
+        self.assertEqual(self.status()["status"], "COMPLETE")
+        self.assertNotIn("re-pinned", exact.stdout)
+
+        higher_killed = self.invoke("streamtoken", "killed-higher")
+        self.assertEqual(higher_killed.returncode, 0, higher_killed.stderr)
+        self.assertEqual(self.status()["status"], "COMPLETE")
+        self.assertIn("mutants_killed=25 exceeds measured_killed=24", higher_killed.stdout)
+        self.assertIn("re-pinned", higher_killed.stdout)
+
+        lower_killed = self.invoke("streamtoken", "killed-lower")
+        self.assertNotEqual(lower_killed.returncode, 0)
+        self.assertIn("mutants_killed=23 is below measured_killed=24", lower_killed.stderr)
+
+        higher_lived = self.invoke("streamtoken", "lived-higher")
+        self.assertNotEqual(higher_lived.returncode, 0)
+        self.assertIn("mutants_lived=1 exceeds measured_lived=0", higher_lived.stderr)
+
+        higher_not_covered = self.invoke("streamtoken", "counter-drift")
+        self.assertNotEqual(higher_not_covered.returncode, 0)
+        self.assertIn("mutants_not_covered=1 exceeds measured_not_covered=0", higher_not_covered.stderr)
+
+        lower_not_covered = self.invoke("webhook", "not-covered-lower")
+        self.assertEqual(lower_not_covered.returncode, 0, lower_not_covered.stderr)
+        self.assertEqual(self.status()["status"], "COMPLETE")
+        self.assertIn("mutants_not_covered=12 is below measured_not_covered=13", lower_not_covered.stdout)
+        self.assertIn("re-pinned", lower_not_covered.stdout)
+
+        report_path = self.directory / "max-surviving.json"
+        report_path.write_text(
+            json.dumps(
+                {
+                    "files": [],
+                    "mutants_killed": 24,
+                    "mutants_lived": 0,
+                    "mutants_not_covered": 0,
+                }
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(RUNNER.MutationError, "exceeds max_surviving=-1"):
+            RUNNER.read_report(
+                report_path,
+                "./internal/streamtoken",
+                {
+                    "max_surviving": -1,
+                    "measured_killed": 24,
+                    "measured_lived": 0,
+                    "measured_not_covered": 0,
+                },
+            )
 
     def test_timeout_semantics_and_descendant_cleanup(self) -> None:
         # Long enough for the Python fake to start and spawn its child under

@@ -764,6 +764,17 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 		role = store.DeviceRoleViewer
 		adminUntil = time.Time{}
 	}
+	if credentialDeviceID != "" {
+		err = s.store.DeviceConnection(ctx, device.ID, now)
+	} else {
+		err = s.store.CheckDeviceExpiry(ctx, device.ID, now)
+	}
+	if err != nil {
+		if errors.Is(err, store.ErrDeviceRevoked) {
+			noteCredentialRefusal(ctx, RefusalDeviceRevoked)
+		}
+		return Scope{}, err
+	}
 	return Scope{
 		SessionID:               session.ID,
 		SessionKind:             session.Kind,

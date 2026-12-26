@@ -220,6 +220,11 @@ func (s *Store) CreateBackupUpload(ctx context.Context, req BackupUploadCreate, 
 // appeared or changed after createBackupUploadOnce looked it up.
 var errBackupUploadIdentityMoved = errors.New("backup upload identity changed during create")
 
+// backupUploadBeforeCreateLock runs between reading priorID and taking
+// backupUploadCreateMu in createBackupUploadOnce; tests set it to exercise a
+// concurrent session creation racing with deduplication.
+var backupUploadBeforeCreateLock = func() {}
+
 func (s *Store) createBackupUploadOnce(ctx context.Context, req BackupUploadCreate, digest, contentType string, now time.Time) (BackupUploadSession, error) {
 	// Take a resumed session's lock first and createMu second, the order
 	// session lock, createMu, s.mu. Waiting on a session lock (a chunk still
@@ -234,6 +239,7 @@ func (s *Store) createBackupUploadOnce(ctx context.Context, req BackupUploadCrea
 		unlock := lockMediaUpload(backupUploadLockKey(priorID))
 		defer unlock()
 	}
+	backupUploadBeforeCreateLock()
 	s.backupUploadCreateMu.Lock()
 	defer s.backupUploadCreateMu.Unlock()
 	s.mu.RLock()
@@ -271,16 +277,15 @@ func (s *Store) createBackupUploadOnce(ctx context.Context, req BackupUploadCrea
 	nowMS := timeToMillis(now)
 	expiresMS := timeToMillis(now.Add(BackupUploadTTL))
 
+	if found && existing.ID != priorID {
+		return BackupUploadSession{}, errBackupUploadIdentityMoved
+	}
 	mediaID, err := backupUploadExistingMedia(ctx, plane.reader, digest, req.SizeBytes)
 	if err != nil {
 		return BackupUploadSession{}, err
 	}
 	if mediaID != "" {
 		return s.markBackupUploadDeduplicatedLocked(ctx, existing, found, req, digest, contentType, mediaID, now)
-	}
-
-	if found && existing.ID != priorID {
-		return BackupUploadSession{}, errBackupUploadIdentityMoved
 	}
 	if found {
 		if existing.Complete {

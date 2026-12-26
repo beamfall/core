@@ -1,3 +1,4 @@
+import * as sourceQueues from "../player/SourceQueue";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
@@ -16,6 +17,7 @@ import {
   it,
   type Mock,
   type MockInstance,
+  onTestFinished,
   vi,
 } from "vitest";
 import * as api from "@/lib/api";
@@ -27,6 +29,7 @@ import {
   decideWatchPartyRequest,
   fetchClientPrefs,
   fetchMedia,
+  fetchMediaForEntity,
   fetchNotifications,
   fetchPlaybackAdjustmentRanges,
   fetchPlaybackMarkers,
@@ -39,6 +42,7 @@ import {
   watchPartyAutoSkip,
   watchPartyTransport,
 } from "@/lib/graphql";
+import * as browse from "@/lib/graphql/browse";
 import type { GenericMediaInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { RegisterProvider } from "@/lib/register";
@@ -83,12 +87,13 @@ import {
   resetWatchPartyForTest,
   sendPartyTransport,
   startWatchParty,
+  useWatchPartyState,
   watchPartyDefersUpNext,
 } from "../player/watchPartyStore";
 import { deliverPlayerCommand } from "../remote/remoteControl";
 import { MediaDetailPage } from "./MediaDetailPage";
 import { NotificationsPage } from "./NotificationsPage";
-import { buildTimestampedLink, HostedPlayer, PlayerPage } from "./PlayerPage";
+import { HostedPlayer, PlayerPage, playbackSharePath } from "./PlayerPage";
 
 const viewer = vi.hoisted(() => ({
   profileID: "profile-a",
@@ -112,6 +117,7 @@ vi.mock("@/lib/graphql", async (importOriginal) => ({
   setClientPref: vi.fn().mockResolvedValue(undefined),
   fetchItemState: vi.fn().mockResolvedValue(null),
   fetchMedia: vi.fn().mockResolvedValue(null),
+  fetchMediaForEntity: vi.fn().mockResolvedValue([]),
   fetchPlaybackAdjustmentRanges: vi.fn().mockResolvedValue(null),
   fetchPlaybackMarkers: vi.fn().mockResolvedValue([]),
   fetchPrePlayQueue: vi.fn().mockResolvedValue([]),
@@ -182,10 +188,14 @@ vi.mock("../player/useGaplessAudio", async (importOriginal) => {
     useGaplessAudio: vi.fn(actual.useGaplessAudio),
   };
 });
-vi.mock("../player/watchPartyStore", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../player/watchPartyStore")>()),
-  watchPartyDefersUpNext: vi.fn(() => false),
-}));
+vi.mock("../player/watchPartyStore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../player/watchPartyStore")>();
+  return {
+    ...actual,
+    useWatchPartyState: vi.fn(actual.useWatchPartyState),
+    watchPartyDefersUpNext: vi.fn(() => false),
+  };
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -241,7 +251,10 @@ function renderPlayer(
             pathname: "/watch/media-alpha",
             // These cases test the title's player, so they arrive as an
             // advance does: past any pre-play queue (CORE-1701).
-            state: { skipPrePlay: true, ...((navState as object | undefined) ?? {}) },
+            state:
+              navState === null
+                ? null
+                : { skipPrePlay: true, ...((navState as object | undefined) ?? {}) },
           },
         ]}
       >
@@ -293,10 +306,10 @@ describe("PlayerPage timestamp links", () => {
 
   it.each([
     ["media/alpha", "media%2Falpha"],
-    ["media-sample1-a371bff46385f7ded", "sample1.a371bff46385f7ded"],
-  ])("keeps a shared playback link for %s under the Vite base URL", (id, token) => {
+    ["media-sample1-a371bff46385f7ded", "media-sample1-a371bff46385f7ded"],
+  ])("shares the exact ID of %s without the local origin", (id, token) => {
     vi.stubEnv("BASE_URL", "/web/");
-    expect(buildTimestampedLink(id, 42)).toBe(`${window.location.origin}/web/watch/${token}?t=42`);
+    expect(playbackSharePath(id, 42)).toBe(`/watch/${token}?t=42`);
   });
 });
 
@@ -1523,7 +1536,7 @@ describe("PlayerPage video sleep timer (CORE-3696)", () => {
     ));
     renderPlayer(video());
 
-    fireEvent.click(screen.getByRole("button", { name: "Sleep timer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sleep timer: Off" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "15 min" }));
     expect(
       await screen.findByRole("button", { name: /^Sleep timer: 1[45]:\d\d left$/ }),
@@ -1531,7 +1544,7 @@ describe("PlayerPage video sleep timer (CORE-3696)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Sleep timer: / }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Off" }));
-    expect(await screen.findByRole("button", { name: "Sleep timer" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Sleep timer: Off" })).toBeInTheDocument();
   });
 
   it("arms an end-of-item timer for the video", async () => {
@@ -1539,7 +1552,7 @@ describe("PlayerPage video sleep timer (CORE-3696)", () => {
       <div>{props.sleepTimer?.({ current: null }, "left")}</div>
     ));
     renderPlayer(video());
-    fireEvent.click(screen.getByRole("button", { name: "Sleep timer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sleep timer: Off" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "When this item ends" }));
     await waitFor(() =>
       expect(document.querySelector(".bf-settings-row[data-active]")).not.toBeNull(),
@@ -1561,6 +1574,80 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
     ({ mediaClass: "audio", ...(next ? { next } : {}) }) as PlayerState["info"];
   const lastTransportProps = () => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
   const lastPlayedID = () => vi.mocked(usePlayer).mock.calls.at(-1)?.[0];
+
+  it.each([
+    { lockedIndex: 2, position: 1 },
+    { lockedIndex: 1, position: 2 },
+  ])(
+    "recovers the displayed order on a direct audio URL with locked index $lockedIndex",
+    async ({ lockedIndex, position }) => {
+      const alpha = {
+        id: "media-alpha",
+        title: "Alpha",
+        mediaClass: "audio",
+        favorited: false,
+        credits: [
+          {
+            entityID: "container-a",
+            relation: "member",
+            title: "Container",
+            archetype: "container",
+            kind: "group",
+          },
+        ],
+      };
+      const next = { ...alpha, id: "media-next", title: "After" };
+      vi.mocked(fetchMedia).mockResolvedValueOnce(alpha);
+      vi.mocked(fetchMediaForEntity).mockResolvedValueOnce([
+        { ...next, kind: "media", index: 3 },
+        { ...alpha, kind: "media", index: 1 },
+        { ...alpha, kind: "media", id: "locked", locked: true, index: lockedIndex },
+      ]);
+      const readRows = vi
+        .spyOn(browse, "fetchMediaRows")
+        .mockResolvedValueOnce({ [alpha.id]: alpha, [next.id]: next });
+      try {
+        renderPlayer(playerState({ phase: "playing", info: audioInfo() }), null);
+        expect(await screen.findByText(`${position} of 2`)).toBeInTheDocument();
+        expect(readRows).toHaveBeenCalledWith(
+          ["media-next", "media-alpha"],
+          expect.any(AbortSignal),
+          { positions: true },
+        );
+        act(() => {
+          if (position === 1) lastTransportProps()?.onNextInQueue?.();
+          else lastTransportProps()?.onPreviousInQueue?.();
+        });
+        await waitFor(() => expect(lastPlayedID()).toBe("media-next"));
+      } finally {
+        readRows.mockRestore();
+      }
+    },
+  );
+
+  it("leaves direct standalone playback alone", async () => {
+    vi.mocked(fetchMediaForEntity).mockClear();
+    vi.mocked(fetchMedia).mockResolvedValueOnce({
+      id: "media-alpha",
+      title: "Alpha",
+      mediaClass: "audio",
+      favorited: false,
+      playsAlone: true,
+      credits: [
+        {
+          entityID: "container-a",
+          relation: "member",
+          title: "Container",
+          archetype: "container",
+          kind: "group",
+        },
+      ],
+    });
+    renderPlayer(playerState({ phase: "playing", info: audioInfo() }), null);
+    await screen.findByRole("heading", { level: 1, name: "Alpha" });
+    expect(fetchMediaForEntity).not.toHaveBeenCalled();
+    expect(lastTransportProps()?.onNextInQueue).toBeUndefined();
+  });
 
   it("steps only through tracks of a mixed queue whose rows report their class", async () => {
     renderPlayer(playerState({ phase: "playing", info: audioInfo() }), {
@@ -1596,8 +1683,12 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
         queueIdentity: "viewer-1",
       });
 
-      const drawer = screen.getByRole("complementary", { name: "Up next list" });
+      const drawer = screen.getByRole("complementary", { name: "Playlist" });
       expect(drawer).toHaveAttribute("data-pinned", "true");
+      expect(document.querySelector(".bf-player-stage")).toHaveClass(
+        "is-audio",
+        "has-upnext-docked",
+      );
       expect(document.querySelector(".bf-player-stage")).toHaveAttribute(
         "data-playlist-pinned",
         "true",
@@ -1611,10 +1702,8 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
       // Remains open and pinned across track changes.
       act(() => lastTransportProps()?.onNextInQueue?.());
       await waitFor(() => expect(lastPlayedID()).toBe("media-next"));
-      expect(screen.getByRole("complementary", { name: "Up next list" })).toHaveAttribute(
-        "data-pinned",
-        "true",
-      );
+      expect(screen.getByRole("complementary", { name: "Playlist" })).toBe(drawer);
+      expect(drawer).toHaveAttribute("data-pinned", "true");
       expect(screen.getByRole("button", { name: "After" })).toHaveAttribute("aria-current", "true");
 
       // Clicking × unpins and closes the drawer, restoring the inline Up next glance.
@@ -1623,8 +1712,10 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
         "STORAGE AFTER CLICK:",
         window.localStorage.getItem("beamfall.player.playlistPinned"),
       );
-      expect(screen.queryByRole("complementary", { name: "Up next list" })).toBeNull();
+      expect(screen.queryByRole("complementary", { name: "Playlist" })).toBeNull();
       expect(window.localStorage.getItem("beamfall.player.playlistPinned")).toBeNull();
+      expect(document.querySelector(".bf-player-stage")).toHaveClass("is-audio");
+      expect(document.querySelector(".bf-player-stage")).not.toHaveClass("has-upnext-docked");
       expect(document.querySelector(".bf-player-stage")).not.toHaveAttribute(
         "data-playlist-pinned",
       );
@@ -1632,6 +1723,38 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
     } finally {
       window.localStorage.removeItem("beamfall.player.playlistPinned");
     }
+  });
+
+  it("keeps the unpinned playlist mounted without duplicate previews across a pick", async () => {
+    renderPlayer(playerState({ phase: "playing", info: audioInfo() }), {
+      title: "Alpha",
+      queue: [
+        { id: "media-prev", title: "Before", mediaClass: "audio" },
+        { id: "media-alpha", title: "Alpha", mediaClass: "audio" },
+        { id: "media-next", title: "After", mediaClass: "audio" },
+      ],
+      queueIdentity: "viewer-1",
+    });
+
+    const stage = document.querySelector(".bf-player-stage");
+    expect(stage).toHaveClass("is-audio");
+    expect(stage).not.toHaveClass("has-upnext-docked");
+
+    act(() => lastTransportProps()?.onUpNextToggle?.());
+    const drawer = screen.getByRole("complementary", { name: "Playlist" });
+    expect(document.querySelector(".bf-audio-upnext")).toBeNull();
+    fireEvent.click(within(drawer).getByRole("button", { name: "After" }));
+    await waitFor(() => expect(lastPlayedID()).toBe("media-next"));
+    expect(screen.getByRole("complementary", { name: "Playlist" })).toBe(drawer);
+    expect(within(drawer).getByRole("button", { name: "After" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(stage).toHaveClass("is-audio", "has-upnext-docked");
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("complementary", { name: "Playlist" })).toBeNull();
+    expect(stage).not.toHaveClass("has-upnext-docked");
   });
 
   it("drops the declared next item once playback-info reports it is a video", async () => {
@@ -2442,6 +2565,31 @@ describe("PlayerPage server Play Queue", () => {
     await screen.findByRole("heading", { name: "Current track B" });
     expect(gapless()?.next?.mediaID).toBe(c.id);
     expect(gapless()?.advanceID).toBe(c.id);
+  });
+
+  it("disarms the native gapless successor once a source queue owns playback", async () => {
+    const next = vi.fn();
+    const run = vi.spyOn(sourceQueues, "useLocalRun").mockReturnValue({
+      adopted: true,
+      native: {},
+      start: vi.fn(),
+      clear: vi.fn(),
+      insert: vi.fn(),
+      onNext: next,
+      nextTitle: "Linked",
+    });
+    try {
+      queueMedia = { id: b.id, title: "Current track B", favorited: false, credits: [] };
+      renderQueue();
+      await screen.findByRole("heading", { name: "Current track B" });
+      expect(gapless()?.enabled).toBe(false);
+      expect(gapless()?.next).toBeUndefined();
+      expect(gapless()?.advanceID).toBeUndefined();
+      fireEvent.ended(stageVideo());
+      await waitFor(() => expect(next).toHaveBeenCalledTimes(1));
+    } finally {
+      run.mockRestore();
+    }
   });
 
   it("withholds a stale gapless candidate and advances to the new server successor", async () => {
@@ -3556,7 +3704,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     loadPart(first);
     loadPart(second);
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(screen.getByRole("button", { name: "Sleep timer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sleep timer: Off" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "When this chapter ends" }));
     endPart(first);
     expect(second.paused).toBe(false);
@@ -3659,6 +3807,7 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
     renderAdvance();
     const stage = await advanceFromFirstTrack();
 
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Alpha");
     // Loading the next item: the same stage, the previous words and picture,
     // no spinner, and the transport still mounted.
     expect(document.querySelector(".bf-audio-stage")).toBe(stage);
@@ -3673,6 +3822,7 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
 
     await act(async () => releaseNext(track("media-next", "After", "Bo")));
     expect(await within(stage).findByText("Bo")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("After");
     expect(within(stage).getByText("3 of 3")).toBeInTheDocument();
     expect(document.querySelector(".bf-audio-stage")).toBe(stage);
     expect(screen.queryByRole("status")).toBeNull();
@@ -4496,7 +4646,7 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
     vi.mocked(fetchAddressMedia).mockReset();
   });
 
-  it("plays docked from TrackList, switches/restarts tracks while docked, and maximizes without interrupting audio", async () => {
+  it("plays docked from TrackList, resumes and switches tracks while docked, and maximizes without interrupting audio", async () => {
     const items = [
       { id: "media-alpha", kind: "media", title: "Track One", mediaClass: "audio" },
       { id: "media-beta", kind: "media", title: "Track Two", mediaClass: "audio" },
@@ -4527,13 +4677,14 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
     expect(typeof firstStartID).toBe("string");
     expect(firstStartID).not.toBe("");
 
-    // Clicking the same track again while docked mints a new startID to restart cleanly.
+    // The active row controls the docked element without restarting its session.
+    const resume = vi.spyOn(video, "play").mockResolvedValue(undefined);
     fireEvent.click(screen.getByRole("button", { name: "Play Track One" }));
-    await waitFor(() => {
-      const nextCall = vi.mocked(usePlayer).mock.calls.at(-1);
-      expect(nextCall?.[0]).toBe("media-alpha");
-      expect(nextCall?.[6]).not.toBe(firstStartID);
-    });
+    expect(resume).toHaveBeenCalledOnce();
+    const resumed = vi.mocked(usePlayer).mock.calls.at(-1);
+    expect(resumed?.[0]).toBe("media-alpha");
+    expect(resumed?.[6]).toBe(firstStartID);
+    resume.mockRestore();
     expect(stageVideo()).toBe(video);
 
     // Switching to another track while docked updates the docked player cleanly.
@@ -7909,7 +8060,7 @@ describe("PlayerPage always-skip tracks", () => {
 
     // Open Playlist drawer.
     act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onUpNextToggle?.());
-    const drawer = await screen.findByRole("complementary", { name: "Up next list" });
+    const drawer = await screen.findByRole("complementary", { name: "Playlist" });
 
     // Clicking skipped Track 2 in the drawer plays it on demand.
     fireEvent.click(within(drawer).getByRole("button", { name: "Track 2" }));
@@ -8044,5 +8195,78 @@ describe("PlayerPage always-skip tracks", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("a player inside another page (CORE-4977)", () => {
+  it("is a region that leaves the page's heading, title and address alone", async () => {
+    vi.mocked(usePlayer).mockReturnValue({
+      videoRef: { current: null },
+      hlsRef: { current: null },
+      state: playerState({ phase: "playing" }),
+      retry: vi.fn(),
+      restart: vi.fn(),
+      switchToHls: vi.fn(() => false as const),
+      adjustment: DEFAULT_ADJUSTMENT,
+      adjust: vi.fn(),
+    });
+    document.title = "Training";
+    const readParty = vi.mocked(useWatchPartyState).getMockImplementation();
+    onTestFinished(() => {
+      vi.mocked(useWatchPartyState).mockImplementation(readParty ?? getWatchParty);
+    });
+    vi.mocked(useWatchPartyState).mockImplementation(() => ({
+      ...getWatchParty(),
+      notice: "ended",
+      noticeName: "Den",
+    }));
+    const onStop = vi.fn();
+    const onAdvanceDocked = vi.fn();
+    let pathname = "";
+    function Where() {
+      pathname = useLocation().pathname;
+      return null;
+    }
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/n/training/all"]}>
+          <HostedPlayer
+            entry={{
+              mediaId: "media-alpha",
+              search: "",
+              state: {
+                skipPrePlay: true,
+                queue: [
+                  { id: "media-alpha", title: "Alpha", mediaClass: "video" },
+                  { id: "media-next", title: "After", mediaClass: "video" },
+                ],
+                queueIdentity: "viewer-1",
+              },
+            }}
+            docked={false}
+            inline
+            onAudioChange={vi.fn()}
+            onAdvanceDocked={onAdvanceDocked}
+            onStop={onStop}
+          />
+          <Where />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("region")).toHaveClass("bf-inline-player");
+    // The player's keys work from the stage, which its buttons cannot stand in for.
+    expect(screen.getByRole("group", { name: "Player" })).toHaveAttribute("tabindex", "0");
+    // A party's notices belong to the player that is in it.
+    expect(document.querySelector("[data-party-notice]")).toBeNull();
+    expect(screen.queryByRole("main")).toBeNull();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(document.title).toBe("Training");
+    expect(pathname).toBe("/n/training/all");
+
+    act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0].onNextInQueue?.());
+    expect(onAdvanceDocked).toHaveBeenCalledWith(
+      expect.objectContaining({ mediaId: "media-next" }),
+    );
+    expect(pathname).toBe("/n/training/all");
   });
 });

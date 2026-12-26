@@ -1,12 +1,28 @@
 #!/usr/bin/env python3
 """Hold the one machine-wide gate slot, first come first served (CORE-1470).
 
-    gate-slot.py [--no-wait] -- COMMAND [ARG ...]
-    gate-slot.py --status
+    gate-slot.py enqueue [--host HOST] [--label LABEL] [--no-wait] -- COMMAND [ARG ...]
+    gate-slot.py status [--host HOST]
+    gate-slot.py [--label LABEL] [--no-wait] -- COMMAND [ARG ...]   (same as enqueue)
+    gate-slot.py --status                                           (same as status)
 
 Every repository's full gate takes the same per-user queue, so only one runs on
-the machine at a time and the rest start in the order they arrived. A caller
-that has to wait prints who holds the slot and its own place in the queue.
+the machine at a time and the rest start in the order they arrived, each as
+soon as the one ahead of it ends (CORE-4845): no session hands the slot to
+another. A caller that has to wait prints who holds the slot and its own place
+in the queue. `status` lists the holder and every waiter in order, with how
+long each has run or waited.
+
+HOST names another machine that runs gates (CORE-4852): each gate host has its
+own queue beside this machine's, so a gate sent to that host waits only for
+gates on that host. The caller still runs here and holds the host's slot for as
+long as its command (the remote gate) lives. HOST is a short lower-case name
+such as tower; "local" means this machine's own queue.
+
+LABEL names the run for people reading `status`, for example core#336@6d1b8e59.
+Without --label, BEAMFALL_GATE_SLOT_LABEL supplies it, so a gate that reaches
+this script through make or the core coordinator can be labelled without
+changing its recipe.
 
 The queue is a directory of small files, one per caller, named by a sequence
 number. The lowest-numbered entry whose process is alive holds the slot. An
@@ -21,7 +37,7 @@ A caller that already runs under the holder (a nested gate) does not queue.
 Exit status: COMMAND's own; 69 with GATE_SLOT_BUSY when --no-wait (or
 BEAMFALL_GATE_SLOT_NOWAIT=1) finds the slot held; 128+signal when interrupted
 while waiting; 64 for usage errors; 127 when COMMAND cannot be started; 70 when
---status cannot read the queue.
+status (or --status) cannot read the queue.
 """
 
 from __future__ import annotations
@@ -31,6 +47,7 @@ from contextlib import contextmanager
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -41,6 +58,7 @@ import time
 SLOT_DIR = "BEAMFALL_GATE_SLOT_DIR"
 SLOT_NOWAIT = "BEAMFALL_GATE_SLOT_NOWAIT"
 SLOT_HELD = "BEAMFALL_GATE_SLOT_HELD"
+SLOT_LABEL = "BEAMFALL_GATE_SLOT_LABEL"
 BUSY_EXIT = 69
 POLL_SECONDS = 0.5
 NOTICE_SECONDS = 30.0
@@ -48,13 +66,22 @@ NOTICE_SECONDS = 30.0
 # between calls; a reused pid is never this close to the original's start.
 START_TOLERANCE_SECONDS = 2
 COMMAND_WIDTH = 120
+LABEL_WIDTH = 80
+
+
+HOST_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+LOCAL_HOST = "local"
+# The gate host a run queues for; set once by main() from --host.
+_host = LOCAL_HOST
 
 
 def slot_directory() -> Path:
     configured = os.environ.get(SLOT_DIR)
-    if configured:
-        return Path(configured)
-    return Path.home() / ".beamfall" / "gate-slot"
+    base = Path(configured) if configured else Path.home() / ".beamfall" / "gate-slot"
+    if _host == LOCAL_HOST:
+        return base
+    # A sibling of the local queue, so BEAMFALL_GATE_SLOT_DIR moves both.
+    return base.with_name(f"{base.name}@{_host}")
 
 
 def _ps(*arguments: str) -> str | None:
@@ -164,12 +191,21 @@ def _git(cwd: Path, *arguments: str) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def describe_caller(cwd: Path, command: list[str]) -> dict:
+def clean_label(label: str | None) -> str:
+    """One line of at most LABEL_WIDTH characters; empty when there is none."""
+    text = " ".join((label or "").split())
+    if len(text) > LABEL_WIDTH:
+        text = text[: LABEL_WIDTH - 3] + "..."
+    return text
+
+
+def describe_caller(cwd: Path, command: list[str], label: str | None = None) -> dict:
     toplevel = _git(cwd, "rev-parse", "--show-toplevel")
     text = " ".join(command)
     if len(text) > COMMAND_WIDTH:
         text = text[: COMMAND_WIDTH - 3] + "..."
     return {
+        "label": clean_label(label if label is not None else os.environ.get(SLOT_LABEL)),
         "repo": toplevel or str(cwd),
         "head": _git(cwd, "rev-parse", "--short", "HEAD"),
         "branch": _git(cwd, "rev-parse", "--abbrev-ref", "HEAD"),
@@ -188,13 +224,18 @@ def elapsed(seconds: float) -> str:
 
 
 def describe(entry: dict, now: float | None = None) -> str:
-    """One line naming an entry: repository, head, pid, elapsed time, command."""
+    """One line naming an entry: repository, head, pid, time held or queued, label, command."""
     now = time.time() if now is None else now
+    # The holder's time counts from when it took the slot, a waiter's from when
+    # it joined the queue. "pid N, <elapsed>" is parsed by sibling repos' gate
+    # tests, so the label goes after it.
     since = entry.get("acquired_at") or entry.get("enqueued_at") or now
     where = entry.get("head") or "no head"
     if entry.get("branch") and entry["branch"] != "HEAD":
         where = f"{entry['branch']} @ {where}"
     text = f"{entry.get('repo') or '?'} ({where}) pid {entry['pid']}, {elapsed(now - since)}"
+    if entry.get("label"):
+        text += f", label {entry['label']}"
     return f"{text}: {entry['command']}" if entry.get("command") else text
 
 
@@ -302,9 +343,10 @@ class Slot:
         command: list[str],
         cwd: Path | None = None,
         directory: Path | None = None,
+        label: str | None = None,
     ) -> None:
         self.store = Store(directory)
-        self.caller = describe_caller(Path(cwd) if cwd is not None else Path.cwd(), command)
+        self.caller = describe_caller(Path(cwd) if cwd is not None else Path.cwd(), command, label)
         self.path: Path | None = None
         self.entry: dict | None = None
 
@@ -383,16 +425,17 @@ def status() -> int:
         return 70
     for note in notes:
         say(note)
+    name = "gate-slot" if _host == LOCAL_HOST else f"gate-slot@{_host}"
     if not entries:
-        print("gate-slot: free")
+        print(f"{name}: free")
         return 0
-    print(f"gate-slot: held by {describe(entries[0])}")
+    print(f"{name}: held by {describe(entries[0])}")
     for position, entry in enumerate(entries[1:], start=1):
-        print(f"gate-slot: waiting {position}: {describe(entry)}")
+        print(f"{name}: waiting {position}: {describe(entry)}")
     return 0
 
 
-def run(command: list[str], no_wait: bool) -> int:
+def run(command: list[str], no_wait: bool, label: str | None = None) -> int:
     received_signal = 0
 
     def remember_signal(signum: int, _frame: object) -> None:
@@ -410,7 +453,7 @@ def run(command: list[str], no_wait: bool) -> int:
         if holder is not None:
             say(f"already under the slot held by {describe(holder)}; running")
         else:
-            slot = Slot(command)
+            slot = Slot(command, label=label)
             holder = slot.join(only_if_free=no_wait)
             if holder is not None:
                 say(f"GATE_SLOT_BUSY held by {describe(holder)}")
@@ -469,16 +512,51 @@ def run(command: list[str], no_wait: bool) -> int:
     return 70
 
 
+def take_host(option: str, arguments: list[str]) -> bool:
+    """Consume a --host option into _host; False when it is malformed."""
+    global _host
+    if option == "--host" and arguments:
+        value = arguments.pop(0)
+    elif option.startswith("--host="):
+        value = option.removeprefix("--host=")
+    else:
+        return False
+    if not HOST_NAME.fullmatch(value):
+        return False
+    _host = value
+    return True
+
+
 def main() -> int:
     arguments = sys.argv[1:]
-    usage = f"usage: {sys.argv[0]} [--no-wait] -- COMMAND [ARG ...] | --status"
+    usage = (
+        f"usage: {sys.argv[0]} [enqueue] [--host HOST] [--label LABEL] [--no-wait] -- COMMAND [ARG ...]"
+        f" | {sys.argv[0]} status [--host HOST]"
+    )
+    if arguments[:1] in (["status"], ["--status"]):
+        options = arguments[1:]
+        if options and not (take_host(options.pop(0), options) and not options):
+            print(usage, file=sys.stderr)
+            return 64
+        return status()
+    if arguments[:1] == ["enqueue"]:
+        arguments.pop(0)
     no_wait = os.environ.get(SLOT_NOWAIT) == "1"
+    label = None
     while arguments and arguments[0] != "--":
         option = arguments.pop(0)
-        if option == "--status" and not arguments:
-            return status()
         if option == "--no-wait":
             no_wait = True
+        elif option.startswith("--host"):
+            if not take_host(option, arguments):
+                print(usage, file=sys.stderr)
+                return 64
+        elif option == "--label" and arguments and not arguments[0].startswith("--"):
+            # A value that looks like an option is a missing label, not a
+            # label: "--label --no-wait" must not swallow --no-wait.
+            label = arguments.pop(0)
+        elif option.startswith("--label="):
+            label = option.removeprefix("--label=")
         else:
             print(usage, file=sys.stderr)
             return 64
@@ -486,7 +564,7 @@ def main() -> int:
     if not command:
         print(usage, file=sys.stderr)
         return 64
-    return run(command, no_wait)
+    return run(command, no_wait, label)
 
 
 if __name__ == "__main__":

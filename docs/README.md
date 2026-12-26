@@ -8,6 +8,7 @@ restating it.
 - [Install Core on your platform](operations/install/README.md)
 - [Build and run locally](../README.md#build-and-test)
 - [Operations runbook](operations/runbook.md)
+- [Connect to a self-hosted relay](operations/relay.md)
 - [Restore](operations/restore.md)
 - [HLS copy-video peak evidence](operations/hls-copy-peak.md)
 - [Deploy](security/runbooks/deploy.md)

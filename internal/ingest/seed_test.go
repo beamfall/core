@@ -378,3 +378,21 @@ func TestSeedAcceptsReviewedCataloguedSubscription(t *testing.T) {
 	}
 	f.assertFilesUntouched(t)
 }
+
+// A file name that several entries share does not identify one: the title and
+// date decide, and without them the file stays unmatched.
+func TestSeedMatchIgnoresAFileNameEveryEntryShares(t *testing.T) {
+	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	feed := &seedFeed{entries: []scrape.FeedEntry{
+		{GUID: "new", Title: "Newest", EnclosureURL: "https://cdn.example/9/media.mp3", PublishedAt: day.AddDate(0, 1, 0)},
+		{GUID: "old", Title: "Oldest", EnclosureURL: "https://cdn.example/1/media.mp3", PublishedAt: day},
+	}}
+	titled := seedFile{SeedFile: store.SeedFile{Path: "/feed/media.mp3"}, title: "Oldest", date: day}
+	if pick := matchGroup([]seedFile{titled}, feed).picks[0]; pick.entry != 1 || pick.tier != 3 {
+		t.Fatalf("titled file = %+v, want the entry with its title", pick)
+	}
+	untitled := seedFile{SeedFile: store.SeedFile{Path: "/feed/media.mp3"}, title: "media"}
+	if pick := matchGroup([]seedFile{untitled}, feed).picks[0]; pick.entry != -1 {
+		t.Fatalf("untitled file = %+v, want no match", pick)
+	}
+}

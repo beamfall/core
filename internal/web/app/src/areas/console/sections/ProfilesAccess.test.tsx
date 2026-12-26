@@ -393,7 +393,7 @@ describe("ProfilesAccess managed-Profile policy", () => {
   it("blocks restricted Library grants until Reveal and saves visible grants", async () => {
     const user = await pickProfile("Kid");
     await screen.findByRole("combobox", { name: "Streams at the same time" });
-    const restricted = screen.getAllByText("Reveal required")[0].closest("label");
+    const restricted = screen.getAllByText("Unlock Restrictions first")[0].closest("label");
     if (!restricted) throw new Error("expected restricted library row");
     expect(within(restricted).getByRole("checkbox")).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Save library access" }));

@@ -84,9 +84,7 @@ describe("Ask to join", () => {
     expect(requestToJoin).toHaveBeenCalledWith("Web Browser");
     expect(await screen.findByText("K7M2QX4D")).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Your code" })).toHaveTextContent("K7M2QX4D");
-    expect(
-      screen.getByText("On the server, open the Console and approve this code."),
-    ).toBeVisible();
+    expect(screen.getByText("On the server, open Server and approve this code.")).toBeVisible();
     // The poll answers pending until the code has been seen, then approves.
     vi.mocked(pollJoinRequest).mockResolvedValue({ status: "approved", rebind: "bound" });
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));

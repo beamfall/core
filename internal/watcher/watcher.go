@@ -638,31 +638,61 @@ func (s *rootState) handleEvent(event fsnotify.Event) {
 		s.trigger()
 		return
 	}
+	wasDir := false
 	if event.Op&fsnotify.Create != 0 {
-		path := event.Name
-		if resolved, err := filepath.EvalSymlinks(event.Name); err == nil {
-			path = resolved
-		}
-		// A subtree that vanished or cannot be read must not affect the
-		// root; a timed-out registration closes the backend and run's
-		// restart path takes over.
-		if err := s.addTree(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			s.logger.Debug("watch for new directory failed", "library", string(s.key.libraryID), "root", s.key.root, "path", path, "reason", err)
+		if info, statErr := os.Stat(event.Name); statErr == nil && info.IsDir() {
+			wasDir = true
+			path := event.Name
+			if resolved, err := filepath.EvalSymlinks(event.Name); err == nil {
+				path = resolved
+			}
+			// A subtree that vanished or cannot be read must not affect the
+			// root; a timed-out registration closes the backend and run's
+			// restart path takes over.
+			if err := s.addTree(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				s.logger.Debug("watch for new directory failed", "library", string(s.key.libraryID), "root", s.key.root, "path", path, "reason", err)
+			}
 		}
 	}
 	if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+		wasDir = s.isWatched(event.Name)
 		s.forgetTree(event.Name)
 		// Create events arm the EvalSymlinks-resolved path, but the removed
 		// path itself no longer resolves — prune the parent-resolved form too
 		// (e.g. macOS /var/... events for watches armed under /private/var/...).
 		if parent, err := filepath.EvalSymlinks(filepath.Dir(event.Name)); err == nil {
-			s.forgetTree(filepath.Join(parent, filepath.Base(event.Name)))
+			resolved := filepath.Join(parent, filepath.Base(event.Name))
+			wasDir = wasDir || s.isWatched(resolved)
+			s.forgetTree(resolved)
 		}
 	}
-	if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename|fsnotify.Chmod) == 0 {
+	if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename) == 0 {
+		return
+	}
+	// The temp-name filter is for files: a folder named like one holds media.
+	if !wasDir && isIgnoredWatchTempFile(event.Name) {
 		return
 	}
 	s.trigger()
+}
+
+func isIgnoredWatchTempFile(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	switch base {
+	case ".ds_store", "thumbs.db", "desktop.ini":
+		return true
+	}
+	return strings.HasSuffix(base, ".part") ||
+		strings.HasSuffix(base, ".tmp") ||
+		strings.HasSuffix(base, ".crdownload") ||
+		strings.HasSuffix(base, ".!qb")
+}
+
+func (s *rootState) isWatched(path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.watched[filepath.Clean(path)]
+	return ok
 }
 
 // forgetTree drops path and its descendants from the watched set. The native

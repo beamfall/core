@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { plainTextLine } from "@/lib/plainText";
 import { useViewerIdentity } from "@/lib/session";
 import { activateLink } from "../lib/activateLink";
 import { artworkBucketURL } from "../lib/artwork";
@@ -116,7 +117,7 @@ export function ContainerMediaRows({
           const ordinal = ordinals.get(item.id) ?? "";
           const progress = resumeProgress(item);
           const watched = item.engagement?.completed === true;
-          const summary = item.summary?.trim() ?? "";
+          const summary = plainTextLine(item.summary?.trim() ?? "");
           const guard = spoiler.state(item, guardContainerOf(item, containerID));
           const hidden = guard === "hidden";
           // The server's runtime line in place of a description is no spoiler.
@@ -222,6 +223,7 @@ export function ContainerMediaRows({
                     lockState={item.locked ? "locked" : "unlocked"}
                     containerID={item.container?.id}
                     libraryID={item.libraryID}
+                    playsAlone={item.playsAlone}
                     href={
                       new URL(`${import.meta.env.BASE_URL}${path.slice(1)}`, window.location.origin)
                         .href

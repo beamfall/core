@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -18,8 +19,8 @@ func TestMultiSegmentArgsSnapshot(t *testing.T) {
 	first := uploadOutput{base: "unix:/run/bfo-a", unixDir: "/run/bfo-a"}
 	pair := uploadOutput{base: "unix:/run/bfo-a/pair", unixDir: "/run/bfo-a/pair"}
 	got := multiSegmentArgs("/media/film.mkv", []Rendition{
-		{Height: 1080, VideoKbps: 8000},
-		{Height: 720, VideoKbps: 4000},
+		{Height: 1080, VideoKbps: 8000, SourceVideoCodec: "h264", SourceVideoBitDepth: 8},
+		{Height: 720, VideoKbps: 4000, SourceVideoCodec: "h264", SourceVideoBitDepth: 8},
 	}, [][]string{first.segmentOutputArgs(), pair.segmentOutputArgs()}, 3, 4)
 	output := func(label, kbps, bufsize, dir string) []string {
 		out := []string{
@@ -39,8 +40,13 @@ func TestMultiSegmentArgsSnapshot(t *testing.T) {
 		)
 	}
 	want := []string{
-		"-v", "error", "-progress", "pipe:1", "-ss", "12", "-protocol_whitelist", "file", "-i", "/media/film.mkv",
+		"-v", "error", "-progress", "pipe:1", "-ss", "12",
+		"-format_whitelist", productionFormatAllowlist, "-protocol_whitelist", "file",
+		"-i", "/media/film.mkv",
 		"-filter_complex", `[0:v:0]split=2[s0][s1];[s0]scale=-2:min(ih\,1080)[v0];[s1]scale=-2:min(ih\,720)[v1]`,
+	}
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		want = slices.Insert(want, slices.Index(want, "-i"), "-filter_complex_threads", "2")
 	}
 	want = append(want, output("[v0]", "8000k", "16000k", "unix:/run/bfo-a")...)
 	want = append(want, output("[v1]", "4000k", "8000k", "unix:/run/bfo-a/pair")...)
@@ -162,8 +168,8 @@ func TestStartUploadedHLSSegmentsMultiRealEncode(t *testing.T) {
 	}
 	pair := listenUnixUploadSink(t, pairDir)
 	proc, err := New().StartUploadedHLSSegmentsMulti(context.Background(), src, []UploadedRungOutput{
-		{Endpoint: first, Rendition: Rendition{Height: 64, VideoKbps: 200}},
-		{Endpoint: UploadedLiveEndpoint{Output: "unix:" + pairDir, Secret: uploadSinkToken}, Rendition: Rendition{Height: 48, VideoKbps: 120}},
+		{Endpoint: first, Rendition: Rendition{Height: 64, VideoKbps: 200, SourceVideoCodec: "h264", SourceVideoBitDepth: 8}},
+		{Endpoint: UploadedLiveEndpoint{Output: "unix:" + pairDir, Secret: uploadSinkToken}, Rendition: Rendition{Height: 48, VideoKbps: 120, SourceVideoCodec: "h264", SourceVideoBitDepth: 8}},
 	}, 0, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -187,4 +193,37 @@ func TestStartUploadedHLSSegmentsMultiRealEncode(t *testing.T) {
 	proc.Stop()
 	requireUploadedStreams(t, filepath.Join(top.dir, "live.m3u8"))
 	requireUploadedStreams(t, filepath.Join(pair.dir, "live.m3u8"))
+}
+
+func TestPairedScaleThreadBudget(t *testing.T) {
+	top := Rendition{Height: 720, SourceVideoCodec: "h264", SourceVideoBitDepth: 8}
+	lower := top
+	lower.Height = 480
+	lower.VideoCodec = "h264"
+	pair := []Rendition{top, lower}
+	if got := pairedScaleArgs(pair, "darwin", "arm64"); !slices.Equal(got, []string{"-filter_complex_threads", "2"}) {
+		t.Fatalf("paired scale arguments = %q", got)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*Rendition)
+	}{
+		{"hardware", func(r *Rendition) { r.hwAccel = HWAccelVideoToolbox }},
+		{"HEVC output", func(r *Rendition) { r.VideoCodec = "hevc" }},
+		{"unscaled", func(r *Rendition) { r.Height = 0 }},
+		{"HEVC source", func(r *Rendition) { r.SourceVideoCodec = "hevc" }},
+		{"unknown depth", func(r *Rendition) { r.SourceVideoBitDepth = 0 }},
+		{"tone map", func(r *Rendition) { r.ColorTransfer = "smpte2084" }},
+		{"deinterlace", func(r *Rendition) { r.FieldOrder = "tt" }},
+		{"anamorphic", func(r *Rendition) { r.SampleAspectRatio = "4:3" }},
+	} {
+		changed := lower
+		tc.change(&changed)
+		if got := pairedScaleArgs([]Rendition{top, changed}, "darwin", "arm64"); len(got) != 0 {
+			t.Errorf("%s: unexpected filter override %q", tc.name, got)
+		}
+	}
+	if pairedScaleArgs(pair[:1], "darwin", "arm64") != nil || pairedScaleArgs(pair, "linux", "arm64") != nil || pairedScaleArgs(pair, "darwin", "amd64") != nil {
+		t.Error("unexpected override outside paired Apple silicon encodes")
+	}
 }

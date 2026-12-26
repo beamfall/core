@@ -169,9 +169,7 @@ export function timelineStarted(timeline: PartyTimeline, serverNowMS: number): b
 }
 
 export type Correction =
-  | { kind: "none" }
-  | { kind: "seek"; toMS: number }
-  | { kind: "rate"; rate: number };
+  { kind: "none" } | { kind: "seek"; toMS: number } | { kind: "rate"; rate: number };
 
 /**
  * The correction for a local player `driftMS` ahead (positive) or behind

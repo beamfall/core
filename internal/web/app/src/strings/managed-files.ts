@@ -26,13 +26,13 @@ export const managedFileStrings = {
     rescanDoneMissing: "{count, plural, one {# missing} other {# missing}}",
     rescanDoneUnmatched: "{count, plural, one {# needs a match} other {# need a match}}",
     rescanNeedsFolder: "Add a folder to this library before scanning.",
-    scanNeedsUnlock: "Your Console session has ended. Unlock the Console, then scan again.",
+    scanNeedsUnlock: "Your admin session has ended. Unlock server settings, then scan again.",
     scanOneFolder: "Scan one folder",
     fixUnmatched: "Fix unmatched items",
     deleteLibrary: "Delete library",
     deleteLibraryTitle: "Delete {library}?",
     deleteLibraryBody:
-      "The library will disappear from Beamfall on every device. Files on disk are not touched. Watch history stays on the server, and past plays stay in Play History without their titles. You can restore it from Recently deleted in Console > Libraries for 30 days.",
+      "The library will disappear from Beamfall on every device. Files on disk are not touched. Watch history stays on the server, and past plays stay in Play History without their titles. You can restore it from Recently deleted in Server › Libraries for 30 days.",
     deleteLibraryDeleting: "Deleting…",
     deleteLibraryFailed: "Could not delete the library.",
     ownerTasksHeading: "Common tasks",
@@ -55,7 +55,9 @@ export const managedFileStrings = {
     autoScanOn: "Picks up new files automatically",
     autoScanOff: "Rescan after adding files",
     autoScanAll: "New files are picked up automatically. Rescan if something is missing.",
-    librariesLead: "Each library is a set of folders Beamfall scans for one kind of media.",
+    librariesLead: "Manage folders, scanning and library options.",
+    consoleSourcesHeading: "Playlists and feeds",
+    consoleSourcesLead: "Set up Live TV playlists, programme guides and feeds.",
   },
   fr: {
     backToBrowse: "Retour au navigateur",
@@ -85,13 +87,13 @@ export const managedFileStrings = {
     rescanDoneUnmatched: "{count, plural, one {# à associer} other {# à associer}}",
     rescanNeedsFolder: "Ajoutez un dossier à cette bibliothèque avant de l’analyser.",
     scanNeedsUnlock:
-      "Votre session Console a pris fin. Déverrouillez la Console, puis relancez l’analyse.",
+      "Votre session administrateur a pris fin. Déverrouillez les réglages du serveur, puis relancez l’analyse.",
     scanOneFolder: "Analyser un dossier",
     fixUnmatched: "Corriger les éléments non associés",
     deleteLibrary: "Supprimer la bibliothèque",
     deleteLibraryTitle: "Supprimer {library} ?",
     deleteLibraryBody:
-      "La bibliothèque disparaîtra de Beamfall sur tous les appareils. Les fichiers sur le disque ne sont pas modifiés. L’historique de visionnage reste sur le serveur, et les lectures passées restent dans l’historique sans leur titre. Vous pouvez la restaurer depuis « Supprimées récemment » dans Console > Bibliothèques pendant 30 jours.",
+      "La bibliothèque disparaîtra de Beamfall sur tous les appareils. Les fichiers sur le disque ne sont pas modifiés. L’historique de visionnage reste sur le serveur, et les lectures passées restent dans l’historique sans leur titre. Vous pouvez la restaurer depuis « Supprimées récemment » dans Serveur › Bibliothèques pendant 30 jours.",
     deleteLibraryDeleting: "Suppression…",
     deleteLibraryFailed: "Impossible de supprimer la bibliothèque.",
     ownerTasksHeading: "Tâches courantes",
@@ -120,8 +122,10 @@ export const managedFileStrings = {
     autoScanOff: "Réanalysez après avoir ajouté des fichiers",
     autoScanAll:
       "Les nouveaux fichiers sont détectés automatiquement. Réanalysez s’il manque quelque chose.",
-    librariesLead:
-      "Une bibliothèque est un ensemble de dossiers que Beamfall analyse pour un type de média.",
+    librariesLead: "Gérez les dossiers, les analyses et les options des bibliothèques.",
+    consoleSourcesHeading: "Listes de lecture et flux",
+    consoleSourcesLead:
+      "Configurez les listes de lecture de TV en direct, les guides des programmes et les flux.",
   },
   de: {
     backToBrowse: "Zurück zum Durchsuchen",
@@ -152,13 +156,13 @@ export const managedFileStrings = {
       "{count, plural, one {# braucht eine Zuordnung} other {# brauchen eine Zuordnung}}",
     rescanNeedsFolder: "Füge dieser Bibliothek einen Ordner hinzu, bevor du sie scannst.",
     scanNeedsUnlock:
-      "Deine Console-Sitzung ist abgelaufen. Entsperre die Console und scanne dann erneut.",
+      "Deine Admin-Sitzung ist abgelaufen. Entsperre die Servereinstellungen und scanne dann erneut.",
     scanOneFolder: "Einen Ordner scannen",
     fixUnmatched: "Nicht zugeordnete Elemente korrigieren",
     deleteLibrary: "Bibliothek löschen",
     deleteLibraryTitle: "{library} löschen?",
     deleteLibraryBody:
-      "Die Bibliothek verschwindet auf allen Geräten aus Beamfall. Dateien auf dem Datenträger bleiben unberührt. Der Wiedergabeverlauf bleibt auf dem Server, und frühere Wiedergaben bleiben ohne Titel im Verlauf. Sie lässt sich 30 Tage lang unter „Zuletzt gelöscht“ in Console > Bibliotheken wiederherstellen.",
+      "Die Bibliothek verschwindet auf allen Geräten aus Beamfall. Dateien auf dem Datenträger bleiben unberührt. Der Wiedergabeverlauf bleibt auf dem Server, und frühere Wiedergaben bleiben ohne Titel im Verlauf. Sie lässt sich 30 Tage lang unter „Zuletzt gelöscht“ in Server › Bibliotheken wiederherstellen.",
     deleteLibraryDeleting: "Wird gelöscht…",
     deleteLibraryFailed: "Die Bibliothek konnte nicht gelöscht werden.",
     ownerTasksHeading: "Häufige Aufgaben",
@@ -185,8 +189,9 @@ export const managedFileStrings = {
     autoScanOn: "Erkennt neue Dateien automatisch",
     autoScanOff: "Nach dem Hinzufügen von Dateien erneut scannen",
     autoScanAll: "Neue Dateien werden automatisch erkannt. Scanne erneut, falls etwas fehlt.",
-    librariesLead:
-      "Eine Bibliothek ist eine Gruppe von Ordnern, die Beamfall für eine Medienart scannt.",
+    librariesLead: "Verwalte Ordner, Scans und Bibliotheksoptionen.",
+    consoleSourcesHeading: "Playlisten und Feeds",
+    consoleSourcesLead: "Richte Live-TV-Playlisten, Programmführer und Feeds ein.",
   },
   es: {
     backToBrowse: "Volver a Explorar",
@@ -216,13 +221,14 @@ export const managedFileStrings = {
     rescanDoneUnmatched:
       "{count, plural, one {# necesita coincidencia} other {# necesitan coincidencia}}",
     rescanNeedsFolder: "Añade una carpeta a esta biblioteca antes de analizarla.",
-    scanNeedsUnlock: "Tu sesión de la Consola terminó. Desbloquea la Consola y vuelve a analizar.",
+    scanNeedsUnlock:
+      "Tu sesión de administrador terminó. Desbloquea los ajustes del servidor y vuelve a analizar.",
     scanOneFolder: "Analizar una carpeta",
     fixUnmatched: "Corregir elementos sin coincidencia",
     deleteLibrary: "Eliminar biblioteca",
     deleteLibraryTitle: "¿Eliminar {library}?",
     deleteLibraryBody:
-      "La biblioteca desaparecerá de Beamfall en todos los dispositivos. Los archivos del disco no se tocan. El historial de reproducción se queda en el servidor y las reproducciones anteriores siguen en el historial sin sus títulos. Puedes restaurarla desde «Eliminadas recientemente» en Console > Bibliotecas durante 30 días.",
+      "La biblioteca desaparecerá de Beamfall en todos los dispositivos. Los archivos del disco no se tocan. El historial de reproducción se queda en el servidor y las reproducciones anteriores siguen en el historial sin sus títulos. Puedes restaurarla desde «Eliminadas recientemente» en Servidor › Bibliotecas durante 30 días.",
     deleteLibraryDeleting: "Eliminando…",
     deleteLibraryFailed: "No se pudo eliminar la biblioteca.",
     ownerTasksHeading: "Tareas habituales",
@@ -250,8 +256,10 @@ export const managedFileStrings = {
     autoScanOff: "Vuelve a analizar tras añadir archivos",
     autoScanAll:
       "Los archivos nuevos se detectan automáticamente. Vuelve a analizar si falta algo.",
-    librariesLead:
-      "Cada biblioteca es un conjunto de carpetas que Beamfall analiza para un tipo de contenido.",
+    librariesLead: "Gestiona las carpetas, los análisis y las opciones de las bibliotecas.",
+    consoleSourcesHeading: "Listas de reproducción y canales",
+    consoleSourcesLead:
+      "Configura listas de TV en directo, guías de programación y canales de suscripción.",
   },
   pt: {
     backToBrowse: "Voltar para Navegar",
@@ -281,13 +289,14 @@ export const managedFileStrings = {
     rescanDoneUnmatched:
       "{count, plural, one {# precisa de correspondência} other {# precisam de correspondência}}",
     rescanNeedsFolder: "Adicione uma pasta a esta biblioteca antes de verificar.",
-    scanNeedsUnlock: "Sua sessão do Console terminou. Desbloqueie o Console e verifique de novo.",
+    scanNeedsUnlock:
+      "Sua sessão de administrador terminou. Desbloqueie as configurações do servidor e verifique de novo.",
     scanOneFolder: "Verificar uma pasta",
     fixUnmatched: "Corrigir itens sem correspondência",
     deleteLibrary: "Excluir biblioteca",
     deleteLibraryTitle: "Excluir {library}?",
     deleteLibraryBody:
-      "A biblioteca vai desaparecer do Beamfall em todos os dispositivos. Os arquivos no disco não são alterados. O histórico de reprodução fica no servidor, e as reproduções anteriores continuam no histórico sem os títulos. Você pode restaurá-la em “Excluídas recentemente”, em Console > Bibliotecas, por 30 dias.",
+      "A biblioteca vai desaparecer do Beamfall em todos os dispositivos. Os arquivos no disco não são alterados. O histórico de reprodução fica no servidor, e as reproduções anteriores continuam no histórico sem os títulos. Você pode restaurá-la em “Excluídas recentemente”, em Servidor › Bibliotecas, por 30 dias.",
     deleteLibraryDeleting: "Excluindo…",
     deleteLibraryFailed: "Não foi possível excluir a biblioteca.",
     ownerTasksHeading: "Tarefas comuns",
@@ -315,7 +324,8 @@ export const managedFileStrings = {
     autoScanOff: "Verifique novamente após adicionar arquivos",
     autoScanAll:
       "Novos arquivos são detectados automaticamente. Verifique novamente se algo estiver faltando.",
-    librariesLead:
-      "Cada biblioteca é um conjunto de pastas que o Beamfall verifica para um tipo de mídia.",
+    librariesLead: "Gerencie pastas, verificações e opções de bibliotecas.",
+    consoleSourcesHeading: "Listas de reprodução e feeds",
+    consoleSourcesLead: "Configure listas de TV ao vivo, guias de programação e feeds.",
   },
 } as const;

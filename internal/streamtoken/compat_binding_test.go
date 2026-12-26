@@ -251,3 +251,65 @@ func TestCompatDecisionBindingRejectsUnstampedTokenAfterInvalidation(t *testing.
 		t.Fatalf("unstamped token with no decision = %v, want nil", err)
 	}
 }
+
+func TestCompatDecisionEdgeCasesAndResolverGetter(t *testing.T) {
+	service := NewService([]byte("test-key"), time.Now)
+	if got := service.CompatDecisionResolver(); got != nil {
+		t.Fatalf("initial CompatDecisionResolver() = %v, want nil", got)
+	}
+	resolver := &compatResolverStub{decisionID: "decision-1", ok: true}
+	service.SetCompatDecisionResolver(resolver)
+	if got := service.CompatDecisionResolver(); got != resolver {
+		t.Fatalf("CompatDecisionResolver() = %v, want wired resolver", got)
+	}
+
+	// StampCompatDecision with nil resolver.
+	unstamped := Grant{SessionID: "session-1"}
+	if got, err := StampCompatDecision(t.Context(), unstamped, nil); err != nil || got != unstamped {
+		t.Fatalf("StampCompatDecision(unstamped, nil) = %+v, %v", got, err)
+	}
+	stamped := Grant{SessionID: "session-1", CompatSubject: "session:session-1", CompatDecisionID: "decision-1"}
+	if _, err := StampCompatDecision(t.Context(), stamped, nil); !errors.Is(err, ErrCompatDecisionInvalid) {
+		t.Fatalf("StampCompatDecision(stamped, nil) = %v, want ErrCompatDecisionInvalid", err)
+	}
+
+	// StampCompatDecision when resolver returns !ok for an already-stamped grant.
+	if _, err := StampCompatDecision(t.Context(), stamped, &compatResolverStub{ok: false}); !errors.Is(err, ErrCompatDecisionInvalid) {
+		t.Fatalf("StampCompatDecision(stamped, !ok) = %v, want ErrCompatDecisionInvalid", err)
+	}
+
+	// StampCompatDecision when subject or decisionID is empty while ok=true.
+	if _, err := StampCompatDecision(t.Context(), Grant{}, resolver); !errors.Is(err, ErrCompatDecisionInvalid) {
+		t.Fatalf("StampCompatDecision(empty session, ok) = %v, want ErrCompatDecisionInvalid", err)
+	}
+	if _, err := StampCompatDecision(t.Context(), Grant{SessionID: "session-1"}, &compatResolverStub{ok: true, decisionID: ""}); !errors.Is(err, ErrCompatDecisionInvalid) {
+		t.Fatalf("StampCompatDecision(empty decisionID, ok) = %v, want ErrCompatDecisionInvalid", err)
+	}
+
+	// VerifyCompatDecision unstamped paths: nil resolver and empty sessionID.
+	if err := VerifyCompatDecision(t.Context(), unstamped, nil); err != nil {
+		t.Fatalf("VerifyCompatDecision(unstamped, nil) = %v", err)
+	}
+	if err := VerifyCompatDecision(t.Context(), Grant{}, resolver); err != nil {
+		t.Fatalf("VerifyCompatDecision(empty session, resolver) = %v", err)
+	}
+
+	// VerifyCompatDecision partial stamp and nil resolver on stamped grant.
+	for _, tc := range []struct {
+		name     string
+		grant    Grant
+		resolver DecisionResolver
+	}{
+		{"missing decisionID", Grant{SessionID: "session-1", CompatSubject: "session:session-1"}, resolver},
+		{"missing subject", Grant{SessionID: "session-1", CompatDecisionID: "decision-1"}, resolver},
+		{"stamped with nil resolver", stamped, nil},
+		{"empty session on stamped grant", Grant{CompatSubject: "session:session-1", CompatDecisionID: "decision-1"}, resolver},
+		{"subject mismatch", Grant{SessionID: "session-2", CompatSubject: "session:session-1", CompatDecisionID: "decision-1"}, resolver},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := VerifyCompatDecision(t.Context(), tc.grant, tc.resolver); !errors.Is(err, ErrCompatDecisionInvalid) {
+				t.Fatalf("VerifyCompatDecision() = %v, want ErrCompatDecisionInvalid", err)
+			}
+		})
+	}
+}

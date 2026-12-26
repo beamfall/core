@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/lib/api";
@@ -19,6 +19,7 @@ import { expectNoAxeViolations } from "@/test/axe";
 import { resetQueueCoordinatorForTest } from "../lib/musicQueue";
 import { resetPlayNextForTest, setActivePlayingMediaID } from "../lib/watchQueue";
 import { resetAlwaysSkipForTest } from "../player/alwaysSkip";
+import { MiniPlayer } from "../player/MiniPlayer";
 import { usePlayerHost } from "../player/PlayerHost";
 import { preloadPlayer } from "../player/preload";
 import { ContainerTracks, TrackList } from "./TrackList";
@@ -91,6 +92,69 @@ describe("TrackList queue actions (CORE-2845)", () => {
     resetQueueCoordinatorForTest();
     setExpectedProfile(undefined);
     vi.restoreAllMocks();
+  });
+
+  it("follows the docked transport without restarting the album or changing the page marker", async () => {
+    const video = document.createElement("video");
+    const ref = { current: video };
+    let paused = false;
+    Object.defineProperty(video, "paused", { get: () => paused });
+    video.pause = vi.fn(() => {
+      paused = true;
+      fireEvent.pause(video);
+    });
+    video.play = vi.fn(async () => {
+      paused = false;
+      fireEvent.play(video);
+    });
+    const playDocked = vi.fn();
+    vi.mocked(usePlayerHost).mockReturnValue({
+      attach: vi.fn(),
+      detach: vi.fn(),
+      stop: vi.fn(),
+      playDocked,
+    });
+    const tracks = ["One", "Two"].map((title, index) => ({
+      number: index + 1,
+      item: makeTrack(title, title),
+      durationSeconds: 180,
+    }));
+    const view = (id: string) => (
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          <ContainerTracks tracks={tracks} currentID="Two" />
+          <MiniPlayer
+            mediaID={id}
+            videoRef={ref}
+            title={id}
+            artworkURL=""
+            credits={[]}
+            songScale={1}
+            onOpen={vi.fn()}
+            onStop={vi.fn()}
+          />
+        </MemoryRouter>
+      </I18nProvider>
+    );
+    setActivePlayingMediaID("One");
+    const { container, rerender } = render(view("One"));
+    const rows = container.querySelectorAll(".bf-track");
+    expect(rows[0]).toHaveAttribute("data-playback", "playing");
+    expect(rows[1]).toHaveAttribute("data-current");
+    expect(screen.getByText("Playing now").closest(".bf-track-heading")).toHaveTextContent("One");
+    expect(rows[0].querySelector(".bf-track-duration")).toHaveTextContent(/^3:00$/);
+    fireEvent.click(screen.getByRole("button", { name: "Pause · One" }));
+    expect(video.pause).toHaveBeenCalledOnce();
+    expect(rows[0]).toHaveAttribute("data-playback", "paused");
+    fireEvent.click(rows[0].querySelector(".bf-track-row")!);
+    expect(video.play).toHaveBeenCalledOnce();
+    expect(playDocked).not.toHaveBeenCalled();
+    act(() => setActivePlayingMediaID("Two"));
+    rerender(view("Two"));
+    expect(rows[0]).not.toHaveAttribute("data-playback");
+    expect(rows[1]).toHaveAttribute("data-playback", "playing");
+    act(() => setActivePlayingMediaID(null));
+    expect(rows[1]).not.toHaveAttribute("data-playback");
   });
 
   it("offers Play next and Add to queue on unlocked rows and disables the active track", async () => {

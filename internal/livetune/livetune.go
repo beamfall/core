@@ -112,16 +112,55 @@ const (
 	// RenditionH264 transcodes to 720p H.264 and stereo AAC through the
 	// on-demand encoder ladder.
 	RenditionH264 Rendition = "h264"
+	// RenditionRemuxSurround is RenditionRemux with 5.1 E-AC-3 audio, for
+	// clients that declare surround (CORE-4891).
+	RenditionRemuxSurround Rendition = "remux-surround"
+	// RenditionH264Surround is RenditionH264 with 5.1 E-AC-3 audio.
+	RenditionH264Surround Rendition = "h264-surround"
 )
 
 // Valid reports whether r names a known rendition.
-func (r Rendition) Valid() bool { return r == RenditionRemux || r == RenditionH264 }
+func (r Rendition) Valid() bool {
+	switch r {
+	case RenditionRemux, RenditionH264, RenditionRemuxSurround, RenditionH264Surround:
+		return true
+	}
+	return false
+}
+
+// Surround reports whether r carries 5.1 audio.
+func (r Rendition) Surround() bool { return r == RenditionRemuxSurround || r == RenditionH264Surround }
+
+// CopiesVideo reports whether r copies the origin's video rather than
+// transcoding it.
+func (r Rendition) CopiesVideo() bool { return r == RenditionRemux || r == RenditionRemuxSurround }
+
+// WithSurround returns the rendition with r's video handling and surround
+// audio when surround is true, or stereo audio when it is false.
+func (r Rendition) WithSurround(surround bool) Rendition {
+	remux := r.CopiesVideo()
+	switch {
+	case remux && surround:
+		return RenditionRemuxSurround
+	case remux:
+		return RenditionRemux
+	case surround:
+		return RenditionH264Surround
+	}
+	return RenditionH264
+}
 
 func (r Rendition) ffmpeg() ffmpeg.Rendition {
-	if r == RenditionRemux {
-		return ffmpeg.Rendition{CopyVideo: true, AudioCodec: "aac", AudioChannels: 2}
+	// A source with fewer channels is upmixed, as on-demand E-AC-3
+	// transcodes of a source with an unknown layout already are.
+	codec, channels := "aac", 2
+	if r.Surround() {
+		codec, channels = "eac3", 6
 	}
-	return ffmpeg.Rendition{Height: 720, VideoCodec: "h264", VideoKbps: 4000, AudioCodec: "aac", AudioChannels: 2}
+	if r.CopiesVideo() {
+		return ffmpeg.Rendition{CopyVideo: true, AudioCodec: codec, AudioChannels: channels}
+	}
+	return ffmpeg.Rendition{Height: 720, VideoCodec: "h264", VideoKbps: 4000, AudioCodec: codec, AudioChannels: channels}
 }
 
 // Options configures a Manager. Resolver, Opener, Encoder and Root are

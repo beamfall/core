@@ -291,7 +291,7 @@ export const ManageFormsAndSections: Story = {
           lead="Optional hardware acceleration controls."
           defaultOpen
         >
-          <Fieldset title="consoleConfigHeading">
+          <Fieldset title="consolePlaybackHeading">
             <ControlRow
               label="consoleConfigBackgroundWorkers"
               control={
@@ -303,6 +303,15 @@ export const ManageFormsAndSections: Story = {
               }
             />
           </Fieldset>
+        </CollapsibleCard>
+        <CollapsibleCard
+          flush
+          level={3}
+          className="is-row"
+          title="Library scan"
+          lead="Cinema · Next due: 04:30"
+        >
+          <p className="text-sm text-muted-foreground">Every day at 04:30</p>
         </CollapsibleCard>
       </div>
     );

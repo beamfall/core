@@ -82,6 +82,49 @@ func TestDualRungProductionRunnerEmitsBothRungsFromOneProcess(t *testing.T) {
 	}
 }
 
+func TestHLSOnDemandSwitchesWithoutPairing(t *testing.T) {
+	src := dualRungSource(t)
+	g := governor.New()
+	sessions, err := NewSessions(ffmpeg.New(), t.TempDir(), time.Now, WithHLSOnDemand(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	sessions.SetScratchBudget(0, 1)
+	sessions.SetGovernor(g)
+	key := SessionKey{SessionID: "on-demand", MediaID: "on-demand-media"}
+	get := func(name string) string {
+		t.Helper()
+		path, err := sessions.FilePath(t.Context(), key, src, dualRungSeconds, 1280, 720, false, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireSegment(t, path)
+		return path
+	}
+	master, err := os.ReadFile(get("master.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previous *ffmpeg.HLSProcess
+	for i, id := range []string{"720p", "480p"} {
+		if !strings.Contains(string(master), id+"/") {
+			t.Fatalf("missing %s in %s", id, master)
+		}
+		// Initialization and media uploads can complete independently.
+		get(id + "/" + initSegmentName)
+		get(fmt.Sprintf("%s/seg%05d.m4s", id, i))
+		proc, current, pair := liveProc(sessions, key)
+		if proc == nil || proc == previous || current != id || pair != "" {
+			t.Fatalf("wanted new %s encoder alone, got current=%q pair=%q replaced=%v", id, current, pair, proc != previous)
+		}
+		if got := g.ActiveTranscodes(); got != 1 {
+			t.Fatalf("active transcodes = %d, want 1", got)
+		}
+		previous = proc
+	}
+}
+
 // TestDualRungThirdRungReplacesTheProcess requests a rung the dual-rung
 // process does not emit (CORE-0025): the old process is stopped and its lease
 // released, exactly one new process holds one lease, and its argv carries the

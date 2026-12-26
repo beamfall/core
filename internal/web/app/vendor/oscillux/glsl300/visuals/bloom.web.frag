@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -741,6 +759,16 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
 }
 
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
+}
+
 // The library's palette roles, reading osPalVisual.
 vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
@@ -834,10 +862,10 @@ vec3 feedbackTrail(vec3 col, vec2 uv, float decay, float zoom, float rotAmt) {
 // palette tour never swells the light across the frame.
 // param0 = Flow ; param1 = Color Spread ; param2 = Veins
 
-// The palette read: the visual's own palette (8) with no beat or spectral
+// The palette read: the visual's own palette (9) with no beat or spectral
 // nudge and no palette tour, so the host's vivid tour never swells the light;
 // a host's manifest palette still replaces it. The fog tint is rebuilt on it.
-vec3 blPalSteady(float t, VisualUniforms u) { return osPalCalm(t, 8, u); }
+vec3 blPalSteady(float t, VisualUniforms u) { return osPalCalm(t, 9, u); }
 vec3 blPalSteadyFog(float t, VisualUniforms u) {
     vec3 c = blPalSteady(t, u);
     return mix(vec3(luma(c) * 0.62), c, 0.42);
@@ -882,21 +910,20 @@ float blFbm(vec2 p, int oct) {
     return v;
 }
 
-// A soft swell that rises just after each beat and fades before the next.
+// A soft swell that answers each beat and decays cleanly.
 float blSwell(VisualUniforms u) {
-    float bp = saturate(u.beatPhase);
-    return smoothstep(0.0, 0.3, bp) * (1.0 - bp) * (1.0 - bp) * 0.6;
+    return u.bassImpact;
 }
 
 // Bass light: the level, with a soft swell on the beat.
 float blBass(VisualUniforms u) {
-    return 0.3 * u.level + 0.02 * blSwell(u);
+    return 0.3 * u.level + 0.32 * u.bassImpact;
 }
 
 // A spectrum band, held close to the overall level so single bands glow
 // rather than flicker.
 float blBand(VisualUniforms u, int i) {
-    return mix(u.level, band(u, i), 0.12);
+    return mix(u.level, band(u, i), 0.25);
 }
 
 // Precomputed whorl colours and light, so the per-petal work stays small.
@@ -943,10 +970,10 @@ vec3 blWhorl(vec3 col, vec2 p, float r, float a0, VisualUniforms u, BlLook lk, f
         float base = exp(-yv * 3.0) * (0.7 + 0.15 * blBass(u));
         vec3 pc = pig * pig * cup * crease * (0.7 + 0.4 * vein * yv) * 0.75;
         pc += pig * base * 0.9;
-        pc += mix(body, lk.warm, 0.55) * thin * (0.3 + 0.35 * side + 0.04 * blSwell(u)) * (0.55 + 0.45 * ring);
-        // each beat sends a ring of light out along the petals
-        float wv = (r / len - saturate(u.beatPhase) * 1.3) * 7.0;
-        pc *= 1.0 + 0.03 * blSwell(u) * exp(-wv * wv);
+        pc += mix(body, lk.warm, 0.55) * thin * (0.3 + 0.35 * side + 0.10 * blSwell(u)) * (0.55 + 0.45 * ring);
+        // each beat shifts petal hue at fixed luminance and gives a gentle breath
+        pc = mix(pc, atLuma(lk.warm, max(luma(pc), 1e-4)), 0.35 * u.beat);
+        pc *= 1.0 + 0.05 * u.beat;
         // the next whorl in casts a soft contact shadow on this one
         col *= 1.0 - 0.45 * cov * smoothstep(len * 0.55, len * 0.1, r) * (1.0 - ring);
         col = mix(col, pc, cov * 0.96);
@@ -962,7 +989,7 @@ vec3 blSource(vec2 p, VisualUniforms u, float T, float spread, float detail, flo
     float fore = 0.84 + 0.16 * cos(0.13 * T);
     vec2 fp = p + ax * dot(p, ax) * (1.0 / fore - 1.0);
     float r = length(fp);
-    float open = 0.68 + 0.08 * sin(T * 0.12) + 0.015 * u.level;
+    float open = 0.58 + 0.07 * sin(T * 0.12) + 0.15 * u.mid + 0.09 * u.level + 0.024 * osCalmBeat(u);
 
 
     // cool night sky: a veil of the palette's far end, slow and structured
@@ -1021,7 +1048,7 @@ vec3 blSource(vec2 p, VisualUniforms u, float T, float spread, float detail, flo
 }
 
 vec3 osBody(vec2 uv, VisualUniforms u) {
-    vec2 p = centered(uv, u.resolution);
+    vec2 p = centered(uv, u.resolution) * mix(1.0, 1.22, smoothstep(1.0, 1.9, u.resolution.y / u.resolution.x));
     p.y = -p.y;
     float detail = osDetail(u);
     // every drift and spin runs on a slowed clock
@@ -1059,7 +1086,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float z = 1.0 - t;
         float dist = 0.08 + 2.6 * z;
         float dens = 1.9 * dist;
-        float spin = lid * 1.71 + 0.02 * T + 0.3 * t * t;
+        float spin = lid * 1.71 + 0.02 * T + (0.27 + 0.10 * u.treble) * t * t;
         mat2 rm = rot2(spin);
         vec2 sp = p - c * z;
         vec2 q = rm * sp * dens + vec2(lid * 0.37, lid * 0.61);
@@ -1142,6 +1169,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
 
         // atmospheric depth: far petals sink into the cool night, near ones fade at the lens
+        pc = mix(pc, atLuma(warm, max(luma(pc), 1e-4)), 0.3 * u.beat);
         pc = mix(pc, fogCol, z * z * 0.8);
         // the big near petals thin out gradually as they pass the lens
         a *= smoothstep(0.0, 0.3, t) * (1.0 - smoothstep(0.72, 1.0, t)) * 0.95;

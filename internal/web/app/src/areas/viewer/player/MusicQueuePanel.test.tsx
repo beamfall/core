@@ -503,23 +503,38 @@ describe("MusicQueuePanel", () => {
     renderQueuePanel();
     expect(await screen.findByText("Track 201")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("textbox", { name: STRINGS.en.musicQueuePlaylistName }), {
-      target: { value: "Evening Mix" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }));
+    // A screen-wide role query checks every element of all 201 rows and can exhaust the test
+    // timeout under gate load, so query roles inside the save controls and find notices by text.
+    const saveControls = within(
+      document.querySelector<HTMLElement>(".bf-music-queue-save") ??
+        expect.fail("no save controls"),
+    );
+    fireEvent.change(
+      saveControls.getByRole("textbox", { name: STRINGS.en.musicQueuePlaylistName }),
+      { target: { value: "Evening Mix" } },
+    );
+    const save = saveControls.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist });
+    fireEvent.click(save);
 
     // First attempt: playlist created, member add failed.
-    expect(await screen.findByRole("alert")).toHaveTextContent(STRINGS.en.musicQueueSaveFailed);
+    expect(await screen.findByText(STRINGS.en.musicQueueSaveFailed)).toHaveAttribute(
+      "role",
+      "alert",
+    );
     expect(createCalls).toBe(1);
     expect(addCalls).toBe(1);
 
     // Retry: reuses pl-201 without creating a second playlist.
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Saved playlist Evening Mix.");
+    fireEvent.click(save);
+    expect(await screen.findByText("Saved playlist Evening Mix.")).toHaveAttribute(
+      "role",
+      "status",
+    );
     expect(createCalls).toBe(1);
     expect(addCalls).toBe(2);
     expect(addedMediaIDs).toEqual(Array.from({ length: 201 }, (_, i) => `track-${i + 1}`));
-  });
+    // Rendering 201 rows is still slow on a loaded gate host.
+  }, 15_000);
 
   it("refuses saving on pending or failed queue read, mixed libraries, or repeated tracks [A,B,A] without creating a playlist (CORE-2847)", async () => {
     let createCalls = 0;

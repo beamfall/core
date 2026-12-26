@@ -25,28 +25,30 @@ function renderOverlay(metadataAttribution?: MetadataAttribution) {
 }
 
 describe("InfoOverlay metadata attribution (CORE-1126)", () => {
-  it("renders an https attribution as a safe external link", () => {
+  it("renders an https attribution as a safe external link", async () => {
     renderOverlay({
       providerName: { en: "Fixture source" },
       text: { en: "Metadata provided by Fixture", fr: "Données fournies par Fixture" },
       url: "https://fixture.example.test/",
     });
 
-    const link = screen.getByRole("link", { name: "Metadata provided by Fixture" });
+    const link = await screen.findByRole("link", { name: "Metadata provided by Fixture" });
     expect(link).toHaveAttribute("href", "https://fixture.example.test/");
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
 
-  it("renders a non-https attribution as plain text without a link", () => {
+  it("renders a non-https attribution as plain text without a link", async () => {
     renderOverlay({ text: { en: "Metadata provided by Fixture" }, url: "javascript:alert(1)" });
 
-    expect(screen.getByText("Metadata provided by Fixture")).toBeInTheDocument();
+    expect(await screen.findByText("Metadata provided by Fixture")).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("renders nothing for an item without attribution", () => {
+  it("renders nothing for an item without attribution", async () => {
     renderOverlay();
+    // The dialog portals into a ref'd anchor, which mounts after the anchor attaches.
+    expect(await screen.findByRole("heading", { name: "Long Weekend" })).toBeInTheDocument();
 
     expect(screen.queryByText(/Metadata provided by/)).not.toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
@@ -70,35 +72,37 @@ describe("InfoOverlay transcode reason labels (CORE-1853)", () => {
     );
   }
 
-  it("labels the admin remote bitrate cap", () => {
+  it("labels the admin remote bitrate cap", async () => {
     renderReason("policy-bitrate-ceiling");
     expect(
-      screen.getByText(
+      await screen.findByText(
         "The source is above the remote bitrate limit set for this server or profile.",
       ),
     ).toBeInTheDocument();
   });
 
-  it("labels a Profile that disallows converting (CORE-2181)", () => {
+  it("labels a Profile that disallows converting (CORE-2181)", async () => {
     renderReason("transcode-disallowed");
-    expect(screen.getByText("Converting is turned off for this profile.")).toBeInTheDocument();
-  });
-
-  it("labels the viewer's own quality limit", () => {
-    renderReason("bitrate-ceiling");
     expect(
-      screen.getByText("The source is above the quality limit you chose."),
+      await screen.findByText("Converting is turned off for this profile."),
     ).toBeInTheDocument();
   });
 
-  it("shows an unknown reason token verbatim", () => {
+  it("labels the viewer's own quality limit", async () => {
+    renderReason("bitrate-ceiling");
+    expect(
+      await screen.findByText("The source is above the quality limit you chose."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows an unknown reason token verbatim", async () => {
     renderReason("something-new");
-    expect(screen.getByText("something-new")).toBeInTheDocument();
+    expect(await screen.findByText("something-new")).toBeInTheDocument();
   });
 });
 
 describe("InfoOverlay codec detail (CORE-1686)", () => {
-  it("reads codecs, bitrate and dropped frames from the playing HLS level and video", () => {
+  it("reads codecs, bitrate and dropped frames from the playing HLS level and video", async () => {
     const video = {
       getVideoPlaybackQuality: () => ({ droppedVideoFrames: 12 }),
     } as unknown as HTMLVideoElement;
@@ -122,6 +126,7 @@ describe("InfoOverlay codec detail (CORE-1686)", () => {
       </I18nProvider>,
     );
 
+    await screen.findByText("Container");
     const value = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
     expect(value("Container")).toBe("HLS");
     expect(value("Video codec")).toBe("H264");

@@ -120,6 +120,9 @@ func (s *Store) IssueDeviceSession(ctx context.Context, req IssueDeviceSessionRe
 	if revoked != 0 {
 		return IssuedDeviceSession{}, ErrDeviceRevoked
 	}
+	if err := s.checkSessionExpiryTx(ctx, tx, req.DeviceID); err != nil {
+		return IssuedDeviceSession{}, err
+	}
 	rows, err := deviceEnrolledSessions(ctx, tx, req.DeviceID)
 	if err != nil {
 		return IssuedDeviceSession{}, err

@@ -428,3 +428,45 @@ func TestPhotoScanSharesGovernorBudgetAcrossFillAndDerivation(t *testing.T) {
 		t.Fatalf("combined-budget stages did not both run: hashes=%d derivatives=%d", tracker.hashRuns.Load(), tracker.deriveRuns.Load())
 	}
 }
+
+func TestScanPoolFilesDroppedIsRaceFree(t *testing.T) {
+	root := t.TempDir()
+	old := time.Now().Add(-time.Hour)
+	for i := range 6 {
+		name := filepath.Join(root, "sample-"+string(rune('a'+i))+".mp4")
+		if err := os.WriteFile(name, []byte("small"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(name, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mainFile := filepath.Join(root, "Movie (2024).mkv")
+	if err := os.WriteFile(mainFile, []byte("real movie content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(mainFile, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	st := storetest.Open(t)
+	if _, err := st.CreateLibrary(context.Background(), "Movies", false, "filmtv", "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+	libs, err := st.Libraries(context.Background(), store.LibraryFilter{AllLibraries: true})
+	if err != nil || len(libs) == 0 {
+		t.Fatalf("Libraries = %v, %v", libs, err)
+	}
+	libID := libs[len(libs)-1].ID
+
+	res, err := ScanWithWorkerGovernor(context.Background(), st, &atomicProber{}, nil, nil, nil, nil, nil, nil, fixedGovernor(4), Request{
+		LibraryID: libID,
+		Root:      root,
+	})
+	if err != nil {
+		t.Fatalf("ScanWithWorkerGovernor: %v", err)
+	}
+	if res.FilesDropped != 6 {
+		t.Fatalf("FilesDropped = %d, want 6", res.FilesDropped)
+	}
+}

@@ -577,9 +577,9 @@ type hlsSession struct {
 	// process does not emit replaces it). See emitsRungLocked.
 	currentRung string
 	pairRung    string
-	// pairOff stops pairing for the rest of the session once a paired
-	// process's second rung failed an upload: the next encoder runs one rung.
-	pairOff bool
+	// pairOff disables pairing after a failed pair upload.
+	pairOff  bool
+	onDemand bool
 	// deliveredRung is the rendition whose media the viewer was last served,
 	// from a running encoder or from segments already on disk. Unlike
 	// currentRung it outlives the encoder: a finished encode is still what the
@@ -756,6 +756,7 @@ func (h *hlsSession) rendition(rung Rung) ffmpeg.Rendition {
 		primedSampleRate = h.primed.sampleRate
 	}
 	rendition := ffmpeg.Rendition{
+		PreferThroughput: h.onDemand,
 		Height:           rung.Height,
 		VideoCodec:       rung.Codec,
 		VideoKbps:        rung.VideoKbps,
@@ -867,10 +868,11 @@ type Sessions struct {
 	// prior instance already used.
 	bootNonce string
 
-	mu       sync.Mutex
-	sessions map[SessionKey]*hlsSession
-	nextID   int
-	cap      int
+	mu          sync.Mutex
+	sessions    map[SessionKey]*hlsSession
+	nextID      int
+	cap         int
+	hlsOnDemand bool
 	// processCap and egressBudgetBPS bound every charged session (zero =
 	// unbounded); see capacity_limits.go.
 	processCap      int
@@ -1121,6 +1123,12 @@ func (s *Sessions) SetGovernor(g *governor.Governor) {
 	s.governor = g
 }
 
+// WithHLSOnDemand keeps the adaptive ladder but encodes only the requested
+// rendition. Switching to an uncached quality may replace the encoder.
+func WithHLSOnDemand(enabled bool) SessionsOption {
+	return func(s *Sessions) { s.hlsOnDemand = enabled }
+}
+
 // SetTranscodeCap sets the per-server concurrent-transcode cap (ADR-0010 §6
 // admission control). Values below 1 are clamped to 1.
 func (s *Sessions) SetTranscodeCap(limit int) {
@@ -1215,7 +1223,13 @@ func (s *Sessions) CanAdmitPriority(key SessionKey, priority Priority) bool {
 	if s.admittedCount() < s.cap && s.processFreeLocked() {
 		return true
 	}
-	return s.admittedCount() <= s.cap && s.preemptableLocked(key, priority, now) != nil
+	var fits func(*hlsSession) bool
+	if s.admittedCount() >= s.cap {
+		fits = func(victim *hlsSession) bool {
+			return s.charges[victim] > 0 && s.admittedCount()-s.charges[victim] < s.cap
+		}
+	}
+	return s.preemptableMatchingLocked(key, priority, now, fits) != nil
 }
 
 // SetExternalTranscodes counts encodes outside these sessions against the
@@ -1270,11 +1284,20 @@ func (s *Sessions) liveCount() int {
 // An active session of equal-or-higher rank is never a victim, so oversubscrip-
 // tion never fails an equal-or-better stream mid-play. Callers hold mu.
 func (s *Sessions) preemptableLocked(key SessionKey, priority Priority, now time.Time) *hlsSession {
+	return s.preemptableMatchingLocked(key, priority, now, nil)
+}
+
+func (s *Sessions) preemptableMatchingLocked(key SessionKey, priority Priority, now time.Time, fits func(*hlsSession) bool) *hlsSession {
 	cutoff := now.Add(-preemptIdleAfter)
 	var victim *hlsSession
 	var oldest time.Time
 	for other, session := range s.sessions {
 		if other == key || session.proc == nil || !session.charged {
+			continue
+		}
+		if session.sharedGroup != nil && len(session.sharedGroup.leases) > 1 {
+			// Detaching a shared-encoder leader with surviving followers promotes
+			// a follower to keep the running process, freeing no encoder slot.
 			continue
 		}
 		if session.start != nil {
@@ -1293,6 +1316,9 @@ func (s *Sessions) preemptableLocked(key SessionKey, priority Priority, now time
 		// PriorityForeground without waiting for preemptIdleAfter.
 		if !idle && !outranked && (!isSpec || priority <= PrioritySpeculative) {
 			continue // active and of equal-or-higher rank: protected
+		}
+		if fits != nil && !fits(session) {
+			continue
 		}
 		victimSpec := victim != nil && victim.priority == PrioritySpeculative
 		if victim == nil || (isSpec && !victimSpec) || (isSpec == victimSpec && session.lastAccess.Before(oldest)) {
@@ -1492,13 +1518,16 @@ func (b *LiveBinding) ArtifactShaped(ctx context.Context, src string, durationSe
 		if file != "index.m3u8" {
 			artifact.delivery = rung
 		}
+	} else {
+		artifact.budget = fileWaitTimeout
+		artifact.deadline = time.Now().Add(artifact.budget)
 	}
 	resolved, err := artifact.resolve(false)
 	if err != nil {
 		artifact.Release()
 		return nil, err
 	}
-	artifact.path, artifact.version = resolved.path, resolved.version
+	artifact.path, artifact.dir, artifact.version = resolved.path, resolved.dir, resolved.version
 	return artifact, nil
 }
 
@@ -1606,7 +1635,11 @@ func (s *Sessions) sessionMediaDir(h *hlsSession) string {
 func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, session *hlsSession, name string, budget time.Duration) (artifactObservation, error) {
 	var err error
 	if name == masterPlaylistName {
-		return artifactObservation{path: filepath.Join(s.sessionMediaDir(session), masterPlaylistName)}, nil
+		s.mu.Lock()
+		mediaDir := session.mediaDir()
+		version := session.artifactVersion
+		s.mu.Unlock()
+		return artifactObservation{path: filepath.Join(mediaDir, masterPlaylistName), dir: mediaDir, version: version}, nil
 	}
 	rungID, file, ok := strings.Cut(name, "/")
 	if !ok || !rungFileName.MatchString(file) {
@@ -1625,6 +1658,7 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 	s.mu.Lock()
 	leader := s.attachSharedGroupLocked(session, rung, segment)
 	mediaDir := session.mediaDir()
+	version := session.artifactVersion
 	s.mu.Unlock()
 	path := filepath.Join(mediaDir, rungID, file)
 
@@ -1632,7 +1666,7 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 	switch file {
 	case "index.m3u8":
 		if session.durationSeconds > 0 {
-			return artifactObservation{path: path}, nil // synthesized at session creation
+			return artifactObservation{path: path, dir: mediaDir, version: version}, nil // synthesized at session creation
 		}
 		// Linear mode: ffmpeg owns the variant playlist, so it must run.
 		if leader != nil && leader != session {
@@ -1677,7 +1711,7 @@ func (s *Sessions) playlistSegment(ctx context.Context, key SessionKey, session 
 		}
 		return artifact, err
 	}
-	joined := filepath.Join(session.dir, rung.ID, fmt.Sprintf("joined%05d.m4s", segment))
+	joined := filepath.Join(session.mediaDir(), rung.ID, fmt.Sprintf("joined%05d.m4s", segment))
 	if artifact, ready := s.readyArtifact(session, joined); ready {
 		return artifact, nil
 	}
@@ -1785,13 +1819,13 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 		}
 		var err error
 		if session.live != nil {
-			err = waitForLiveSession(ctx, session.live, path, run.exitedChan(), session.scratch.cutoff, readyFn)
+			err = waitForLiveSession(ctx, session.live, path, run.exitedChan(), session.cutoffDone(), readyFn)
 		} else {
 			var commits func() <-chan struct{}
 			if session.segMem != nil {
 				commits = session.segMem.WaitChan
 			}
-			err = s.watcherForSession(session).wait(ctx, path, run.exitedChan(), session.scratch.cutoff, readyFn, commits)
+			err = s.watcherForSession(session).wait(ctx, path, run.exitedChan(), session.cutoffDone(), readyFn, commits)
 		}
 		if run != nil {
 			run.waiting.Add(-1)
@@ -1802,9 +1836,18 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 		s.mu.Lock()
 		live := session.state == sessionRunning
 		stale := session.run != run || session.writing != nil && session.writing != run
+		foreign := (session.sharedGroup != nil && session.sharedGroup.leader != session) ||
+			(run != nil && run.session != session)
 		s.mu.Unlock()
 		if !live {
 			return artifactObservation{}, ErrSessionEvicted
+		}
+		if foreign {
+			// A shared-encoder follower watching the leader's directory must
+			// re-resolve instead of calling followRung/ensureRung against the
+			// leader's path, which would spawn in the follower's own dir while
+			// waiting on the leader's dir.
+			return artifactObservation{}, ErrArtifactChanged
 		}
 		if !writes || run.outcome == exitStopped {
 			// A run that was never going to write path, or that the server
@@ -2073,6 +2116,29 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 
 	s.mu.Unlock()
 	policy, hevcAllowed := s.sessionEncodePolicy(existing)
+	if secure != nil {
+		caps.softwareOnly()
+	}
+	for _, slot := range []*string{&caps.HD1080Codec, &caps.HD720Codec} {
+		switch *slot {
+		case "hevc":
+			if !hevcAllowed {
+				*slot = ""
+			}
+		case "av1":
+			var allowed bool
+			if policy != nil {
+				allowed = s.transcoder.(encodePolicySource).SupportsTranscodeCodecUnder(*policy, "av1")
+			} else {
+				allowed = s.SupportsTranscodeCodec("av1")
+			}
+			if !allowed {
+				*slot = ""
+			}
+		default:
+			*slot = ""
+		}
+	}
 	now := s.now()
 	s.mu.Lock()
 	if !binding.validLocked() {
@@ -2271,6 +2337,8 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		binding.session = session
 		session.cutoffCtx, session.cancelCutoff = context.WithCancel(context.Background())
 	}
+	// Set this on the published instance after promotion of a new reservation.
+	session.onDemand = s.hlsOnDemand
 	session.admitted, session.profile, session.library = true, binding.profile, library
 	session.loadProfile = binding.loadProfile
 	if sourceGeneration != "" {
@@ -2391,7 +2459,7 @@ func writeSessionPlaylists(dir string, rungs []Rung, codecs masterCodecs, durati
 func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, requested int, path string, follow bool) (*encoderRun, error) {
 	for {
 		select {
-		case <-session.scratch.cutoff:
+		case <-session.cutoffDone():
 			return nil, ErrSessionEvicted
 		default:
 		}
@@ -2562,6 +2630,11 @@ func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung 
 	session := start.session
 	rungDir := filepath.Join(session.dir, rung.ID)
 	s.mu.Unlock()
+	// A hardware failure can latch software for this session. libx264
+	// cannot resume an existing HEVC or AV1 bitstream under its old init.
+	if (rung.Codec == "hevc" || rung.Codec == "av1") && session.forceSoftware.Load() {
+		return nil, errNoLegalVideoRung
+	}
 	if session.secure != nil {
 		return s.startEncryptedRung(ctx, start, rung, segment)
 	}
@@ -2603,9 +2676,9 @@ func (session *hlsSession) emitsRungLocked(id string) bool {
 // is the zero Rung when the session cannot pair: a copied or audio-only rung,
 // a keyframe timeline, a composed picture, an audio adjustment, an encrypted
 // session, a segment length that differs, a one-rung ladder, or a session
-// whose earlier pair upload failed (pairOff).
+// with pairing disabled by policy or an earlier upload failure (pairOff).
 func (session *hlsSession) pairForLocked(rung Rung) Rung {
-	if session.pairOff || session.secure != nil || session.composed != nil || session.timeline != nil || !session.adjust.IsZero() || !pairableRung(rung) {
+	if session.onDemand || session.pairOff || session.secure != nil || session.composed != nil || session.timeline != nil || !session.adjust.IsZero() || !pairableRung(rung) {
 		return Rung{}
 	}
 	i := slices.IndexFunc(session.rungs, func(r Rung) bool { return r.ID == rung.ID })
@@ -2717,7 +2790,15 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 		case <-ticker.C:
 			if run.waiting.Load() > 0 {
 				if err := s.resumeEncoder(run); err != nil {
-					run.proc.Kill()
+					s.mu.Lock()
+					active := run.session != nil && run.session.proc == run.proc && run.session.run == run
+					if active {
+						run.acceptReasonLocked(exitStopped)
+					}
+					s.mu.Unlock()
+					if active {
+						run.proc.Kill()
+					}
 					return
 				}
 				if time.Since(run.lastProgressAt()) >= stall {

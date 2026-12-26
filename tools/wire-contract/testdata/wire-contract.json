@@ -2018,6 +2018,11 @@
       "tier": "admin"
     },
     {
+      "field": "setlibraryfollowexternalsymlinks",
+      "effect": "write",
+      "tier": "admin"
+    },
+    {
       "field": "setlibrarypreviewclips",
       "effect": "write",
       "tier": "admin"
@@ -2034,6 +2039,11 @@
     },
     {
       "field": "setlibraryshowonhome",
+      "effect": "write",
+      "tier": "admin"
+    },
+    {
+      "field": "setlibrarywatchhistory",
       "effect": "write",
       "tier": "admin"
     },
@@ -4393,6 +4403,11 @@
           "optional": true
         },
         {
+          "name": "browseTitleKey",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "byline",
           "kind": "list",
           "optional": true,
@@ -6498,6 +6513,10 @@
         },
         {
           "name": "backgroundWorkers",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceExpiryDays",
           "kind": "scalar"
         },
         {
@@ -10154,6 +10173,10 @@
           "optional": true
         },
         {
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
+        },
+        {
           "name": "icon",
           "kind": "scalar",
           "optional": true
@@ -10296,6 +10319,10 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "watchHistory",
           "kind": "scalar"
         }
       ]
@@ -12589,6 +12616,11 @@
                       "optional": true
                     },
                     {
+                      "name": "browseTitleKey",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
                       "name": "byline",
                       "kind": "list",
                       "optional": true,
@@ -12805,6 +12837,11 @@
                   },
                   {
                     "name": "audienceScoreVotes",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "browseTitleKey",
                     "kind": "scalar",
                     "optional": true
                   },
@@ -13116,6 +13153,11 @@
                     "optional": true
                   },
                   {
+                    "name": "browseTitleKey",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
                     "name": "byline",
                     "kind": "list",
                     "optional": true,
@@ -13332,6 +13374,11 @@
                 },
                 {
                   "name": "audienceScoreVotes",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "browseTitleKey",
                   "kind": "scalar",
                   "optional": true
                 },
@@ -18835,6 +18882,10 @@
           "optional": true
         },
         {
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
+        },
+        {
           "name": "icon",
           "kind": "scalar",
           "optional": true
@@ -18940,6 +18991,10 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "watchHistory",
           "kind": "scalar"
         }
       ]
@@ -19206,6 +19261,11 @@
               },
               {
                 "name": "audienceScoreVotes",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "browseTitleKey",
                 "kind": "scalar",
                 "optional": true
               },
@@ -19490,6 +19550,11 @@
             },
             {
               "name": "audienceScoreVotes",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "browseTitleKey",
               "kind": "scalar",
               "optional": true
             },
@@ -19972,6 +20037,11 @@
                 "optional": true
               },
               {
+                "name": "browseTitleKey",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
                 "name": "byline",
                 "kind": "list",
                 "optional": true,
@@ -20188,6 +20258,11 @@
             },
             {
               "name": "audienceScoreVotes",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "browseTitleKey",
               "kind": "scalar",
               "optional": true
             },
@@ -20975,6 +21050,11 @@
                 "optional": true
               },
               {
+                "name": "browseTitleKey",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
                 "name": "byline",
                 "kind": "list",
                 "optional": true,
@@ -21191,6 +21271,11 @@
             },
             {
               "name": "audienceScoreVotes",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "browseTitleKey",
               "kind": "scalar",
               "optional": true
             },
@@ -26587,6 +26672,11 @@
         },
         {
           "name": "audienceScoreVotes",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "browseTitleKey",
           "kind": "scalar",
           "optional": true
         },
@@ -57012,6 +57102,10 @@
                 "kind": "scalar"
               },
               {
+                "name": "updateAvailable",
+                "kind": "scalar"
+              },
+              {
                 "name": "version",
                 "kind": "scalar"
               }
@@ -57065,6 +57159,10 @@
             },
             {
               "name": "stale",
+              "kind": "scalar"
+            },
+            {
+              "name": "updateAvailable",
               "kind": "scalar"
             },
             {
@@ -57677,6 +57775,10 @@
             "kind": "object",
             "children": [
               {
+                "name": "allowLocal",
+                "kind": "scalar"
+              },
+              {
                 "name": "allowThirdParty",
                 "kind": "scalar"
               },
@@ -57778,6 +57880,10 @@
             ]
           },
           "children": [
+            {
+              "name": "allowLocal",
+              "kind": "scalar"
+            },
             {
               "name": "allowThirdParty",
               "kind": "scalar"
@@ -59303,6 +59409,11 @@
                 "optional": true
               },
               {
+                "name": "browseTitleKey",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
                 "name": "byline",
                 "kind": "list",
                 "optional": true,
@@ -59519,6 +59630,11 @@
             },
             {
               "name": "audienceScoreVotes",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "browseTitleKey",
               "kind": "scalar",
               "optional": true
             },
@@ -60262,6 +60378,11 @@
           "optional": true
         },
         {
+          "name": "browseTitleKey",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "byline",
           "kind": "list",
           "optional": true,
@@ -60558,6 +60679,11 @@
           "optional": true
         },
         {
+          "name": "browseTitleKey",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "byline",
           "kind": "list",
           "optional": true,
@@ -60777,6 +60903,11 @@
         },
         {
           "name": "audienceScoreVotes",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "browseTitleKey",
           "kind": "scalar",
           "optional": true
         },
@@ -61128,6 +61259,11 @@
         },
         {
           "name": "audienceScoreVotes",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "browseTitleKey",
           "kind": "scalar",
           "optional": true
         },
@@ -61920,6 +62056,11 @@
         },
         {
           "name": "audienceScoreVotes",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "browseTitleKey",
           "kind": "scalar",
           "optional": true
         },
@@ -69329,6 +69470,11 @@
           "optional": true
         },
         {
+          "name": "browseTitleKey",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "byline",
           "kind": "list",
           "optional": true,
@@ -69555,6 +69701,11 @@
         },
         {
           "name": "audienceScoreVotes",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "browseTitleKey",
           "kind": "scalar",
           "optional": true
         },
@@ -69862,6 +70013,11 @@
                 "optional": true
               },
               {
+                "name": "browseTitleKey",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
                 "name": "byline",
                 "kind": "list",
                 "optional": true,
@@ -70105,6 +70261,11 @@
             },
             {
               "name": "audienceScoreVotes",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "browseTitleKey",
               "kind": "scalar",
               "optional": true
             },
@@ -71029,6 +71190,10 @@
         },
         {
           "name": "backgroundWorkers",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceExpiryDays",
           "kind": "scalar"
         },
         {
@@ -75368,6 +75533,10 @@
           "optional": true
         },
         {
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
+        },
+        {
           "name": "icon",
           "kind": "scalar",
           "optional": true
@@ -75473,6 +75642,159 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "watchHistory",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "setlibraryfollowexternalsymlinks",
+      "kind": "object",
+      "children": [
+        {
+          "name": "capabilities",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "custodial",
+          "kind": "scalar"
+        },
+        {
+          "name": "defaultIcon",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "encrypted",
+          "kind": "scalar"
+        },
+        {
+          "name": "familyScope",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
+        },
+        {
+          "name": "icon",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "iconChoice",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaClasses",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "pluginID",
+          "kind": "scalar",
+          "nullable": true
+        },
+        {
+          "name": "presentation",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "defaultIcon",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "interactiveSidecars",
+              "kind": "list",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "playsAlone",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "resumeMedia",
+              "kind": "scalar",
+              "optional": true,
+              "nullable": true
+            },
+            {
+              "name": "selectPlays",
+              "kind": "scalar",
+              "optional": true
+            }
+          ]
+        },
+        {
+          "name": "previewClips",
+          "kind": "scalar"
+        },
+        {
+          "name": "restricted",
+          "kind": "scalar"
+        },
+        {
+          "name": "roots",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "showOnHome",
+          "kind": "scalar"
+        },
+        {
+          "name": "sourceHealth",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "lastSuccessAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "watchHistory",
           "kind": "scalar"
         }
       ]
@@ -75509,6 +75831,10 @@
           "optional": true
         },
         {
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
+        },
+        {
           "name": "icon",
           "kind": "scalar",
           "optional": true
@@ -75614,6 +75940,10 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "watchHistory",
           "kind": "scalar"
         }
       ]
@@ -75650,6 +75980,10 @@
           "optional": true
         },
         {
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
+        },
+        {
           "name": "icon",
           "kind": "scalar",
           "optional": true
@@ -75755,6 +76089,10 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "watchHistory",
           "kind": "scalar"
         }
       ]
@@ -75791,6 +76129,10 @@
           "optional": true
         },
         {
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
+        },
+        {
           "name": "icon",
           "kind": "scalar",
           "optional": true
@@ -75896,6 +76238,10 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "watchHistory",
           "kind": "scalar"
         }
       ]
@@ -75932,6 +76278,10 @@
           "optional": true
         },
         {
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
+        },
+        {
           "name": "icon",
           "kind": "scalar",
           "optional": true
@@ -76037,6 +76387,159 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "watchHistory",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "setlibrarywatchhistory",
+      "kind": "object",
+      "children": [
+        {
+          "name": "capabilities",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "custodial",
+          "kind": "scalar"
+        },
+        {
+          "name": "defaultIcon",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "encrypted",
+          "kind": "scalar"
+        },
+        {
+          "name": "familyScope",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "followExternalSymlinks",
+          "kind": "scalar"
+        },
+        {
+          "name": "icon",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "iconChoice",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaClasses",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "pluginID",
+          "kind": "scalar",
+          "nullable": true
+        },
+        {
+          "name": "presentation",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "defaultIcon",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "interactiveSidecars",
+              "kind": "list",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "playsAlone",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "resumeMedia",
+              "kind": "scalar",
+              "optional": true,
+              "nullable": true
+            },
+            {
+              "name": "selectPlays",
+              "kind": "scalar",
+              "optional": true
+            }
+          ]
+        },
+        {
+          "name": "previewClips",
+          "kind": "scalar"
+        },
+        {
+          "name": "restricted",
+          "kind": "scalar"
+        },
+        {
+          "name": "roots",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "showOnHome",
+          "kind": "scalar"
+        },
+        {
+          "name": "sourceHealth",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "lastSuccessAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "watchHistory",
           "kind": "scalar"
         }
       ]
@@ -76542,6 +77045,10 @@
         },
         {
           "name": "backgroundWorkers",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceExpiryDays",
           "kind": "scalar"
         },
         {
@@ -79674,6 +80181,10 @@
         },
         {
           "name": "backgroundWorkers",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceExpiryDays",
           "kind": "scalar"
         },
         {
@@ -83130,6 +83641,10 @@
             "kind": "object",
             "children": [
               {
+                "name": "allowLocal",
+                "kind": "scalar"
+              },
+              {
                 "name": "allowThirdParty",
                 "kind": "scalar"
               },
@@ -83231,6 +83746,10 @@
             ]
           },
           "children": [
+            {
+              "name": "allowLocal",
+              "kind": "scalar"
+            },
             {
               "name": "allowThirdParty",
               "kind": "scalar"
@@ -84863,6 +85382,11 @@
           "optional": true
         },
         {
+          "name": "browseTitleKey",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "byline",
           "kind": "list",
           "optional": true,
@@ -85402,6 +85926,11 @@
         },
         {
           "name": "audienceScoreVotes",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "browseTitleKey",
           "kind": "scalar",
           "optional": true
         },
@@ -86128,6 +86657,11 @@
         },
         {
           "name": "audienceScoreVotes",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "browseTitleKey",
           "kind": "scalar",
           "optional": true
         },
@@ -87498,6 +88032,10 @@
         },
         {
           "name": "backgroundWorkers",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceExpiryDays",
           "kind": "scalar"
         },
         {
@@ -94243,6 +94781,10 @@
         "effect": "write"
       },
       {
+        "field": "setlibraryfollowexternalsymlinks",
+        "effect": "write"
+      },
+      {
         "field": "setlibrarypreviewclips",
         "effect": "write"
       },
@@ -94256,6 +94798,10 @@
       },
       {
         "field": "setlibraryshowonhome",
+        "effect": "write"
+      },
+      {
+        "field": "setlibrarywatchhistory",
         "effect": "write"
       },
       {
@@ -98430,6 +98976,20 @@
           "name": "hlsH264MaxBitrate",
           "shape": {
             "type": "integer",
+            "optional": true
+          }
+        },
+        {
+          "name": "hlsHD1080Codec",
+          "shape": {
+            "type": "string",
+            "optional": true
+          }
+        },
+        {
+          "name": "hlsHD720Codec",
+          "shape": {
+            "type": "string",
             "optional": true
           }
         },

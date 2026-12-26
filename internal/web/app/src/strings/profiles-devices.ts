@@ -18,11 +18,11 @@ export const profileDeviceStrings = {
     consoleProfilesDisable: "Disable",
     consoleProfilesDisableConfirm: "Disable this profile?",
     consoleProfilesDisableEffect:
-      "Disabling hides the profile from pickers and refuses new sessions. Its engagement history is preserved. This can’t be undone from the web Console yet.",
+      "Disabling hides the profile from pickers and refuses new sessions. Its engagement history is preserved. This can’t be undone from the web app yet.",
     libraryAccessHeading: "Library access",
     libraryAccessUnavailable: "Libraries are unavailable right now.",
     libraryAccessRestricted: "Restricted",
-    libraryAccessRevealRequired: "Reveal required",
+    libraryAccessRevealRequired: "Unlock Restrictions first",
     libraryAccessSave: "Save library access",
     libraryAccessSaveFailed: "Library access was not saved. Try again.",
     libraryAccessRestrictedDropped:
@@ -65,11 +65,11 @@ export const profileDeviceStrings = {
     consoleProfilesDisable: "Désactiver",
     consoleProfilesDisableConfirm: "Désactiver ce profil ?",
     consoleProfilesDisableEffect:
-      "La désactivation masque le profil des sélecteurs et refuse les nouvelles sessions. Son historique d’activité est conservé. Cette action n’est pas encore réversible depuis la console web.",
+      "La désactivation masque le profil des sélecteurs et refuse les nouvelles sessions. Son historique d’activité est conservé. Cette action n’est pas encore réversible depuis l’application web.",
     libraryAccessHeading: "Accès aux bibliothèques",
     libraryAccessUnavailable: "Les bibliothèques sont indisponibles pour le moment.",
     libraryAccessRestricted: "Restreint",
-    libraryAccessRevealRequired: "Révélation requise",
+    libraryAccessRevealRequired: "Déverrouillez d’abord les restrictions",
     libraryAccessSave: "Enregistrer l’accès aux bibliothèques",
     libraryAccessSaveFailed: "L’accès aux bibliothèques n’a pas été enregistré. Réessayez.",
     libraryAccessRestrictedDropped:
@@ -112,11 +112,11 @@ export const profileDeviceStrings = {
     consoleProfilesDisable: "Deaktivieren",
     consoleProfilesDisableConfirm: "Dieses Profil deaktivieren?",
     consoleProfilesDisableEffect:
-      "Beim Deaktivieren wird das Profil in Auswahllisten ausgeblendet und neue Sitzungen werden abgelehnt. Der Aktivitätsverlauf bleibt erhalten. Das lässt sich in der Web-Console noch nicht rückgängig machen.",
+      "Beim Deaktivieren wird das Profil in Auswahllisten ausgeblendet und neue Sitzungen werden abgelehnt. Der Aktivitätsverlauf bleibt erhalten. Das lässt sich in der Web-App noch nicht rückgängig machen.",
     libraryAccessHeading: "Zugriff auf Bibliotheken",
     libraryAccessUnavailable: "Bibliotheken sind gerade nicht verfügbar.",
     libraryAccessRestricted: "Eingeschränkt",
-    libraryAccessRevealRequired: "Anzeigen erforderlich",
+    libraryAccessRevealRequired: "Zuerst Beschränkungen entsperren",
     libraryAccessSave: "Bibliothekszugriff speichern",
     libraryAccessSaveFailed: "Der Bibliothekszugriff wurde nicht gespeichert. Versuche es erneut.",
     libraryAccessRestrictedDropped:
@@ -159,11 +159,11 @@ export const profileDeviceStrings = {
     consoleProfilesDisable: "Desactivar",
     consoleProfilesDisableConfirm: "¿Desactivar este perfil?",
     consoleProfilesDisableEffect:
-      "Al desactivarlo, el perfil se oculta de los selectores y se rechazan las sesiones nuevas. Su historial de actividad se conserva. Todavía no se puede deshacer desde la Console web.",
+      "Al desactivarlo, el perfil se oculta de los selectores y se rechazan las sesiones nuevas. Su historial de actividad se conserva. Todavía no se puede deshacer desde la aplicación web.",
     libraryAccessHeading: "Acceso a bibliotecas",
     libraryAccessUnavailable: "Las bibliotecas no están disponibles ahora mismo.",
     libraryAccessRestricted: "Restringido",
-    libraryAccessRevealRequired: "Requiere revelar",
+    libraryAccessRevealRequired: "Desbloquea antes las restricciones",
     libraryAccessSave: "Guardar acceso a bibliotecas",
     libraryAccessSaveFailed: "No se guardó el acceso a las bibliotecas. Inténtalo de nuevo.",
     libraryAccessRestrictedDropped:
@@ -206,11 +206,11 @@ export const profileDeviceStrings = {
     consoleProfilesDisable: "Desativar",
     consoleProfilesDisableConfirm: "Desativar este perfil?",
     consoleProfilesDisableEffect:
-      "Ao desativar, o perfil some dos seletores e novas sessões são recusadas. O histórico de atividade é mantido. Ainda não é possível desfazer isso pelo Console web.",
+      "Ao desativar, o perfil some dos seletores e novas sessões são recusadas. O histórico de atividade é mantido. Ainda não é possível desfazer isso pelo aplicativo web.",
     libraryAccessHeading: "Acesso às bibliotecas",
     libraryAccessUnavailable: "As bibliotecas estão indisponíveis no momento.",
     libraryAccessRestricted: "Restrito",
-    libraryAccessRevealRequired: "Exige revelar",
+    libraryAccessRevealRequired: "Desbloqueie antes as restrições",
     libraryAccessSave: "Salvar acesso às bibliotecas",
     libraryAccessSaveFailed: "O acesso às bibliotecas não foi salvo. Tente novamente.",
     libraryAccessRestrictedDropped:

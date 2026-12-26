@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { collectFatalErrors } from "./lib/spec";
+import { collectFatalErrors, harnessState } from "./lib/spec";
 import { expect, test } from "./lib/test";
 
 // CORE-2468: the S/M/L poster size control on a library grid. Smaller sizes
@@ -24,6 +24,19 @@ async function gridColumns(page: Page): Promise<number> {
     (el) => getComputedStyle(el).gridTemplateColumns.split(" ").filter(Boolean).length,
   );
 }
+
+// The size roams with the Profile (CORE-2914), so a pick in this file would
+// reach every other worker's browser on the default Profile, and their Home and
+// grid goldens, while it runs. Pick on the worker's own Non Owner browser
+// instead: no other spec saves a poster size, so the default Profile's stays
+// unset. An external server (BEAMFALL_E2E_URL) has no Non Owner Profile seeded,
+// so there the worker's own default viewer stands in.
+test.use({
+  storageState: async ({ workerDeviceState }, use) => {
+    const device = harnessState().nonOwnerProfile ? "non-owner-viewer" : "viewer";
+    await use(await workerDeviceState(device));
+  },
+});
 
 test.describe("poster size", () => {
   // Auto-fill counts step at fixed widths, so pick one where Large, Medium and
@@ -102,6 +115,9 @@ test.describe("poster size", () => {
         await control.getByRole("button", { name: `${size} posters` }).click();
         await expect.poll(cardWidth, `${size} at ${viewport}px`).toBe(width);
       }
+      // Each screen keeps its own size (CORE-5010), so put this one back too.
+      await control.getByRole("button", { name: "Large posters" }).click();
+      await expect.poll(cardWidth).toBe(bySize.Large);
     }
     await page.setViewportSize({ width: 1240, height: 900 });
     await control.getByRole("button", { name: "Small posters" }).click();
@@ -155,20 +171,20 @@ test.describe("poster size", () => {
         return (
           r.url().includes("/graphql") &&
           body.includes("setClientPref") &&
-          body.includes("web.poster-size") &&
+          body.includes("web.poster-size.desktop") &&
           body.includes(`"${size}"`)
         );
       });
       const json = await res.json();
       expect(json.errors, JSON.stringify(json.errors)).toBeUndefined();
-      expect(json.data?.setClientPref?.key).toBe("web.poster-size");
+      expect(json.data?.setClientPref?.key).toBe("web.poster-size.desktop");
     };
     try {
       const saved = savePick("small");
       await page.getByRole("button", { name: "Small posters" }).click();
       await saved;
 
-      await page.evaluate(() => localStorage.removeItem("beamfall.posterSize"));
+      await page.evaluate(() => localStorage.removeItem("beamfall.posterSize.desktop"));
       await page.reload();
       await expect(page.getByRole("button", { name: "Small posters" })).toHaveAttribute(
         "aria-pressed",

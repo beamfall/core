@@ -175,16 +175,27 @@ func (s *Sessions) attachSharedGroupLocked(h *hlsSession, rung Rung, requested i
 	h.sharedGroup = g
 	leaderDir := g.leader.dir
 	h.dirMu.Lock()
+	changed := h.sharedDir != leaderDir
 	h.sharedDir = leaderDir
 	h.dirMu.Unlock()
+	if changed {
+		h.artifactVersion++
+	}
 	return g.leader
 }
 
 func (s *Sessions) registerSharedLeaderLocked(h *hlsSession, rung Rung) {
-	if h.sharedGroup != nil {
-		return
-	}
 	key, ok := s.sharedKeyFor(h, rung)
+	if old := h.sharedGroup; old != nil {
+		if ok && old.leader == h && old.key == key && s.sharedGroups[key] == old {
+			return
+		}
+		if old.leader == h {
+			s.dissolveSharedGroupLocked(old, h)
+		} else {
+			s.detachFromSharedGroupLocked(h)
+		}
+	}
 	if !ok {
 		return
 	}
@@ -203,6 +214,29 @@ func (s *Sessions) registerSharedLeaderLocked(h *hlsSession, rung Rung) {
 	h.sharedGroup = g
 }
 
+// dissolveSharedGroupLocked tears down g when its leader switches to a
+// different sharedEncoderKey (or stops being shareable) without promoting an
+// old-rung follower onto the leader's new encoder. Callers hold s.mu.
+func (s *Sessions) dissolveSharedGroupLocked(g *sharedGroup, keep *hlsSession) {
+	if s.sharedGroups[g.key] == g {
+		delete(s.sharedGroups, g.key)
+	}
+	g.leader = nil
+	for m := range g.leases {
+		delete(g.leases, m)
+		m.sharedGroup = nil
+		if m != keep {
+			m.dirMu.Lock()
+			hadSharedDir := m.sharedDir != ""
+			m.sharedDir = ""
+			m.dirMu.Unlock()
+			if hadSharedDir {
+				m.artifactVersion++
+			}
+		}
+	}
+}
+
 func (s *Sessions) detachFromSharedGroupLocked(h *hlsSession) {
 	g := h.sharedGroup
 	if g == nil {
@@ -211,8 +245,12 @@ func (s *Sessions) detachFromSharedGroupLocked(h *hlsSession) {
 	delete(g.leases, h)
 	h.sharedGroup = nil
 	h.dirMu.Lock()
+	hadSharedDir := h.sharedDir != ""
 	h.sharedDir = ""
 	h.dirMu.Unlock()
+	if hadSharedDir {
+		h.artifactVersion++
+	}
 	if g.leader == h {
 		// Try to promote an active follower so remaining viewers keep streaming.
 		var nextLeader *hlsSession
@@ -231,6 +269,16 @@ func (s *Sessions) detachFromSharedGroupLocked(h *hlsSession) {
 	} else if len(g.leases) == 0 {
 		delete(s.sharedGroups, g.key)
 	}
+}
+
+// cutoffDone returns the session's own cutoff channel, or nil when unset in
+// synthetic unit tests. Unlike session.scratch.cutoff, it stays open across
+// shared-encoder leader promotion.
+func (h *hlsSession) cutoffDone() <-chan struct{} {
+	if h == nil || h.cutoffCtx == nil {
+		return nil
+	}
+	return h.cutoffCtx.Done()
 }
 
 // promoteSharedLeaderLocked transfers running FFmpeg ownership, scratch dir,

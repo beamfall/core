@@ -92,7 +92,7 @@ describe("RenamePage", () => {
   });
 
   it("shows the server's refusal when renaming is disabled", async () => {
-    const refusal = "This workflow is disabled in Console → Optional features.";
+    const refusal = "This workflow is disabled in Server → Optional features.";
     vi.mocked(batchRenameManagedPaths).mockRejectedValueOnce(new ApiError(refusal, 200));
     const user = userEvent.setup();
     renderPage();

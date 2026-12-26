@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router";
+import { Link, MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   LibrarySummary,
@@ -28,6 +28,7 @@ import {
   withExperienceModeParam,
 } from "./experienceLens";
 import { LaunchLensOverlay } from "./LaunchLensOverlay";
+import { LibrarySidebar } from "./LibrarySidebar";
 import { ModeLensPill } from "./ModeLensPill";
 
 const mockSessionState = {
@@ -324,6 +325,58 @@ describe("ModeLensPill, URL routing, and LaunchLensOverlay", () => {
     await user.click(within(group).getByRole("button", { name: "All" }));
     expect(screen.getByTestId("mode")).toHaveTextContent("all");
     expect(screen.getByTestId("loc")).toHaveTextContent("/");
+  });
+
+  it("keeps a linked mode after moving to a page without ?mode", async () => {
+    const user = userEvent.setup();
+    mockSessionState.manifest = makeManifest(makeLibraries(true));
+
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/?mode=listen"]}>
+          <ExperienceLensProvider initialPlugins={makePlugins()}>
+            <Link to="/history">History</Link>
+            <LocationProbe />
+          </ExperienceLensProvider>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    expect(screen.getByTestId("mode")).toHaveTextContent("listen");
+    await user.click(screen.getByRole("link", { name: "History" }));
+    expect(screen.getByTestId("loc")).toHaveTextContent("/history");
+    expect(screen.getByTestId("mode")).toHaveTextContent("listen");
+    expect(setClientPref).not.toHaveBeenCalledWith("web.experience-last-mode", "listen");
+  });
+
+  it("keeps the open library in the sidebar when the mode leaves it out", () => {
+    const manifest = makeManifest(makeLibraries(true));
+    mockSessionState.manifest = manifest;
+    const films = manifest.navigation.find((node) => node.libraryID === "lib-films");
+    const music = manifest.navigation.find((node) => node.libraryID === "lib-music");
+    const sidebar = (activeNodeId: string) => (
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/?mode=listen"]}>
+          <ExperienceLensProvider initialPlugins={makePlugins()}>
+            <LibrarySidebar
+              id="side"
+              navigation={manifest.navigation}
+              libraries={manifest.libraries}
+              activeNodeId={activeNodeId}
+              collapsed={false}
+              drawer={false}
+              onNavigate={() => {}}
+            />
+          </ExperienceLensProvider>
+        </MemoryRouter>
+      </I18nProvider>
+    );
+
+    const away = render(sidebar(music?.id ?? ""));
+    expect(screen.queryByRole("link", { name: "Films" })).toBeNull();
+    away.unmount();
+    render(sidebar(films?.id ?? ""));
+    expect(screen.getByRole("link", { name: "Films" })).toHaveAttribute("aria-current", "page");
   });
 
   it("hides ModeLensPill when fewer than two modalities exist", () => {

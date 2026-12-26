@@ -2,6 +2,7 @@ import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
+  CollapsibleCard,
   EmptyState,
   ErrorState,
   Fieldset,
@@ -234,7 +235,13 @@ export function Plugins({
     () => (profiles.data ?? []).filter((profile) => !profile.disabled),
     [profiles.data],
   );
-  const libraryPlugins = useMemo(() => libraryPluginIDs(libraries.data), [libraries.data]);
+  // No key counts as needed until the Library read answers or fails, so a slow
+  // answer never opens the key list of a plugin no Library uses.
+  const libraryPlugins = useMemo(
+    () =>
+      libraries.data || libraries.failed ? libraryPluginIDs(libraries.data) : new Set<string>(),
+    [libraries.data, libraries.failed],
+  );
   const librariesByPlugin = useMemo(() => {
     const map = new Map<string, LibrarySummary[]>();
     for (const lib of libraries.data ?? []) {
@@ -507,18 +514,32 @@ function PluginCard({
       </div>
 
       {keys.length > 0 && (
-        <div className="border-t border-[var(--border-hairline)] px-4 pt-3">
-          <h3 className="m-0 text-sm font-semibold">{t("pluginKeysHeading")}</h3>
-          {missingKey && (
-            <p className="m-0 mt-1 text-dense leading-snug text-muted-foreground">
-              {t("pluginKeysLead")}
-            </p>
-          )}
-          <div className="divide-y divide-[var(--border-hairline)]">
-            {keys.map((key) => (
-              <ProviderKeyRow key={key.authRef} providerKey={key} onCredential={onCredential} />
-            ))}
-          </div>
+        <div className="border-t border-[var(--border-hairline)] px-4 py-1.5">
+          <CollapsibleCard
+            flush
+            level={3}
+            className="is-row"
+            title={t("pluginKeysHeading")}
+            lead={t("foldKeysSet", {
+              set: keys.filter((key) => key.status === "configured").length,
+              total: keys.length,
+            })}
+            defaultOpen={
+              missingKey ||
+              keys.some((key) => key.status === "invalid" || key.status === "unreadable")
+            }
+          >
+            {missingKey && (
+              <p className="m-0 mt-1 text-dense leading-snug text-muted-foreground">
+                {t("pluginKeysLead")}
+              </p>
+            )}
+            <div className="divide-y divide-[var(--border-hairline)]">
+              {keys.map((key) => (
+                <ProviderKeyRow key={key.authRef} providerKey={key} onCredential={onCredential} />
+              ))}
+            </div>
+          </CollapsibleCard>
         </div>
       )}
 
@@ -2196,6 +2217,7 @@ function toRegistrySourceInput(reg: PluginRegistrySourceInfo): PluginRegistrySou
     checksVersion: reg.checksVersion,
     allowThirdParty: reg.allowThirdParty,
     allowUnsigned: reg.allowUnsigned,
+    allowLocal: reg.allowLocal,
     enabled: reg.enabled,
   };
 }
@@ -2275,6 +2297,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
   const [newAuthorKey, setNewAuthorKey] = useState("");
   const [newAllowThirdParty, setNewAllowThirdParty] = useState(false);
   const [newAllowUnsigned, setNewAllowUnsigned] = useState(false);
+  const [newAllowLocal, setNewAllowLocal] = useState(false);
   const [fetchingKeys, setFetchingKeys] = useState(false);
   const [fetchKeysError, setFetchKeysError] = useState<string | null>(null);
   const [artifact, setArtifact] = useState("");
@@ -2299,7 +2322,11 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
       setActionFailed(false);
       return { regs, cat };
     } catch {
-      if (!signal?.aborted) setActionFailed(true);
+      if (!signal?.aborted) {
+        // A successful install may already have staged a change.
+        setCatalog(null);
+        setActionFailed(true);
+      }
       return null;
     } finally {
       if (!signal?.aborted) setLoading(false);
@@ -2367,7 +2394,9 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
     setFetchingKeys(true);
     setFetchKeysError(null);
     try {
-      const keys = await fetchPluginRegistryKeys(url);
+      const keys = newAllowLocal
+        ? await fetchPluginRegistryKeys(url, undefined, true)
+        : await fetchPluginRegistryKeys(url);
       if (keys.length === 0) {
         setFetchKeysError(t("pluginCatalogFetchKeysEmpty"));
         return;
@@ -2444,6 +2473,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
       authorKeys: parseRegistryPublicKeys(newAuthorKey),
       allowThirdParty: newAllowThirdParty,
       allowUnsigned: newAllowUnsigned,
+      allowLocal: newAllowLocal,
       enabled: true,
     };
     const existing = (registryConfig?.registries ?? [])
@@ -2461,6 +2491,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
       setNewAuthorKey("");
       setNewAllowThirdParty(false);
       setNewAllowUnsigned(false);
+      setNewAllowLocal(false);
       setFetchKeysError(null);
       await loadAll(true);
     } catch {
@@ -2732,6 +2763,13 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                   />
                   <span>{t("pluginCatalogAllowUnsigned")}</span>
                 </label>
+                <label className="flex items-center gap-1.5">
+                  <Checkbox
+                    checked={newAllowLocal}
+                    onCheckedChange={(checked) => setNewAllowLocal(checked === true)}
+                  />
+                  <span>{t("pluginCatalogAllowLocal")}</span>
+                </label>
               </div>
             </details>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2834,6 +2872,16 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                           {t("pluginCatalogInstall")}
                         </Button>
                       ))}
+                    {entry.updateAvailable && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy || loading}
+                        onClick={() => void installEntry(entry)}
+                      >
+                        {t("pluginCatalogUpdate")}
+                      </Button>
+                    )}
                     {(entry.installed || entry.staged) && (
                       <ConfirmButton
                         size="sm"
@@ -3089,7 +3137,7 @@ function PluginDiagnosticsPanel() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                    <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                       <span>outbound: {diag.outboundCalls}</span>
                       <span>state: {diag.stateOps}</span>
                       <span>extension: {diag.extensionCalls}</span>
@@ -3110,7 +3158,7 @@ function PluginDiagnosticsPanel() {
                           {logs.map((entry, idx) => (
                             <li
                               key={`${entry.timestamp}-${idx}`}
-                              className="flex flex-wrap items-baseline gap-2 font-mono text-[11px]"
+                              className="flex flex-wrap items-baseline gap-2 font-mono text-xs"
                             >
                               <span className="text-muted-foreground">{entry.timestamp}</span>
                               <StatusChip tone={diagnosticLogTone(entry.level)} dot={false}>

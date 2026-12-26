@@ -5,6 +5,7 @@ precision highp sampler2D;
 uniform sampler2D uImage;
 uniform sampler2D uPrev;
 #define IMG(x) texture(uImage,(x))
+#define IMG_BASE(x) textureLod(uImage,(x),0.0)
 #define IMGSIZE vec2(textureSize(uImage,0))
 #define PREV(x) texture(uPrev,(x))
 // SPDX-License-Identifier: AGPL-3.0-only
@@ -604,21 +605,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +640,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +758,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -890,7 +919,7 @@ float ptPath(float z) { return 7.0 * sin(z * 0.043) + 3.0 * sin(z * 0.097 + 1.3)
 
 vec3 ptAlbedo(vec2 xz, float imgA) {
     vec2 s = ptMirror(vec2(xz.x / (PT_L * imgA), 1.0 - xz.y / PT_L));
-    return max(IMG(s).rgb, vec3(0.0));
+    return max(IMG_BASE(s).rgb, vec3(0.0));  // The ray march exits per pixel, so no implicit gradients.
 }
 
 // Relief from the photo's brightness, read on a coarse lattice and blended
@@ -1023,9 +1052,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // minor contours stay in one warm palette family; index contours and the
     // beat's survey pulse carry the complementary accent
     vec3 minorCol = PTPAL(fract(ci * 0.37) * 0.22 + 0.05 + hueOff);
-    vec3 lineCol = mix(minorCol * (0.45 + 0.3 * u.level + 0.12 * bnd), accent * (1.0 + 0.3 * u.level + 0.15 * bnd), isIdx);
+    vec3 lineCol = mix(mix(minorCol * (0.45 + 0.3 * u.level + 0.12 * bnd), accent * (1.0 + 0.3 * u.level + 0.15 * bnd), isIdx), atLuma(accent, max(luma(mix(minorCol * (0.45 + 0.3 * u.level + 0.12 * bnd), accent * (1.0 + 0.3 * u.level + 0.15 * bnd), isIdx)), 1e-4)), 0.45 * osCalmBeat(u));
     vec3 pulseCol = accent * 1.4;
-    vec3 glowC = (lineCol + pulseCol * 1.2 * pulse) * line * (0.8 + 0.2 * u.level)
+    vec3 glowC = (lineCol + pulseCol * 1.2 * pulse) * line * (0.8 + 0.2 * u.level + 0.45 * osCalmBeat(u))
                + pulseCol * pulse * 0.03;
 
     if (!hit && !onWater) {
@@ -1066,7 +1095,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
     if (hit || onWater) col = mix(col, fogCol, fogAmt);
     // the horizon breathes with the bass
-    col += mix(PTPAL(0.4 + hueOff), PTPAL(0.08 + hueOff), 0.65) * exp(-abs(rd.y + 0.02) * 30.0) * (0.06 + 0.04 * u.level);
+    col += mix(PTPAL(0.4 + hueOff), PTPAL(0.08 + hueOff), 0.65) * exp(-abs(rd.y + 0.02) * 30.0) * (0.06 + 0.04 * u.level + 0.08 * osCalmBeat(u));
     col *= 0.45 + 0.55 * (1.0 - smoothstep(0.6, 2.2, length(p)));
     return col; // LINEAR HDR — post chain tonemaps
 }

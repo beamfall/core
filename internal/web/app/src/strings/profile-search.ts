@@ -2,8 +2,7 @@ export const profileSearchStrings = {
   en: {
     // Profile Settings (ADR-0082 — viewer-resident, self-service per-Profile prefs).
     settingsTitle: "Profile settings",
-    settingsLead:
-      "Preferences for this profile on this device. Settings for the whole server are in the Console.",
+    settingsLead: "Preferences for this profile. Settings for the whole server are under Server.",
     settingsPlaybackHeading: "Playback",
     settingsAutoSkipHeading: "Auto-skip",
     settingsAutoSkipLead: "Automatically skip these segments instead of showing a skip button.",
@@ -61,7 +60,7 @@ export const profileSearchStrings = {
   fr: {
     settingsTitle: "Paramètres du profil",
     settingsLead:
-      "Préférences de ce profil sur cet appareil. Les réglages de tout le serveur se trouvent dans la Console.",
+      "Préférences de ce profil. Les réglages de tout le serveur se trouvent sous Serveur.",
     settingsPlaybackHeading: "Lecture",
     settingsAutoSkipHeading: "Saut automatique",
     settingsAutoSkipLead: "Sauter automatiquement ces segments au lieu d’afficher un bouton.",
@@ -119,7 +118,7 @@ export const profileSearchStrings = {
   de: {
     settingsTitle: "Profileinstellungen",
     settingsLead:
-      "Einstellungen für dieses Profil auf diesem Gerät. Einstellungen für den gesamten Server findest du in der Console.",
+      "Einstellungen für dieses Profil. Einstellungen für den gesamten Server findest du unter „Server“.",
     settingsPlaybackHeading: "Wiedergabe",
     settingsAutoSkipHeading: "Automatisch überspringen",
     settingsAutoSkipLead:
@@ -178,8 +177,7 @@ export const profileSearchStrings = {
   },
   es: {
     settingsTitle: "Ajustes del perfil",
-    settingsLead:
-      "Preferencias de este perfil en este dispositivo. Los ajustes de todo el servidor están en la Console.",
+    settingsLead: "Preferencias de este perfil. Los ajustes de todo el servidor están en Servidor.",
     settingsPlaybackHeading: "Reproducción",
     settingsAutoSkipHeading: "Omisión automática",
     settingsAutoSkipLead:
@@ -239,7 +237,7 @@ export const profileSearchStrings = {
   pt: {
     settingsTitle: "Configurações do perfil",
     settingsLead:
-      "Preferências deste perfil neste dispositivo. As configurações de todo o servidor ficam no Console.",
+      "Preferências deste perfil. As configurações de todo o servidor ficam em Servidor.",
     settingsPlaybackHeading: "Reprodução",
     settingsAutoSkipHeading: "Pular automaticamente",
     settingsAutoSkipLead:

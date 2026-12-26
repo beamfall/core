@@ -194,6 +194,8 @@ func (h *Handler) applyOfflineEngagement(ctx context.Context, scope auth.Scope, 
 	case outcome.Erased:
 		// Terminal like every status: the client drops the event (CORE-3838).
 		return offlineEngagementRejected, "played before this history was erased", nil
+	case outcome.HistoryOff:
+		return offlineEngagementRejected, "this Library keeps no watch history", nil
 	}
 	if outcome.BecameWatched && h.watchedObserver != nil {
 		// The scrobble carries when the play happened, not when it was

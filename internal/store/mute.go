@@ -700,8 +700,8 @@ func entitiesRelatingMedia(ctx context.Context, relations *sql.DB, media []Media
 // explicit positive signal for the Profile strong enough to override a broad
 // category Mute: a Favorite (media_favorite) or active
 // continue-watching (an in-progress playback_progress row past the resume
-// floor). Both live in the events DB. Collection membership is the third named
-// signal but is not server-resolvable in the current schema (see
+// floor, and not a Channel's, as in inProgressItemsSQL). Both live in the
+// events DB. Collection membership is the third named signal but is not server-resolvable in the current schema (see
 // applyMuteFilterLocked) and is therefore not consulted.
 func (s *Store) positiveSignalMediaLocked(ctx context.Context, profileID ProfileID, filter LibraryFilter, media []MediaID) (map[MediaID]bool, error) {
 	out := map[MediaID]bool{}
@@ -746,7 +746,7 @@ func (s *Store) positiveSignalMediaLocked(ctx context.Context, profileID Profile
 		}
 		cwRows, err := s.eventsR.QueryContext(ctx, `
 			SELECT media_id FROM playback_progress
-			WHERE profile_id = ? AND watched = 0 AND position_seconds >= ?
+			WHERE profile_id = ? AND watched = 0 AND position_seconds >= ? AND channel_context = 0
 			  AND media_id IN (`+joinComma(placeholders)+`)
 		`, cwArgs...)
 		if err != nil {

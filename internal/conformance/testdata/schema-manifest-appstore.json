@@ -1905,6 +1905,11 @@
     "tier": "admin"
   },
   {
+    "field": "setlibraryfollowexternalsymlinks",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "setlibrarypreviewclips",
     "effect": "write",
     "tier": "admin"
@@ -1921,6 +1926,11 @@
   },
   {
     "field": "setlibraryshowonhome",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
+    "field": "setlibrarywatchhistory",
     "effect": "write",
     "tier": "admin"
   },

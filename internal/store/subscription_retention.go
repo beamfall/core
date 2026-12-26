@@ -124,6 +124,9 @@ func (s *Store) reconcileSubscriptionSeenPaths(ctx context.Context) (int, int, e
 	if err := repairLegacyFeedCatalogue(ctx, tx); err != nil {
 		return 0, 0, err
 	}
+	if err := reconcileSubscriptionFeedOrigins(ctx, tx); err != nil {
+		return 0, 0, err
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, 0, err
 	}
@@ -182,6 +185,52 @@ func repairLegacyFeedCatalogue(ctx context.Context, tx *sql.Tx) error {
 	}
 	for _, entry := range identities {
 		if err := repairLegacyFeedIdentity(ctx, tx, entry.subscriptionID, entry.guid, entry.mediaID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func reconcileSubscriptionFeedOrigins(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT m.id, sub.library_id, sub.feed_url
+		FROM subscription_entry se
+		JOIN subscription sub ON sub.id = se.subscription_id
+		JOIN media m ON m.id = se.media_id AND m.library_id = sub.library_id AND m.trashed_at_ms IS NULL
+		WHERE sub.feed_url <> ''
+		UNION
+		SELECT DISTINCT mf.media_id, sub.library_id, sub.feed_url`+liveSubscriptionReceipts+` AND sub.feed_url <> ''`)
+	if err != nil {
+		return err
+	}
+	type mediaOrigin struct {
+		mediaID   MediaID
+		libraryID LibraryID
+		feedURL   string
+	}
+	var origins []mediaOrigin
+	for rows.Next() {
+		var row mediaOrigin
+		if err := rows.Scan(&row.mediaID, &row.libraryID, &row.feedURL); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		origins = append(origins, row)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, row := range origins {
+		origin := feedOriginExternalID(row.libraryID, row.feedURL)
+		if origin == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO media_external_id(media_id, scheme, value) VALUES (?, ?, ?)
+		`, row.mediaID, subscriptionFeedOriginScheme, origin); err != nil {
 			return err
 		}
 	}

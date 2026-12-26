@@ -30,6 +30,7 @@ import (
 
 // Handler serves media-byte routes.
 type Handler struct {
+	OpenOrigin            func(context.Context, store.LibraryID, store.MediaFile, func() bool) (io.ReadSeekCloser, error)
 	store                 *store.Store
 	auth                  *auth.Service
 	tokens                *streamtoken.Service
@@ -1348,7 +1349,7 @@ func (h *Handler) HLS(w http.ResponseWriter, r *http.Request) {
 	if ended() {
 		return
 	}
-	if err != nil {
+	if err != nil || strings.HasPrefix(file.Path, "origin://") {
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
 	}
@@ -1664,12 +1665,13 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
+	nonCacheable := library.Encrypted || library.IsRestricted
 	var opened openedArtwork
 	var encryptedObjectID string
 	var served string
 	var version string
 	var versionOK bool
-	if !library.Encrypted {
+	if !nonCacheable {
 		if resolved, ok := h.artwork.ResolveSlot(artMedia.ID, slot); ok {
 			served = resolved
 			version, versionOK = h.artwork.ArtworkVersion(artMedia.ID, served)
@@ -1720,11 +1722,12 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 		}
 		opened.reader = bytes.NewReader(plain)
 	}
+	if nonCacheable {
+		w.Header().Set("Cache-Control", "no-store")
+		opened.serve(w, r)
+		return
+	}
 	if !artworkNotModified(w, r, version, versionOK) {
-		if library.Encrypted {
-			opened.serve(w, r)
-			return
-		}
 		h.serveAndCacheArtwork(w, r, "media", string(artMedia.ID), served, bucket, version, versionOK, opened)
 	}
 }
@@ -1795,8 +1798,9 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
+	nonCacheable := library.Encrypted || library.IsRestricted
 	version, versionOK := h.artwork.EntityArtworkVersion(store.EntityID(entityID), served)
-	if !library.Encrypted {
+	if !nonCacheable {
 		if validators := r.Header.Values("If-None-Match"); len(validators) != 0 && r.URL.Query().Get("v") != "" {
 			if artworkIfNoneMatchShortCircuit(w, r, validators, version, versionOK) {
 				return
@@ -1822,11 +1826,22 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	if !artworkNotModified(w, r, version, versionOK) {
+	if nonCacheable {
+		w.Header().Set("Cache-Control", "no-store")
 		if library.Encrypted {
 			h.serveArtworkFile(w, r, library, path, "artwork/entity/"+entityID+"/"+served+"/"+bucket)
 			return
 		}
+		opened, err := openArtwork(path)
+		if err != nil {
+			http.Error(w, "unknown artwork", http.StatusNotFound)
+			return
+		}
+		defer opened.file.Close()
+		opened.serve(w, r)
+		return
+	}
+	if !artworkNotModified(w, r, version, versionOK) {
 		opened, err := openArtwork(path)
 		if err != nil {
 			http.Error(w, "unknown artwork", http.StatusNotFound)
@@ -2289,6 +2304,37 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	if ct := directMediaContentType(container, file.Path); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
+	if strings.HasPrefix(file.Path, "origin://") {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if leased || partRequest || library.Encrypted || media.Class == store.MediaClassImage || h.OpenOrigin == nil || directMediaContentType("", file.Path) == "" {
+			http.Error(w, "media unavailable", http.StatusNotFound)
+			return
+		}
+		if h.hls != nil && media.DurationSeconds > 0 {
+			release, ok := h.hls.ReserveDirect(string(grant.SessionID)+"/"+string(mediaID), file.SizeBytes/int64(media.DurationSeconds)*8)
+			if !ok {
+				http.Error(w, "playback capacity reached", http.StatusServiceUnavailable)
+				return
+			}
+			defer release()
+		}
+		body, err := h.OpenOrigin(r.Context(), media.LibraryID, file, func() bool {
+			_, fresh, err := h.verifyMediaGrant(r.Context(), token, streamtoken.TargetMediaDirect)
+			if err != nil || (h.sealed != nil && h.sealed(media.LibraryID)) {
+				return false
+			}
+			// An open range can outlive a Profile's Library grant.
+			current, err := h.store.Media(r.Context(), mediaID, fresh.PlaybackFilter())
+			return err == nil && current.LibraryID == media.LibraryID
+		})
+		if err != nil {
+			http.Error(w, "origin unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		defer body.Close()
+		serveOriginContent(w, r, filepath.Base(file.Path), file.ModTime, body)
+		return
+	}
 	// The cataloged file, primary or Part, is opened through a descriptor on the
 	// trusted root that holds it and bound to the regular file it resolved, so
 	// no directory on the catalog path can be swapped for a link that leads out
@@ -2346,7 +2392,7 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	// reading, so that path keeps the per-read context check as well.
 	var body io.ReadSeeker = f
 	if stripMeta {
-		stripped, ok := strippedPhoto(w, f, info.Size(), f, photoStripper(file))
+		stripped, ok := strippedPhoto(w, f, info.Size(), photoStripper(file))
 		if !ok {
 			return
 		}
@@ -2371,18 +2417,19 @@ func photoStripper(file store.MediaFile) func(io.ReaderAt, int64) (*photometa.Vi
 }
 
 // strippedPhoto returns the media in src with its location and device metadata
-// removed (CORE-3805, CORE-4303), or fallback for a format photometa serves
-// unchanged. A recognised container that does not parse is refused rather than
-// served with its metadata; ok is false once that reply is written.
-func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, fallback io.ReadSeeker, strip func(io.ReaderAt, int64) (*photometa.View, error)) (io.ReadSeeker, bool) {
+// removed (CORE-3805, CORE-4303, CORE-5045). A recognised container that does
+// not parse or an unstrippable/unrecognised format (nil view) fails closed
+// rather than serving raw bytes with metadata; ok is false once that reply is
+// written.
+func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, strip func(io.ReaderAt, int64) (*photometa.View, error)) (io.ReadSeeker, bool) {
 	view, err := strip(src, size)
-	if err != nil {
+	if err != nil || view == nil {
+		if err == nil {
+			err = photometa.ErrUnsupported
+		}
 		slog.Debug("photo metadata strip refused", "error", err)
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return nil, false
-	}
-	if view == nil {
-		return fallback, true
 	}
 	return view, true
 }
@@ -2411,7 +2458,7 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 				return
 			}
 			var ok bool
-			if body, ok = strippedPhoto(w, src, size, plain, photoStripper(file)); !ok {
+			if body, ok = strippedPhoto(w, src, size, photoStripper(file)); !ok {
 				return
 			}
 		}
@@ -2435,7 +2482,7 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 	var body io.ReadSeeker = bytes.NewReader(plain)
 	if stripMeta {
 		var ok bool
-		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), body, photoStripper(file)); !ok {
+		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), photoStripper(file)); !ok {
 			return
 		}
 	}

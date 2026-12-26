@@ -1,14 +1,24 @@
 import { Play, Plus, Search, X } from "lucide-react";
-import { type FormEvent, Fragment, useEffect, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { local, memberKey } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import { type PartySession, partyAdd } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
+import { useHideChanges } from "../actions";
 import { karaokeInitial } from "../lib/karaoke";
 import {
   DEFAULT_BROWSE_STATE,
@@ -16,10 +26,18 @@ import {
   LIBRARY_BROWSE_PAGE,
   type LibraryBrowseState,
   type LibraryItemsField,
-  type LibraryItemsLetter,
   limitBrowseQuery,
 } from "../lib/libraryBrowse";
 import { mediaPath } from "../lib/mediaAddress";
+import {
+  resumeAt,
+  type SongCatalog,
+  type SongLetter,
+  type SongPage,
+  type SongStep,
+  songsRemoved,
+  SONG_WINDOW_PAGES as WINDOW_PAGES,
+} from "../lib/mergedSongbook";
 import { formatClockTime } from "../lib/transport";
 import type { RunPartyOp } from "../party/usePartyHost";
 import { LibraryLetterRail } from "./LibraryLetterRail";
@@ -70,22 +88,53 @@ function browseState(sort: SongSort, query: string): LibraryBrowseState {
   return { ...DEFAULT_BROWSE_STATE, query, sort: "title", direction: "asc" };
 }
 
+type LoadedPage = { start: number; page: SongPage };
 interface SongWindow {
+  pages: LoadedPage[];
+  estimated: boolean;
+  /** The page read last. */
+  latest: SongPage;
+
   /** Offset of the first loaded song in the whole result. */
   start: number;
   items: SourceItem[];
   total: number;
-  letters: LibraryItemsLetter[];
+  letters: SongLetter[];
+}
+
+/** A jump under way. `letters` is the picked letter and those after it, until checked. */
+type Jump = { offset: number; focusItem: boolean; letters?: string[] };
+
+// The library can shrink or grow after the rail read its offsets. The picked
+// letter may have moved, or gone: then the next one left, else the last, stands in.
+function findLetter(letters: SongLetter[], wanted: string[]) {
+  for (const letter of wanted) {
+    const entry = letters.find((e) => e.letter === letter);
+    if (entry) return entry;
+  }
+  return letters.at(-1);
 }
 
 // The app header's height: a row tucked under it is not "showing".
 const STICKY_TOP = 72;
+function firstVisibleSong(rows: ArrayLike<HTMLElement>) {
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (rows[mid].getBoundingClientRect().bottom > STICKY_TOP) high = mid;
+    else low = mid + 1;
+  }
+  return rows[low];
+}
 
 export function KaraokeSongbook({
+  catalog,
   libraryID,
   session,
   run,
 }: {
+  catalog?: SongCatalog;
   libraryID: string;
   /** The live party, null when none, undefined while it loads. */
   session: PartySession | null | undefined;
@@ -100,7 +149,16 @@ export function KaraokeSongbook({
   const searchID = useId();
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<SongSort>("artist");
+  const [selectedSort, setSort] = useState<SongSort>("artist");
+  const supportsPlaySort = catalog?.supportsPlaySort ?? true;
+  const supported = (value: SongSort) =>
+    value === "plays"
+      ? supportsPlaySort
+      : value === "added"
+        ? catalog?.supportsAddedSort !== false
+        : true;
+  const sort = supported(selectedSort) ? selectedSort : "artist";
+  const [choosing, choose] = useState<string>();
   const [result, setResult] = useState<SongWindow | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -119,7 +177,7 @@ export function KaraokeSongbook({
     null,
   );
   const loadRef = useRef<AbortController | null>(null);
-  const focusOffsetRef = useRef<number | null>(null);
+  const jumpRef = useRef<Jump | null>(null);
 
   const artistOf = (item: SourceItem) =>
     item.subtitle ? displayString(item.subtitle, displayLocale) : "";
@@ -146,14 +204,50 @@ export function KaraokeSongbook({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  function load(offset: number, mode: "replace" | "append" | "prepend") {
+  const anchor = useRef<{ element: HTMLElement; top: number; reset: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    anchor.current = null;
+    if (!saved?.element.isConnected) {
+      // A reload can leave out the song that was showing: start from its first one.
+      if (saved?.reset)
+        listRef.current?.querySelector("li[data-offset]")?.scrollIntoView({ block: "start" });
+      return;
+    }
+    const delta = saved.element.getBoundingClientRect().top - saved.top;
+    if (!delta) return;
+    let parent = saved.element.parentElement;
+    while (parent && parent !== document.body) {
+      if (
+        /auto|scroll/.test(getComputedStyle(parent).overflowY) &&
+        parent.scrollHeight > parent.clientHeight
+      ) {
+        parent.scrollTop += delta;
+        return;
+      }
+      parent = parent.parentElement;
+    }
+    window.scrollBy(0, delta);
+  }, [result]);
+  function load(offset: number, mode: "replace" | "append" | "prepend", recovering = false) {
     loadRef.current?.abort();
     const controller = new AbortController();
     loadRef.current = controller;
+    if (mode !== "replace") jumpRef.current = null;
     setBusy(true);
     const limit = LIBRARY_BROWSE_PAGE;
     const start = mode === "prepend" ? Math.max(0, offset - limit) : offset;
-    fetchLibraryItems(
+    const edge =
+      mode === "prepend"
+        ? result?.pages[0].page.cursor?.before
+        : mode === "append"
+          ? result?.pages.at(-1)?.page.cursor?.after
+          : undefined;
+    const step: SongStep | undefined = edge
+      ? { at: edge, back: mode === "prepend", from: result?.latest }
+      : undefined;
+    const read: SongCatalog["read"] = catalog?.read ?? fetchLibraryItems;
+    read(
       {
         libraryID,
         state: browseState(sort, query),
@@ -164,46 +258,106 @@ export function KaraokeSongbook({
         offset: start,
       },
       controller.signal,
+      step,
     )
       .then((page) => {
         if (controller.signal.aborted) return;
+        const jump = jumpRef.current;
+        if (mode === "replace" && jump?.letters) {
+          const entry = findLetter(page.letters, jump.letters);
+          const now = entry?.offset ?? 0;
+          // Combined libraries can shift against each other and leave the sum as it was.
+          const before = page.cursor?.before;
+          const moved = !!before && !!entry?.at?.some((n, i) => n !== before[i]);
+          // Check once, so a library that keeps changing cannot hold up the jump.
+          jumpRef.current = { offset: now, focusItem: jump.focusItem };
+          if (now !== offset || moved) {
+            load(now, "replace");
+            return;
+          }
+        }
+        // Songs were removed, so the loaded ones may no longer meet this page.
+        const removed = result && !catalog && mode !== "replace" ? songsRemoved(result, page) : 0;
+        if (removed) {
+          load(resumeAt(offset, removed), "replace", true);
+          return;
+        }
+        const reset = recovering || !!page.reset;
         setFailed(false);
         if (mode === "replace") {
           setFields(page.facets.fields ?? []);
           if (!filtered && !query) setLibrarySongs({ libraryID, total: page.total });
         }
-        setResult((current) => {
-          if (mode === "replace" || !current) {
-            return { start, items: page.items, total: page.total, letters: page.letters };
-          }
-          return mode === "append"
-            ? { ...current, items: [...current.items, ...page.items], total: page.total }
-            : { ...current, start, items: [...page.items, ...current.items], total: page.total };
+        if (
+          result &&
+          (reset ||
+            mode === "prepend" ||
+            (mode === "append" && result.pages.length === WINDOW_PAGES))
+        ) {
+          const rows = listRef.current?.querySelectorAll<HTMLElement>("li[data-offset]");
+          const element = rows && firstVisibleSong(rows);
+          if (element)
+            anchor.current = { element, top: element.getBoundingClientRect().top, reset };
+        }
+        const loaded = { page, start: page.cursor?.before.reduce((n, v) => n + v, 0) ?? start };
+        const pages =
+          !result || mode === "replace" || reset
+            ? [loaded]
+            : mode === "append"
+              ? [...result.pages, loaded].slice(-WINDOW_PAGES)
+              : [loaded, ...result.pages].slice(0, WINDOW_PAGES);
+        setResult({
+          pages,
+          start: pages[0].start,
+          items: pages.flatMap((p) => p.page.items),
+          letters: page.letters,
+          total: page.total,
+          estimated: !!page.cursor?.estimated,
+          latest: page,
         });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
+        if (controller.signal.aborted) return;
+        jumpRef.current = null;
+        setFailed(true);
       })
       .finally(() => {
         if (loadRef.current === controller) setBusy(false);
       });
   }
 
-  // A new search or order starts the result over from the top.
+  // A combined catalog is replaced when hides change, which starts it over already.
+  const hideChanges = useHideChanges();
+  const hides = catalog ? 0 : hideChanges;
+  // A new search or order starts the result over from the top, as does a changed hide.
   useEffect(() => {
+    jumpRef.current = null;
     setResult(null);
     setAdding(null);
     load(0, "replace");
     return () => loadRef.current?.abort();
-  }, [libraryID, query, sort, filters, retry]);
+  }, [catalog, libraryID, query, sort, filters, retry, hides]);
 
-  const end = result ? result.start + result.items.length : 0;
-  const more = result !== null && end < result.total;
+  const tail = result?.pages.at(-1);
+  const end = tail
+    ? (tail.page.cursor?.after.reduce((n, v) => n + v, 0) ?? tail.start + tail.page.items.length)
+    : 0;
+  const more =
+    result !== null &&
+    (tail?.page.cursor?.more ?? (end < result.total && !!tail?.page.items.length));
 
   // The next page loads as the end of the list comes into view.
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel || !more || busy || failed || typeof IntersectionObserver === "undefined") return;
+    if (
+      !tail?.page.items.length ||
+      !sentinel ||
+      !more ||
+      busy ||
+      failed ||
+      typeof IntersectionObserver === "undefined"
+    )
+      return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) load(end, "append");
@@ -214,16 +368,15 @@ export function KaraokeSongbook({
     return () => observer.disconnect();
   }, [more, busy, failed, end]);
 
-  // After a letter jump, the first song of that letter takes the focus once it lands.
-  useEffect(() => {
-    const offset = focusOffsetRef.current;
-    if (offset === null || !result) return;
-    const row = listRef.current?.querySelector<HTMLElement>(`[data-offset="${offset}"]`);
-    if (!row) return;
-    focusOffsetRef.current = null;
-    row.scrollIntoView({ block: "start" });
-    row.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-  });
+  // Scrubbing keeps focus on the rail. Keyboard selection moves it to the song.
+  useLayoutEffect(() => {
+    const jump = jumpRef.current;
+    if (!jump || !result || result.start !== jump.offset) return;
+    jumpRef.current = null;
+    const row = listRef.current?.querySelector<HTMLElement>("li[data-offset]");
+    row?.scrollIntoView({ block: "start" });
+    if (jump.focusItem) row?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+  }, [result]);
 
   // The rail highlights the letter of the first song showing below the sticky
   // header, so it follows the scroll rather than the loaded window's start.
@@ -237,14 +390,8 @@ export function KaraokeSongbook({
     const rows = listRef.current?.querySelectorAll<HTMLElement>("li[data-offset]") ?? [];
     const measure = () => {
       frame = 0;
-      let low = 0;
-      let high = rows.length;
-      while (low < high) {
-        const mid = (low + high) >> 1;
-        if (rows[mid].getBoundingClientRect().bottom > STICKY_TOP) high = mid;
-        else low = mid + 1;
-      }
-      setTopOffset(low < rows.length ? Number(rows[low].dataset.offset) : null);
+      const row = firstVisibleSong(rows);
+      setTopOffset(row ? Number(row.dataset.offset) : null);
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
@@ -261,7 +408,20 @@ export function KaraokeSongbook({
 
   function jump(offset: number, focusItem: boolean) {
     if (!result) return;
-    if (offset >= result.start && offset < end) {
+    // Offsets from the newest page fit the rows on screen only if the library
+    // held still while they loaded.
+    const index = JSON.stringify([result.total, result.letters]);
+    const steady = result.pages.every(
+      ({ page }) => JSON.stringify([page.total, page.letters]) === index,
+    );
+    if (!catalog && steady && offset >= result.start && offset < end) {
+      if (jumpRef.current) {
+        // This pick replaces the jump still loading.
+        jumpRef.current = null;
+        loadRef.current?.abort();
+        loadRef.current = null;
+        setBusy(false);
+      }
       const row = listRef.current?.querySelector<HTMLElement>(`[data-offset="${offset}"]`);
       row?.scrollIntoView({ block: "start" });
       if (focusItem) row?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
@@ -269,7 +429,8 @@ export function KaraokeSongbook({
     }
     // The current window stays up until the jump lands, so the letter rail
     // keeps its focus.
-    focusOffsetRef.current = focusItem ? offset : null;
+    const letters = result.letters.filter((e) => e.offset >= offset).map((e) => e.letter);
+    jumpRef.current = { offset, focusItem, letters };
     load(offset, "replace");
   }
 
@@ -283,10 +444,12 @@ export function KaraokeSongbook({
   // letter follows its sort title, so that order looks it up in the index, as
   // does an artist initial the index spells differently.
   const topItem = result?.items[(topOffset ?? result.start) - result.start];
-  const indexLetter = result
-    ? (result.letters.findLast((entry) => entry.offset <= (topOffset ?? result.start))?.letter ??
-      null)
-    : null;
+  const indexLetter =
+    (topItem && catalog?.letter?.(topItem)) ??
+    (result
+      ? (result.letters.findLast((entry) => entry.offset <= (topOffset ?? result.start))?.letter ??
+        null)
+      : null);
   const artistLetter = topItem && artistOf(topItem) ? karaokeInitial(artistOf(topItem)) : null;
   const currentLetter = !grouped
     ? indexLetter
@@ -349,6 +512,7 @@ export function KaraokeSongbook({
       </form>
       <div className="bf-songbook-bar">
         <p className="bf-songbook-count" aria-live="polite">
+          {result?.estimated && "≥ "}
           {result
             ? query || filtered
               ? t("karaokeMatchCount", { count: result.total })
@@ -357,7 +521,7 @@ export function KaraokeSongbook({
         </p>
         <fieldset className="bf-songbook-sorts">
           <legend className="sr-only">{t("karaokeSortLabel")}</legend>
-          {SORTS.map((option) => (
+          {SORTS.filter((option) => supported(option.value)).map((option) => (
             <button
               key={option.value}
               type="button"
@@ -436,6 +600,19 @@ export function KaraokeSongbook({
               {result.items.map((item, index) => {
                 const offset = result.start + index;
                 const previous = index > 0 ? result.items[index - 1] : undefined;
+                const copy = catalog?.copy(item);
+                const choices = catalog?.choices?.(item);
+                const hostID = copy
+                  ? copy.member.source === local
+                    ? copy.member.id
+                    : undefined
+                  : catalog
+                    ? undefined
+                    : libraryID;
+                const canAdd = !!hostID && !!session?.libraryIDs.includes(hostID) && !item.locked;
+                const rowKey = copy
+                  ? JSON.stringify([copy.member.source, copy.member.id, item.id])
+                  : item.id;
                 const heading = headingOf(item);
                 const letter = karaokeInitial(heading);
                 const newLetter =
@@ -445,7 +622,7 @@ export function KaraokeSongbook({
                   (!previous ||
                     artistOf(previous).toLocaleLowerCase() !== heading.toLocaleLowerCase());
                 return (
-                  <Fragment key={item.id}>
+                  <Fragment key={rowKey}>
                     {newLetter && (
                       <li className="bf-songbook-letter" aria-hidden>
                         {letter}
@@ -460,12 +637,50 @@ export function KaraokeSongbook({
                       item={item}
                       offset={offset}
                       artist={sort === "artist" ? "" : artistOf(item)}
-                      canAdd={partyHere && !item.locked}
-                      adding={adding === item.id}
-                      onPlay={() => navigate(mediaPath("watch", item.id))}
-                      onToggleAdd={() => setAdding((id) => (id === item.id ? null : item.id))}
+                      canAdd={canAdd}
+                      canPlay={
+                        choices
+                          ? choices.length > 0
+                          : !catalog ||
+                            (!!copy &&
+                              (copy.member.source === local ||
+                                copy.member.mode === "direct" ||
+                                copy.member.mode === "fallback"))
+                      }
+                      adding={adding === rowKey}
+                      onPlay={() => {
+                        if (!catalog) return navigate(mediaPath("watch", item.id));
+                        if (choices && choices.length > 1)
+                          return choose((old) => (old === rowKey ? undefined : rowKey));
+                        catalog.play(choices?.[0]?.item ?? item);
+                      }}
+                      onToggleAdd={() => setAdding((id) => (id === rowKey ? null : rowKey))}
                     >
-                      {adding === item.id && session && (
+                      {catalog && choosing === rowKey && choices && choices.length > 1 && (
+                        <div className="flex flex-wrap gap-2">
+                          {choices.map(({ member, item: choice }) => {
+                            const source =
+                              (member.source === local ? t("circleDevelopment") : member.source) +
+                              " · " +
+                              member.title;
+                            return (
+                              <Button
+                                key={memberKey(member)}
+                                variant="outline"
+                                size="sm"
+                                aria-label={t("circlePlayFrom", { title: item.title, source })}
+                                onClick={() => {
+                                  choose(undefined);
+                                  catalog.play(choice);
+                                }}
+                              >
+                                {source}
+                              </Button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {canAdd && adding === rowKey && session && (
                         <SingerPicker
                           session={session}
                           onCancel={() => setAdding(null)}
@@ -474,7 +689,7 @@ export function KaraokeSongbook({
                               () => partyAdd({ mediaID: item.id, ...who }),
                               t("partyHostAdded", { title: item.title }),
                             );
-                            if (ok) setAdding((id) => (id === item.id ? null : id));
+                            if (ok) setAdding((id) => (id === rowKey ? null : id));
                           }}
                         />
                       )}
@@ -515,6 +730,7 @@ function SongRow({
   offset,
   artist,
   canAdd,
+  canPlay,
   adding,
   onPlay,
   onToggleAdd,
@@ -525,6 +741,7 @@ function SongRow({
   /** Shown under the title when no artist heading names it. */
   artist: string;
   canAdd: boolean;
+  canPlay: boolean;
   adding: boolean;
   onPlay: () => void;
   onToggleAdd: () => void;
@@ -544,7 +761,7 @@ function SongRow({
           <Button
             variant="ghost"
             size="sm"
-            disabled={item.locked}
+            disabled={item.locked || !canPlay}
             aria-label={t("karaokePlaySong", { title: item.title })}
             onClick={onPlay}
           >

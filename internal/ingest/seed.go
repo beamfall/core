@@ -480,6 +480,8 @@ func (m *seedMatch) counts() (strong, matched, duplicates int) {
 func matchGroup(group []seedFile, feed *seedFeed) *seedMatch {
 	match := &seedMatch{feed: feed, files: group, picks: make([]seedPick, len(group))}
 	byGUID := map[string]int{}
+	// A host that names every file alike (".../42/media.mp3") says nothing by
+	// name, so a name several entries share maps to none of them (-1).
 	byName := map[string]int{}
 	byTitle := map[string][]int{}
 	for i, entry := range feed.entries {
@@ -487,7 +489,9 @@ func matchGroup(group []seedFile, feed *seedFeed) *seedMatch {
 			byGUID[entry.GUID] = i
 		}
 		if name := enclosureName(entry.EnclosureURL); name != "" {
-			if _, ok := byName[name]; !ok {
+			if _, ok := byName[name]; ok {
+				byName[name] = -1
+			} else {
 				byName[name] = i
 			}
 		}
@@ -499,7 +503,7 @@ func matchGroup(group []seedFile, feed *seedFeed) *seedMatch {
 		pick := seedPick{entry: -1}
 		if at, ok := byGUID[file.entryGUID]; ok && file.entryGUID != "" {
 			pick = seedPick{entry: at, tier: 1}
-		} else if at, ok := byName[strings.ToLower(filepath.Base(file.Path))]; ok {
+		} else if at, ok := byName[strings.ToLower(filepath.Base(file.Path))]; ok && at >= 0 {
 			pick = seedPick{entry: at, tier: 2}
 		} else {
 			for _, at := range byTitle[normalizeSeedTitle(file.title)] {

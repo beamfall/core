@@ -37,7 +37,7 @@ function CreditItem({ credit }: { credit: Credit }) {
       <span>
         {isHttpsURL(credit.url) ? (
           <a
-            className="underline underline-offset-2"
+            className="inline-flex min-h-[24px] items-center underline underline-offset-2"
             href={credit.url}
             target="_blank"
             rel="noopener noreferrer"

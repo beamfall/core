@@ -17,6 +17,9 @@ import (
 // one session frame) so a slow or hostile dialer cannot pin a goroutine open.
 const handshakeTimeout = 10 * time.Second
 
+// maxConcurrentHandshakes bounds in-flight nodehandshakes/sessions in Serve.
+const maxConcurrentHandshakes = 64
+
 // Bounds for the exponential backoff after a temporary Accept error. The wait
 // is short enough that closing the listener or Shutdown ends the retry within
 // acceptRetryMax.
@@ -36,6 +39,7 @@ type SessionAdmitter interface {
 // a presented node leaf whose SPKI does not match the enrollment-time pin is
 // refused by nodehost.OpenSession.
 type Server struct {
+	Origins  *Hub
 	admitter SessionAdmitter
 	policy   nodehost.CompatibilityPolicy
 	tlsConf  *tls.Config
@@ -65,6 +69,7 @@ func NewServer(admitter SessionAdmitter, policy nodehost.CompatibilityPolicy, mt
 // shutdown), which the caller treats as expected after context cancellation.
 // Every accepted connection is owned by this server until Shutdown retires it.
 func (s *Server) Serve(ln net.Listener) error {
+	sem := make(chan struct{}, maxConcurrentHandshakes)
 	var delay time.Duration
 	for {
 		raw, err := ln.Accept()
@@ -87,13 +92,24 @@ func (s *Server) Serve(ln net.Listener) error {
 			return err
 		}
 		delay = 0
+		select {
+		case sem <- struct{}{}:
+		default:
+			s.logger.Warn("node-host concurrency limit reached; dropping connection")
+			_ = raw.Close()
+			continue
+		}
 		if !s.admit(raw) {
+			<-sem
 			_ = raw.Close()
 			continue
 		}
 		go func() {
 			defer s.release(raw)
-			s.handleConn(raw)
+			var once sync.Once
+			releaseHandshake := func() { once.Do(func() { <-sem }) }
+			defer releaseHandshake()
+			s.handleConn(raw, releaseHandshake)
 		}()
 	}
 }
@@ -145,7 +161,7 @@ func (s *Server) release(conn net.Conn) {
 // handleConn runs the TLS handshake, extracts the node's self-signed leaf at the
 // pinned-TLS boundary, reads one open-session frame, and responds. All
 // disruption (handshake failure, no leaf, bad frame) closes the connection.
-func (s *Server) handleConn(raw net.Conn) {
+func (s *Server) handleConn(raw net.Conn, releaseHandshake func()) {
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(handshakeTimeout))
 	conn := tls.Server(raw, s.tlsConf)
@@ -162,6 +178,10 @@ func (s *Server) handleConn(raw net.Conn) {
 	var req openSessionRequest
 	if err := readFrame(conn, &req); err != nil {
 		s.logger.Debug("nodehostd read open-session failed", "error", err)
+		return
+	}
+	if req.Type == "node-enroll" && s.Origins != nil && req.Version == protoVersion && req.Revision == int(contractRevision) {
+		s.Origins.serve(conn, leaf, req.NodeID, releaseHandshake)
 		return
 	}
 	s.respondOpenSession(conn, req, leaf)

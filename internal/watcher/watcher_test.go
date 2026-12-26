@@ -649,3 +649,76 @@ func TestObserveArmsWatchesWhenRootIsSymlink(t *testing.T) {
 		t.Fatalf("watchedCount = %d, want 3", got)
 	}
 }
+
+func TestHandleEventIgnoresChmodAndTempFiles(t *testing.T) {
+	root := t.TempDir()
+	calls := make(chan string, 4)
+	be := newCountingBackend()
+	service := NewService(Options{
+		Debounce:   5 * time.Millisecond,
+		NewWatcher: func() (watchBackend, error) { return be, nil },
+		EnqueueScan: func(_ context.Context, _ store.LibraryID, r string) {
+			calls <- r
+		},
+	})
+	t.Cleanup(func() { _ = service.Close() })
+	if status := service.Observe("library-local", root); !status.Active {
+		t.Fatalf("status = %#v, want active", status)
+	}
+	st, ok := service.rootStateForTest("library-local", root)
+	if !ok {
+		t.Fatal("no root state")
+	}
+
+	st.handleEvent(fsnotify.Event{Name: filepath.Join(root, "movie.mkv"), Op: fsnotify.Chmod})
+	st.handleEvent(fsnotify.Event{Name: filepath.Join(root, ".DS_Store"), Op: fsnotify.Create})
+	st.handleEvent(fsnotify.Event{Name: filepath.Join(root, "download.part"), Op: fsnotify.Write})
+	st.handleEvent(fsnotify.Event{Name: filepath.Join(root, "file.!qB"), Op: fsnotify.Create})
+
+	select {
+	case got := <-calls:
+		t.Fatalf("unexpected enqueue %q for Chmod or temp file", got)
+	case <-time.After(30 * time.Millisecond):
+	}
+}
+
+func TestTempNameFilterKeepsFolderEvents(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "Films.tmp")
+	st := &rootState{debounce: time.Hour, watched: map[string]string{folder: folder}, watchedReal: map[string]struct{}{}}
+	st.handleEvent(fsnotify.Event{Name: filepath.Join(root, "clip.tmp"), Op: fsnotify.Remove})
+	if st.timer != nil {
+		t.Fatal("a temporary file requested a scan")
+	}
+	st.handleEvent(fsnotify.Event{Name: folder, Op: fsnotify.Remove})
+	if st.timer == nil {
+		t.Fatal("removing a watched folder with a temporary name requested no scan")
+	}
+	st.timer.Stop()
+}
+
+func TestCreatedFolderSymlinkIsWatched(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	be := newCountingBackend()
+	service := NewService(Options{
+		Debounce:   time.Hour,
+		NewWatcher: func() (watchBackend, error) { return be, nil },
+	})
+	t.Cleanup(func() { _ = service.Close() })
+	service.Observe("library-local", root)
+	st, ok := service.rootStateForTest("library-local", root)
+	if !ok {
+		t.Fatal("root not observed")
+	}
+
+	link := filepath.Join(root, "Linked")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	before := be.liveCount()
+	st.handleEvent(fsnotify.Event{Name: link, Op: fsnotify.Create})
+
+	if live := be.liveCount(); live != before+1 {
+		t.Fatalf("live watches after linking a folder = %d, want %d", live, before+1)
+	}
+}

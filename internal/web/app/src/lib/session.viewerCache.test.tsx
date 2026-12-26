@@ -13,6 +13,7 @@ import {
   switchProfile as switchProfileMutation,
 } from "@/lib/graphql";
 import type { NavigationManifest, SessionInfo } from "@/lib/graphql/types";
+import { clearPhotoCullDevice, PhotoCullFlagStore } from "@/lib/photoCullStore";
 import { SessionProvider, useSession, useViewerIdentity } from "./session";
 import {
   clearViewerCache,
@@ -227,6 +228,32 @@ describe("SessionProvider viewer cache scope", () => {
 
     expect(viewerCacheSize()).toBe(0);
     expect(screen.getByTestId("identity")).toHaveTextContent("none");
+  });
+
+  it("keeps in-memory culling flags until the signed-in identity changes", async () => {
+    clearPhotoCullDevice(null);
+    const user = userEvent.setup();
+    renderProbe();
+    await boundTo(revealed);
+    const cullScope = { server: "https://home.example/", profileID: "p1", libraryID: "lib1" };
+    new PhotoCullFlagStore({ ...cullScope, revealed: false }, null).set("m1", "pick");
+    new PhotoCullFlagStore({ ...cullScope, revealed: true }, null).set("r1", "reject");
+    const flag = (revealedScope: boolean, id: string) =>
+      new PhotoCullFlagStore({ ...cullScope, revealed: revealedScope }, null).get(id);
+
+    // An admin edit clears the viewer cache, and a refresh lands on the same identity.
+    clearViewerCache();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await boundTo(revealed);
+    expect(flag(false, "m1")).toBe("pick");
+    expect(flag(true, "r1")).toBe("reject");
+
+    vi.mocked(relockMutation).mockResolvedValue({ revealed: false });
+    vi.mocked(fetchCurrentSession).mockResolvedValue({ ...revealed, revealed: false });
+    await user.click(screen.getByRole("button", { name: "Relock" }));
+    await boundTo({ ...revealed, revealed: false });
+    expect(flag(true, "r1")).toBeUndefined();
+    expect(flag(false, "m1")).toBeUndefined();
   });
 
   it("clears the cache when the session spine unmounts", async () => {

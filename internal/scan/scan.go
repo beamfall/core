@@ -291,10 +291,52 @@ var sampleScanFile = store.SampleMediaFileContentChecked
 // pass so its still-streaming bytes are never fingerprinted or probed. The
 // next scan picks it up once it has settled — safe because the scan Schedule
 // is the correctness backstop, so a skipped-too-eagerly file is
-// never lost, only deferred. Five seconds comfortably outlasts the Watcher's
-// debounce quiet period (the cheap accelerator) while staying short enough
-// that a freshly finished copy is imported on the next pass.
+// never lost, only deferred. The Watcher and a finished download ask for a scan
+// well inside this window, so a scan first waits out the rest of it
+// (waitForSettling): a freshly finished copy is imported on this pass, and only
+// a file still growing is left for a later one.
 const stabilityWindow = 5 * time.Second
+
+// clockAheadLimit is how far ahead of the clock a modification time may be and
+// still mean a file being written, as on a share whose own clock runs fast.
+// Beyond it the date is simply wrong, as a camera with a bad clock leaves it,
+// and waiting for it would keep the file out for days or years.
+const clockAheadLimit = 24 * time.Hour
+
+// settledAt reports whether a file modified at modTime counts as finished.
+func settledAt(modTime time.Time) bool {
+	age := now().Sub(modTime)
+	return age >= stabilityWindow || age < -clockAheadLimit
+}
+
+// settleSleep waits out part of the stability window; tests replace it.
+var settleSleep = func(ctx context.Context, wait time.Duration) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// waitForSettling waits, for at most one stabilityWindow, until every file
+// modified at one of modTimes would have settled, and reports whether it
+// waited. A time ahead of the clock is not waited for.
+func waitForSettling(ctx context.Context, modTimes []time.Time) (bool, error) {
+	start := now()
+	var wait time.Duration
+	for _, modTime := range modTimes {
+		if need := stabilityWindow - start.Sub(modTime); need <= stabilityWindow {
+			wait = max(wait, need)
+		}
+	}
+	if wait <= 0 {
+		return false, nil
+	}
+	return true, settleSleep(ctx, wait)
+}
 
 // probeTimeout is the per-file ffprobe budget. A single hung probe
 // must not stall the scan job indefinitely; 30 s covers pathological containers
@@ -320,6 +362,11 @@ type Request struct {
 	// partial or junk downloads, and reports each drop (CORE-0364). Zero, the
 	// default, keeps every size: short clips and demo media are real Media.
 	MinVideoBytes int64
+	// FollowExternalSymlinks opts a Library in to following symlinked folders
+	// whose resolved targets lie outside the resolved Library root. By default,
+	// only symlinked folders whose targets stay within the Library root are
+	// followed.
+	FollowExternalSymlinks bool
 }
 
 // JobRequest describes a Library root scan to enqueue as a durable job.
@@ -332,19 +379,23 @@ type JobRequest struct {
 	Backfill bool
 	// RetryUnmatched — see Request.RetryUnmatched; carried into the payload.
 	RetryUnmatched bool
+	// FollowExternalSymlinks — see Request.FollowExternalSymlinks; carried into
+	// the durable job payload.
+	FollowExternalSymlinks bool
 }
 
 // jobPayload version history: v1 carried {library_id, root}; v2 adds the
 // metadata-backfill flag. A v1 payload still loads — the absent field decodes
 // as false, so an in-flight pre-upgrade scan job resumes as a normal scan.
-// retry_unmatched is an optional v2 field: it is omitted when false, and a
-// reader that predates it runs the job as a normal scan.
+// retry_unmatched and follow_external_symlinks are optional v2 fields: omitted
+// when false so older readers treat them as the safer default.
 type jobPayload struct {
-	Version        int             `json:"version"`
-	LibraryID      store.LibraryID `json:"library_id"`
-	Root           string          `json:"root"`
-	Backfill       bool            `json:"backfill"`
-	RetryUnmatched bool            `json:"retry_unmatched,omitempty"`
+	Version                int             `json:"version"`
+	LibraryID              store.LibraryID `json:"library_id"`
+	Root                   string          `json:"root"`
+	Backfill               bool            `json:"backfill"`
+	RetryUnmatched         bool            `json:"retry_unmatched,omitempty"`
+	FollowExternalSymlinks bool            `json:"follow_external_symlinks,omitempty"`
 }
 
 type jobCheckpoint struct {
@@ -386,6 +437,12 @@ type jobCheckpoint struct {
 	// rewalked lists the held paths a resume from this checkpoint walks again,
 	// so the job excludes their identification outcomes before saving (CORE-3094).
 	rewalked []string `json:"-"`
+	// mustSave keeps a job from batching this checkpoint's write.
+	mustSave bool
+}
+
+func (c jobCheckpoint) counts() [6]int {
+	return [6]int{c.MediaImported, c.FilesAdded, c.FilesChanged, c.FilesModifiedInPlace, c.MediaUnmatched, c.FilesDropped}
 }
 
 // Result summarizes a completed scan.

@@ -59,6 +59,11 @@ func (r Rendition) sdrDeviceDecodeEligible() bool {
 	if _, composed := r.Picture(); composed {
 		return false
 	}
+	// scale_vt preserves the input depth. A missing bits_per_raw_sample
+	// can hide Main 10, so only keep known 8-bit HEVC output on device.
+	if r.hwAccel == HWAccelVideoToolbox && r.VideoCodec == "hevc" && r.SourceVideoBitDepth != 8 {
+		return false
+	}
 	if r.SourceVideoBitDepth > 8 {
 		return false
 	}
@@ -294,7 +299,7 @@ func sdrDecodeRender(ctx context.Context, run DeviceDecodeRunner, args []string)
 // so a decoder that returns a blank or shifted picture cannot match.
 func sdrDecodeSampleArgs(sample sdrDecodeSample) []string {
 	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi"}
-	args = append(args, inputProtocolArgs()...)
+	args = append(args, syntheticInputArgs()...)
 	args = append(args,
 		"-i", fmt.Sprintf("testsrc2=s=%[1]dx%[1]d:r=1:d=1", sdrDecodeSampleSize),
 		"-frames:v", "1",

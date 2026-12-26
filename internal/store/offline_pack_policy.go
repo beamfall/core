@@ -4,12 +4,21 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
 // ErrOfflinePackAuthorizationChanged means the final policy or Media
 // visibility could no longer authorize publication at commit.
 var ErrOfflinePackAuthorizationChanged = errors.New("offline pack authorization changed")
+
+// errOfflinePackPolicyWritten is the one refusal CreateAuthorizedOfflinePack
+// retries: a catalog the snapshot read was written by another connection.
+var errOfflinePackPolicyWritten = fmt.Errorf("%w: a policy catalog was written", ErrOfflinePackAuthorizationChanged)
+
+// offlinePackAuthorizationAttempts bounds CreateAuthorizedOfflinePack's
+// authorizations, the first included.
+const offlinePackAuthorizationAttempts = 3
 
 // OfflinePackPublication binds the final policy reads to a commit-time clock
 // and to the encrypted Libraries' Seal state. Guard must invoke commit while
@@ -22,7 +31,15 @@ type OfflinePackPublication struct {
 
 // CreateAuthorizedOfflinePack runs the caller's final authorization and manifest
 // signing before publishing a pack. A write to any catalog read by the check
-// invalidates the result, including a write that restores an old value.
+// invalidates that authorization, including a write that restores an old value.
+//
+// data_version cannot tell another build's progress write from a policy
+// change (CORE-3735), so that one refusal is retried: each retry takes a fresh
+// snapshot, re-runs the caller's whole authorization against it and repeats
+// every commit-time check. A retry whose authorization fails, or that comes
+// back with a different Reveal expiry, refuses with
+// ErrOfflinePackAuthorizationChanged. Every other refusal (Reveal or schedule
+// expiry at commit, a Seal or plane change) is final.
 func (s *Store) CreateAuthorizedOfflinePack(ctx context.Context, pack OfflinePack, items []OfflinePackItem, now time.Time, publication OfflinePackPublication, authorize func() (string, time.Time, error)) (OfflinePack, error) {
 	if publication.Guard == nil {
 		return OfflinePack{}, ErrOfflinePackAuthorizationChanged
@@ -38,14 +55,31 @@ func (s *Store) CreateAuthorizedOfflinePack(ctx context.Context, pack OfflinePac
 	if err != nil {
 		return OfflinePack{}, err
 	}
-	manifest, revealUntil, err := authorize()
-	if err != nil {
-		return OfflinePack{}, err
+	// Keep the original connections and plane identities for all attempts.
+	// Only data versions may advance when a competing write forces a retry.
+	var firstRevealUntil time.Time
+	for attempt := range offlinePackAuthorizationAttempts {
+		manifest, revealUntil, err := authorize()
+		if err != nil {
+			if attempt > 0 {
+				return OfflinePack{}, fmt.Errorf("%w: %w", ErrOfflinePackAuthorizationChanged, err)
+			}
+			return OfflinePack{}, err
+		}
+		if attempt == 0 {
+			firstRevealUntil = revealUntil
+		} else if !revealUntil.Equal(firstRevealUntil) {
+			return OfflinePack{}, ErrOfflinePackAuthorizationChanged
+		}
+		pack.Manifest = manifest
+		created, err := s.createOfflinePack(ctx, pack, items, now, &offlinePackAuthorization{
+			snapshot: snapshot, publication: publication, revealUntil: revealUntil,
+		})
+		if !errors.Is(err, errOfflinePackPolicyWritten) {
+			return created, err
+		}
 	}
-	pack.Manifest = manifest
-	return s.createOfflinePack(ctx, pack, items, now, &offlinePackAuthorization{
-		snapshot: snapshot, publication: publication, revealUntil: revealUntil,
-	})
+	return OfflinePack{}, errOfflinePackPolicyWritten
 }
 
 type offlinePackAuthorization struct {
@@ -151,13 +185,18 @@ func (s *Store) checkOfflinePackPolicyLocked(ctx context.Context, snapshot []off
 				return ErrOfflinePackAuthorizationChanged
 			}
 		}
+	}
+	// A changed plane is final even if the public catalog changed first.
+	var changed error
+	for i, read := range snapshot {
 		var version int64
 		if err := read.conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version); err != nil {
 			return err
 		}
 		if version != read.version {
-			return ErrOfflinePackAuthorizationChanged
+			snapshot[i].version = version
+			changed = errOfflinePackPolicyWritten
 		}
 	}
-	return nil
+	return changed
 }

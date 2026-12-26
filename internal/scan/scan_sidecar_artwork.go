@@ -502,7 +502,7 @@ type containerArtChoice struct {
 // stableSidecar reports whether a sidecar is settled (not still being written).
 func stableSidecar(path string) bool {
 	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular() && now().Sub(info.ModTime()) >= stabilityWindow
+	return err == nil && info.Mode().IsRegular() && settledAt(info.ModTime())
 }
 
 // importPaths returns the absolute library root and sidecar path an importer

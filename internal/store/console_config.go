@@ -73,10 +73,8 @@ const (
 	// pairing codes and refuses to redeem Viewer codes minted earlier. Manager
 	// pairing and the demo Viewer enrollment are unaffected.
 	configViewerPairingCodesDisabled = "enrollment.viewer_pairing_codes_disabled"
-	// LAN Viewer auto-join (CORE-2067). Default ON (no override → on, for new
-	// and existing servers alike; owner decision 2026-12-12): a device-initiated
-	// pairing request that asks for Viewer from the local network enrolls
-	// without an admin's Approve. "0" restores the approval flow.
+	// LAN Viewer auto-join (CORE-2067). Only an explicit "1" lets
+	// eligible local Viewers join the owner Profile without approval.
 	configLANViewerAutoJoin = "enrollment.lan_viewer_auto_join"
 	// Server-wide remote playback bitrate cap (CORE-1717), in bits per
 	// second. Absent or 0 means no server-wide cap. It applies only to
@@ -148,7 +146,7 @@ type ConsoleConfig struct {
 	ViewerPairingCodesDisabled bool
 	// LANViewerAutoJoin lets a device-initiated pairing request that asks for
 	// the Viewer role from the local network enroll on the owner Profile
-	// without an admin's Approve (CORE-2067). Default ON. It never applies to
+	// without an admin's Approve (CORE-2067). Default OFF. It never applies to
 	// the manager role, to relay or off-LAN origins, or while
 	// ViewerPairingCodesDisabled is on.
 	LANViewerAutoJoin bool
@@ -164,6 +162,8 @@ type ConsoleConfig struct {
 	// StripPhotoMetadata serves image-class Media direct bytes without
 	// location and device metadata. Default ON.
 	StripPhotoMetadata bool
+	// DeviceExpiryDays is the idle pairing lifetime. Zero disables revocation.
+	DeviceExpiryDays int
 	// SessionLifetimeDays is how long a sign-in session lasts from enrollment
 	// or renewal. Default DefaultSessionLifetimeDays; 0 means it never expires.
 	SessionLifetimeDays int
@@ -237,6 +237,7 @@ type ConsoleConfigPatch struct {
 	ObservabilityEnabled       *bool
 	RemoteMaxBitrate           *int
 	StripPhotoMetadata         *bool
+	DeviceExpiryDays           *int
 	SessionLifetimeDays        *int
 	AdminSessionMinutes        *int
 }
@@ -317,7 +318,7 @@ func (s *Store) ConsoleConfigWithDefaults(ctx context.Context, defaults ConsoleC
 		UpdateCheckChannel:      defaultUpdateCheckChannel,
 		RemoteEnrollmentEnabled: false,
 		StripPhotoMetadata:      true,
-		LANViewerAutoJoin:       true,
+		LANViewerAutoJoin:       false,
 		EventsRetentionDays:     defaults.EventsRetentionDays,
 		SessionLifetimeDays:     DefaultSessionLifetimeDays,
 		AdminSessionMinutes:     DefaultAdminSessionMinutes,
@@ -337,6 +338,9 @@ func (s *Store) ConsoleConfigWithDefaults(ctx context.Context, defaults ConsoleC
 		if n, convErr := strconv.Atoi(raw); convErr == nil && n > 0 {
 			cfg.EventsRetentionDays = n
 		}
+	}
+	if n, err := strconv.Atoi(values[expiryKey]); err == nil && validExpiry(n) {
+		cfg.DeviceExpiryDays = n
 	}
 	if raw, ok := values[configSessionLifetimeDays]; ok {
 		if n, convErr := strconv.Atoi(raw); convErr == nil && validSessionLifetimeDays(n) {
@@ -361,7 +365,7 @@ func (s *Store) ConsoleConfigWithDefaults(ctx context.Context, defaults ConsoleC
 		cfg.ViewerPairingCodesDisabled = raw == "1"
 	}
 	if raw, ok := values[configLANViewerAutoJoin]; ok {
-		cfg.LANViewerAutoJoin = raw != "0"
+		cfg.LANViewerAutoJoin = raw == "1"
 	}
 	if raw, ok := values[configObservabilityEnabled]; ok {
 		cfg.ObservabilityEnabled = raw == "1"
@@ -447,6 +451,12 @@ func (s *Store) SetConsoleConfig(ctx context.Context, patch ConsoleConfigPatch, 
 			return ConsoleConfig{}, err
 		}
 		writes[configRemoteMaxBitrate] = strconv.Itoa(*patch.RemoteMaxBitrate)
+	}
+	if days := patch.DeviceExpiryDays; days != nil {
+		if !validExpiry(*days) {
+			return ConsoleConfig{}, ValidationError("deviceExpiryDays must be 0, 30, 90 or 180")
+		}
+		writes[expiryKey] = strconv.Itoa(*days)
 	}
 	if patch.SessionLifetimeDays != nil {
 		if !validSessionLifetimeDays(*patch.SessionLifetimeDays) {
@@ -1142,8 +1152,9 @@ func (s *Store) setServerConfigValues(ctx context.Context, writes map[string]str
 			VALUES (?, ?, ?)
 			ON CONFLICT(key) DO UPDATE SET
 				value = excluded.value,
-				updated_at_ms = excluded.updated_at_ms`,
-			key, writes[key], timeToMillis(now)); err != nil {
+				updated_at_ms = excluded.updated_at_ms
+			WHERE excluded.key <> ? OR server_config.value <> excluded.value`,
+			key, writes[key], timeToMillis(now), expiryKey); err != nil {
 			return err
 		}
 	}

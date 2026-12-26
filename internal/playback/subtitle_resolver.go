@@ -58,31 +58,44 @@ func resolvePinned(tracks []CaptionTrack, pinned store.SubtitleChoiceRecord) sub
 }
 
 // matchPinnedTrack finds the caption track that best matches a pinned tuple:
-// first an exact ref match (language + kind + all roles), then a language+SDH
-// match (a rendition may differ in kind or forced flag), then a language match.
+// first an exact ref match (language + kind + all roles), then a language match
+// that keeps the pin's forced and SDH roles (a rendition may differ in kind).
+// Failing that, a track of the same forced role comes before one of the same SDH
+// role: a forced track carries only a few lines, so it stands in for a pinned
+// full track only when the item has no other. Within each step a track in the
+// pinned language as written comes before a prefix-tolerant match, so a pin to
+// "es-419" is not answered with "es" when both are present.
 //
 // Only the EXACT tier may land on a commentary or visual-impaired track, because
-// there the pin names those roles — it is the viewer's own choice. The two
+// there the pin names those roles — it is the viewer's own choice. The
 // fallback tiers match on language alone, so they are auto-selection under
 // another name: pinning a plain English track on one item in a group must not
 // hand the viewer a commentary track on the next item merely because it is that
 // item's only English caption.
 func matchPinnedTrack(tracks []CaptionTrack, pinned store.SubtitleChoiceRecord) (CaptionTrack, bool) {
-	for _, t := range tracks {
-		if langEq(t.Language, pinned.SubLanguage) && string(trackKindOf(t)) == pinned.SubKind &&
-			t.Forced == pinned.SubForced && t.SDH == pinned.SubSDH &&
-			t.VisualImpaired == pinned.SubVisualImpaired && t.Commentary == pinned.SubCommentary {
-			return t, true
-		}
+	forced := func(t CaptionTrack) bool { return t.Forced == pinned.SubForced }
+	sdh := func(t CaptionTrack) bool { return t.SDH == pinned.SubSDH }
+	steps := []func(CaptionTrack) bool{
+		func(t CaptionTrack) bool {
+			return trackKindOf(t) == pinned.SubKind && forced(t) && sdh(t) &&
+				t.VisualImpaired == pinned.SubVisualImpaired && t.Commentary == pinned.SubCommentary
+		},
+		func(t CaptionTrack) bool { return autoSelectable(t) && forced(t) && sdh(t) },
+		func(t CaptionTrack) bool { return autoSelectable(t) && forced(t) },
+		func(t CaptionTrack) bool { return autoSelectable(t) && sdh(t) },
+		autoSelectable,
 	}
-	for _, t := range tracks {
-		if autoSelectable(t) && langEq(t.Language, pinned.SubLanguage) && t.SDH == pinned.SubSDH {
-			return t, true
+	language := canonicalLanguage(pinned.SubLanguage)
+	for _, matches := range steps {
+		for _, t := range tracks {
+			if matches(t) && canonicalLanguage(t.Language) == language {
+				return t, true
+			}
 		}
-	}
-	for _, t := range tracks {
-		if autoSelectable(t) && langEq(t.Language, pinned.SubLanguage) {
-			return t, true
+		for _, t := range tracks {
+			if matches(t) && langEq(t.Language, pinned.SubLanguage) {
+				return t, true
+			}
 		}
 	}
 	return CaptionTrack{}, false

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The clean-checkout canary exports ALLOW_MISSING_NATIVE_REPOS=1 for the whole gate;
+# store-release-waiver-check refuses it, and these fixtures supply every repo (CORE-4787).
+unset ALLOW_MISSING_NATIVE_REPOS
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/beamfall-secret-scan-test.XXXXXX")"
@@ -56,8 +59,18 @@ prerequisites = [
     "python3 script/consumer_pin_freshness_test.py",
     "fi",
     "python3 script/consumer-pin-freshness.py",
+    'BEAMFALL_SIBLINGS_VERIFIED="$(make -s --no-print-directory sibling-freshness)"',
+    "export BEAMFALL_SIBLINGS_VERIFIED",
 ]
-canonical_entry = [*preamble, guard_condition, guard, "fi", *prerequisites, coordinator]
+routing = [
+    'if [ "${GATE_HOST_ROUTE:-0}" = 1 ]; then',
+    'host="$(script/gate-host.sh route --resolve)"',
+    'if [ "$host" != local ]; then',
+    'exec env GATE_LATEST_ROUTED=1 python3 tools/gate/gate_latest.py -- script/gate-host.sh gate "$host"',
+    "fi",
+    "fi",
+]
+canonical_entry = [*preamble, guard_condition, guard, "fi", *routing, *prerequisites, coordinator]
 
 
 def executable_lines(source: str) -> list[str]:
@@ -155,6 +168,82 @@ if ! awk '
   fail "Core scan is no longer registered in the canonical gate"
 fi
 echo "secret-scan_test: GREEN-PROOF live Core scan registered unconditionally in canonical gate"
+
+# Exercise every accelerated rule on synthetic bytes, including mixed case,
+# binary prefixes and non-first lines. Assemble values at runtime.
+python3 - "$ROOT/tools/gate/secret-scan.py" <<'PY'
+from io import BytesIO
+import runpy
+import sys
+
+scanner = runpy.run_path(sys.argv[1])
+# Batch replies must correspond exactly to the index, including duplicates.
+entries = [("one", "a" * 40), ("two", "a" * 40)]
+reply = b"a" * 40 + b" blob 3\nx\x00y\n"
+read = scanner["batch_blobs"]
+if list(read(BytesIO(reply * 2), entries)) != [(name, b"x\x00y", True) for name, _ in entries]:
+    raise SystemExit("batch scan changed a repeated object or binary flag")
+for bad in (b"", reply[1:], reply.replace(b"blob", b"tree"), reply.replace(b"3", b"-1"),
+            reply[:-2], reply[:-1] + b"!", reply + b"extra"):
+    try:
+        list(read(BytesIO(reply + bad), entries))
+    except RuntimeError:
+        continue
+    raise SystemExit("batch scan accepted an invalid Git response")
+
+value = b"a" * 32
+cases = {
+    "provider-aws": [prefix + value[:16].upper() for prefix in (b"AKIA", b"ASIA")],
+    "provider-github": [b"gh" + kind + b"_" + value for kind in (b"p", b"o", b"u", b"s", b"r")],
+    "provider-github-fine-grained": [b"github_pat_" + value],
+    "provider-gitlab": [b"glpat-" + value],
+    "provider-slack": [b"xoxb-" + value],
+    "provider-google": [b"AIza" + value],
+    "provider-stripe": [b"sk_test_" + value],
+    "provider-npm": [b"npm_" + value],
+    "provider-pypi": [b"pypi-AgEIcHlwaS5vcmc" + value],
+    "provider-sendgrid": [b"SG." + value + b"." + value],
+    "provider-twilio": [b"SK" + value],
+    "credential-jwt": [b"eyJ" + value + b"." + value + b"." + value],
+    "credential-url": [b"HtTp://ab:" + value + b"@host"],
+    "credential-env": [
+        b"export App_" + name + b"_SUFFIX=" + value
+        for name in (b"API_KEY", b"Access_Token", b"AUTH_TOKEN", b"CLIENT_SECRET",
+                     b"PASSWORD", b"PASSWD", b"SECRET", b"TOKEN")
+    ] + [b"APP_SECRET_KEY=" + value],
+    "credential-auth-header": [b"bEaReR " + value],
+    "credential-assignment": [
+        name + b' = "' + value + b'"'
+        for name in (b"api-Key", b"a-B-token", b"CLIENT_SECRET", b"PASSWD", b"password")
+    ],
+}
+for rule, samples in cases.items():
+    for sample in samples:
+        for prefix in (b"text", b"binary\x00"):
+            binary = b"\x00" in prefix
+            if binary and rule in scanner["TEXT_ONLY_RULES"]:
+                continue
+            data = prefix + b"\n" + sample
+            if (2, rule) not in scanner["findings"]("fixture", "input", data, binary, set()):
+                raise SystemExit(f"missing {rule} finding")
+# Compare with unfiltered matches on the full bytes, including a rejected
+# left boundary, adjacent candidate prefixes, and the dense-input fallback.
+patterns = {name: pattern for name, pattern, _ in scanner["PATTERNS"]}
+for rule, prefix in scanner["RULE_PREFIXES"].items():
+    pattern = patterns[rule]
+    for sample in cases[rule]:
+        for count in (0, 63, 64, 65):
+            data = b"x" + sample + b"\n" + (prefix + b"!") * count + b"\x00" + sample + b" " + sample
+            expected = [m.span() for m in pattern.finditer(data)]
+            actual = [m.span() for m in scanner["prefix_matches"](pattern, data, prefix)]
+            if len(expected) != 2 or actual != expected:
+                raise SystemExit(f"prefix search changed {rule} boundaries or match order")
+line = cases["credential-assignment"][0]
+multiple = b"prefix\n" + line + b"; " + line + b"\n" + line
+expected = [(n, "credential-assignment") for n in (2, 2, 3)]
+if scanner["findings"]("fixture", "input", multiple, False, set()) != expected:
+    raise SystemExit("assignment scan lost an adjacent match or changed its line")
+PY
 
 init_repo() {
   local root="$1"

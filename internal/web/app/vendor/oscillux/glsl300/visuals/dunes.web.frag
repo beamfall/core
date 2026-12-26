@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -898,7 +926,7 @@ vec3 dnSky(vec3 rd, vec3 sunDir, VisualUniforms u, float tm) {
     float ray = vnoise(vec2(fan * 44.0, tm * 0.08));
     ray = smoothstep(0.4, 0.95, ray);
     float rb = bandAt(u, abs(fract(fan * 2.0) * 2.0 - 1.0));
-    col += hot * ray * (0.12 + 0.12 * u.level + 0.08 * rb) * pow(sd, 7.0) * smoothstep(-0.02, 0.06, h);
+    col += hot * ray * (0.12 + 0.12 * u.level + 0.08 * rb + 0.08 * u.beat) * pow(sd, 7.0) * smoothstep(-0.02, 0.06, h);
     // torn cloud bands: dark bellies with burning edges toward the sun
     // high cirrus: long thin wind-combed streaks, dark undersides and
     // hairline silver-gold edges, instead of soft painted cloud
@@ -938,7 +966,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     rd.y += shimmer * 0.002 * (vnoise(vec2(p.x * 22.0, p.y * 90.0 - tm * 1.2)) - 0.5);
     rd = normalize(rd);
 
-    vec3 sunDir = normalize(vec3(-0.62, 0.075, 1.0));
+    vec3 sunDir = normalize(vec3(-0.62 * min(1.0, u.resolution.x / u.resolution.y), 0.075, 1.0));
     vec3 col = vec3(0.0);
 
     float tmax = 520.0;
@@ -946,7 +974,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float tPrev = t;
     float hit = 0.0;
     float spray = 0.0;
-    int nMax = osSteps(44.0, 92.0, detail);
+    // The rolling base climbs at most 0.067 units per horizontal unit.
+    // Even the highest slip face plus the smooth union fits below 1.14 amplitudes.
+    // Taller, closely spaced dunes need finer steps to avoid jumping
+    // across the narrow slip face. Restore the fine march at full relief.
+    float steep = smoothstep(3.7, 6.6, amp * dens);
+    float stride = mix(1.12, 0.42, steep);
+    vec2 spacing = mix(vec2(0.06, 0.023), vec2(0.02, 0.008), steep);
+    int nMax = rd.y >= 0.067 && ro.y > dnSwell(ro.xz) + 1.14 * amp ? 0 : osSteps(42.0, 92.0, detail);
     for (int i = 0; i < 92; i++) {
         if (i >= nMax) break;
         vec3 pos = ro + rd * t;
@@ -956,7 +991,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         if (rd.y >= 0.0 && pos.y > amp * 1.5 + 5.5) break;
         // sand blown off a crest the ray skims over
         float cs = fract(rg) - 0.72;
-        float step_ = max(dh * 0.42, 0.02 + 0.008 * t);
+        float step_ = max(dh * stride, spacing.x + spacing.y * t);
         spray += exp(-cs * cs * 500.0 - dh * 3.0) * step_ * exp(-t * 0.012);
         tPrev = t;
         t += step_;
@@ -986,14 +1021,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float sh = 1.0;
         if (detail > 0.0) {
             float ts = 0.4;
-            int ns = osSteps(6.0, 12.0, detail);
+            int ns = osSteps(4.0, 9.0, detail);
             for (int i = 0; i < 12; i++) {
                 if (i >= ns) break;
                 vec3 ps = pos + sunDir * ts;
                 float d = ps.y - dnH(ps.xz, amp, dens);
                 sh = min(sh, saturate(8.0 * d / ts));
                 if (sh < 0.01) break;
-                ts += max(d * 0.6, 0.6 + 0.18 * ts);
+                ts += max(d * 0.8, 0.8 + 0.26 * ts);
             }
         }
         // cloud shadows roll across the field with the wind
@@ -1020,8 +1055,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float crest = exp(-(s - 0.72) * (s - 0.72) * 30000.0 / (1.0 + t * 0.05));
         crest *= 0.35 + 0.65 * hash11(mod(floor(ridge), 512.0) + 0.37);
         float xb = saturate(0.5 + 0.35 * p.x);
-        float drive = 0.75 + 0.15 * u.level + 0.12 * bandAt(u, 0.05 + 0.8 * xb);
-        vec3 crestCol = mix(sunCol * 1.3, dnPalStill(0.8, u), 0.35);
+        float cBeat = osCalmBeat(u);
+        float drive = 0.75 + 0.15 * u.level + 0.12 * bandAt(u, 0.05 + 0.8 * xb) + 0.16 * cBeat;
+        vec3 crestCol0 = mix(sunCol * 1.3, dnPalStill(0.8, u), 0.35);
+        vec3 crestCol = mix(crestCol0, atLuma(dnPalStill(0.18, u), max(luma(crestCol0), 1e-4)), 0.6 * cBeat);
         // far crests break into lit segments and fade, so the rows near the
         // horizon never stack into even bands
         float brk = smoothstep(0.3, 0.7, vnoise(vec2(dot(pos.xz, vec2(0.866, 0.5)) * 0.06, floor(ridge) * 3.7)));
@@ -1031,11 +1068,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         // crests, steady and soft
         float rim = pow(1.0 - saturate(dot(n, -rd)), 5.0) * saturate(0.2 - 2.0 * dot(n, sunDir)) * sh;
         vec3 cool = mix(vec3(0.2, 0.32, 1.0), dnPalStill(0.3, u), 0.25);
-        lit += cool * rim * (0.12 + 0.03 * u.level) * exp(-t * 0.01);
+        lit += cool * rim * (0.10 + 0.03 * u.level + 0.035 * u.spectralCentroid + 0.06 * cBeat) * exp(-t * 0.01);
         // treble glints in the sand near the camera
         vec2 gc = floor(pos.xz * 26.0);
         float g = step(0.992, hash21(gc + floor(mod(tm * 1.5, 100.0)))) * rf * sh * (0.15 + 4.0 * spec + dif);
-        lit += vec3(4.5, 3.6, 2.4) * g * (0.35 + 0.1 * u.level);
+        lit += vec3(4.5, 3.6, 2.4) * g * (0.35 + 0.1 * u.level + 0.2 * u.onset);
 
         // dusty aerial perspective, warm toward the sun
         float fog = 1.0 - exp(-t * 0.0055);
@@ -1051,11 +1088,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         col = dnSky(rd, sunDir, u, tm);
     }
     // blown sand glowing in the low sun, streaked by the wind
-    float sw = 0.3 + 1.2 * vnoise(vec2(p.x * 7.0 - tm * 2.5, p.y * 4.0 + tm * 0.5));
-    col += dnPalStill(0.62, u) * vec3(1.3, 0.8, 0.5) * spray * sw * (0.12 + 0.06 * u.level + 0.04 * u.bass)
+    float cBeatOut = osCalmBeat(u);
+    float sw = 0.3 + 1.2 * vnoise(vec2(p.x * 7.0 - tm * 2.5 - 0.06 * cBeatOut, p.y * 4.0 + tm * 0.5));
+    vec3 sprayBase = dnPalStill(0.62, u) * vec3(1.3, 0.8, 0.5);
+    vec3 sprayCol = mix(sprayBase, atLuma(dnPalStill(0.85, u), max(luma(sprayBase), 1e-4)), 0.5 * cBeatOut);
+    col += sprayCol * spray * sw * (0.12 + 0.06 * u.level + 0.12 * u.bassImpact)
          * (0.4 + 1.2 * sq(saturate(dot(rd, sunDir))));
     // the low sun's glare spills softly over the dunes
-    col += dnPalStill(0.6, u) * pow(saturate(dot(rd, sunDir)), 40.0) * (0.2 + 0.03 * u.level);
+    col += dnPalStill(0.6, u) * pow(saturate(dot(rd, sunDir)), 40.0) * (0.2 + 0.03 * u.level + 0.08 * cBeatOut);
     return col; // LINEAR HDR — post chain tonemaps
 }
 

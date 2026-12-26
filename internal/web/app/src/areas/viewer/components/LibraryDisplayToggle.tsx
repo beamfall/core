@@ -1,5 +1,5 @@
-import { GalleryHorizontal, LayoutGrid, List, Table2 } from "lucide-react";
-import { useCallback, useState } from "react";
+import { GalleryHorizontal, LayoutGrid, List, MonitorPlay, Table2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -10,6 +10,7 @@ import {
   readLibraryViewMode,
   writeLibraryViewMode,
 } from "../lib/libraryBrowse";
+import { useLibraryChoice } from "../lib/useLibraryChoice";
 
 const MODE_LABELS: Record<LibraryViewMode, StringKey> = {
   poster: "libraryBrowseViewPoster",
@@ -32,30 +33,26 @@ const MODE_ICONS = {
 export function useLibraryViewMode(
   libraryID: string,
 ): [LibraryViewMode, (mode: LibraryViewMode) => void] {
-  // The choice is keyed by Library so moving to another Library reads its own.
-  const [chosen, setChosen] = useState(() => ({
-    libraryID,
-    mode: readLibraryViewMode(libraryID),
-  }));
-  const mode = chosen.libraryID === libraryID ? chosen.mode : readLibraryViewMode(libraryID);
-  const choose = useCallback(
-    (next: LibraryViewMode) => {
-      setChosen({ libraryID, mode: next });
-      writeLibraryViewMode(libraryID, next);
-    },
-    [libraryID],
-  );
-  return [mode, choose];
+  return useLibraryChoice(libraryID, readLibraryViewMode, writeLibraryViewMode);
 }
 
-/** The poster / thumbnail / list / table icon chips for a Library's items. */
+/**
+ * The poster / thumbnail / list / table icon chips for a Library's items, plus
+ * the Folders view's watch layout where the page offers it (CORE-4977).
+ */
 export function LibraryDisplayToggle({
   mode,
   onChange,
+  watching = false,
+  onWatch,
   className = "",
 }: {
   mode: LibraryViewMode;
   onChange: (mode: LibraryViewMode) => void;
+  /** The watch layout is on, so no display chip is pressed. */
+  watching?: boolean;
+  /** Turns the watch layout on; its chip shows only with this. */
+  onWatch?: () => void;
   className?: string;
 }) {
   const t = useT();
@@ -74,7 +71,7 @@ export function LibraryDisplayToggle({
               type="button"
               className="bf-chip bf-chip-square"
               aria-label={label}
-              aria-pressed={mode === option}
+              aria-pressed={!watching && mode === option}
               onClick={() => onChange(option)}
             >
               <Icon aria-hidden className="size-4" />
@@ -82,6 +79,21 @@ export function LibraryDisplayToggle({
           </ActionTooltip>
         );
       })}
+      {onWatch && (
+        <ActionTooltip label={t("libraryFoldersWatch")}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="bf-chip bf-chip-square"
+            aria-label={t("libraryFoldersWatch")}
+            aria-pressed={watching}
+            onClick={onWatch}
+          >
+            <MonitorPlay aria-hidden className="size-4" />
+          </Button>
+        </ActionTooltip>
+      )}
     </div>
   );
 }

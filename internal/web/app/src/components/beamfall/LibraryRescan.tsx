@@ -105,6 +105,7 @@ function foldRescan(jobs: JobInfo[], queueError: string): RescanState {
 }
 
 async function poll() {
+  if (document.visibilityState === "hidden") return;
   const watching = [...states.entries()].filter(([, s]) => s.phase === "scanning");
   if (watching.length === 0) {
     window.clearInterval(timer);
@@ -245,8 +246,16 @@ async function loadSummary(libraryID: string, state: RescanState) {
   setState(libraryID, { ...state, summary });
 }
 
+let visibilityListenerAdded = false;
+
 function ensurePolling() {
   if (timer === undefined) timer = window.setInterval(() => void poll(), POLL_MS);
+  if (!visibilityListenerAdded && typeof document !== "undefined") {
+    visibilityListenerAdded = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "hidden" && timer !== undefined) void poll();
+    });
+  }
   if (!paused) return;
   // Back from a refused read: catch up at once instead of after a tick.
   paused = false;
@@ -328,10 +337,12 @@ export function RescanButton({
   libraryID,
   roots,
   size = "sm",
+  variant = "default",
 }: {
   libraryID: string;
   roots: string[];
   size?: "sm" | "default";
+  variant?: "default" | "outline";
 }) {
   const t = useT();
   const state = useRescanState(libraryID);
@@ -340,6 +351,7 @@ export function RescanButton({
     <Button
       type="button"
       size={size}
+      variant={variant}
       disabled={busy || roots.length === 0}
       title={roots.length === 0 ? t("rescanNeedsFolder") : undefined}
       onClick={() => void startRescan(libraryID, roots)}

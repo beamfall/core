@@ -276,6 +276,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -813,6 +814,7 @@
       "children": [
         "adminSessionMinutes",
         "backgroundWorkers",
+        "deviceExpiryDays",
         "eventsRetentionDays",
         "lanViewerAutoJoin",
         "observabilityEnabled",
@@ -933,6 +935,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "followExternalSymlinks",
         "icon",
         "iconChoice",
         "id",
@@ -945,7 +948,8 @@
         "setupRefused",
         "showOnHome",
         "sourceHealth",
-        "title"
+        "title",
+        "watchHistory"
       ]
     },
     {
@@ -2190,6 +2194,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "followExternalSymlinks",
         "icon",
         "iconChoice",
         "id",
@@ -2201,7 +2206,8 @@
         "roots",
         "showOnHome",
         "sourceHealth",
-        "title"
+        "title",
+        "watchHistory"
       ]
     },
     {
@@ -2568,6 +2574,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -4065,6 +4072,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -4111,6 +4119,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -4145,6 +4154,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -4203,6 +4213,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -4381,6 +4392,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -5380,6 +5392,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -5414,6 +5427,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -5609,6 +5623,7 @@
       "children": [
         "adminSessionMinutes",
         "backgroundWorkers",
+        "deviceExpiryDays",
         "eventsRetentionDays",
         "lanViewerAutoJoin",
         "observabilityEnabled",
@@ -5882,6 +5897,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "followExternalSymlinks",
         "icon",
         "iconChoice",
         "id",
@@ -5893,7 +5909,34 @@
         "roots",
         "showOnHome",
         "sourceHealth",
-        "title"
+        "title",
+        "watchHistory"
+      ]
+    },
+    {
+      "field": "setlibraryfollowexternalsymlinks",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "capabilities",
+        "custodial",
+        "defaultIcon",
+        "encrypted",
+        "familyScope",
+        "followExternalSymlinks",
+        "icon",
+        "iconChoice",
+        "id",
+        "mediaClasses",
+        "pluginID",
+        "presentation",
+        "previewClips",
+        "restricted",
+        "roots",
+        "showOnHome",
+        "sourceHealth",
+        "title",
+        "watchHistory"
       ]
     },
     {
@@ -5906,6 +5949,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "followExternalSymlinks",
         "icon",
         "iconChoice",
         "id",
@@ -5917,7 +5961,8 @@
         "roots",
         "showOnHome",
         "sourceHealth",
-        "title"
+        "title",
+        "watchHistory"
       ]
     },
     {
@@ -5930,6 +5975,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "followExternalSymlinks",
         "icon",
         "iconChoice",
         "id",
@@ -5941,7 +5987,8 @@
         "roots",
         "showOnHome",
         "sourceHealth",
-        "title"
+        "title",
+        "watchHistory"
       ]
     },
     {
@@ -5954,6 +6001,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "followExternalSymlinks",
         "icon",
         "iconChoice",
         "id",
@@ -5965,7 +6013,8 @@
         "roots",
         "showOnHome",
         "sourceHealth",
-        "title"
+        "title",
+        "watchHistory"
       ]
     },
     {
@@ -5978,6 +6027,7 @@
         "defaultIcon",
         "encrypted",
         "familyScope",
+        "followExternalSymlinks",
         "icon",
         "iconChoice",
         "id",
@@ -5989,7 +6039,34 @@
         "roots",
         "showOnHome",
         "sourceHealth",
-        "title"
+        "title",
+        "watchHistory"
+      ]
+    },
+    {
+      "field": "setlibrarywatchhistory",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "capabilities",
+        "custodial",
+        "defaultIcon",
+        "encrypted",
+        "familyScope",
+        "followExternalSymlinks",
+        "icon",
+        "iconChoice",
+        "id",
+        "mediaClasses",
+        "pluginID",
+        "presentation",
+        "previewClips",
+        "restricted",
+        "roots",
+        "showOnHome",
+        "sourceHealth",
+        "title",
+        "watchHistory"
       ]
     },
     {
@@ -6109,6 +6186,7 @@
       "children": [
         "adminSessionMinutes",
         "backgroundWorkers",
+        "deviceExpiryDays",
         "eventsRetentionDays",
         "lanViewerAutoJoin",
         "observabilityEnabled",
@@ -6129,6 +6207,7 @@
       "children": [
         "adminSessionMinutes",
         "backgroundWorkers",
+        "deviceExpiryDays",
         "eventsRetentionDays",
         "lanViewerAutoJoin",
         "observabilityEnabled",
@@ -6546,6 +6625,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -6632,6 +6712,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -6756,6 +6837,7 @@
         "audienceScore",
         "audienceScoreLabel",
         "audienceScoreVotes",
+        "browseTitleKey",
         "byline",
         "certification",
         "container",
@@ -7119,6 +7201,7 @@
       "children": [
         "adminSessionMinutes",
         "backgroundWorkers",
+        "deviceExpiryDays",
         "eventsRetentionDays",
         "lanViewerAutoJoin",
         "observabilityEnabled",

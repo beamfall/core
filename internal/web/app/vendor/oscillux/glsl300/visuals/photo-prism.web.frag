@@ -5,6 +5,7 @@ precision highp sampler2D;
 uniform sampler2D uImage;
 uniform sampler2D uPrev;
 #define IMG(x) texture(uImage,(x))
+#define IMG_BASE(x) textureLod(uImage,(x),0.0)
 #define IMGSIZE vec2(textureSize(uImage,0))
 #define PREV(x) texture(uPrev,(x))
 // SPDX-License-Identifier: AGPL-3.0-only
@@ -604,21 +605,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +640,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +758,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -901,7 +930,7 @@ vec3 ppAccent(vec3 key, vec3 c0, vec3 c1, vec3 c2, vec3 c3) {
 // Graded for deep blacks: a contrast curve and a touch more saturation.
 vec3 ppPhoto(vec2 q, float aspect, VisualUniforms u) {
     vec2 s = vec2(0.5 + 0.5 * q.x / (2.9 * aspect), 0.5 - 0.5 * q.y / 2.9);
-    vec3 c = max(IMG(photoCover(ppMirror(s), u.resolution, IMGSIZE)).rgb, vec3(0.0));
+    vec3 c = max(IMG_BASE(photoCover(ppMirror(s), u.resolution, IMGSIZE)).rgb, vec3(0.0));
     c = c * c * 1.25;
     return max(mix(vec3(luma(c)), c, 1.3), vec3(0.0));
 }
@@ -964,7 +993,7 @@ float ppWedge(vec3 o, vec3 d, float a, float r0, out vec3 nl) {
 vec3 osBody(vec2 uv, VisualUniforms u) {
     float detail = osDetail(u);
     float aspect = u.resolution.x / max(u.resolution.y, 1.0);
-    vec2 p = centered(uv, u.resolution);
+    vec2 p = centered(uv, u.resolution) * mix(1.0, 1.22, smoothstep(1.0, 1.9, u.resolution.y / u.resolution.x));
     p.y = -p.y;                                  // y up
     float t = mod(u.time, 600.0);
 
@@ -978,14 +1007,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float dw = mod(fl.x, PP_TAU * 20.0);
     float rush = saturate((fl.y - 1.0) / 3.5);
     float spin = dw * 0.07;
-    // the iris opens on builds and breathes with the bass
-    float irisR = PP_R0 + 0.02 * rush + 0.03 * u.level;
+    // the iris opens on builds and breathes with the level
+    float irisR = PP_R0 + 0.042 + 0.02 * rush + 0.039 * u.bass;
     // the palette walks round the wheel with the music and jumps ahead on builds
     float bc = u.beatCount + saturate(u.beatPhase);
     float hueOff = mod(bc, 256.0) * (0.137 / 16.0) + 0.02 * rush;
     // a light chase runs round the ring, a prism and a half per beat
     float cpos = mod(bc * 0.25, PP_K);
-    float kick = 0.0;
+    float kick = osCalmBeat(u);
     vec3 pc0 = ppPalSteady(0.02, u);
     vec3 pc1 = ppPalSteady(0.34, u);
     vec3 pc2 = ppPalSteady(0.62, u);
@@ -1096,10 +1125,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float ci = saturate(-dot(rd, n));
         float fres = 0.04 + 0.96 * pow(1.0 - ci, 5.0);
         vec3 refl = ppEnv(reflect(rd, n), lightTurn, envTop, envA, envB);
+        trans = mix(trans, mix(accent, PPAL(hk + 0.5), 0.36) * (0.085 + 0.17 * bnd), 0.69);
         col = trans * (1.0 - fres) * (0.70 + 0.30 * abs(cos(bTh))) + refl * fres * 0.55;
 
         vec3 rim = mix(PPAL(bId / PP_K + hueOff + 0.5 + 0.2 * bS), accent * 1.4, 0.45 + 0.45 * chase);
-        float lit = 0.3 + 0.15 * u.level + 0.1 * bnd + 0.1 * chase;
+        float lit = 0.3 + 0.15 * u.level + 0.1 * bnd + 0.1 * chase + 0.08 * kick;
         if (side) {
             // the slab's thickness: a lit, rainbow-split glass edge
             col = col * 0.35 + rim * glow * min(lit, 1.4);
@@ -1115,7 +1145,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             // a fine lit line where the face meets the bevel
             float e = min((1.0 - abs(bS)) * bR * wa, (bR - irisR));
             float line = 1.0 - smoothstep(0.0, 0.010 + 0.004 * bR, e);
-            col += mix(rim, vec3(1.0), 0.3) * line * glow * (0.3 + lit);
+            col += mix(rim, vec3(1.0), 0.3) * line * glow * (0.16 + 0.74 * lit + 0.11 * u.treble);
             // spectral fringe just inside the edge
             float fr = exp(-e * 34.0) * (1.0 - line);
             col += ppSpectrum(fract(e * 6.0 + bId * 0.13)) * fr * glow * (0.2 + 0.15 * u.level + 0.1 * bnd) * refr;
@@ -1167,24 +1197,24 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float fan = smoothstep(irisR, irisR + 0.6, r0) * exp(-max(r0 - irisR, 0.0) * 0.35);
         vec3 spec = mix(hsv2rgb(vec3(0.78 * saturate(g * 5.0 + 0.5), 0.80, 1.0)), accent, 0.45);
         col += spec * rays * rays * fan * exp(-g * g * 70.0) * glow * refr
-             * (0.12 + 0.08 * u.level + 0.04 * gb);
+             * (0.12 + 0.08 * u.level + 0.04 * gb + 0.04 * kick);
     }
 
     // ---- the circular waveform ring round the ball ----
     float tw = abs(fract((ang - spin * 0.5) / PP_TAU + 0.25) * 2.0 - 1.0);
     float b = (bandAt(u, tw) * 2.0 + bandAt(u, tw + 0.03) + bandAt(u, tw - 0.03)) * 0.25;
-    float ringR = PP_RB + 0.10 + 0.22 * b;
+    float ringR = PP_RB + 0.10 + 0.22 * b + 0.015 * kick;
     float occl = (bestT < 1e8 || tBall > 0.0) ? 0.0 : 1.0;
     float rd0 = r0 - ringR;
     vec3 ringCol = peakWhite(mix(PPAL(tw * 0.8 + 0.1 + hueOff), accent, 0.6) * 1.6, 0.05 * u.onset);
-    col += ringCol * occl * glow * (aaLine(rd0, 0.005 + 0.004 * b) * (1.0 + 0.8 * b)
-                                  + exp(-abs(rd0) * 24.0) * (0.10 + 0.15 * b));
+    col += ringCol * occl * glow * (aaLine(rd0, 0.005 + 0.004 * b) * (1.0 + 0.8 * b + 0.18 * kick)
+                                  + exp(-abs(rd0) * 24.0) * (0.10 + 0.15 * b + 0.07 * kick));
 
     // ---- on each beat a dispersed shock ring leaves the lens and runs out
     // across the glass: red, accent and violet edges slightly apart ----
     float bp = saturate(u.beatPhase);
-    float rs = PP_RB + 0.2 + 6.5 * bp;
-    float sw = smoothstep(0.0, 0.2, bp) * (1.0 - bp) * (1.0 - bp) * glow * 0.07;
+    float rs = PP_RB + 0.2 + 4.0 * bp;
+    float sw = exp(-bp * 3.5) * glow * (0.06 + 0.06 * kick);
     float sx = (r0 - rs) * (16.0 - 9.0 * bp);
     vec3 shock = vec3(1.0, 0.2, 0.05) * 0.45 * exp(-(sx - 0.9) * (sx - 0.9) * 4.0)
                + accent * 1.5 * exp(-sx * sx * 3.0)

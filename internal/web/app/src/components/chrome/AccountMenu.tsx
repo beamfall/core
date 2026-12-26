@@ -138,13 +138,13 @@ export function AccountMenu({ showActivity = false }: { showActivity?: boolean }
             {canOpenConsole && (
               <Link to="/console" className="bf-account-item">
                 <LayoutDashboard aria-hidden />
-                {t("accountMenuConsole")}
+                {t("consoleHeading")}
               </Link>
             )}
             {isManager && (
               <Link to="/manage" className="bf-account-item">
                 <Wrench aria-hidden />
-                {t("manage")}
+                {t("manageTitle")}
               </Link>
             )}
           </div>

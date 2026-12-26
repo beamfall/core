@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -1031,7 +1059,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     PtPal P = PtPal(ptPalSteady(0.02, u), ptPalSteady(0.24, u), ptPalSteady(0.48, u),
                     ptPalSteady(0.72, u), ptPalSteady(0.97, u));
     float bp = saturate(u.beatPhase);
-    float kick = (1.0 - bp) * (1.0 - bp);
+    float kick = osCalmBeat(u);
     vec3 cool = ptSat(P.c4, 1.35);
     vec3 gold = ptSat(ptPal(P, 0.60 + drift), 1.3);
     // the accent eases between a warm gold and an icy cool light, beat by beat
@@ -1039,7 +1067,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 accent = mix(gold * vec3(1.15, 1.0, 0.8), mix(cool, vec3(0.75, 0.9, 1.0), 0.35), odd);
     // a ring of light runs out from the heart through the rings on each beat
     float front = (0.10 + 1.35 * bp) * bloom;
-    float waveAmp = smoothstep(0.0, 0.25, bp) * (1.0 - bp) * (0.02 + 0.01 * u.level);
+    float waveAmp = 0.08 * kick + 0.04 * u.bassImpact;
 
     // the lamp behind the bloom: warm white, its hot spot drifting slowly
     vec2 sunPos = 0.5 * bloom * vec2(cos(t * 0.07), sin(t * 0.05 + 1.0));
@@ -1101,7 +1129,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         // outer petals deep rose, inner ones coral running to gold
         float hb = 0.00 + 0.05 * fl + drift;
         // the beat's lift reaches this ring as the wave of light passes
-        float puff = waveAmp * exp(-sq((0.6 * lenL - front) * 4.0));
+        float puff = 0.18 * kick + waveAmp * exp(-sq((0.6 * lenL - front) * 4.0));
         // this sector's petal and both neighbours can cover the pixel; each
         // petal overlaps the one before it, like the blades of an iris, so the
         // stacking never changes across a sector boundary
@@ -1131,12 +1159,12 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             q.y += (0.05 * sin(iw * 2.1 + fl) + 0.08 * puff * (hv2 - 0.5)
                    + shiver * sin(t * 0.4 + iw * 1.3 + fl * 2.0)) * q.x * q.x;
             vec4 pe = ptPetal(q, soft / len, shp, ruf);
-            float wv = waveAmp * exp(-sq((rl - front) * 7.0));
+            float wv = 0.45 * kick + waveAmp * exp(-sq((rl - front) * 7.0));
             // soft shadow cast on what lies behind, and the cool rim light
             // bleeding round the silhouette
             float outD = max(pe.w, 0.0) * len;
             col *= 1.0 - 0.75 * exp(-outD * 14.0) * (1.0 - pe.x) * smoothstep(0.0, 0.3, pe.z);
-            col += mix(cool, accent, wv) * exp(-outD * 30.0) * (1.0 - pe.x) * (0.025 + 0.08 * wv) * lit * (0.9 + 0.1 * lvl);
+            col += mix(cool, atLuma(accent, max(luma(cool), 1e-4)), saturate(wv)) * exp(-outD * 30.0) * (1.0 - pe.x) * (0.025 + 0.14 * wv) * lit * (0.9 + 0.1 * lvl);
             if (pe.x > 0.001) {
                 // each petal its own shade, and louder ones warmer and brighter
                 float hp = hb + 0.1 * (hv - 0.5) + 0.02 * lvl;
@@ -1144,9 +1172,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
                 vec3 cMid = ptSat(ptPal(P, hp + 0.18), 1.35);
                 vec3 cTip = ptSat(ptPal(P, hp + 0.30 + 0.03 * fl), 1.35);
                 PtLight Lw = Li;
-                Lw.rimC = mix(cool, accent, wv);
+                Lw.rimC = mix(cool, atLuma(accent, max(luma(cool), 1e-4)), saturate(wv));
                 vec3 pc = ptShade(pe, q, R, 1.0, cBase, cMid, cTip, Lw,
-                                  lit * (0.85 + 0.2 * lvl), dAmt, 0.2 * wv, hv + fl);
+                                  lit * (0.85 + 0.2 * lvl), dAmt, 0.25 * wv, hv + fl);
                 col = mix(col, ptSat(pc, 1.3), pe.x);
             }
         }
@@ -1157,7 +1185,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float ah = atan2_(ph.y, ph.x + 1e-6);
     vec3 coral = ptSat(P.c2, 1.3);
     float core = exp(-rh * rh / (0.010 * breath));
-    col += mix(gold, coral, 0.35) * core * (0.26 + 0.12 * u.level);
+    col += mix(gold, coral, 0.35) * core * (0.26 + 0.12 * u.level + 0.28 * kick);
     float sa = ah / 6.2831853 * 21.0;
     float si = floor(sa);
     float hA = hash11(si + 3.7);
@@ -1172,7 +1200,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     col = mix(col, gold * 0.15, bead * 0.6);
     col += mix(gold, vec3(1.0, 0.95, 0.85), 0.4) * smoothstep(rb * 0.8, 0.0, length(ph - vec2(cos(ba), sin(ba)) * stamR + vec2(0.3, -0.35) * rb))
          * (0.5 + 0.4 * u.level * tw);
-    col += mix(gold, accent, 0.5) * exp(-db * db / (rb * rb * 2.5)) * (0.05 + 0.06 * u.level * tw + 0.03 * kick);
+    col += mix(gold, accent, 0.5) * exp(-db * db / (rb * rb * 2.5)) * (0.05 + 0.06 * u.level * tw + 0.28 * kick);
 
     // ---- loose petals tearing off and tumbling toward the camera ----
     // a slow steady clock: a new wave tears off every few seconds

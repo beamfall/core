@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -741,6 +759,16 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
 }
 
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
+}
+
 // The library's palette roles, reading osPalVisual.
 vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
@@ -832,7 +860,6 @@ vec3 feedbackTrail(vec3 col, vec2 uv, float decay, float zoom, float rotAmt) {
 
 const float RC_WALL = 15.0;    // chamber wall radius
 const float RC_FLOOR = -3.6;   // floor height
-const float RC_BOUND = 4.6;    // bounding sphere of the rings
 
 float rcNoise3(vec3 p) {
     vec3 i = floor(p), f = fract(p);
@@ -872,13 +899,15 @@ float rcRing(vec3 q, int k, int nRing) {
     float rad = length(q.xz);
     float d = rcBox2(vec2(rad - s.x, q.y), s.yz) - 0.02;
     // a groove down the inner face carries the spectrum arc
-    d = max(d, -rcBox2(vec2(rad - s.x + s.y, q.y), vec2(0.04, 0.045)));
+    if (d < 0.05) d = max(d, -rcBox2(vec2(rad - s.x + s.y, q.y), vec2(0.04, 0.045)));
     if (k == nRing - 1) {
-        float a = atan2_(q.z, q.x);
-        float sec = 6.2831853 / 16.0;
-        float ai = (floor(a / sec) + 0.5) * sec;
-        vec2 cs = vec2(cos(ai), sin(ai));
-        vec3 lq = vec3(dot(q.xz, cs) - s.x - 0.05, q.y, dot(q.xz, vec2(-cs.y, cs.x)));
+        // Fold the 16 identical lugs onto the first half-octant.
+        vec2 folded = abs(q.xz);
+        folded = vec2(max(folded.x, folded.y), min(folded.x, folded.y));
+        if (folded.y > folded.x * 0.41421356)
+            folded = vec2(folded.x + folded.y, folded.x - folded.y) * 0.70710678;
+        vec2 cs = vec2(0.98078528, 0.19509032);
+        vec3 lq = vec3(dot(folded, cs) - s.x - 0.05, q.y, dot(folded, vec2(-cs.y, cs.x)));
         d = min(d, osBox(lq, vec3(0.16, s.z + 0.08, 0.14)) - 0.02);
     }
     return d;
@@ -903,19 +932,22 @@ float rcMap(vec3 p, mat3 f0, mat3 f1, mat3 f2, mat3 f3, int nRing, out int id) {
 // How much core light reaches pos past the rings: light leaves the centre
 // radially, so ring k blocks pos when pos lies beyond it and within the band's
 // angular height in the ring's frame.
-float rcRingVis(vec3 q, int k) {
+// Rotation preserves the radius. Only the axial component changes
+// between rings, so use one row of each rotation for the shadow test.
+float rcRingVis(vec3 p, float radius, mat3 frame, int k) {
     vec3 s = rcRingSize(k);
-    float rxz = length(q.xz);
-    float slope = abs(q.y) / max(rxz, 1e-3);
+    float y = abs(dot(p, vec3(frame[0].y, frame[1].y, frame[2].y)));
+    float slope = y * inversesqrt(max(radius * radius - y * y, 1e-6));
     float edge = (s.z + 0.02) / s.x;
-    float beyond = smoothstep(s.x - s.y, s.x + s.y, length(q));
+    float beyond = smoothstep(s.x - s.y, s.x + s.y, radius);
     return 1.0 - beyond * (1.0 - smoothstep(edge * 0.85, edge * 1.15, slope));
 }
 
 float rcVis(vec3 p, mat3 f0, mat3 f1, mat3 f2, mat3 f3, int nRing) {
-    float v = rcRingVis(f0 * p, 0) * rcRingVis(f1 * p, 1);
-    if (nRing > 2) v *= rcRingVis(f2 * p, 2);
-    if (nRing > 3) v *= rcRingVis(f3 * p, 3);
+    float r = length(p);
+    float v = rcRingVis(p, r, f0, 0) * rcRingVis(p, r, f1, 1);
+    if (nRing > 2) v *= rcRingVis(p, r, f2, 2);
+    if (nRing > 3) v *= rcRingVis(p, r, f3, 3);
     return v;
 }
 
@@ -956,7 +988,7 @@ float rcWallT(vec3 ro, vec3 rd) {
 }
 
 vec3 osBody(vec2 uv, VisualUniforms u) {
-    vec2 p = centered(uv, u.resolution);
+    vec2 p = centered(uv, u.resolution) * mix(1.0, 1.22, smoothstep(1.0, 1.9, u.resolution.y / u.resolution.x));
     p.y = -p.y;
     float detail = osDetail(u);
     float tm = mod(u.time, 600.0);
@@ -965,13 +997,13 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec2 fl = osFlight(u, 0.06, 0.0);
     float orb = 0.06 * u.time + 0.1 * fl.x;
     float rush = saturate((fl.y - 1.0) / 3.5);
-    float camR = 5.9 + 0.45 * sin(tm * 0.031);
-    float elev = 0.13 + 0.10 * sin(tm * 0.047 + 1.0);
+    float camR = 6.38 + 0.32 * sin(tm * 0.031);
+    float elev = 0.13 + 0.10 * sin(tm * 0.047 + 1.0) + 0.017 * osCalmBeat(u);
     vec3 ro = camR * vec3(cos(elev) * cos(orb), sin(elev), cos(elev) * sin(orb));
     vec2 ph = p;
 
     // ---- heat shimmer: the air near the core bends the view ----
-    float coreR = mix(0.85, 1.3, u.param0) * (1.0 + 0.0 * u.bassImpact);
+    float coreR = mix(0.85, 1.3, u.param0) * (1.0 + 0.06 * u.bassImpact);
     float heatAmt = 0.006 + 0.002 * u.level;
     vec2 hw = vec2(vnoise(p * 9.0 + vec2(0.0, -tm * 0.9)), vnoise(p * 9.0 + vec2(5.2, -tm * 1.1))) - 0.5;
     float nearCore = exp(-dot(p, p) * 2.2);
@@ -1001,13 +1033,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // that sweeps out through the rings and across the floor; alternate beats
     // alternate its colour ----
     float bp = saturate(u.beatPhase);
-    // a swell that rises and falls within the beat: zero on the kick
-    float swell = sin(3.14159265 * bp);
-    swell *= swell;
+    float swell = u.beat;
     float sp = saturate((mod(floor(u.beatCount), 2.0) + bp) * 0.5);
     float shR = coreR + sp * (3.4 + 0.6 * u.bass);
     float shW = 0.07 + 0.20 * sp;
-    float shA = (0.2 + 0.1 * u.level) * pow(1.0 - sp, 1.3) * smoothstep(0.0, 0.25, sp);
+    float shA = (0.2 + 0.1 * u.level + 0.28 * swell) * pow(1.0 - sp, 1.3) * smoothstep(0.0, 0.25, sp);
     // where the shell lands on the floor it runs on as a ground wave
     float gwR = sp * (8.0 + 1.5 * u.bass);
     vec3 shA0 = palVisual(0.74, u), shB0 = palVisual(0.52, u);
@@ -1026,19 +1056,20 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     int hid = 0;
     float dMin = 1e3;
     int nid = 0;
-    float cb = dot(ro, ro) - RC_BOUND * RC_BOUND;
+    float bound = rcRingSize(nRing - 1).x + 0.48;
+    float cb = dot(ro, ro) - bound * bound;
     float db = b * b - cb;
     if (db > 0.0) {
         float t = max(-b - sqrt(db), 0.0);
         float tEnd = min(-b + sqrt(db), tCore);
-        int n = osSteps(32.0, 64.0, detail);
+        int n = osSteps(26.0, 40.0, detail);
         for (int i = 0; i < 64; i++) {
             if (i >= n || t > tEnd) break;
             int id;
             float d = rcMap(ro + rd * t, f0, f1, f2, f3, nRing, id);
             if (d < dMin) { dMin = d; nid = id; }
             if (d < 0.0015 * t) { tHit = t; hid = id; break; }
-            t += d * 0.9;
+            t += max(d, 0.003 * t);
         }
     }
 
@@ -1048,11 +1079,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         tSurf = tHit;
         vec3 pos = ro + rd * tHit;
         vec2 e = vec2(0.0015, 0.0);
-        int dummy;
+
+        // Disjoint rings have a radial gap wider than the normal stencil.
+        mat3 localFrame = hid == 0 ? f0 : hid == 1 ? f1 : hid == 2 ? f2 : f3;
+        vec3 qn = localFrame * pos;
         vec3 n = normalize(vec3(
-            rcMap(pos + e.xyy, f0, f1, f2, f3, nRing, dummy) - rcMap(pos - e.xyy, f0, f1, f2, f3, nRing, dummy),
-            rcMap(pos + e.yxy, f0, f1, f2, f3, nRing, dummy) - rcMap(pos - e.yxy, f0, f1, f2, f3, nRing, dummy),
-            rcMap(pos + e.yyx, f0, f1, f2, f3, nRing, dummy) - rcMap(pos - e.yyx, f0, f1, f2, f3, nRing, dummy)) + 1e-6);
+            rcRing(qn + e.xyy, hid, nRing) - rcRing(qn - e.xyy, hid, nRing),
+            rcRing(qn + e.yxy, hid, nRing) - rcRing(qn - e.yxy, hid, nRing),
+            rcRing(qn + e.yyx, hid, nRing) - rcRing(qn - e.yyx, hid, nRing)) * localFrame + 1e-6);
         // light from the core
         float r = max(length(pos), 1e-3);
         vec3 l = -pos / r;
@@ -1064,7 +1098,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float rc2 = dot(pos, pos) - rb * rb;
         float glint = rb < 0.0 ? exp(-max(rc2 - coreR * coreR, 0.0) * 1.3) : 0.0;
         float fres = 0.15 + 0.85 * pow(1.0 - saturate(-dot(rd, n)), 4.0);
-        mat3 fr = hid == 0 ? f0 : hid == 1 ? f1 : hid == 2 ? f2 : f3;
+        mat3 fr = localFrame;
         vec3 q = fr * pos;
         float ang = atan2_(q.z, q.x);
         float turn = ang / 6.2831853 + 0.5;
@@ -1091,13 +1125,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float lvl = bandAt(u, fb);
         float flow = 0.55 + 0.45 * sin(turn * 6.2831853 * 6.0 - tm * (0.6 + 0.2 * float(hid)));
         vec3 arcCol = palRoleTrace(0.12 + 0.18 * float(hid) + 0.25 * turn + 0.1 * u.spectralCentroid, u);
-        col += arcCol * inGroove * (2.5 + 2.5 * lvl) * flow;
+        arcCol = mix(arcCol, atLuma(shCol, max(luma(arcCol), 1e-4)), 0.45 * swell);
+        col += arcCol * inGroove * (2.5 + 2.5 * lvl + 0.9 * swell) * flow;
         // the shockwave washes over the metal as it passes
         col += shCol * shA * exp(-sq((r - shR) / (shW * 0.6))) * (0.1 + 1.2 * fres) * 0.7;
         // light strips on the magnet blocks
         if (hid == nRing - 1) {
             float tag = (1.0 - smoothstep(0.02, 0.035, abs(q.y - s.z - 0.04))) * step(s.x + 0.1, rq);
-            col += palRoleBass(0.3, u) * tag * (0.9 + 0.15 * u.level + 0.1 * swell * u.level);
+            col += palRoleBass(0.3, u) * tag * (0.9 + 0.15 * u.level + 0.35 * swell);
         }
     } else if (tCore < 1e3) {
         tSurf = tCore;
@@ -1150,7 +1185,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             // a glowing guide ring set in the floor under the core
             float fr = length(pos.xz);
             float guide = exp(-sq((fr - 5.2) * 10.0)) + 0.5 * exp(-sq((fr - 6.0) * 16.0));
-            col += palRoleTrace(0.4 + 0.05 * sin(atan2_(pos.z, pos.x) * 3.0), u) * guide * (0.6 + 0.1 * u.level + 0.05 * swell);
+            col += palRoleTrace(0.4 + 0.05 * sin(atan2_(pos.z, pos.x) * 3.0), u) * guide * (0.6 + 0.1 * u.level + 0.45 * swell);
             // the shockwave's footprint racing out over the wet floor, and its mirror
             float fq = length(pos.xz) - gwR;
             float shF = exp(-fq * fq * 18.0) + 0.18 * exp(-max(-fq, 0.0) * 1.2) * step(fq, 0.0);
@@ -1179,7 +1214,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         if (tb > 0.0 && tb < tSurf && abs(yb) > coreR * 0.9) {
             float pulse = 0.55 + 0.45 * sin(abs(yb) * 3.0 + tm * 2.0);
             float beam = exp(-db * db * 900.0) * 1.6 + exp(-db * db * 40.0) * 0.12;
-            col += palRoleTrace(0.62 + 0.1 * u.spectralCentroid, u) * beam * pulse * (1.0 + 0.15 * u.level + 0.05 * swell)
+            col += palRoleTrace(0.62 + 0.1 * u.spectralCentroid, u) * beam * pulse * (1.0 + 0.15 * u.level + 0.35 * swell)
                    * (1.0 - smoothstep(2.0, 9.0, abs(yb)));
         }
     }
@@ -1191,7 +1226,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     {
         float tc0 = -b;
         float hd2 = max(dot(ro, ro) - tc0 * tc0, 0.0);
-        int ns = osSteps(5.0, 14.0, detail);
+        int ns = osSteps(3.0, 5.0, detail);
         float span = 7.0;
         float t0 = max(tc0 - span, 0.0);
         float t1 = min(tc0 + span, tv);
@@ -1227,9 +1262,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float g = h > 0.0 ? min(shR * shW / max(sOut, 1e-3), cap) : cap * exp(-sq((dperp - shR) / shW));
         float tn = tc - sOut, tf = tc + sOut;
         float vis = (tn > 0.0 && tn < tSurf ? 1.0 : 0.0) + (tf > 0.0 && tf < tSurf ? 0.7 : 0.0);
-        vec3 dn = normalize(ro + rd * max(tn, 0.0) + 1e-4);
-        float tex = 0.45 + 0.9 * rcNoise3(dn * 3.5 + vec3(tm * 0.2, tm * 0.15, 0.0));
-        col += shCol * shA * g * vis * tex * 0.22;
+        if (vis > 0.0 && g * shA > 1e-6) {
+            vec3 dn = normalize(ro + rd * max(tn, 0.0) + 1e-4);
+            float tex = 0.45 + 0.9 * rcNoise3(dn * 3.5 + vec3(tm * 0.2, tm * 0.15, 0.0));
+            col += shCol * shA * g * vis * tex * 0.22;
+        }
     }
 
     // ---- sparks: streaks flung out of the core ----
@@ -1237,7 +1274,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // centre. Each layer splits the circle into sectors holding one spark;
     // a pixel checks its own sector and the nearer neighbour.
     float sparkAmt = mix(0.3, 1.6, u.param2);
-    float burst = 0.6 + 0.0 * u.onset + 0.0 * u.flux + 0.1 * u.level;
+    float burst = 0.31 + 0.53 * u.onset + 0.29 * u.flux + 0.16 * u.level;
     float coreScr = coreR * fov / camR;
     float pr = length(p);
     float pa = atan2_(p.y, p.x) / 6.2831853 + 0.5;
@@ -1260,6 +1297,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             float life = fract(lt);
             float gen = mod(floor(lt), 97.0);
             float hg = hash21(vec2(k + gen * 3.1, fL * 5.0 + gen));
+            if (hg > 0.2 + 0.4 * saturate(burst)) continue;
             // angle within the sector, with a slight magnetic swirl
             float ang = (k + 0.2 + 0.6 * hg - fL * 0.37 + 0.35 * life * (hg - 0.5)) / ns;
             ang = (ang - 0.5) * 6.2831853;
@@ -1275,7 +1313,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             float w = 0.0016 + 0.0018 * (1.0 - life);
             float s1 = exp(-pe * pe / (w * w)) * body * body;
             float head = 1.2e-5 / (dot(q, q) + 1.2e-5);
-            float fade = (1.0 - life) * smoothstep(0.0, 0.04, life) * step(hg, 0.2 + 0.4 * saturate(burst));
+            float fade = (1.0 - life) * smoothstep(0.0, 0.04, life);
             spk += mix(spkA, spkB, hg) * (s1 * 1.4 + head) * fade;
         }
     }

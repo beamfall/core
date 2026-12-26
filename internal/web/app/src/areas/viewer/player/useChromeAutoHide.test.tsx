@@ -17,10 +17,15 @@ vi.mock("./useGaplessAudio", async (importOriginal) => {
 const actualGapless =
   await vi.importActual<typeof import("./useGaplessAudio")>("./useGaplessAudio");
 
-function Harness() {
+function Harness({ sharesPage }: { sharesPage?: boolean }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const { chromeHidden } = useChromeAutoHide({ stageRef, videoRef, menuOpen: false });
+  const { chromeHidden } = useChromeAutoHide({
+    stageRef,
+    videoRef,
+    menuOpen: false,
+    sharesPage,
+  });
   return (
     <div ref={stageRef} data-testid="stage" data-hidden={String(chromeHidden)}>
       <video ref={videoRef} />
@@ -400,5 +405,24 @@ describe("music stage idle dim (CORE-3351)", () => {
     expect(reducedBlock).toContain(".bf-player-stage.is-chrome-dim .bf-audio-others");
     expect(reducedBlock).toContain(".bf-player-stage.is-chrome-dim .bf-audio-details");
     expect(reducedBlock).toContain("transition: none;");
+  });
+});
+
+describe("a player that shares its page (CORE-4977)", () => {
+  it("shows its controls for keys pressed inside it only", () => {
+    vi.useFakeTimers();
+    try {
+      const { container, getByTestId } = render(<Harness sharesPage />);
+      fireEvent(playingVideo(container), new Event("play"));
+      act(() => vi.advanceTimersByTime(60_000));
+      const stage = getByTestId("stage");
+      expect(stage.dataset.hidden).toBe("true");
+      fireEvent.keyDown(document.body, { key: "ArrowDown" });
+      expect(stage.dataset.hidden).toBe("true");
+      fireEvent.keyDown(stage, { key: "ArrowDown" });
+      expect(stage.dataset.hidden).toBe("false");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

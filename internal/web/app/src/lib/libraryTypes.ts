@@ -1,6 +1,11 @@
 import { Blocks, Clapperboard, Film, type LucideIcon, RadioTower, Tv } from "lucide-react";
 import { displayString } from "@/lib/display";
-import type { DisplayString, PluginSummary } from "@/lib/graphql/types";
+import type {
+  DisplayString,
+  LibraryInfo,
+  LibraryTypeInfo,
+  PluginSummary,
+} from "@/lib/graphql/types";
 import { libraryIcon } from "@/lib/libraryIcons";
 import type { StringKey } from "@/strings";
 
@@ -12,6 +17,74 @@ export const LIVE_SOURCE_CAPABILITY = "live-source";
  */
 export function isLiveSourcePlugin(plugin: PluginSummary | undefined): boolean {
   return plugin?.capabilities?.includes(LIVE_SOURCE_CAPABILITY) ?? false;
+}
+
+// ADR-0248. Saved libraries identify their plugin, but do not retain the
+// selected type on the wire. Apply only limits shared by all its types.
+export function libraryControls(
+  library: LibraryInfo,
+  types: readonly LibraryTypeInfo[] | null,
+  plugin?: PluginSummary,
+  sources = false,
+) {
+  const live =
+    isLiveSourcePlugin(plugin) || !!library.capabilities?.includes(LIVE_SOURCE_CAPABILITY);
+  const choices = (types ?? []).filter((type) => type.pluginID === library.pluginID);
+  // A host can omit a plugin or the plugin can offer both groups. Without
+  // a saved type ID keep ambiguous entries reachable on either page and
+  // let a mixed plugin replace its last folder without requiring one.
+  const remote = choices.filter(isRemoteType).length;
+  const mixed = remote > 0 && remote < choices.length;
+  const unknownType = !!library.pluginID && !live && (!choices.length || mixed);
+  const limits = choices.map((type) => type.setup.folders);
+  const folders =
+    !live &&
+    !(mixed && sources && !library.roots?.length) &&
+    (limits.length
+      ? limits.some(({ min, max }) => min > 0 || max > 0)
+      : !library.pluginID || !!library.roots?.length);
+  const required = !unknownType && folders && limits.every(({ min }) => min > 0);
+  const max =
+    limits.length && limits.every((limit) => limit.max > 0)
+      ? Math.max(...limits.map((limit) => limit.max))
+      : 0;
+  const scan = folders && (required || !!library.roots?.length);
+  // Legacy unclassified libraries can hold video. A live stream also
+  // declares video, but has no local file from which to extract clips.
+  const clips =
+    !unknownType &&
+    folders &&
+    (!library.mediaClasses?.length || library.mediaClasses.includes("video"));
+  const source = live || !folders || (remote > 0 && remote === choices.length);
+  return { live, folders, required, max, scan, clips, source, unknownType };
+}
+
+export function isRemoteType(type: LibraryTypeInfo) {
+  return type.group ? type.group === "remote" : type.setup.kind !== "folder";
+}
+
+export function libraryRows(
+  libraries: LibraryInfo[],
+  types: LibraryTypeInfo[] | null,
+  plugins: PluginSummary[],
+  sources: boolean,
+  downloads = false,
+) {
+  const allRows = libraries.map((library) => {
+    const plugin = plugins.find((p) => p.id === library.pluginID);
+    return { library, plugin, controls: libraryControls(library, types, plugin, sources) };
+  });
+  // Rescan all includes optional source downloads on both management surfaces.
+  // Content, which has the file tools, also lists a source that saves downloads
+  // (`downloads`). The server lists it once, with the other sources.
+  return {
+    rows: allRows.filter(
+      ({ controls }) =>
+        controls.unknownType || controls.source === sources || (downloads && controls.scan),
+    ),
+    scannable: allRows.filter(({ controls }) => controls.scan).map(({ library }) => library),
+    allRows,
+  };
 }
 
 // The media types a new Library can be (CORE-1156). One list for every surface

@@ -140,16 +140,24 @@ const PLUGIN_CONFIG_FIELD_SELECTION =
 
 const CONSOLE_CONFIG_FIELDS = `backgroundWorkers updateCheckEnabled updateCheckChannel remoteEnrollmentEnabled remoteMaxBitrate viewerPairingCodesDisabled lanViewerAutoJoin eventsRetentionDays sessionLifetimeDays adminSessionMinutes stripPhotoMetadata plugins { id displayName active controlPolicy config { ${PLUGIN_CONFIG_FIELD_SELECTION} } permissions { kind label description highRisk } status { id label state detail } actions { id label icon risk requiredPermissions inputFields { ${PLUGIN_CONFIG_FIELD_SELECTION} } confirmation } scrapers { pluginID scraperID displayName kind endpoint authRef authStyle credentialRequired credentialConfigured credentialStatus credentialError credentialHelp { label helpURL helpLabel signupURL } clientAuth { authRef authStyle credentialConfigured credentialStatus credentialHelp { label helpURL helpLabel signupURL } } } }`;
 
+const DEVICE_CONFIG_QUERY = `query ConsoleConfig { consoleConfig { deviceExpiryDays ${CONSOLE_CONFIG_FIELDS} } }`;
 const CONSOLE_CONFIG_QUERY = `query ConsoleConfig { consoleConfig { ${CONSOLE_CONFIG_FIELDS} } }`;
 
 /** ConsoleConfig — background worker pool size + plugin activation states. */
 export async function fetchConsoleConfig(signal?: AbortSignal): Promise<ConsoleConfigInfo> {
-  const data = await graphql<{ consoleConfig: ConsoleConfigInfo }>(
-    CONSOLE_CONFIG_QUERY,
-    {},
-    signal,
-  );
-  return data.consoleConfig;
+  const read = async (query: string) =>
+    (await graphql<{ consoleConfig: ConsoleConfigInfo }>(query, {}, signal)).consoleConfig;
+  try {
+    return await read(DEVICE_CONFIG_QUERY);
+  } catch (error) {
+    // Retry only this read on servers predating the optional Devices setting.
+    if (
+      !(error instanceof Error) ||
+      !error.message.includes('undeclared field "deviceExpiryDays" selected on "consoleConfig"')
+    )
+      throw error;
+    return read(CONSOLE_CONFIG_QUERY);
+  }
 }
 
 // --- Pre-play clips (CORE-1701) ---------------------------------------------
@@ -277,6 +285,7 @@ export interface ConsoleConfigPatch {
   eventsRetentionDays?: number;
   /** Sign-in session lifetime in days; 0 means sessions never expire (CORE-2303). */
   sessionLifetimeDays?: number;
+  deviceExpiryDays?: number;
   /** Admin Session length in minutes; 0 means it never expires (CORE-2303). */
   adminSessionMinutes?: number;
   /** Serve photos without location and device metadata (CORE-3805). */
@@ -286,6 +295,7 @@ export interface ConsoleConfigPatch {
 }
 
 const SET_CONSOLE_CONFIG_MUTATION = `mutation SetConsoleConfig($backgroundWorkers: Int, $updateCheckEnabled: Boolean, $updateCheckChannel: String, $remoteEnrollmentEnabled: Boolean, $remoteMaxBitrate: Int, $viewerPairingCodesDisabled: Boolean, $eventsRetentionDays: Int, $sessionLifetimeDays: Int, $adminSessionMinutes: Int, $stripPhotoMetadata: Boolean, $lanViewerAutoJoin: Boolean) { setConsoleConfig(backgroundWorkers: $backgroundWorkers, updateCheckEnabled: $updateCheckEnabled, updateCheckChannel: $updateCheckChannel, remoteEnrollmentEnabled: $remoteEnrollmentEnabled, remoteMaxBitrate: $remoteMaxBitrate, viewerPairingCodesDisabled: $viewerPairingCodesDisabled, eventsRetentionDays: $eventsRetentionDays, sessionLifetimeDays: $sessionLifetimeDays, adminSessionMinutes: $adminSessionMinutes, stripPhotoMetadata: $stripPhotoMetadata, lanViewerAutoJoin: $lanViewerAutoJoin) { ${CONSOLE_CONFIG_FIELDS} } }`;
+const SET_EXPIRY_MUTATION = `mutation SetConsoleConfig($backgroundWorkers: Int, $updateCheckEnabled: Boolean, $updateCheckChannel: String, $remoteEnrollmentEnabled: Boolean, $remoteMaxBitrate: Int, $viewerPairingCodesDisabled: Boolean, $eventsRetentionDays: Int, $deviceExpiryDays: Int, $sessionLifetimeDays: Int, $adminSessionMinutes: Int, $stripPhotoMetadata: Boolean, $lanViewerAutoJoin: Boolean) { setConsoleConfig(backgroundWorkers: $backgroundWorkers, updateCheckEnabled: $updateCheckEnabled, updateCheckChannel: $updateCheckChannel, remoteEnrollmentEnabled: $remoteEnrollmentEnabled, remoteMaxBitrate: $remoteMaxBitrate, viewerPairingCodesDisabled: $viewerPairingCodesDisabled, eventsRetentionDays: $eventsRetentionDays, deviceExpiryDays: $deviceExpiryDays, sessionLifetimeDays: $sessionLifetimeDays, adminSessionMinutes: $adminSessionMinutes, stripPhotoMetadata: $stripPhotoMetadata, lanViewerAutoJoin: $lanViewerAutoJoin) { deviceExpiryDays ${CONSOLE_CONFIG_FIELDS} } }`;
 
 /** SetConsoleConfig — partially update Console runtime config. */
 export async function setConsoleConfig(
@@ -293,7 +303,7 @@ export async function setConsoleConfig(
   signal?: AbortSignal,
 ): Promise<ConsoleConfigInfo> {
   const data = await graphql<{ setConsoleConfig: ConsoleConfigInfo }>(
-    SET_CONSOLE_CONFIG_MUTATION,
+    patch.deviceExpiryDays === undefined ? SET_CONSOLE_CONFIG_MUTATION : SET_EXPIRY_MUTATION,
     patch as unknown as Record<string, unknown>,
 
     signal,
@@ -1821,10 +1831,10 @@ export async function extensionRequest(
 // --- Dynamic plugin registries & addon catalog ------------------------------
 
 const PLUGIN_REGISTRY_CONFIG_FIELDS =
-  "offlineMode historyCount pendingRestart registries { id name baseURL catalogURL revocationsURL publicKeys { kid publicKey } authorKeys { kid publicKey } checksVersion allowThirdParty allowUnsigned official enabled }";
+  "offlineMode historyCount pendingRestart registries { id name baseURL catalogURL revocationsURL publicKeys { kid publicKey } authorKeys { kid publicKey } checksVersion allowThirdParty allowUnsigned allowLocal official enabled }";
 
 const PLUGIN_CATALOG_FIELDS =
-  "stale offlineMode entries { registryID pluginID version sdkFloor sdkCeiling deliveryRef artifactSHA256 license official installed installedVersion staged stale }";
+  "stale offlineMode entries { registryID pluginID version sdkFloor sdkCeiling deliveryRef artifactSHA256 license official installed installedVersion updateAvailable staged stale }";
 
 const PLUGIN_INSTALL_RESULT_FIELDS =
   "pluginID version artifactSHA256 origin provenance trustState pendingRestart historyCount";
@@ -1845,14 +1855,18 @@ export async function fetchPluginRegistries(
 const FETCH_PLUGIN_REGISTRY_KEYS_QUERY =
   "query FetchPluginRegistryKeys($url: String!) { fetchPluginRegistryKeys(url: $url) { kid publicKey } }";
 
+const FETCH_PLUGIN_REGISTRY_KEYS_LOCAL_QUERY =
+  "query FetchPluginRegistryKeys($url: String!, $allowLocal: Boolean) { fetchPluginRegistryKeys(url: $url, allowLocal: $allowLocal) { kid publicKey } }";
+
 /** FetchPluginRegistryKeys — discover signing public keys from a registry URL (TOFU). */
 export async function fetchPluginRegistryKeys(
   url: string,
   signal?: AbortSignal,
+  allowLocal?: boolean,
 ): Promise<PluginRegistryKeyInfo[]> {
   const data = await graphql<{ fetchPluginRegistryKeys: PluginRegistryKeyInfo[] | null }>(
-    FETCH_PLUGIN_REGISTRY_KEYS_QUERY,
-    { url },
+    allowLocal ? FETCH_PLUGIN_REGISTRY_KEYS_LOCAL_QUERY : FETCH_PLUGIN_REGISTRY_KEYS_QUERY,
+    allowLocal ? { url, allowLocal: true } : { url },
     signal,
   );
   return data.fetchPluginRegistryKeys ?? [];

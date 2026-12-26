@@ -9,7 +9,7 @@ import {
   RotateCw,
   X,
 } from "lucide-react";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { PathPickerField } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
@@ -39,11 +39,12 @@ import {
   setupValues,
   withoutSecrets,
 } from "@/lib/librarySetup";
+import { isRemoteType } from "@/lib/libraryTypes";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
 import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
 import { getAdminEpochSignal } from "../adminEpoch";
-import { useAsync } from "../useAsync";
+import { type AsyncState, useAsync } from "../useAsync";
 import { MutationFailure } from "./DeletedLibraries";
 import { LibrarySetupFields, refusalMessageKey, setupFieldID } from "./LibrarySetupFields";
 import { CARD } from "./libraryStyles";
@@ -104,23 +105,49 @@ function typeChoices(types: readonly LibraryTypeInfo[], locale: string): TypeCho
   }));
 }
 
-export function AddLibrary({
+interface AddLibraryProps {
+  onCreated: (
+    library: {
+      id: string;
+      title: string;
+      roots: string[];
+      live?: boolean;
+    },
+    stillOpen: boolean,
+  ) => Promise<void>;
+  onCancel?: () => void;
+}
+
+export function AddLibrary(props: AddLibraryProps) {
+  const types = useAsync(fetchLibraryTypes);
+  return <LibrarySetup {...props} types={types} />;
+}
+
+export function LibrarySetup({
   onCreated,
   onCancel,
-}: {
-  onCreated: (library: {
-    id: string;
-    title: string;
-    roots: string[];
-    live?: boolean;
-  }) => Promise<void>;
-  onCancel?: () => void;
+  types,
+  group,
+}: AddLibraryProps & {
+  types: AsyncState<LibraryTypeInfo[]>;
+  group?: "local" | "remote";
 }) {
   const t = useT();
   const locale = useDisplayLocale();
   const ids = useId();
-  const types = useAsync((signal) => fetchLibraryTypes(signal));
-  const choices = typeChoices(types.data ?? [], locale);
+  // Back can restore a history key while mounting a different setup form.
+  // Only the form that started a save can ask its parent to dismiss it.
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const choices = typeChoices(
+    (types.data ?? []).filter((type) => !group || isRemoteType(type) === (group === "remote")),
+    locale,
+  );
 
   const [step, setStep] = useState<"type" | "setup">("type");
   const [typeKey, setTypeKey] = useState("");
@@ -321,12 +348,15 @@ export function AddLibrary({
   }
 
   async function finish(choice: TypeChoice, library: CreatedLibraryInfo, roots: string[]) {
-    await onCreated({
-      id: library.id,
-      title: library.title || title.trim() || choice.label,
-      roots: library.roots ?? roots,
-      live: choice.info.setup.kind === "provider" || undefined,
-    });
+    await onCreated(
+      {
+        id: library.id,
+        title: library.title || title.trim() || choice.label,
+        roots: library.roots ?? roots,
+        live: choice.info.setup.kind === "provider" || undefined,
+      },
+      mounted.current,
+    );
   }
 
   const retryable = (state: PartialSetup) =>
@@ -391,7 +421,7 @@ export function AddLibrary({
     >
       <div>
         <h3 id={`${ids}-heading`} className="m-0 text-base font-semibold">
-          {t("taskAddLibrary")}
+          {t(group === "remote" ? "addLibrarySource" : "taskAddLibrary")}
         </h3>
         <p className="m-0 text-xs text-muted-foreground">
           {step === "type"
@@ -453,7 +483,7 @@ export function AddLibrary({
           ) : (
             GROUPS.map((group) => {
               const groupChoices = choices.filter(
-                (choice) => (choice.info.group === "local") === group.local,
+                (choice) => isRemoteType(choice.info) !== group.local,
               );
               if (groupChoices.length === 0) return null;
               const headingID = `${ids}-${group.heading}`;
@@ -466,7 +496,7 @@ export function AddLibrary({
                 >
                   <h4
                     id={headingID}
-                    className="m-0 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+                    className="m-0 text-xs font-semibold uppercase tracking-wider text-muted-foreground"
                   >
                     {t(group.heading)}
                   </h4>
@@ -666,7 +696,9 @@ export function AddLibrary({
                 ) : (
                   <Plus className="console-nav-icon" aria-hidden />
                 )}
-                {busy ? t("createLibraryBusy") : t("createLibrary")}
+                {busy
+                  ? t("createLibraryBusy")
+                  : t(group === "remote" ? "addLibrarySource" : "createLibrary")}
               </Button>
             )}
           </>

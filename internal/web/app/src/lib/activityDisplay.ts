@@ -12,14 +12,7 @@ import type { StringKey } from "@/strings";
 export type Translate = (key: StringKey, values?: Record<string, string | number>) => string;
 
 export type ActivityCategory =
-  | "security"
-  | "access"
-  | "library"
-  | "plugins"
-  | "settings"
-  | "playback"
-  | "system"
-  | "other";
+  "security" | "access" | "library" | "plugins" | "settings" | "playback" | "system" | "other";
 
 export const ACTIVITY_CATEGORIES: readonly ActivityCategory[] = [
   "security",
@@ -45,13 +38,7 @@ export const ACTIVITY_CATEGORY_LABELS: Record<ActivityCategory, StringKey> = {
 
 /** What an entry's TargetID names, when the action fixes it. */
 type TargetKind =
-  | "profile"
-  | "device"
-  | "library"
-  | "plugin"
-  | "capability"
-  | "configDomain"
-  | "media";
+  "profile" | "device" | "library" | "plugin" | "capability" | "configDomain" | "media";
 
 interface ActivityLabel {
   category: ActivityCategory;
@@ -211,6 +198,18 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
   "library.show_on_home": label(
     "library",
     "activityEventLibraryShowOnHome",
+    "activityNounLibrary",
+    "library",
+  ),
+  "library.watch_history": label(
+    "library",
+    "activityEventLibraryWatchHistory",
+    "activityNounLibrary",
+    "library",
+  ),
+  "library.follow_external_symlinks": label(
+    "library",
+    "activityEventLibraryFollowExternalSymlinks",
     "activityNounLibrary",
     "library",
   ),

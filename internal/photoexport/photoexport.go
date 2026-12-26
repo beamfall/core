@@ -26,7 +26,9 @@ package photoexport
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -209,11 +211,18 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 	if err != nil {
 		return Manifest{}, err
 	}
-	if err := os.MkdirAll(filepath.Join(dest, originalsDir), 0o700); err != nil {
+	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return Manifest{}, err
 	}
-	manifestPath := filepath.Join(dest, manifestName)
-	if err := os.Remove(manifestPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	destRoot, err := os.OpenRoot(dest)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer destRoot.Close()
+	if err := destRoot.MkdirAll(originalsDir, 0o700); err != nil {
+		return Manifest{}, err
+	}
+	if err := destRoot.Remove(manifestName); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Manifest{}, err
 	}
 
@@ -237,7 +246,7 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 			return Manifest{}, fmt.Errorf("export item %s: %w", id, err)
 		}
 		man.Encrypted = man.Encrypted || item.Encrypted
-		mi, err := s.writeItem(dest, item, strip)
+		mi, err := s.writeItem(destRoot, item, strip)
 		if err != nil {
 			return Manifest{}, fmt.Errorf("write item %s: %w", id, err)
 		}
@@ -248,7 +257,7 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 	if err != nil {
 		return Manifest{}, err
 	}
-	if err := writeFileAtomic(manifestPath, blob); err != nil {
+	if err := writeFileAtomicInRoot(destRoot, manifestName, blob); err != nil {
 		return Manifest{}, err
 	}
 	return man, nil
@@ -259,10 +268,10 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 // Live Photo (still + motion) round-trips intact. With strip set, an image-class
 // item's files lose their location and device metadata and its location fields
 // and memberships are dropped; every digest is of the bytes actually written.
-func (s *Service) writeItem(dest string, item store.ExportItem, strip bool) (ManifestItem, error) {
+func (s *Service) writeItem(destRoot *os.Root, item store.ExportItem, strip bool) (ManifestItem, error) {
 	strip = strip && item.Media.Class == store.MediaClassImage
-	itemDir := filepath.Join(dest, originalsDir, safeComponent(string(item.Media.ID)))
-	if err := os.MkdirAll(itemDir, 0o700); err != nil {
+	itemRelDir := filepath.Join(originalsDir, safeComponent(string(item.Media.ID)))
+	if err := destRoot.MkdirAll(itemRelDir, 0o700); err != nil {
 		return ManifestItem{}, err
 	}
 
@@ -276,21 +285,14 @@ func (s *Service) writeItem(dest string, item store.ExportItem, strip bool) (Man
 
 	for i, f := range item.Files {
 		name := exportFileName(i, f)
-		plain, err := s.fileBytes(item, f)
+		relOut := filepath.Join(itemRelDir, name)
+		digest, err := s.writeExportFile(destRoot, relOut, item, f, strip)
 		if err != nil {
-			return ManifestItem{}, err
-		}
-		if strip {
-			if plain, err = stripPhoto(plain, f.PartRole); err != nil {
-				return ManifestItem{}, fmt.Errorf("file %s: %w", name, err)
-			}
-		}
-		if err := writeFileAtomic(filepath.Join(itemDir, name), plain); err != nil {
-			return ManifestItem{}, err
+			return ManifestItem{}, fmt.Errorf("file %s: %w", name, err)
 		}
 		mi.Files = append(mi.Files, ManifestFile{
 			RelPath:            filepath.ToSlash(filepath.Join(originalsDir, safeComponent(string(item.Media.ID)), name)),
-			ContentFingerprint: fmt.Sprintf("sha256:%x", sha256.Sum256(plain)),
+			ContentFingerprint: digest,
 			VersionLabel:       f.VersionLabel,
 			PartOrdinal:        f.PartOrdinal,
 			PartRole:           f.PartRole,
@@ -323,6 +325,70 @@ func (s *Service) writeItem(dest string, item store.ExportItem, strip bool) (Man
 	return mi, nil
 }
 
+// writeExportFile streams one file into destRoot/<relOut> atomically and
+// returns its sha256:<hex> content fingerprint. Plaintext originals are
+// streamed directly (after regular-file/no-symlink verification) with no fixed
+// file-size ceiling so large camera videos export without buffering into RAM.
+func (s *Service) writeExportFile(destRoot *os.Root, relOut string, item store.ExportItem, f store.ExportFile, strip bool) (string, error) {
+	if item.Encrypted {
+		plain, err := s.fileBytes(item, f)
+		if err != nil {
+			return "", err
+		}
+		if strip {
+			if plain, err = stripPhoto(plain, f.PartRole); err != nil {
+				return "", err
+			}
+		}
+		if err := writeFileAtomicInRoot(destRoot, relOut, plain); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("sha256:%x", sha256.Sum256(plain)), nil
+	}
+	return streamRegularFileToRoot(destRoot, relOut, f.Path, strip, f.PartRole)
+}
+
+func streamRegularFileToRoot(destRoot *os.Root, relOut, srcPath string, strip bool, partRole string) (string, error) {
+	srcRoot, err := os.OpenRoot(filepath.Dir(srcPath))
+	if err != nil {
+		return "", err
+	}
+	defer srcRoot.Close()
+	name := filepath.Base(srcPath)
+	entry, err := srcRoot.Lstat(name)
+	if err != nil {
+		return "", err
+	}
+	if !entry.Mode().IsRegular() {
+		return "", errNotRegularFile
+	}
+	file, err := srcRoot.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
+		return "", errNotRegularFile
+	}
+	var reader io.Reader = file
+	if strip {
+		stripFn := photometa.Strip
+		if partRole == store.PartRoleMotion {
+			stripFn = photometa.StripMovie
+		}
+		view, err := stripFn(file, opened.Size())
+		if err != nil {
+			return "", fmt.Errorf("strip photo metadata: %w", err)
+		}
+		if view == nil {
+			return "", fmt.Errorf("strip photo metadata: %w", photometa.ErrUnsupported)
+		}
+		reader = view
+	}
+	return writeStreamAtomicInRoot(destRoot, relOut, reader)
+}
+
 // fileBytes returns the byte-exact original for one file: the at-rest ciphertext
 // decrypted for an Encrypted Library, or the file read as-is for a plaintext one.
 func (s *Service) fileBytes(item store.ExportItem, f store.ExportFile) ([]byte, error) {
@@ -338,15 +404,43 @@ func (s *Service) fileBytes(item store.ExportItem, f store.ExportFile) ([]byte, 
 		}
 		return s.decryptor.DecryptBytes(item.Media.LibraryID, f.Path, encryptedClassMediaBytes, f.ContentFingerprint)
 	}
-	return os.ReadFile(f.Path)
+	return readRegularFile(f.Path)
 }
 
-// stripPhoto returns plain without its location and device metadata, or plain
-// itself for a format photometa leaves unchanged. A Live Photo's motion clip
-// (partRole motion) goes through the QuickTime/MP4 strip (CORE-4303), every
-// other file through the still one. A recognised container that does not parse
-// fails the export rather than being written with its metadata, the same
-// refusal the media byte route makes.
+var errNotRegularFile = errors.New("photoexport: not a regular file")
+
+func readRegularFile(path string) ([]byte, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	name := filepath.Base(path)
+	entry, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.Mode().IsRegular() {
+		return nil, errNotRegularFile
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
+		return nil, errNotRegularFile
+	}
+	return io.ReadAll(file)
+}
+
+// stripPhoto returns plain without its location and device metadata. A Live
+// Photo's motion clip (partRole motion) goes through the QuickTime/MP4 strip
+// (CORE-4303), every other file through the still one. A recognised container
+// that does not parse or an unstrippable/unrecognised format (nil view) fails
+// the export rather than writing raw bytes with metadata, the same refusal the
+// media byte route makes (CORE-5045).
 func stripPhoto(plain []byte, partRole string) ([]byte, error) {
 	strip := photometa.Strip
 	if partRole == store.PartRoleMotion {
@@ -357,7 +451,7 @@ func stripPhoto(plain []byte, partRole string) ([]byte, error) {
 		return nil, fmt.Errorf("strip photo metadata: %w", err)
 	}
 	if view == nil {
-		return plain, nil
+		return nil, fmt.Errorf("strip photo metadata: %w", photometa.ErrUnsupported)
 	}
 	return io.ReadAll(view)
 }
@@ -413,32 +507,47 @@ func safeComponent(s string) string {
 	return cleaned
 }
 
-// writeFileAtomic writes bytes to path via a temp file + rename so a crash never
-// leaves a half-written original or manifest. The file is 0600 (invariant 5: the
-// export may contain decrypted Encrypted-Library bytes).
-func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".export-*.tmp")
-	if err != nil {
-		return err
+// writeFileAtomicInRoot writes bytes to relPath inside root via a temp file +
+// rename so a crash never leaves a half-written original or manifest. The file
+// is 0600 (invariant 5: the export may contain decrypted Encrypted-Library
+// bytes).
+func writeFileAtomicInRoot(root *os.Root, relPath string, data []byte) error {
+	_, err := writeStreamAtomicInRoot(root, relPath, bytes.NewReader(data))
+	return err
+}
+
+func writeStreamAtomicInRoot(root *os.Root, relPath string, src io.Reader) (string, error) {
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", err
 	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
+	dir := filepath.Dir(relPath)
+	tmpName := ".export-" + hex.EncodeToString(suffix[:]) + ".tmp"
+	tmpRel := tmpName
+	if dir != "." {
+		tmpRel = filepath.Join(dir, tmpName)
+	}
+	tmp, err := root.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	hasher := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, hasher), src); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
+		_ = root.Remove(tmpRel)
+		return "", err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
+		_ = root.Remove(tmpRel)
+		return "", err
 	}
-	if err := os.Chmod(tmpPath, 0o600); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
+	if err := root.Chmod(tmpRel, 0o600); err != nil {
+		_ = root.Remove(tmpRel)
+		return "", err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
+	if err := root.Rename(tmpRel, relPath); err != nil {
+		_ = root.Remove(tmpRel)
+		return "", err
 	}
-	return nil
+	return fmt.Sprintf("sha256:%x", hasher.Sum(nil)), nil
 }

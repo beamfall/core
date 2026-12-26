@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/beamfall/core/internal/store"
@@ -76,6 +77,14 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		return Result{}, err
 	}
 	state.minFileBytes = minFileBytes
+	followExternalSymlinks := req.FollowExternalSymlinks
+	if !followExternalSymlinks {
+		libFollow, err := st.LibraryFollowExternalSymlinks(ctx, req.LibraryID)
+		if err != nil {
+			return Result{}, err
+		}
+		followExternalSymlinks = libFollow
+	}
 	for _, dir := range checkpoint.SplitVersionDirs {
 		state.splitVersionDirs[dir] = true
 	}
@@ -95,6 +104,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		allowsVideo := true
 		if resolver, ok := identifier.(PluginMediaClassResolver); ok && pluginID != "" {
 			classes := resolver.PluginMediaClasses(pluginID)
+			state.mediaClasses = classes
 			state.imageRule = ImageRuleFor(classes)
 			allowsVideo = slices.Contains(classes, store.MediaClassVideo)
 		}
@@ -103,16 +113,14 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		}
 		state.localExtractors = localExtractors[pluginID]
 		if len(state.localExtractors) > 0 {
-			if err := st.ReconcileStandaloneLibraryMedia(ctx, req.LibraryID); err != nil {
-				return Result{}, err
-			}
-			if prober != nil && allowsVideo {
-				localBackfill, err := st.LibraryFilePathsWithoutLocalExtraction(ctx, req.LibraryID, store.MediaClassVideo)
-				if err != nil {
+			// The reconcile reads the whole Library, so a scan runs it once,
+			// before its first file, and not again on each resumed run.
+			if checkpoint.LastPath == "" {
+				if err := st.ReconcileStandaloneLibraryMedia(ctx, req.LibraryID); err != nil {
 					return Result{}, err
 				}
-				state.localBackfillPaths = localBackfill
 			}
+			state.localBackfill = prober != nil && allowsVideo
 		}
 		if pluginID != "" {
 			familyScope, err := st.LibraryFamilyScope(ctx, req.LibraryID)
@@ -123,52 +131,34 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			state.parser = parsers[pluginID]
 			_, state.folderPosters = state.parser.(folderPosterParser)
 			_, state.parserReadsTags = state.parser.(embeddedTagParser)
+			if tagged, ok := state.parser.(interface{ TagHydrationMarker() string }); ok {
+				state.tagHydrationMarker = tagged.TagHydrationMarker()
+			}
 			state.metadataHydrator = metadataHydrators[pluginID]
 			if state.metadataHydrator != nil {
 				state.metadataCapability = state.metadataHydrator.Capability()
 			}
 		}
 	}
-	if req.Backfill && state.metadataHydrator != nil && prober != nil {
-		stale, err := metadataBackfillStale(ctx, st, req.LibraryID, state.metadataCapability)
-		if err != nil {
-			return Result{}, err
-		}
-		state.backfillStale = stale
-	}
-	if state.parser != nil && prober != nil {
-		legacy, err := st.LibraryFilePathsWithLegacyParserFields(ctx, req.LibraryID)
-		if err != nil {
-			return Result{}, err
-		}
-		state.legacyParserPaths = legacy
-	}
-	if prober != nil {
-		durationless, err := st.LibraryFilePathsWithoutDuration(ctx, req.LibraryID)
-		if err != nil {
-			return Result{}, err
-		}
-		state.durationlessPaths = durationless
-	}
-	phashless, err := st.LibraryImagePathsWithoutPHash(ctx, req.LibraryID)
-	if err != nil {
-		return Result{}, err
-	}
-	state.phashlessPaths = phashless
+	// An interrupted tag refresh leaves its marker unset. Replay must finish
+	// hydration even when the ordinary scan now sees an unchanged file.
+	state.hydrationBackfill = (req.Backfill || state.tagHydrationMarker != "") && state.metadataHydrator != nil && prober != nil
 	extrasRoot, err := extrasRootFor(ctx, st, req.LibraryID, req.Root)
 	if err != nil {
 		return Result{}, err
 	}
 	state.extrasRoot = extrasRoot
-	state.legacyReservations, err = st.MissingLegacyVersionFingerprints(ctx, req.LibraryID)
-	if err != nil {
-		return state.stopped(err)
-	}
+	state.legacyReservations = sync.OnceValues(func() (map[string][]store.StoredFingerprint, error) {
+		return st.MissingLegacyVersionFingerprints(ctx, req.LibraryID)
+	})
 	ignores := newScanIgnores(req.Root)
+	state.approvedDirs = ignores.approvedDirs
 	if state.result.totalFiles == 0 {
+		var unsettled []string
+		var unsettledTimes []time.Time
 		// Only media-named regular files are stat'ed: on a slow share a stat
 		// of every sidecar and folder costs as much as the listing itself.
-		err := walkScanTree(req.Root, func(path string, entry fs.DirEntry, err error) error {
+		err := walkScanTreeWithIgnores(req.Root, followExternalSymlinks, &ignores, func(path string, entry fs.DirEntry, err error) error {
 			// The count lists the whole tree; a preempted scan must not
 			// finish it first (CORE-2430).
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -184,13 +174,35 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 				return nil
 			}
 			info, err := entry.Info()
-			if err == nil && state.isSupportedMediaFile(path, info) && now().Sub(info.ModTime()) >= stabilityWindow {
-				state.result.totalFiles++
+			if err == nil && state.isSupportedMediaFile(path, info) {
+				if settledAt(info.ModTime()) {
+					state.result.totalFiles++
+				} else {
+					unsettled = append(unsettled, path)
+					unsettledTimes = append(unsettledTimes, info.ModTime())
+				}
 			}
 			return nil
 		})
 		if err != nil {
 			return Result{}, err
+		}
+		waited, err := waitForSettling(ctx, unsettledTimes)
+		if err != nil {
+			return Result{}, err
+		}
+		if waited {
+			// A file written to during the wait is still growing: the walk
+			// leaves it out, so the total does too.
+			for _, path := range unsettled {
+				if err := ctx.Err(); err != nil {
+					return Result{}, err
+				}
+				info, err := os.Stat(path)
+				if err == nil && state.isSupportedMediaFile(path, info) && settledAt(info.ModTime()) {
+					state.result.totalFiles++
+				}
+			}
 		}
 	}
 
@@ -199,9 +211,9 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	defer state.cancelDerivations()
 
 	if workers > 1 {
-		err = runScanPipeline(ctx, req.Root, workers, state.admitEntry, state.fill, state.consumeTask, state.skipOrPropagate)
+		err = runScanPipelineWithSymlinks(ctx, req.Root, followExternalSymlinks, &ignores, workers, state.admitEntry, state.fill, state.consumeTask, state.skipOrPropagate)
 	} else {
-		err = walkScanTree(req.Root, func(path string, entry fs.DirEntry, walkErr error) error {
+		err = walkScanTreeWithIgnores(req.Root, followExternalSymlinks, &ignores, func(path string, entry fs.DirEntry, walkErr error) error {
 			// Entries the walk skips (folders, sidecars, files at or before
 			// the resume checkpoint) reach no later context check, and a
 			// resumed scan lists the tree up to its checkpoint before any
@@ -252,11 +264,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	// pass may infer that its already catalogued items should disappear.
 	canRetire := true
 	if state.libraryPluginID != "" {
-		var classes []store.MediaClass
-		if resolver, ok := identifier.(PluginMediaClassResolver); ok {
-			classes = resolver.PluginMediaClasses(state.libraryPluginID)
-		}
-		undeclared, err := st.LibraryHasUndeclaredMedia(ctx, req.LibraryID, classes)
+		undeclared, err := st.LibraryHasUndeclaredMedia(ctx, req.LibraryID, state.mediaClasses)
 		if err != nil {
 			return Result{}, err
 		}
@@ -306,25 +314,6 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		slog.Warn("scan: motion Part pairing failed", "library", string(req.LibraryID), "error", err)
 	}
 	return state.result, nil
-}
-
-func metadataBackfillStale(ctx context.Context, st *store.Store, libraryID store.LibraryID, capability MetadataHydrationCapability) (map[store.MediaID]struct{}, error) {
-	stale := map[store.MediaID]struct{}{}
-	queried := map[store.MediaClass]bool{}
-	for _, class := range capability.MediaClasses {
-		if class == "" || queried[class] {
-			continue
-		}
-		queried[class] = true
-		matching, err := st.MediaLackingFieldInLibrary(ctx, libraryID, class, capability.MarkerField)
-		if err != nil {
-			return nil, err
-		}
-		for mediaID := range matching {
-			stale[mediaID] = struct{}{}
-		}
-	}
-	return stale, nil
 }
 
 // The missing-ratio guard: a completed scan that would flip more than

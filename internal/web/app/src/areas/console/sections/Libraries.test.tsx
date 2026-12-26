@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetRescansForTest } from "@/components/beamfall/LibraryRescan";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
@@ -27,9 +27,11 @@ import {
   refreshLibraryMetadata,
   scanLibrary,
   searchFeeds,
+  setLibraryPreviewClips,
   setLibraryRestricted,
   setLibraryRoots,
   setLibraryShowOnHome,
+  setLibraryWatchHistory,
   setLiveSourceConfig,
   setScheduleEnabled,
   setScheduleTrigger,
@@ -51,7 +53,8 @@ import { I18nProvider } from "@/lib/i18n";
 import { setManifestRefresher } from "@/lib/manifestRefresh";
 import { type SessionState, useSession } from "@/lib/session";
 import { setAdminEpochSignal } from "../adminEpoch";
-import { Libraries } from "./Libraries";
+import { AddLibrary } from "./AddLibrary";
+import { Libraries, Sources } from "./Libraries";
 
 class ResizeObserverStub {
   observe() {}
@@ -105,6 +108,7 @@ vi.mock("@/lib/graphql", async () => ({
   searchFeeds: vi.fn(),
   setLibraryPreviewClips: vi.fn(),
   setLibraryShowOnHome: vi.fn(),
+  setLibraryWatchHistory: vi.fn(),
   setLibraryRestricted: vi.fn(),
   setLibraryRoots: vi.fn(),
   setLiveSourceConfig: vi.fn(),
@@ -427,7 +431,7 @@ describe("Console Libraries scan", () => {
     await user.click(await screen.findByRole("button", { name: "Scan" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Unlock the Console, then scan again.",
+      "Unlock server settings, then scan again.",
     );
     expect(screen.queryByRole("status")).toBeNull();
   });
@@ -662,6 +666,23 @@ describe("Console Libraries scan", () => {
     await waitFor(() => expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThan(loads));
   });
 
+  it("changes a Library's Preview clips with its switch and reloads the list", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLibraryPreviewClips).mockResolvedValue({ id: "library-1", previewClips: false });
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = within(card).getByRole("switch", { name: /Preview clips/ });
+    const before = toggle.getAttribute("aria-checked") === "true";
+    const loads = vi.mocked(fetchLibraries).mock.calls.length;
+
+    toggle.focus();
+    await user.keyboard(" ");
+
+    await waitFor(() => expect(setLibraryPreviewClips).toHaveBeenCalledWith("library-1", !before));
+    await waitFor(() => expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThan(loads));
+  });
+
   it("shows a Library already hidden from Home with its switch off (CORE-2360)", async () => {
     vi.mocked(fetchLibraries).mockResolvedValue([
       {
@@ -678,6 +699,59 @@ describe("Console Libraries scan", () => {
 
     const card = await screen.findByRole("article", { name: "Library" });
     expect(within(card).getByRole("switch", { name: /Show on Home/ })).not.toBeChecked();
+  });
+
+  it("stops recording a Library's plays with its Keep watch history switch (CORE-5034)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLibraryWatchHistory).mockResolvedValue({ id: "library-1", watchHistory: false });
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    // A Library the server sends without the field keeps history (the default).
+    const toggle = within(card).getByRole("switch", { name: /Keep watch history/ });
+    expect(toggle).toBeChecked();
+    expect(within(card).getByText(/start from the beginning/)).toBeInTheDocument();
+    const loads = vi.mocked(fetchLibraries).mock.calls.length;
+
+    toggle.focus();
+    await user.keyboard(" ");
+
+    await waitFor(() => expect(setLibraryWatchHistory).toHaveBeenCalledWith("library-1", false));
+    await waitFor(() => expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThan(loads));
+  });
+
+  it("says so when the Keep watch history switch could not be saved (CORE-5034)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLibraryWatchHistory).mockRejectedValue(new Error("offline"));
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = within(card).getByRole("switch", { name: /Keep watch history/ });
+    toggle.focus();
+    await user.keyboard(" ");
+
+    expect(
+      await within(card).findByText("The change was not saved. Try again."),
+    ).toBeInTheDocument();
+    expect(toggle).toBeChecked();
+  });
+
+  it("shows a Library that keeps no watch history with its switch off (CORE-5034)", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "library-1",
+        title: "Library",
+        pluginID: null,
+        roots: ["/Volumes/library"],
+        previewClips: true,
+        watchHistory: false,
+        restricted: false,
+      },
+    ]);
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    expect(within(card).getByRole("switch", { name: /Keep watch history/ })).not.toBeChecked();
   });
 
   it("turns sonic analysis on per Library and reloads the toggle (CORE-3113)", async () => {
@@ -960,11 +1034,21 @@ function createInput() {
   return vi.mocked(createTypedLibrary).mock.calls[0][0];
 }
 
-function renderAddLibraries() {
+function renderAddLibraries(section: "libraries" | "sources" | "picker" = "libraries") {
   return render(
-    <MemoryRouter>
+    <MemoryRouter
+      initialEntries={[
+        section === "sources" ? "/console/sources#add-source" : "/console/" + section,
+      ]}
+    >
       <I18nProvider>
-        <Libraries />
+        {section === "picker" ? (
+          <AddLibrary onCreated={async () => {}} />
+        ) : section === "sources" ? (
+          <Sources />
+        ) : (
+          <Libraries />
+        )}
       </I18nProvider>
     </MemoryRouter>,
   );
@@ -993,7 +1077,7 @@ describe("Console Libraries add (CORE-1156, CORE-4028)", () => {
   });
 
   it("offers every type the server lists, grouped by where its media comes from", async () => {
-    renderAddLibraries();
+    renderAddLibraries("picker");
     const files = await screen.findByRole("group", { name: "From files on this server" });
     const internet = screen.getByRole("group", { name: "From the internet or a provider" });
     for (const name of ["Films", "TV Shows", "Music", "Karaoke"]) {
@@ -1010,7 +1094,7 @@ describe("Console Libraries add (CORE-1156, CORE-4028)", () => {
 
   it("moves between the types with the arrow keys across groups", async () => {
     const user = userEvent.setup();
-    renderAddLibraries();
+    renderAddLibraries("picker");
     await user.click(await screen.findByRole("radio", { name: "Karaoke" }));
     await user.keyboard("{ArrowDown}");
     expect(screen.getByRole("radio", { name: "Podcasts" })).toBeChecked();
@@ -1220,9 +1304,179 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
 
   afterEach(() => setManifestRefresher());
 
+  function renderDestination(url: string) {
+    const router = createMemoryRouter(
+      [
+        { path: "/console/libraries", element: <Libraries /> },
+        { path: "/console/sources", element: <Sources /> },
+      ],
+      { initialEntries: [url] },
+    );
+    render(
+      <I18nProvider>
+        <RouterProvider router={router} />
+      </I18nProvider>,
+    );
+    return router;
+  }
+
+  const files = {
+    id: "local",
+    title: "Cinema",
+    pluginID: "filmtv",
+    roots: ["/films"],
+    previewClips: true,
+    restricted: false,
+  };
+  const lineup = { ...files, id: "lineup", title: "Channels", pluginID: "livetv", roots: [] };
+
+  it("keeps file setup and source settings on separate Console pages", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([files, lineup]);
+    const router = renderDestination("/console/libraries");
+    expect(await screen.findByRole("article", { name: "Cinema" })).toBeVisible();
+    expect(screen.queryByRole("article", { name: "Channels" })).toBeNull();
+    expect(fetchLiveSourceConfig).not.toHaveBeenCalled();
+    await act(async () => router.navigate("/console/sources"));
+    expect(await screen.findByLabelText("Playlist address")).toBeVisible();
+    expect(screen.queryByRole("article", { name: "Cinema" })).toBeNull();
+    expect(screen.queryByText(/Preview clips|Rescan all libraries|add a folder/i)).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Add source" }));
+    expect(await screen.findByRole("radio", { name: "Live TV" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Films" })).toBeNull();
+  });
+
+  it("returns to the previous section on Back after cancelling toolbar setup", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchLibraries).mockResolvedValue([files, lineup]);
+    const router = renderDestination("/console/libraries");
+    await act(async () => router.navigate("/console/sources#source-lineup"));
+    await screen.findByRole("article", { name: "Channels" });
+    await user.click(screen.getByRole("button", { name: "Add source" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(router.state.location.hash).toBe("#source-lineup");
+    await act(async () => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/console/libraries");
+  });
+
+  it("preserves a mixed plugin's folder bookmark and offers each type on its own page", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchLibraryTypes).mockResolvedValue([
+      { ...PODCASTS, pluginID: files.pluginID },
+      FILMS,
+    ]);
+    vi.mocked(fetchLibraries).mockResolvedValue([files]);
+    const router = renderDestination("/console/libraries#folders-local");
+    expect(await screen.findByRole("article", { name: "Cinema" })).toBeVisible();
+    expect(document.getElementById("folders-local")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Remove /films" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Rescan library" })).toBeEnabled();
+    expect(screen.queryByText("Preview clips")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Add a library" }));
+    expect(await screen.findByRole("radio", { name: "Films" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Podcasts" })).toBeNull();
+    await act(async () => router.navigate("/console/sources#add-source"));
+    expect(await screen.findByRole("article", { name: "Cinema" })).toBeVisible();
+    expect(await screen.findByRole("radio", { name: "Podcasts" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Films" })).toBeNull();
+  });
+
+  it("keeps downloads in the server-wide rescan and skips live streams", async () => {
+    vi.mocked(fetchLibraryTypes).mockResolvedValue([FILMS, LIVE_TV, PODCASTS]);
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      files,
+      lineup,
+      { ...files, id: "feed", pluginID: "podcasts", title: "Shows", roots: ["/downloads"] },
+    ]);
+    vi.mocked(scanLibrary).mockResolvedValue({ id: "scan-job", status: "queued" });
+    renderDestination("/console/libraries");
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Rescan all libraries" }));
+    expect(scanLibrary).toHaveBeenCalledWith("local", "/films");
+    expect(scanLibrary).toHaveBeenCalledWith("feed", "/downloads");
+    expect(scanLibrary).toHaveBeenCalledTimes(2);
+    // The feed's own settings stay on the Sources page alone.
+    expect(screen.queryByText("Shows")).toBeNull();
+  });
+
+  it("offers source setup on an empty Sources page even when file libraries exist", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([files]);
+    renderDestination("/console/sources");
+    // The form waits for its button, so the page starts short (CORE-5036).
+    expect(await screen.findByText("No sources yet.")).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Live TV" })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Add source" }));
+    expect(await screen.findByRole("radio", { name: "Live TV" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Films" })).toBeNull();
+    expect(screen.queryByText("Cinema")).toBeNull();
+  });
+
+  it("keeps legacy source bookmarks working without moving file links", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([files, lineup]);
+    const router = renderDestination("/console/libraries#folders-lineup");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/console/sources"));
+    expect(router.state.location.hash).toBe("#source-lineup");
+    expect(await screen.findByLabelText("Playlist address")).toBeVisible();
+    await act(async () => router.navigate("/console/libraries#folders-local"));
+    expect(await screen.findByRole("article", { name: "Cinema" })).toBeVisible();
+    expect(router.state.location.pathname).toBe("/console/libraries");
+  });
+
+  it("follows source and file links within Console and drops a cancelled source draft", async () => {
+    const user = userEvent.setup();
+    const router = renderDestination("/console/libraries#add-library");
+    expect(await screen.findByRole("radio", { name: "Films" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Live TV" })).toBeNull();
+    await act(async () => router.navigate("/console/libraries#add-source"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/console/sources"));
+    await chooseType(user, /^Live TV/);
+    await user.type(screen.getByLabelText("Playlist address"), "https://example.org/draft");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    expect(await screen.findByRole("radio", { name: "Live TV" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Films" })).toBeNull();
+    await chooseType(user, /^Live TV/);
+    expect(screen.getByLabelText("Playlist address")).toHaveValue("");
+    expect(createTypedLibrary).not.toHaveBeenCalled();
+  });
+
+  it.each(["switch", "back"])(
+    "keeps the newer setup draft when an earlier save finishes after %s",
+    async (transition) => {
+      let complete!: (value: CreatedLibraryInfo) => void;
+      vi.mocked(createTypedLibrary).mockReturnValueOnce(
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+      );
+      const user = userEvent.setup();
+      const refreshed = vi.fn();
+      setManifestRefresher(refreshed);
+      const router = renderDestination("/console/libraries#add-library");
+      await chooseType(user, /^Films/);
+      await user.type(screen.getByLabelText("Folder"), "/media/films");
+      await user.click(screen.getByRole("button", { name: "Create Library" }));
+      expect(createTypedLibrary).toHaveBeenCalledTimes(1);
+      await act(async () => router.navigate("/console/sources#add-source"));
+      expect(await screen.findByRole("radio", { name: "Live TV" })).toBeVisible();
+      const back = transition === "back";
+      if (back) await act(async () => router.navigate(-1));
+      await chooseType(user, back ? /^Films/ : /^Live TV/);
+      const label = back ? "Folder" : "Playlist address";
+      const value = back ? "/media/new" : "https://example.org/draft";
+      await user.type(screen.getByLabelText(label), value);
+      const loads = vi.mocked(fetchLibraries).mock.calls.length;
+      await act(async () => complete(createdLibrary("film-id", "Films")));
+      expect(refreshed).toHaveBeenCalledTimes(1);
+      expect(fetchLibraries).toHaveBeenCalledTimes(loads);
+      expect(screen.queryByText(/Added Films/)).toBeNull();
+      expect(screen.getByLabelText(label)).toHaveValue(value);
+    },
+  );
+
   it("asks for a playlist instead of a folder and sends it with the library in one call", async () => {
     const user = userEvent.setup();
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Live TV/);
     expect(screen.queryByLabelText("Folder")).not.toBeInTheDocument();
     expect(screen.getByText(/Connect a channel playlist/)).toBeInTheDocument();
@@ -1234,7 +1488,7 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
     await user.click(screen.getByRole("button", { name: "Add a header" }));
     await user.type(screen.getByLabelText("Header 1 name"), "X-Token");
     await user.type(screen.getByLabelText("Header 1 value"), "s3cret");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
     expect(createInput()).toEqual({
@@ -1257,10 +1511,10 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
 
   it("sends nothing for a file address", async () => {
     const user = userEvent.setup();
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Live TV/);
     await user.type(screen.getByLabelText("Playlist address"), "file:///etc/passwd");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     expect(screen.getByLabelText("Playlist address")).toHaveFocus();
     expect(screen.getByLabelText("Playlist address")).toHaveAttribute("aria-invalid", "true");
@@ -1277,7 +1531,7 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
         errors: [{ message: "library setup refused: playlist: invalid-url" }],
       }),
     );
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Live TV/);
     const token = screen.getByLabelText("Access token");
     expect(token).toHaveValue("");
@@ -1286,7 +1540,7 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
 
     await user.type(screen.getByLabelText("Playlist address"), "https://lineup.example/list");
     await user.type(token, "tok3n");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     const playlist = screen.getByLabelText("Playlist address");
     await waitFor(() => expect(playlist).toHaveAttribute("aria-invalid", "true"));
@@ -1313,7 +1567,7 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
           restricted: false,
         },
       ]);
-      renderAddLibraries();
+      renderAddLibraries("sources");
       const card = await screen.findByRole("article", { name: "Live TV" });
       expect(within(card).queryByLabelText("Playlist address")).not.toBeInTheDocument();
       expect(within(card).queryByText("Folders")).not.toBeInTheDocument();
@@ -1336,13 +1590,14 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
       },
     ]);
     vi.mocked(fetchLiveSourceConfig).mockResolvedValue({ libraryID: "lib-live", configured: true });
-    renderAddLibraries();
+    renderAddLibraries("sources");
     const card = await screen.findByRole("article", { name: "Live TV" });
     expect(await within(card).findByText(/A source is saved/)).toBeInTheDocument();
     expect(within(card).queryByText("Folders")).not.toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "Rescan library" })).not.toBeInTheDocument();
     expect(within(card).queryByText(/folder/i)).not.toBeInTheDocument();
     expect(within(card).getByText("Source and options")).toBeInTheDocument();
+    expect(within(card).queryByText("Preview clips")).toBeNull();
     const playlist = within(card).getByLabelText("Playlist address");
     expect(playlist).toHaveValue("");
 
@@ -1521,7 +1776,7 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
 
   it("sends pasted and searched feeds with the new library and its download folder", async () => {
     const user = userEvent.setup();
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Podcasts/);
     expect(screen.queryByLabelText("Folder")).not.toBeInTheDocument();
 
@@ -1534,7 +1789,7 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
     await user.click(screen.getByRole("button", { name: "Search" }));
     await user.click(await screen.findByRole("button", { name: "Add Ocean Hour" }));
     await user.type(screen.getByLabelText("Save episodes in"), "/media/podcasts");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
     expect(createInput()).toMatchObject({
@@ -1551,10 +1806,10 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
 
   it("creates a feed library from feeds alone, leaving the folder to the server (CORE-4017)", async () => {
     const user = userEvent.setup();
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Podcasts/);
     await user.type(screen.getByLabelText("Feeds"), "https://pod.example/rss{Enter}");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
     expect(createInput().roots ?? []).toEqual([]);
@@ -1566,10 +1821,10 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
 
   it("refuses a non-web address before sending anything", async () => {
     const user = userEvent.setup();
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Podcasts/);
     await user.type(screen.getByLabelText("Feeds"), "ftp://x.example/f");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     expect(screen.getByLabelText("Feeds")).toHaveFocus();
     expect(screen.getByLabelText("Feeds")).toHaveAccessibleDescription(
@@ -1588,12 +1843,12 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
         [{ field: "feeds", index: 1, code: "rejected" }],
       ),
     );
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Podcasts/);
     const box = screen.getByLabelText("Feeds");
     await user.type(box, "https://good.example/rss{Enter}");
     await user.type(box, "https://bad.example/rss{Enter}");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     const status = await screen.findByRole("status", {}, { timeout: 3000 });
     expect(status).toHaveTextContent("Podcasts was created, but some values were not accepted.");
@@ -1602,7 +1857,7 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
     expect(screen.queryByText("https://good.example/rss")).not.toBeInTheDocument();
     // The made library is shown, not edited: no setup field is left to change.
     expect(screen.queryByLabelText("Feeds")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Create Library" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add source" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Retry failed values" }));
     await waitFor(() => expect(followFeed).toHaveBeenCalledTimes(1));
@@ -1617,10 +1872,10 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
       createdLibrary("lib-pods", "Podcasts", [], [{ field: "feeds", index: 0, code: "rejected" }]),
     );
     vi.mocked(followFeed).mockRejectedValue(new Error("feed did not parse"));
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Podcasts/);
     await user.type(screen.getByLabelText("Feeds"), "https://bad.example/rss{Enter}");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     await user.click(await screen.findByRole("button", { name: "Retry failed values" }));
     await waitFor(() => expect(followFeed).toHaveBeenCalledTimes(1));
@@ -1682,13 +1937,13 @@ describe("Console Libraries add setup details (CORE-4047)", () => {
 
   it("shows the fields a blank select with a default controls, and sends them", async () => {
     const user = userEvent.setup();
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Shop/);
     expect(screen.getByLabelText("Mode")).toHaveValue("plain");
     expect(screen.getByLabelText("Plain note")).toBeInTheDocument();
     expect(screen.queryByLabelText("Key note")).not.toBeInTheDocument();
     await user.type(screen.getByLabelText("Plain note"), "hello");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
     expect(createInput().setup).toEqual(
@@ -1698,12 +1953,12 @@ describe("Console Libraries add setup details (CORE-4047)", () => {
 
   it("leaves a hidden field's value out of the request", async () => {
     const user = userEvent.setup();
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Shop/);
     await user.selectOptions(screen.getByLabelText("Mode"), "keyed");
     await user.type(screen.getByLabelText("Key note"), "secret-note");
     await user.selectOptions(screen.getByLabelText("Mode"), "plain");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
     expect(JSON.stringify(createInput().setup)).not.toContain("secret-note");
@@ -1714,9 +1969,9 @@ describe("Console Libraries add setup details (CORE-4047)", () => {
     vi.mocked(createTypedLibrary).mockRejectedValueOnce(
       refusal("library setup refused: keynote: invalid"),
     );
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Shop/);
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     expect(await screen.findByText("Could not create the library.")).toBeInTheDocument();
   });
@@ -1729,9 +1984,9 @@ describe("Console Libraries add setup details (CORE-4047)", () => {
         release = resolve;
       }),
     );
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Shop/);
-    const create = screen.getByRole("button", { name: "Create Library" });
+    const create = screen.getByRole("button", { name: "Add source" });
     await user.click(create);
     await user.click(create);
     release(createdLibrary("lib-shop", "Shop"));
@@ -1745,13 +2000,13 @@ describe("Console Libraries add setup details (CORE-4047)", () => {
     vi.mocked(createTypedLibrary).mockRejectedValueOnce(
       refusal("library setup refused: headers[0]: invalid"),
     );
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Shop/);
     await user.click(screen.getByText("Advanced settings"));
     await user.click(screen.getByRole("button", { name: "Add a header" }));
     await user.type(screen.getByLabelText("Header 1 name"), "X-Token");
     await user.type(screen.getByLabelText("Header 1 value"), "v");
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     await waitFor(() => expect(screen.getByLabelText("Header 1 name")).toHaveFocus());
   });
@@ -1761,9 +2016,9 @@ describe("Console Libraries add setup details (CORE-4047)", () => {
     vi.mocked(createTypedLibrary).mockRejectedValueOnce(
       refusal("library setup refused: headers: invalid"),
     );
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Shop/);
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     await waitFor(() =>
       expect(screen.getByRole("group", { name: "Request headers" })).toHaveFocus(),
@@ -1775,11 +2030,11 @@ describe("Console Libraries add setup details (CORE-4047)", () => {
     vi.mocked(createTypedLibrary).mockRejectedValueOnce(
       refusal("library setup refused: feeds: invalid"),
     );
-    renderAddLibraries();
+    renderAddLibraries("sources");
     await chooseType(user, /^Tiny feeds/);
     await user.type(screen.getByLabelText("Feeds"), "https://a.example/rss{Enter}");
     expect(screen.getByLabelText("Feeds")).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
 
     await waitFor(() => expect(screen.getByRole("group", { name: "Feeds" })).toHaveFocus());
   });

@@ -114,12 +114,13 @@ type SessionInfo struct {
 
 // SourceItem is one rendered item returned by a Section Source.
 type SourceItem struct {
-	ID           string            `json:"id"`
-	LibraryID    string            `json:"libraryID,omitempty"`
-	Kind         string            `json:"kind"`
-	Title        string            `json:"title"`
-	Summary      string            `json:"summary,omitempty"`
-	ArtworkSlots map[string]string `json:"artworkSlots,omitempty"`
+	BrowseTitleKey string            `json:"browseTitleKey,omitempty"`
+	ID             string            `json:"id"`
+	LibraryID      string            `json:"libraryID,omitempty"`
+	Kind           string            `json:"kind"`
+	Title          string            `json:"title"`
+	Summary        string            `json:"summary,omitempty"`
+	ArtworkSlots   map[string]string `json:"artworkSlots,omitempty"`
 	// Artwork is present only when the item really has stored artwork —
 	// clients render the fallback frame on absence instead of probing
 	// by-convention URLs for 404s.
@@ -2803,9 +2804,21 @@ func (h *Handler) jobs(ctx context.Context, scope auth.Scope) ([]JobInfo, error)
 	if err != nil {
 		return nil, err
 	}
+	var restricted map[store.LibraryID]bool
+	if !scope.Revealed {
+		restricted = make(map[store.LibraryID]bool)
+		allLibs, libErr := h.store.Libraries(ctx, store.LibraryFilter{AllLibraries: true})
+		if libErr == nil {
+			for _, lib := range allLibs {
+				restricted[lib.ID] = lib.IsRestricted
+			}
+		} else {
+			restricted = nil
+		}
+	}
 	resp := make([]JobInfo, len(jobs))
 	for i, job := range jobs {
-		resp[i] = h.jobInfoWithTitles(ctx, scope, job, titles)
+		resp[i] = h.jobInfoWithMaps(ctx, scope, job, titles, restricted)
 	}
 	return resp, nil
 }
@@ -3639,9 +3652,16 @@ type LibraryInfo struct {
 	PreviewClips bool    `json:"previewClips"`
 	// ShowOnHome reports whether Home shelves include this Library's Media
 	// (sourceItems with home: true); default true.
-	ShowOnHome bool     `json:"showOnHome"`
-	Restricted bool     `json:"restricted"`
-	Roots      []string `json:"roots,omitempty"`
+	ShowOnHome bool `json:"showOnHome"`
+	// WatchHistory reports whether plays of this Library's Media are recorded;
+	// default true (CORE-5034).
+	WatchHistory bool `json:"watchHistory"`
+	// FollowExternalSymlinks reports whether scans of this Library follow
+	// symlinked folders whose resolved targets lie outside the resolved
+	// Library root; default false (CORE-5153).
+	FollowExternalSymlinks bool     `json:"followExternalSymlinks"`
+	Restricted             bool     `json:"restricted"`
+	Roots                  []string `json:"roots,omitempty"`
 	// FamilyScope is the plugin-declared family scope the Library was created
 	// with; "" when unset. Omitted from the wire when empty.
 	FamilyScope string `json:"familyScope,omitempty"`
@@ -3840,23 +3860,25 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 		iconChoice = ""
 	}
 	return LibraryInfo{
-		ID:           string(library.ID),
-		Title:        library.Title,
-		PluginID:     library.PluginID,
-		PreviewClips: library.PreviewClips,
-		ShowOnHome:   library.ShowOnHome,
-		Restricted:   library.IsRestricted,
-		Roots:        roots,
-		FamilyScope:  library.FamilyScope,
-		Custodial:    library.Custodial,
-		Encrypted:    library.Encrypted,
-		Icon:         library.EffectiveIcon(declaredIcon, mediaClasses),
-		IconChoice:   iconChoice,
-		DefaultIcon:  store.DefaultLibraryIcon(declaredIcon, mediaClasses),
-		MediaClasses: mediaClasses,
-		Presentation: presentation,
-		Capabilities: capabilities,
-		SourceHealth: h.librarySourceHealth(roots),
+		ID:                     string(library.ID),
+		Title:                  library.Title,
+		PluginID:               library.PluginID,
+		PreviewClips:           library.PreviewClips,
+		ShowOnHome:             library.ShowOnHome,
+		WatchHistory:           library.WatchHistory,
+		FollowExternalSymlinks: library.FollowExternalSymlinks,
+		Restricted:             library.IsRestricted,
+		Roots:                  roots,
+		FamilyScope:            library.FamilyScope,
+		Custodial:              library.Custodial,
+		Encrypted:              library.Encrypted,
+		Icon:                   library.EffectiveIcon(declaredIcon, mediaClasses),
+		IconChoice:             iconChoice,
+		DefaultIcon:            store.DefaultLibraryIcon(declaredIcon, mediaClasses),
+		MediaClasses:           mediaClasses,
+		Presentation:           presentation,
+		Capabilities:           capabilities,
+		SourceHealth:           h.librarySourceHealth(roots),
 	}, nil
 }
 
@@ -4070,6 +4092,87 @@ func (h *Handler) setLibraryShowOnHome(ctx context.Context, scope auth.Scope, re
 	return LibraryInfo{}, clientError("unknown library")
 }
 
+// setLibraryWatchHistory sets whether plays of the Library's Media are recorded.
+// History already recorded is kept either way (CORE-5034).
+func (h *Handler) setLibraryWatchHistory(ctx context.Context, scope auth.Scope, req request) (LibraryInfo, error) {
+	libraryID := trimmedVariable(req, "libraryID")
+	if libraryID == "" {
+		return LibraryInfo{}, clientError("libraryID is required")
+	}
+	v := newVars(req)
+	enabled, ok := v.Bool("enabled")
+	if err := v.Err(); err != nil {
+		return LibraryInfo{}, err
+	}
+	if !ok {
+		return LibraryInfo{}, clientError("enabled is required")
+	}
+	visible, err := h.visibleLibrary(ctx, scope, store.LibraryID(libraryID))
+	if err != nil {
+		return LibraryInfo{}, err
+	}
+	if !visible {
+		return LibraryInfo{}, clientError("unknown library")
+	}
+	if err := h.store.SetLibraryWatchHistory(ctx, store.LibraryID(libraryID), enabled); err != nil {
+		return LibraryInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityLibraryWatchHistory, "library", libraryID, store.LibraryID(libraryID)); err != nil {
+		return LibraryInfo{}, err
+	}
+	libraries, err := h.store.Libraries(ctx, scope.LibraryFilter())
+	if err != nil {
+		return LibraryInfo{}, err
+	}
+	for _, library := range libraries {
+		if library.ID == store.LibraryID(libraryID) {
+			return h.libraryInfo(ctx, library)
+		}
+	}
+	return LibraryInfo{}, clientError("unknown library")
+}
+
+// setLibraryFollowExternalSymlinks sets whether scans of the Library follow
+// symlinked folders whose resolved targets lie outside the resolved Library
+// root (CORE-5153).
+func (h *Handler) setLibraryFollowExternalSymlinks(ctx context.Context, scope auth.Scope, req request) (LibraryInfo, error) {
+	libraryID := trimmedVariable(req, "libraryID")
+	if libraryID == "" {
+		return LibraryInfo{}, clientError("libraryID is required")
+	}
+	v := newVars(req)
+	enabled, ok := v.Bool("enabled")
+	if err := v.Err(); err != nil {
+		return LibraryInfo{}, err
+	}
+	if !ok {
+		return LibraryInfo{}, clientError("enabled is required")
+	}
+	visible, err := h.visibleLibrary(ctx, scope, store.LibraryID(libraryID))
+	if err != nil {
+		return LibraryInfo{}, err
+	}
+	if !visible {
+		return LibraryInfo{}, clientError("unknown library")
+	}
+	if err := h.store.SetLibraryFollowExternalSymlinks(ctx, store.LibraryID(libraryID), enabled); err != nil {
+		return LibraryInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityLibraryFollowExternalSymlinks, "library", libraryID, store.LibraryID(libraryID)); err != nil {
+		return LibraryInfo{}, err
+	}
+	libraries, err := h.store.Libraries(ctx, scope.LibraryFilter())
+	if err != nil {
+		return LibraryInfo{}, err
+	}
+	for _, library := range libraries {
+		if library.ID == store.LibraryID(libraryID) {
+			return h.libraryInfo(ctx, library)
+		}
+	}
+	return LibraryInfo{}, clientError("unknown library")
+}
+
 // setLibraryRestricted toggles a Library's restriction flag.
 // Changing IsRestricted moves the reveal boundary itself, so it requires a
 // revealed session in BOTH directions: it mirrors createLibrary's reveal-to-create
@@ -4263,13 +4366,18 @@ func (h *Handler) configuredScanRoot(ctx context.Context, libraryID store.Librar
 // enqueueScanRoots enqueues one durable scan job per root and returns the
 // first job.
 func (h *Handler) enqueueScanRoots(ctx context.Context, scope auth.Scope, libraryID store.LibraryID, roots []string, backfill bool) (JobInfo, error) {
+	followExternal, err := h.store.LibraryFollowExternalSymlinks(ctx, libraryID)
+	if err != nil {
+		return JobInfo{}, err
+	}
 	var first store.Job
 	for _, scanRoot := range roots {
 		job, err := scan.NewJob(scan.JobRequest{
-			LibraryID: libraryID,
-			Root:      scanRoot,
-			CreatedAt: time.Now().UTC(),
-			Backfill:  backfill,
+			LibraryID:              libraryID,
+			Root:                   scanRoot,
+			CreatedAt:              time.Now().UTC(),
+			Backfill:               backfill,
+			FollowExternalSymlinks: followExternal,
 		})
 		if err != nil {
 			return JobInfo{}, err
@@ -5643,7 +5751,8 @@ func (h *Handler) activityLog(ctx context.Context, scope auth.Scope, req request
 		Limit:  boundedIntVar(req, "limit", 50, 200),
 		Offset: nonNegativeIntVar(req, "offset"),
 	}
-	if scope.DeviceRole != store.DeviceRoleManager {
+	isManager := scope.DeviceRole == store.DeviceRoleManager && scope.Profile != store.ProfileManaged
+	if !isManager {
 		query.ProfileID = scope.ProfileID
 	}
 	entries, err := h.store.ActivityEntries(ctx, query)
@@ -5665,7 +5774,7 @@ func (h *Handler) activityLog(ctx context.Context, scope auth.Scope, req request
 			LibraryID:   string(entry.LibraryID),
 			SystemActor: entry.SystemActor(),
 		}
-		if scope.DeviceRole == store.DeviceRoleManager {
+		if isManager {
 			resp[i].TokenID = entry.TokenID
 			resp[i].APIKeyID = entry.APIKeyID
 		}
@@ -5689,7 +5798,8 @@ func (h *Handler) activityEntry(ctx context.Context, scope auth.Scope, req reque
 	if err != nil {
 		return ActivityEntryInfo{}, err
 	}
-	if scope.DeviceRole != store.DeviceRoleManager && entry.ProfileID != scope.ProfileID {
+	isManager := scope.DeviceRole == store.DeviceRoleManager && scope.Profile != store.ProfileManaged
+	if !isManager && entry.ProfileID != scope.ProfileID {
 		return ActivityEntryInfo{}, clientError("not found")
 	}
 	info := ActivityEntryInfo{
@@ -5705,7 +5815,7 @@ func (h *Handler) activityEntry(ctx context.Context, scope auth.Scope, req reque
 		LibraryID:   string(entry.LibraryID),
 		SystemActor: entry.SystemActor(),
 	}
-	if scope.DeviceRole == store.DeviceRoleManager {
+	if isManager {
 		info.TokenID = entry.TokenID
 		info.APIKeyID = entry.APIKeyID
 		info.MediaRelationChange = entry.MediaRelationChange
@@ -6068,7 +6178,7 @@ func (h *Handler) recordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 	if err != nil {
 		return store.PlaybackProgress{}, err
 	}
-	if err := h.store.UpsertPlaybackProgress(ctx, store.PlaybackProgress{
+	recorded, err := h.store.RecordPlaybackProgress(ctx, store.PlaybackProgress{
 		ProfileID:       scope.ProfileID,
 		MediaID:         media.ID,
 		PositionSeconds: report.PositionSeconds,
@@ -6080,12 +6190,20 @@ func (h *Handler) recordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 		Paused:          report.Paused,
 		PlayedMS:        report.PlayedMS,
 		History:         report.History,
-	}, finished, h.resumePolicy(ctx, media)); err != nil {
+	}, finished, h.resumePolicy(ctx, media))
+	if err != nil {
 		return store.PlaybackProgress{}, err
+	}
+	if !recorded {
+		// Nothing was written, so no page has anything to reload.
+		// The answer still names the item, which has no row of its own.
+		h.clearPlaybackPaused(scope, media.ID)
+		priorProgress.ProfileID, priorProgress.MediaID = scope.ProfileID, media.ID
+		return priorProgress, nil
 	}
 	paused := report.Paused != nil && *report.Paused && !finished
 	seq, prevDirty := h.stagePlaybackDirty(scope.ProfileID)
-	progress, _, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
+	progress, exists, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
 	if err != nil {
 		if !paused {
 			h.clearPlaybackPaused(scope, media.ID)
@@ -6097,7 +6215,7 @@ func (h *Handler) recordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 	// write: the readback can match the stale prior while other pages already
 	// display that report's value, so this write must still invalidate them.
 	raced := scope.ProfileID != "" && seq != seqBefore+1
-	changed := raced || !priorExists ||
+	changed := raced || priorExists != exists ||
 		progress.PositionSeconds != priorProgress.PositionSeconds ||
 		progress.DurationSeconds != priorProgress.DurationSeconds ||
 		progress.Watched != priorProgress.Watched
@@ -7848,6 +7966,21 @@ func (h *Handler) setClientPref(ctx context.Context, scope auth.Scope, req reque
 	key := stringVar(req, "key")
 	value := stringVar(req, "value")
 	now := time.Now().UTC()
+	// This operation key deliberately lacks a namespace separator. Older
+	// servers reject it instead of storing a batch as a regular preference.
+	if key == "circles-library-v1" {
+		var update struct {
+			Expected map[string]string `json:"expected"`
+			Changes  map[string]string `json:"changes"`
+		}
+		if err := json.Unmarshal([]byte(value), &update); err != nil {
+			return ClientPrefInfo{}, clientError("invalid library binding update")
+		}
+		if err := h.store.SaveCircleBindings(ctx, scope.ProfileID, update.Expected, update.Changes, now); err != nil {
+			return ClientPrefInfo{}, err
+		}
+		return ClientPrefInfo{Key: key, UpdatedAt: now.Format(time.RFC3339)}, nil
+	}
 	if err := h.store.SetClientPref(ctx, scope.ProfileID, key, value, now); err != nil {
 		return ClientPrefInfo{}, err
 	}
@@ -7925,6 +8058,10 @@ func (h *Handler) jobInfo(ctx context.Context, scope auth.Scope, job store.Job) 
 // jobInfoWithTitles builds JobInfo; titles maps the session's visible Library
 // IDs to titles. A nil map is loaded on demand, only for a Library-scoped job.
 func (h *Handler) jobInfoWithTitles(ctx context.Context, scope auth.Scope, job store.Job, titles map[store.LibraryID]string) JobInfo {
+	return h.jobInfoWithMaps(ctx, scope, job, titles, nil)
+}
+
+func (h *Handler) jobInfoWithMaps(ctx context.Context, scope auth.Scope, job store.Job, titles map[store.LibraryID]string, restricted map[store.LibraryID]bool) JobInfo {
 	info := JobInfo{
 		ID:         string(job.ID),
 		Kind:       string(job.Kind),
@@ -7938,7 +8075,7 @@ func (h *Handler) jobInfoWithTitles(ctx context.Context, scope auth.Scope, job s
 		FinishedAt: formatOptionalTime(job.FinishedAt),
 		Error:      job.Error,
 	}
-	if h.jobNeedsRedaction(ctx, scope, job) {
+	if h.jobNeedsRedactionWithMap(ctx, scope, job, restricted) {
 		if info.Error != "" {
 			info.Error = redactedJobError
 		}
@@ -7997,6 +8134,10 @@ func (h *Handler) visibleLibraryTitles(ctx context.Context, scope auth.Scope) (m
 // Library is known and unrestricted; restricted or unknown targets are
 // withheld until reveal.
 func (h *Handler) jobNeedsRedaction(ctx context.Context, scope auth.Scope, job store.Job) bool {
+	return h.jobNeedsRedactionWithMap(ctx, scope, job, nil)
+}
+
+func (h *Handler) jobNeedsRedactionWithMap(ctx context.Context, scope auth.Scope, job store.Job, restrictedByLib map[store.LibraryID]bool) bool {
 	if scope.Revealed {
 		return false
 	}
@@ -8006,7 +8147,12 @@ func (h *Handler) jobNeedsRedaction(ctx context.Context, scope auth.Scope, job s
 	if err := json.Unmarshal(job.Payload, &payload); err != nil || payload.LibraryID == "" {
 		return true
 	}
-	restricted, err := h.store.LibraryRestricted(ctx, store.LibraryID(payload.LibraryID))
+	libID := store.LibraryID(payload.LibraryID)
+	if restrictedByLib != nil {
+		isRestricted, ok := restrictedByLib[libID]
+		return !ok || isRestricted
+	}
+	restricted, err := h.store.LibraryRestricted(ctx, libID)
 	if err != nil {
 		return true
 	}
@@ -8566,6 +8712,8 @@ var mutationFields = map[string]bool{
 	"addpathpickerroot":                  true,
 	"setlibrarypreviewclips":             true,
 	"setlibraryshowonhome":               true,
+	"setlibrarywatchhistory":             true,
+	"setlibraryfollowexternalsymlinks":   true,
 	"setlibrarybacking":                  true,
 	"setlibraryrestricted":               true,
 	"setqualitypolicy":                   true,
@@ -8768,24 +8916,26 @@ var adminFields = map[string]bool{
 	"commentitemreport":   true,
 	"setitemreportstatus": true,
 	// Libraries (§4)
-	"createlibrary":          true,
-	"libraries":              true,
-	"librarytypes":           true,
-	"setlibraryroots":        true,
-	"setlibrarypreviewclips": true,
-	"setlibraryshowonhome":   true,
-	"setlibrarybacking":      true,
-	"setlibraryrestricted":   true,
-	"qualitypolicy":          true,
-	"setqualitypolicy":       true,
-	"deletelibrary":          true,
-	"trashedlibraries":       true, // CORE-1201: list, restore and permanently remove deleted Libraries
-	"restorelibrary":         true,
-	"purgelibrary":           true,
-	"scanlibrary":            true,
-	"refreshlibrarymetadata": true, // CORE-1136: Library-wide metadata refresh job
-	"scanpreview":            true, // CORE-1054: rescan preview and its token-gated commit
-	"commitscanpreview":      true,
+	"createlibrary":                    true,
+	"libraries":                        true,
+	"librarytypes":                     true,
+	"setlibraryroots":                  true,
+	"setlibrarypreviewclips":           true,
+	"setlibraryshowonhome":             true,
+	"setlibrarywatchhistory":           true,
+	"setlibraryfollowexternalsymlinks": true,
+	"setlibrarybacking":                true,
+	"setlibraryrestricted":             true,
+	"qualitypolicy":                    true,
+	"setqualitypolicy":                 true,
+	"deletelibrary":                    true,
+	"trashedlibraries":                 true, // CORE-1201: list, restore and permanently remove deleted Libraries
+	"restorelibrary":                   true,
+	"purgelibrary":                     true,
+	"scanlibrary":                      true,
+	"refreshlibrarymetadata":           true, // CORE-1136: Library-wide metadata refresh job
+	"scanpreview":                      true, // CORE-1054: rescan preview and its token-gated commit
+	"commitscanpreview":                true,
 	// Webhooks (CORE-1697): endpoint URLs and secrets are owner configuration.
 	"webhooks":           true,
 	"webhookdeliveries":  true,

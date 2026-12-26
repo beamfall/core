@@ -2,6 +2,7 @@ package ffmpeg
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -227,7 +228,7 @@ func TestGaplessArgsReadsHeadAndTailOfLongFiles(t *testing.T) {
 		t.Fatalf("a short file must be read whole: %q", args)
 	}
 	args := gaplessArgs("/lib/a.m4a", 300)
-	if !containsPair(args, "-read_intervals", "%+#16,295%") || !containsPair(args, "-select_streams", "a") {
+	if !containsPair(args, "-read_intervals", "%+#16,295%+1000000000") || !containsPair(args, "-select_streams", "a") {
 		t.Fatalf("long file args = %q", args)
 	}
 	if args[len(args)-2] != "--" || args[len(args)-1] != "/lib/a.m4a" {
@@ -284,19 +285,22 @@ func TestProbeGaplessRealEncodes(t *testing.T) {
 	if _, err := exec.LookPath("ffprobe"); err != nil {
 		t.Skip("ffprobe not installed")
 	}
-	const seconds = 2
 	for _, tc := range []struct {
 		name, encoder string
-		rate          int
+		rate, seconds int
 	}{
-		{"tone.m4a", "aac", 44100},
-		{"tone.mp3", "libmp3lame", 44100},
-		{"tone.opus", "libopus", 48000},
+		{"tone.m4a", "aac", 44100, 2},
+		{"tone.mp3", "libmp3lame", 44100, 2},
+		{"tone.opus", "libopus", 48000, 2},
+		// Longer than 2*gaplessTailSeconds, so the probe reads only the head
+		// packets and the tail interval: the decoded length is right only if
+		// the tail interval runs to the last packet (CORE-4858).
+		{"long.m4a", "aac", 44100, 13},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := filepath.Join(t.TempDir(), tc.name)
 			cmd := exec.Command("ffmpeg", "-v", "error", // #nosec G204 -- test-owned encoder and temp paths
-				"-f", "lavfi", "-i", "sine=frequency=440:sample_rate="+strconv.Itoa(tc.rate)+":duration="+strconv.Itoa(seconds),
+				"-f", "lavfi", "-i", "sine=frequency=440:sample_rate="+strconv.Itoa(tc.rate)+":duration="+strconv.Itoa(tc.seconds),
 				"-c:a", tc.encoder, "-y", src)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Skipf("encoder %s unavailable: %v: %s", tc.encoder, err, out)
@@ -322,9 +326,29 @@ func TestProbeGaplessRealEncodes(t *testing.T) {
 			if audio.SampleRate != tc.rate || audio.EncoderDelaySamples <= 0 || audio.EncoderPaddingSamples <= 0 {
 				t.Fatalf("gapless facts = %+v", audio)
 			}
-			if want := int64(seconds * tc.rate); audio.DecodedSamples != want {
+			if want := int64(tc.seconds * tc.rate); audio.DecodedSamples != want {
 				t.Fatalf("DecodedSamples = %d, want %d", audio.DecodedSamples, want)
 			}
+			f, err := os.OpenInRoot(filepath.Dir(src), tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			origin, err := New().ProbeOrigin(t.Context(), f, tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pos, e := f.Seek(0, 1); e != nil || pos != 0 {
+				t.Fatal("descriptor was not rewound", pos, e)
+			}
+			if len(origin.Streams) != 1 {
+				t.Fatal("unexpected stream count", len(origin.Streams))
+			}
+			got := origin.Streams[0]
+			if got.EncoderDelaySamples != audio.EncoderDelaySamples || got.EncoderPaddingSamples != audio.EncoderPaddingSamples || got.DecodedSamples != audio.DecodedSamples {
+				t.Fatalf("satellite trim mismatch %d %d %d", got.EncoderDelaySamples, got.EncoderPaddingSamples, got.DecodedSamples)
+			}
+
 		})
 	}
 }

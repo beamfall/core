@@ -699,6 +699,13 @@ export function ExperienceLensProvider({
     hasExplicitUrlMode || !pluginsSettled || !manifest,
   );
 
+  // A ?mode= link picks the mode for this visit: page links drop the parameter,
+  // and the mode must not change under the user when they follow one. It is not
+  // saved, so opening someone else's link never rewrites the last mode.
+  useEffect(() => {
+    if (hasExplicitUrlMode && manifest && pluginsSettled) setPickedMode(mode);
+  }, [hasExplicitUrlMode, manifest, pluginsSettled, mode]);
+
   // Open the 1-tap Launch Lens chooser when policy === "ask" once per tab/profile
   // if multiple modalities exist and the user didn't deep-link via ?mode= or playback.
   useEffect(() => {

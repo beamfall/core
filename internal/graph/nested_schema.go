@@ -413,6 +413,8 @@ var resultTypes = map[string]any{
 	"addpathpickerroot":                  PathPickerRootInfo{},
 	"setlibrarypreviewclips":             LibraryInfo{},
 	"setlibraryshowonhome":               LibraryInfo{},
+	"setlibrarywatchhistory":             LibraryInfo{},
+	"setlibraryfollowexternalsymlinks":   LibraryInfo{},
 	"setlibrarybacking":                  LibraryInfo{},
 	"setlibraryrestricted":               LibraryInfo{},
 	"setqualitypolicy":                   QualityPolicyInfo{},

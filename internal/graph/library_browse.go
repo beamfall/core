@@ -155,6 +155,9 @@ func (h *Handler) libraryItems(ctx context.Context, scope auth.Scope, req reques
 	resp.Items = make([]SourceItem, len(result.Items))
 	for i, item := range result.Items {
 		resp.Items[i] = h.sourceItem(item, scope.Revealed)
+		if !item.Locked {
+			resp.Items[i].BrowseTitleKey = item.BrowseTitleKey
+		}
 	}
 	var units map[store.MediaID]store.SourceItem
 	var labels map[string]plugin.LocaleString

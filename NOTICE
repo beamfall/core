@@ -202,7 +202,7 @@ GET /source/ffmpeg, with its SHA-256 in the X-Checksum-SHA256 header.
 
 -------------------------------------------------------------------------------
 
-21. Oscillux v0.2.26 (AGPL-3.0-only)
+21. Oscillux v0.2.31 (AGPL-3.0-only)
     https://github.com/beamfall/oscillux
     Vendored unchanged in internal/web/app/vendor/oscillux/ and bundled into
     the web UI as the audio visualizer and the photo slideshow pass (CORE-1309,
@@ -211,9 +211,9 @@ GET /source/ffmpeg, with its SHA-256 in the X-Checksum-SHA256 header.
 
 -------------------------------------------------------------------------------
 
-22. JASSUB 2.5.36 (MIT), including libass (ISC)
+22. JASSUB 2.5.38 (MIT), including libass (ISC)
     https://github.com/ThaUnknown/jassub
-    https://registry.npmjs.org/jassub/-/jassub-2.5.36.tgz
+    https://registry.npmjs.org/jassub/-/jassub-2.5.38.tgz
     https://github.com/libass/libass
     The web player uses the published JASSUB worker and WebAssembly builds.
     JASSUB's npm distribution also declares LGPL-2.1-or-later, FTL or
@@ -285,6 +285,20 @@ GET /source/ffmpeg, with its SHA-256 in the X-Checksum-SHA256 header.
     draws composed karaoke graphics (CORE-3150, ADR-0228). Its release and
     checksum are in internal/ffmpeg/cdgrender/pin.json; licensing and
     third-party notices are in that Oscillux release.
+
+-------------------------------------------------------------------------------
+
+26. Go standard library image/jpeg, Go 1.27.5 (BSD-3-Clause)
+    https://go.dev/src/image/jpeg
+    Copyright 2009 The Go Authors.
+    A modified copy is in internal/scan/jpeglattice/ (reader.go, scan.go,
+    huffman.go, dct.go; decodeMCUs in parallel.go and parts of lattice.go
+    derive from it). It decodes only the pixels a perceptual hash reads and
+    decodes restart intervals in parallel. The full license text is in
+    internal/scan/jpeglattice/LICENSE in the source, licenses/
+    go-image-jpeg.LICENSE in release archives and
+    /usr/share/doc/beamfall/licenses/go-image-jpeg.LICENSE in the container
+    image.
 
 -------------------------------------------------------------------------------
 

@@ -249,9 +249,7 @@ export function cancelJoinRequest(requestSecret: string): void {
 }
 
 export type JoinPoll =
-  | { status: "pending" }
-  | { status: "denied" }
-  | { status: "approved"; rebind: RebindOutcome };
+  { status: "pending" } | { status: "denied" } | { status: "approved"; rebind: RebindOutcome };
 
 /** Poll a pending request (POST /api/pairing-requests/poll). The CSRF header
  * postJSON sends makes it a browser poll: on approval the server sets the same

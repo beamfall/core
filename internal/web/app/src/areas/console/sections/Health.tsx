@@ -16,15 +16,18 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import {
   fetchDuplicateGroups,
   fetchHealthDrilldown,
+  fetchLibraries,
   fetchLibraryHealth,
   runHealthBulkOp,
   runHealthBulkOpSelected,
 } from "@/lib/graphql";
 import type { DuplicateGroupInfo, HealthItemInfo, LibraryHealthInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { libraryPluginIDs } from "@/lib/providerKeys";
 import type { StringKey } from "@/strings";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
+import { AUDIOBOOK_PLUGIN_ID, AudiobookHealth } from "./AudiobookHealth";
 
 // The launch health dimensions (ADR-0042) plus no-scraper (CORE-2383).
 // `dimKey` is the server wire value; `countKey` is the raw key returned in
@@ -220,7 +223,7 @@ function CountCell({
     return (
       <button
         type="button"
-        className="cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onClick}
         aria-label={label ? `${label}: ${count}` : String(count)}
       >
@@ -421,7 +424,7 @@ function HealthDrillPanel({
                             <span className="w-4 shrink-0" />
                           )}
                           <span className="truncate">{survivor?.title || survivor?.mediaID}</span>
-                          <span className="ml-auto shrink-0 text-[11px]">
+                          <span className="ml-auto shrink-0 text-xs">
                             {t("healthDuplicateSurvivor")}
                           </span>
                         </label>
@@ -465,6 +468,11 @@ export function Health() {
   const t = useT();
   const { data, loading, failed, refresh } = useAsync(fetchLibraryHealth);
   const rows = data ?? [];
+  const libraries = useAsync(fetchLibraries);
+  // While the Libraries load, or with no audiobook Library, the audiobook
+  // checks stay out of the page. If the Libraries can't be read, show them.
+  const hasAudiobooks =
+    libraries.failed || (libraryPluginIDs(libraries.data)?.has(AUDIOBOOK_PLUGIN_ID) ?? false);
   const [drill, setDrill] = useState<DrillTarget | null>(null);
 
   async function runBulk(field: string, libraryID: string) {
@@ -517,106 +525,117 @@ export function Health() {
   }
 
   return (
-    <Section
-      heading="libraryHealthHeading"
-      lead="libraryHealthLead"
-      actions={
-        <>
-          <HelpTip label={t("libraryHealthHeading")} text="healthColumnsTip" />
-          <Button variant="outline" size="sm" onClick={() => void refresh()}>
-            <RefreshCw className="console-nav-icon" aria-hidden />
-            {t("libraryHealthRefresh")}
-          </Button>
-        </>
-      }
-    >
-      {loading ? (
-        <Skeleton className="h-48 w-full" />
-      ) : failed ? (
-        <ErrorState message="libraryHealthUnavailable" />
-      ) : rows.length === 0 ? (
-        <EmptyState message="libraryHealthEmpty" />
-      ) : (
-        // Wraps the shared DataTable so health-only CSS can wrap the per-cell
-        // actions and stack rows on phones instead of clipping the right columns.
-        <div className="console-health-table">
-          <DataTable columns={columns}>
-            <TableRow className="is-aggregate">
-              <TableCell>{t("libraryHealthAggregate")}</TableCell>
-              <HealthRowCells
-                counts={aggregate}
-                note="healthNoPluginChecksAny"
-                renderCount={(_dim, count) => <CountCell count={count} />}
-              />
-            </TableRow>
-            {rows.map((row) => {
-              const spanScraper = noScraperDimensions(row.counts);
-              return (
-                <TableRow key={row.libraryID}>
-                  <TableCell className="font-medium">
-                    {row.title}
-                    {/* The spanning note already says no plugin identifies it. */}
-                    {row.counts["no-scraper"] !== undefined && !spanScraper && (
-                      <span className="block text-dense font-normal text-muted-foreground">
-                        {t("healthNoPluginIdentifies")}
-                      </span>
-                    )}
-                  </TableCell>
+    <div className="space-y-8">
+      <div data-setting="console.health.libraries">
+        <Section
+          heading="libraryHealthHeading"
+          lead="libraryHealthLead"
+          actions={
+            <>
+              <HelpTip label={t("libraryHealthHeading")} text="healthColumnsTip" />
+              <Button variant="outline" size="sm" onClick={() => void refresh()}>
+                <RefreshCw className="console-nav-icon" aria-hidden />
+                {t("libraryHealthRefresh")}
+              </Button>
+            </>
+          }
+        >
+          {loading ? (
+            <Skeleton className="h-48 w-full" />
+          ) : failed ? (
+            <ErrorState message="libraryHealthUnavailable" />
+          ) : rows.length === 0 ? (
+            <EmptyState message="libraryHealthEmpty" />
+          ) : (
+            // Wraps the shared DataTable so health-only CSS can wrap the per-cell
+            // actions and stack rows on phones instead of clipping the right columns.
+            <div className="console-health-table">
+              <DataTable columns={columns}>
+                <TableRow className="is-aggregate">
+                  <TableCell>{t("libraryHealthAggregate")}</TableCell>
                   <HealthRowCells
-                    counts={row.counts}
-                    note="healthNoPluginChecks"
-                    renderCount={(dim, count) => {
-                      const blocked = bulkBlockedReason(row.counts, dim);
-                      return (
-                        <div className="console-health-cell flex flex-wrap items-center justify-end gap-2">
-                          <CountCell
-                            count={count}
-                            label={t(dim.label)}
-                            onClick={count > 0 ? () => openDrill(row, dim) : undefined}
-                          />
-                          {dim.dimKey === "unmatched" && count > 0 && (
-                            <Button asChild size="sm" variant="outline">
-                              <Link to="/manage/unmatched">{t("unmatchedFixMatch")}</Link>
-                            </Button>
-                          )}
-                          {dim.summaryBulkField &&
-                            dim.bulkLabel &&
-                            count > 0 &&
-                            (dim.confirmKey ? (
-                              <ConfirmButton
-                                size="sm"
-                                variant="outline"
-                                label={t(dim.bulkLabel)}
-                                confirm={dim.confirmKey}
-                                onConfirm={() => runBulk(dim.summaryBulkField!, row.libraryID)}
-                              />
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={Boolean(blocked)}
-                                title={blocked ? t(blocked) : undefined}
-                                aria-description={blocked ? t(blocked) : undefined}
-                                onClick={() => void runBulk(dim.summaryBulkField!, row.libraryID)}
-                              >
-                                {t(dim.bulkLabel)}
-                              </Button>
-                            ))}
-                        </div>
-                      );
-                    }}
+                    counts={aggregate}
+                    note="healthNoPluginChecksAny"
+                    renderCount={(_dim, count) => <CountCell count={count} />}
                   />
                 </TableRow>
-              );
-            })}
-          </DataTable>
-          {showLegend && (
-            <p className="console-health-legend mt-2 text-dense text-muted-foreground">
-              <span aria-hidden>—</span> {t("healthNotApplicableLegend")}
-            </p>
+                {rows.map((row) => {
+                  const spanScraper = noScraperDimensions(row.counts);
+                  return (
+                    <TableRow key={row.libraryID}>
+                      <TableCell className="font-medium">
+                        {row.title}
+                        {/* The spanning note already says no plugin identifies it. */}
+                        {row.counts["no-scraper"] !== undefined && !spanScraper && (
+                          <span className="block text-dense font-normal text-muted-foreground">
+                            {t("healthNoPluginIdentifies")}
+                          </span>
+                        )}
+                      </TableCell>
+                      <HealthRowCells
+                        counts={row.counts}
+                        note="healthNoPluginChecks"
+                        renderCount={(dim, count) => {
+                          const blocked = bulkBlockedReason(row.counts, dim);
+                          return (
+                            <div className="console-health-cell flex flex-wrap items-center justify-end gap-2">
+                              <CountCell
+                                count={count}
+                                label={t(dim.label)}
+                                onClick={count > 0 ? () => openDrill(row, dim) : undefined}
+                              />
+                              {dim.dimKey === "unmatched" && count > 0 && (
+                                <Button asChild size="sm" variant="outline">
+                                  <Link to="/manage/unmatched">{t("unmatchedFixMatch")}</Link>
+                                </Button>
+                              )}
+                              {dim.summaryBulkField &&
+                                dim.bulkLabel &&
+                                count > 0 &&
+                                (dim.confirmKey ? (
+                                  <ConfirmButton
+                                    size="sm"
+                                    variant="outline"
+                                    label={t(dim.bulkLabel)}
+                                    confirm={dim.confirmKey}
+                                    onConfirm={() => runBulk(dim.summaryBulkField!, row.libraryID)}
+                                  />
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={Boolean(blocked)}
+                                    title={blocked ? t(blocked) : undefined}
+                                    aria-description={blocked ? t(blocked) : undefined}
+                                    onClick={() =>
+                                      void runBulk(dim.summaryBulkField!, row.libraryID)
+                                    }
+                                  >
+                                    {t(dim.bulkLabel)}
+                                  </Button>
+                                ))}
+                            </div>
+                          );
+                        }}
+                      />
+                    </TableRow>
+                  );
+                })}
+              </DataTable>
+              {showLegend && (
+                <p className="console-health-legend mt-2 text-dense text-muted-foreground">
+                  <span aria-hidden>—</span> {t("healthNotApplicableLegend")}
+                </p>
+              )}
+            </div>
           )}
+        </Section>
+      </div>
+      {hasAudiobooks && (
+        <div data-setting="console.health.audiobooks">
+          <AudiobookHealth />
         </div>
       )}
-    </Section>
+    </div>
   );
 }

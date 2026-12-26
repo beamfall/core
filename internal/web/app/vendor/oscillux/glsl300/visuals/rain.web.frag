@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -874,7 +902,7 @@ vec3 rnWall(vec2 w, float side, float blur, float zb, VisualUniforms u) {
     float cz = floor(qz);
     float lz = (qz - cz - 0.5) * RN_BAR;
     float f = rnBarF(cz, side);
-    float lv = 0.45 * saturate(u.level) + 0.3 * bandAt(u, 0.03 + 0.9 * f);
+    float lv = 0.45 * saturate(u.level) + 0.45 * bandAt(u, 0.03 + 0.9 * f) + 0.12 * u.beat;
     float top = 0.9 + 1.6 * lv;
     float dxb = max(abs(lz) - 0.04, 0.0);
     float dyb = max(max(0.15 - w.y, w.y - top), 0.0) / bs;
@@ -896,7 +924,7 @@ vec3 rnWall(vec2 w, float side, float blur, float zb, VisualUniforms u) {
     float dzs = max(abs(ls - 3.5) - sl, 0.0);
     float dys = length(vec2(dzs, (w.y - hy) / bs));
     vec3 sc = palVisual(fract(0.3 + 0.55 * h1 + 0.25 * side), u);
-    float drive = 0.85 + 0.1 * u.level + 0.08 * rnPulse(w.x, zb, u);
+    float drive = 0.85 + 0.1 * u.level + 0.25 * u.beat + 0.15 * rnPulse(w.x, zb, u);
     e += sc * ((1.0 - smoothstep(0.0, 0.02 + 0.06 * blur, dys)) * 2.2 + exp(-dys * 8.0) * 0.3) * drive;
     if (h2 > 0.35) {
         vec2 sd = vec2(max(abs(ls - 3.5) - 2.2, 0.0), max(abs(w.y - 1.05) - 0.8, 0.0) / bs);
@@ -963,7 +991,7 @@ vec3 rnGates(vec3 ro, vec3 rd, float tmax, float blur, VisualUniforms u, float z
     vec3 e = vec3(0.0);
     if (rd.z < 0.02) return e;
     float g0 = floor(ro.z / RN_GATE) + 1.0;
-    float drive = 0.95 + 0.1 * u.level;
+    float drive = 0.95 + 0.1 * u.level + 0.25 * u.beat;
     vec3 acc = mod(floor(u.beatCount), 2.0) < 0.5 ? vec3(1.0, 0.5, 0.12) : vec3(0.1, 0.65, 1.0);
     for (int k = 0; k < 4; k++) {
         float gi = g0 + float(k);
@@ -975,7 +1003,7 @@ vec3 rnGates(vec3 ro, vec3 rd, float tmax, float blur, VisualUniforms u, float z
         float d = length(vec2(dx, dy)) / (1.0 + 0.004 * t);
         vec3 gc = palVisual(0.55 + 0.4 * rnHash(vec2(gi, 2.0)), u);
         float pls = rnPulse(gi * RN_GATE, zb, u);
-        gc = mix(gc, acc, 0.15 * pls);
+        gc = mix(gc, atLuma(acc, max(luma(gc), 1e-4)), saturate(0.15 * pls + 0.4 * u.beat));
         float pz = 1.0 + 0.15 * pls;
         e += gc * ((1.0 - smoothstep(0.0, 0.035 + 0.08 * blur, d)) * 3.0 + exp(-d * 4.5) * 0.35)
              * drive * pz * exp(-t * RN_FOG);
@@ -1042,7 +1070,7 @@ vec3 rnSky(vec3 rd, vec3 ha, vec3 hb, float blur, float open, VisualUniforms u) 
         vec3 acc = par < 0.5 ? vec3(1.0, 0.5, 0.12) : vec3(0.1, 0.65, 1.0);
         float sp = exp(-az * az * 90000.0 / (1.0 + blur * 6.0));
         float pulse = exp(-abs(e - ttop * saturate(u.beatPhase)) * 40.0) * (1.0 - saturate(u.beatPhase));
-        c += acc * sp * (0.6 + 0.2 * pulse);
+        c += acc * sp * (0.6 + 0.2 * pulse + 0.5 * u.beat);
     }
     // the crown of the tower and its slow warning beacon
     float bd = length(vec2(az, (e - ttop - 0.012) * 0.6));
@@ -1121,7 +1149,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float roll = 0.0;
     vec3 rd = osCamera(ro, ta, roll, 1.2, p);
     float zb = z + 3.0 + 34.0 * saturate(u.beatPhase);
-    float hl = 0.03 + 0.05 * u.level;
+    float hl = 0.017 + 0.056 * u.level;
     vec3 ha = palVisual(0.2, u) * hl + vec3(0.004, 0.005, 0.012);
     vec3 hb = palVisual(0.62, u) * hl + vec3(0.004, 0.005, 0.012);
 
@@ -1192,7 +1220,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float r = 0.12 + 0.3 * below;
         float cone = exp(-dot(dd, dd) / (r * r)) * smoothstep(0.0, 0.4, below);
         float grain = 0.7 + 0.6 * vnoise(vec2(p.x * 60.0, p.y * 6.0 + tm * fall * 0.6));
-        col += lc * cone * grain * (0.7 / (1.0 + 0.5 * below)) * (0.85 + 0.15 * u.level)
+        col += lc * cone * grain * (0.7 / (1.0 + 0.5 * below)) * (0.58 + 0.42 * u.level)
                * exp(-sc * RN_FOG) * inversesqrt(rl2);
     }
 
@@ -1217,7 +1245,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             float age = dr.x;
             if (dr.y < 0.5 || age > 0.34) continue;
             vec2 l = vec2(q.x - (cx + 0.5) * RN_CELL - dr.z, q.y);
-            float fade = 1.0 - age / 0.34;
+            float fade = (1.0 - age / 0.34) * (0.68 + 0.49 * u.onset);
             float a = 0.0;
             for (int j = 0; j < 6; j++) {
                 float hj = rnHash(c + vec2(float(j) * 3.3, 11.0));

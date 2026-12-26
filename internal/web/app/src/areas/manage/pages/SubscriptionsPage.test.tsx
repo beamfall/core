@@ -9,23 +9,15 @@ import {
   acceptSubscriptionSeedFolder,
   addSubscription,
   fetchFeedSettings,
-  fetchLibraryTypes,
   fetchSubscriptionSeedFolders,
   fetchSubscriptions,
   refreshSubscription,
   seedSubscriptionFolder,
-  setFeedDirectoryCredential,
-  setFeedSettings,
   setSubscriptionDownloadPolicy,
   setSubscriptionRetention,
   skipSubscriptionSeedFolder,
 } from "@/lib/graphql";
-import type {
-  FeedSettingsInfo,
-  LibraryTypeInfo,
-  SeedFolderInfo,
-  SubscriptionInfo,
-} from "@/lib/graphql/types";
+import type { FeedSettingsInfo, SeedFolderInfo, SubscriptionInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { SubscriptionsPage } from "./SubscriptionsPage";
 
@@ -33,7 +25,6 @@ vi.mock("@/lib/graphql", () => ({
   acceptSubscriptionSeedFolder: vi.fn(),
   addSubscription: vi.fn(),
   browseServerFolders: vi.fn(),
-  fetchLibraryTypes: vi.fn(async () => []),
   fetchSubscriptionSeedFolders: vi.fn(async () => []),
   seedSubscriptionFolder: vi.fn(),
   skipSubscriptionSeedFolder: vi.fn(),
@@ -42,8 +33,6 @@ vi.mock("@/lib/graphql", () => ({
   refreshAllSubscriptions: vi.fn(),
   refreshSubscription: vi.fn(),
   removeSubscription: vi.fn(),
-  setFeedDirectoryCredential: vi.fn(),
-  setFeedSettings: vi.fn(),
   setSubscriptionDownloadPolicy: vi.fn(),
   setSubscriptionRetention: vi.fn(),
 }));
@@ -105,7 +94,6 @@ describe("SubscriptionsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(fetchFeedSettings).mockResolvedValue(SETTINGS);
-    vi.mocked(fetchLibraryTypes).mockResolvedValue([]);
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -270,94 +258,6 @@ describe("SubscriptionsPage", () => {
       await screen.findByText("Checked a moment ago. Try again in a few minutes."),
     ).toBeInTheDocument();
   });
-
-  it("saves household settings and keeps the directory secret write-only", async () => {
-    mockFeeds({});
-    vi.mocked(setFeedSettings).mockResolvedValue({ ...SETTINGS, viewerFollowAllowed: false });
-    vi.mocked(setFeedDirectoryCredential).mockResolvedValue({
-      ...SETTINGS,
-      viewerFollowAllowed: false,
-      directoryCredentialConfigured: true,
-    });
-    const user = userEvent.setup();
-    renderPage();
-    const toggle = await screen.findByRole("switch", { name: "Let adults follow feeds" });
-    expect(toggle).toBeChecked();
-    await user.click(toggle);
-    await waitFor(() =>
-      expect(setFeedSettings).toHaveBeenCalledWith({ viewerFollowAllowed: false }),
-    );
-    expect(screen.getByText(/Search and trending use Directory X/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Save key" }));
-    expect(await screen.findByText("Enter both the key and the secret.")).toBeInTheDocument();
-    expect(setFeedDirectoryCredential).not.toHaveBeenCalled();
-    await user.type(screen.getByLabelText("API key"), "key-1");
-    await user.type(screen.getByLabelText("API secret"), "secret-1");
-    await user.click(screen.getByRole("button", { name: "Save key" }));
-    await waitFor(() =>
-      expect(setFeedDirectoryCredential).toHaveBeenCalledWith("key-1", "secret-1"),
-    );
-    expect(
-      await screen.findByText("Key saved. The secret is never shown again."),
-    ).toBeInTheDocument();
-    expect(screen.queryByLabelText("API secret")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Remove key" })).toBeInTheDocument();
-  });
-
-  it("shows directory signup link and credential status chip from libraryTypes (CORE-4284)", async () => {
-    mockFeeds({});
-    const feedTypes: LibraryTypeInfo[] = [
-      {
-        pluginID: "podcasts",
-        id: "podcasts",
-        displayName: "Podcasts",
-        setup: {
-          kind: "feed",
-          folders: { min: 0, max: 1 },
-          fields: [
-            {
-              name: "dirKey",
-              type: "secret",
-              label: "Directory key",
-              required: false,
-              secret: true,
-              advanced: false,
-              credential: {
-                ref: "podcasts:dir-key",
-                scope: "server",
-                signupURL: "https://directory.example/signup",
-                signupLabel: { en: "Get a directory key" },
-                configured: true,
-                status: "configured",
-              },
-            },
-            {
-              name: "dirSecret",
-              type: "secret",
-              label: "Directory secret",
-              required: false,
-              secret: true,
-              advanced: false,
-              credential: {
-                ref: "podcasts:dir-secret",
-                scope: "server",
-                configured: false,
-                status: "missing",
-              },
-            },
-          ],
-        },
-      },
-    ];
-    vi.mocked(fetchLibraryTypes).mockResolvedValue(feedTypes);
-    renderPage();
-
-    const link = await screen.findByRole("link", { name: "Get a directory key" });
-    expect(link).toHaveAttribute("href", "https://directory.example/signup");
-    expect(link).toHaveAttribute("target", "_blank");
-    expect(link).toHaveAttribute("rel", "noopener noreferrer");
-    expect(screen.getByText("Not set")).toBeVisible();
-  });
 });
 
 describe("SubscriptionsPage CORE-0060 recovery", () => {
@@ -460,5 +360,16 @@ describe("SubscriptionsPage seed from folder (CORE-2964)", () => {
     expect(await screen.findByText("Could not save that choice.")).toBeVisible();
     expect(screen.getByText("Needs review")).toBeVisible();
     expect(screen.queryByText(/alpha\.test/)).not.toBeInTheDocument();
+  });
+
+  it("says when the settings did not load and offers a retry", async () => {
+    vi.mocked(fetchFeedSettings).mockRejectedValueOnce(new Error("down"));
+    renderPage();
+    expect(await screen.findByText("Could not load the feed settings.")).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Could not load the feed settings.")).not.toBeInTheDocument(),
+    );
+    expect(fetchFeedSettings).toHaveBeenCalledTimes(2);
   });
 });

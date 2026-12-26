@@ -4,10 +4,12 @@ import {
   Suspense,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { local } from "@/lib/circleDirectory";
 import {
   dispatchAddToQueueToActivePlayer,
   dispatchPlayNextToActivePlayer,
@@ -15,6 +17,7 @@ import {
   type PlayQueueItem,
 } from "../lib/watchQueue";
 import { LazyHostedPlayer } from "./LazyPlayerPage";
+import { useSourceQueue } from "./SourceQueue";
 import "./mini-player.css";
 
 // The persistent player host (CORE-1633). It sits above the viewer routes and
@@ -27,6 +30,7 @@ import "./mini-player.css";
 
 /** What the watch route was opened with: the Media and its route's state and query. */
 export interface WatchEntry {
+  fromSources?: boolean;
   mediaId: string;
   state: unknown;
   search: string;
@@ -52,6 +56,12 @@ export interface HostedPlayerProps {
   entry: WatchEntry;
   /** Docked: no watch route is open, so the player shows as the mini player. */
   docked: boolean;
+  /**
+   * Inline: the player is part of a page that keeps its own heading, title and
+   * address (CORE-4977). It advances through onAdvanceDocked and leaves through
+   * onStop, never by a route change. Fixed for the life of the player.
+   */
+  inline?: boolean;
   /** Whether the playing Media is audio, which decides what detach does. */
   onAudioChange: (audio: boolean) => void;
   /** Plays another entry without a route change (an advance while docked). */
@@ -67,6 +77,9 @@ export function usePlayerHost(): PlayerHostControls | null {
 }
 
 export function PlayerHost({ children }: { children: ReactNode }) {
+  const sourceQueue = useSourceQueue();
+  const sourceRef = useRef(sourceQueue);
+  sourceRef.current = sourceQueue;
   const [entry, setEntry] = useState<WatchEntry | null>(null);
   const [attached, setAttached] = useState(false);
   const audioRef = useRef(false);
@@ -74,11 +87,17 @@ export function PlayerHost({ children }: { children: ReactNode }) {
   entryRef.current = entry;
 
   const attach = useCallback((next: WatchEntry) => {
+    const queue = sourceRef.current;
+    const sameEntry = next.mediaId === entryRef.current?.mediaId;
+    const queued = queue?.current?.source === local && queue.current.item.id === next.mediaId;
+    if (queued && !queue?.adopted) next = { ...next, fromSources: true };
+    else if (queue?.current && !(queued && sameEntry && queue.adopted)) queue.clear();
     entryRef.current = next;
     setEntry(next);
     setAttached(true);
   }, []);
   const playDocked = useCallback((next: WatchEntry) => {
+    if (!next.fromSources && sourceRef.current?.current) sourceRef.current.clear();
     const raw =
       next.state && typeof next.state === "object" ? (next.state as Record<string, unknown>) : {};
     const resolved =
@@ -96,6 +115,9 @@ export function PlayerHost({ children }: { children: ReactNode }) {
     setEntry(null);
     setAttached(false);
   }, []);
+  useEffect(() => {
+    if (entry?.fromSources && sourceQueue?.current?.item.id !== entry.mediaId) stop();
+  }, [entry, sourceQueue?.current, stop]);
   const detach = useCallback(() => {
     setAttached(false);
     if (!audioRef.current) {
@@ -133,7 +155,10 @@ export function PlayerHost({ children }: { children: ReactNode }) {
             docked={docked}
             onAudioChange={onAudioChange}
             onAdvanceDocked={setEntry}
-            onStop={stop}
+            onStop={() => {
+              if (entry.fromSources || sourceQueue?.adopted) sourceQueue?.clear();
+              stop();
+            }}
           />
         </Suspense>
       )}

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router";
 import { itemMatchesLens, useExperienceLens } from "@/components/chrome/experienceLens";
 import { Button } from "@/components/ui/button";
 import { getIdentityEpochSignal, isAuthRejection } from "@/lib/api";
@@ -267,7 +266,6 @@ export function HomeRecentShelves({
 }) {
   const t = useT();
   const locale = useDisplayLocale();
-  const navigate = useNavigate();
   const [requestedPage, setPage] = useState(0);
   const populated = libraries.filter(({ id }) => shelves.has(id));
   const lastPage = Math.max(0, Math.ceil(populated.length / maxShelves) - 1);
@@ -300,10 +298,7 @@ export function HomeRecentShelves({
   if (!shelves.size) return pending ? <SectionSkeleton hero={false} /> : null;
   return (
     <section className="flex flex-col gap-6">
-      <SectionHeading
-        title={displayString(section.title, locale)}
-        onSeeAll={seeAll ? () => navigate(seeAll.href, { state: seeAll.state }) : undefined}
-      />
+      <SectionHeading title={displayString(section.title, locale)} seeAll={seeAll} />
       {lastPage > 0 && (
         <div className="flex flex-wrap gap-2">
           <Button

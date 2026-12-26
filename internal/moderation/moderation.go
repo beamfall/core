@@ -36,6 +36,7 @@ import (
 var (
 	maxReports              = 1000
 	maxBlocks               = 10000
+	maxBlocksPerProfile     = 1000
 	maxModerationFieldBytes = 4096
 	maxModerationStateBytes = 1 << 20
 )
@@ -186,6 +187,15 @@ func (s *Service) Block(scope Scope, req BlockRequest) error {
 		}
 	}
 	if len(s.state.Blocks) >= maxBlocks {
+		return ErrBlockLimit
+	}
+	profileBlocks := 0
+	for _, b := range s.state.Blocks {
+		if b.ProfileID == string(scope.ProfileID) {
+			profileBlocks++
+		}
+	}
+	if profileBlocks >= maxBlocksPerProfile {
 		return ErrBlockLimit
 	}
 	previous := append([]Block(nil), s.state.Blocks...)

@@ -57,7 +57,7 @@ func (s *Sessions) joinArtifact(ctx context.Context, h *hlsSession, dst string, 
 			return ErrArtifactChanged
 		}
 		if wait := h.joins[dst]; wait != nil {
-			cutoff := h.scratch.cutoff
+			cutoff := h.cutoffDone()
 			s.mu.Unlock()
 			select {
 			case <-wait:

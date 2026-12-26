@@ -176,6 +176,31 @@ describe("useAutoSkip", () => {
     }
   });
 
+  it("skips on its own beside a party it stays out of (CORE-4977)", async () => {
+    vi.mocked(api.subscribeEvents).mockReturnValueOnce(() => {});
+    vi.mocked(graphql.calibrateWatchPartyClock).mockResolvedValueOnce({
+      offsetMS: 0,
+      roundTripMS: 1,
+    });
+    vi.mocked(graphql.createWatchParty).mockResolvedValueOnce({
+      partyID: "p1",
+      content: "m1",
+      relaxed: true,
+      members: [],
+    });
+    const skip = vi.mocked(graphql.watchPartyAutoSkip).mockClear();
+    try {
+      expect(await host.startWatchParty("m1")).toBe(true);
+      const { video } = setup({ solo: true });
+      tick(video, 10);
+      expect(video.currentTime).toBe(30);
+      expect(skip).not.toHaveBeenCalled();
+    } finally {
+      host.resetWatchPartyForTest();
+      vi.mocked(api.subscribeEvents).mockReset();
+    }
+  });
+
   it("lets two auto-skip-enabled party members watch the segment after Undo", async () => {
     const streams = new Set<Parameters<typeof api.subscribeEvents>[0]>();
     const stream = vi.spyOn(api, "subscribeEvents").mockImplementation((listener) => {
@@ -252,54 +277,60 @@ describe("useAutoSkip", () => {
       vi.restoreAllMocks();
     }
   });
-  it("does not seek a playing member back when it already followed the skip before the reply", async () => {
-    const streams = new Set<Parameters<typeof api.subscribeEvents>[0]>();
-    vi.spyOn(api, "subscribeEvents").mockImplementation((listener) => {
-      streams.add(listener);
-      return () => streams.delete(listener);
-    });
-    vi.resetModules();
-    const follower = await import("./watchPartyStore");
-    const { useAutoSkip: useFollowerAutoSkip } = await import("./useAutoSkip");
-    const anchor = { partyID: "p1", item: "m1", positionMS: 0, presentAtMS: 0 };
-    const publish = (positionMS: number, signal = "transition") => {
-      const event = new MessageEvent("group.sync", {
-        data: JSON.stringify({
-          payload: { ...anchor, groupID: "p1", positionMS, paused: false, signal },
-        }),
+  it.each([
+    { paused: false, expected: 31 },
+    { paused: true, expected: 30 },
+  ])(
+    "applies the skip reply at the correct position when paused=$paused",
+    async ({ paused, expected }) => {
+      const streams = new Set<Parameters<typeof api.subscribeEvents>[0]>();
+      vi.spyOn(api, "subscribeEvents").mockImplementation((listener) => {
+        streams.add(listener);
+        return () => streams.delete(listener);
       });
-      for (const listener of streams) listener(event);
-      return { ...anchor, positionMS, paused: false };
-    };
-    vi.spyOn(graphql, "calibrateWatchPartyClock").mockResolvedValue({
-      offsetMS: 0,
-      roundTripMS: 1,
-    });
-    vi.spyOn(graphql, "createWatchParty").mockResolvedValue({
-      partyID: "p1",
-      content: "m1",
-      relaxed: true,
-      members: [],
-    });
-    vi.spyOn(graphql, "acceptWatchParty").mockImplementation(async () => publish(0, "roster"));
-    let member: ReturnType<typeof setup> | undefined;
-    vi.spyOn(graphql, "watchPartyAutoSkip").mockImplementation(async ({ positionMS }) => {
-      const reply = { ...publish(positionMS), applied: true };
-      // The playing member followed group.sync past the segment end first.
-      if (member) member.video.currentTime = 31;
-      return reply;
-    });
-    try {
-      expect(await host.startWatchParty("m1")).toBe(true);
-      expect(await follower.joinWatchParty("p1")).toBe("m1");
-      const markers = [{ title: "Intro", startSeconds: 5, endSeconds: 30, segmentKind: "intro" }];
-      member = setup({ markers }, useFollowerAutoSkip);
-      await act(async () => member?.video.emitTimeUpdate(10));
-      expect(member.video.currentTime).toBe(31);
-    } finally {
-      host.resetWatchPartyForTest();
-      follower.resetWatchPartyForTest();
-      vi.restoreAllMocks();
-    }
-  });
+      vi.resetModules();
+      const follower = await import("./watchPartyStore");
+      const { useAutoSkip: useFollowerAutoSkip } = await import("./useAutoSkip");
+      const anchor = { partyID: "p1", item: "m1", positionMS: 0, presentAtMS: 0 };
+      const publish = (positionMS: number, signal = "transition") => {
+        const event = new MessageEvent("group.sync", {
+          data: JSON.stringify({
+            payload: { ...anchor, groupID: "p1", positionMS, paused, signal },
+          }),
+        });
+        for (const listener of streams) listener(event);
+        return { ...anchor, positionMS, paused };
+      };
+      vi.spyOn(graphql, "calibrateWatchPartyClock").mockResolvedValue({
+        offsetMS: 0,
+        roundTripMS: 1,
+      });
+      vi.spyOn(graphql, "createWatchParty").mockResolvedValue({
+        partyID: "p1",
+        content: "m1",
+        relaxed: true,
+        members: [],
+      });
+      vi.spyOn(graphql, "acceptWatchParty").mockImplementation(async () => publish(0, "roster"));
+      let member: ReturnType<typeof setup> | undefined;
+      vi.spyOn(graphql, "watchPartyAutoSkip").mockImplementation(async ({ positionMS }) => {
+        const reply = { ...publish(positionMS), applied: true };
+        // The client is past the anchor when the reply arrives.
+        if (member) member.video.currentTime = 31;
+        return reply;
+      });
+      try {
+        expect(await host.startWatchParty("m1")).toBe(true);
+        expect(await follower.joinWatchParty("p1")).toBe("m1");
+        const markers = [{ title: "Intro", startSeconds: 5, endSeconds: 30, segmentKind: "intro" }];
+        member = setup({ markers }, useFollowerAutoSkip);
+        await act(async () => member?.video.emitTimeUpdate(10));
+        expect(member.video.currentTime).toBe(expected);
+      } finally {
+        host.resetWatchPartyForTest();
+        follower.resetWatchPartyForTest();
+        vi.restoreAllMocks();
+      }
+    },
+  );
 });

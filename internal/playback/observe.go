@@ -166,9 +166,9 @@ func (s *Sessions) deliveredBandwidth(sessionID store.SessionID, mediaID store.M
 }
 
 // observe records the dashboard reading of one main-item decision.
-func (s *Service) observe(sessionID store.SessionID, dec decision, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) {
+func (s *Service) observe(sessionID store.SessionID, dec decision, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay, trackOverride bool) {
 	obs := PlayObservation{Bitrate: estimatedSourceBitrate(dec.media, file)}
-	cause := directPlayRefusalCause(dec.media, file, streams, profile, selectedSubtitleIndex, ov)
+	cause := directPlayRefusalCause(dec.media, file, streams, profile, selectedSubtitleIndex, ov, trackOverride)
 	switch dec.verdict {
 	case "direct-play":
 		obs.Method = PlayMethodDirect
@@ -176,21 +176,22 @@ func (s *Service) observe(sessionID store.SessionID, dec decision, file store.Me
 		// The video is copied either way. Repackaging alone is a remux;
 		// converting the audio is a transcode the operator pays for.
 		obs.Method = PlayMethodRemux
-		if dec.reason == "audio-transcode-only" {
+		if dec.audioConverted {
 			obs.Method = PlayMethodTranscode
 		}
 		obs.Reason = cause
 	case "transcode", "precomputed-rendition":
 		obs.Method = PlayMethodTranscode
 		obs.Reason = cause
-		if dec.reason == "capacity-degraded" {
-			obs.Reason = PlayReasonCapacity
-		} else if obs.Reason == "" && dec.verdict == "precomputed-rendition" {
+		if obs.Reason == "" && dec.verdict == "precomputed-rendition" {
 			obs.Reason = PlayReasonCachedRendition
 		}
 		obs.Bitrate = topRenditionBandwidth(dec.streams)
 	default:
 		return
+	}
+	if dec.reason == "capacity-degraded" {
+		obs.Reason = PlayReasonCapacity
 	}
 	s.observed.record(observationKey{session: sessionID, media: dec.media.ID}, obs, s.now())
 }
@@ -211,9 +212,9 @@ func topRenditionBandwidth(streams []StreamChoice) int {
 // last: it is a bitrate refusal the viewer chose, not a device fault, and it
 // names itself only when nothing else would refuse the item, including a Dolby
 // Vision P7 source whose base layer would direct play without it.
-func directPlayRefusalCause(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) string {
+func directPlayRefusalCause(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay, trackOverride bool) string {
 	base := ov.withoutClientCeiling()
-	if ov.streamCeiling() > 0 && dolbyVisionP7BaseLayer(media, file, streams, profile, selectedSubtitleIndex, base) &&
+	if !trackOverride && ov.streamCeiling() > 0 && dolbyVisionP7BaseLayer(media, file, streams, profile, selectedSubtitleIndex, base) &&
 		!dolbyVisionP7BaseLayer(media, file, streams, profile, selectedSubtitleIndex, ov) {
 		return ov.ceilingCause(media)
 	}
@@ -270,10 +271,7 @@ func videoRefusalCause(media store.Media, file store.MediaFile, streams []store.
 	if videoDirectPlayable(media, file, streams, profile) {
 		return ""
 	}
-	if len(profile.VideoCodecs) == 0 {
-		return PlayReasonVideoCodec
-	}
-	codecCap, ok := videoCodecCap(profile.VideoCodecs, media.Codec)
+	codecCap, ok := declaredVideoCodec(profile, media.Codec)
 	if !ok {
 		return PlayReasonVideoCodec
 	}
@@ -284,7 +282,7 @@ func videoRefusalCause(media store.Media, file store.MediaFile, streams []store.
 		return PlayReasonBitrate
 	}
 	if video, ok := primaryVideoStream(streams); ok {
-		if format := hdrFormat(video); len(profile.HDRFormats) > 0 && format != "" &&
+		if format := hdrFormat(video); profile.HDRFormats != nil && format != "" &&
 			!slices.Contains(profile.HDRFormats, format) {
 			return PlayReasonHDR
 		}

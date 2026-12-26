@@ -26,6 +26,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -779,7 +780,9 @@ def ensure_one_ticket(tasks, key, payload, log):
     res = tasks.ensure(key, payload)
     if res.get("outcome") == "OK":
         full_id, sid = extract_ticket_ids(res)
-        reused = bool(res.get("replayed") or (res.get("items") or [{}])[0].get("reused"))
+        item = res["items"][0]
+        reused = bool(item.get("status") == "EXISTING" or item.get("reused")
+                      or item.get("replayed") or res.get("replayed"))
         return {"fullTicketId": full_id, "shortId": sid, "method": "ensure", "reused": reused}
 
     if not is_unknown_ensure(res):
@@ -845,6 +848,12 @@ def add_tickets_to_release(tasks, feature_id, release, ticket_ids):
     revision = extract_release_revision(show_res)
     if revision is None:
         raise RuntimeError(f"release show {release}: missing revision in response")
+    # A previous run may have added the tickets but lost the reply.
+    item = show_res["items"][0]
+    members = set(item.get("ticketIds") or (item.get("release") or {}).get("ticketIds") or [])
+    ticket_ids = [tid for tid in ticket_ids if tid not in members]
+    if not ticket_ids:
+        return {"skipped": True, "reason": "all surface tickets already in release"}
     req_id = safe_request_id(f"feature-release:{feature_id}:{release}")
     res = tasks.release_membership_add(req_id, release, revision, ticket_ids)
     if res.get("outcome") != "OK":
@@ -916,65 +925,58 @@ def sync_feature_matrix(tasks_dir, registry_root, tasks_binary="corvint-tasks"):
     return {"synced": True}
 
 
+def publish_entry(path, expected, entry):
+    """Publish a complete entry atomically after every ticket is accounted for."""
+    updated = append_feature_entry(expected, entry)
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        staged = pathlib.Path(directory) / path.name
+        staged.write_text(updated)
+        staged.chmod(path.stat().st_mode)
+        if path.read_text() != expected:
+            raise RuntimeError("feature registry changed during intake; rerun with the same arguments")
+        staged.replace(path)
+
+
 def apply_plan(plan, registry_path, tasks, log, tasks_dir=None, registry_root=None):
-    """Execute the validated plan: append YAML, ensure tickets, record tickets, release membership, matrix sync."""
+    """Ensure tickets before publishing so an interrupted run can retry by key."""
     feature = plan["feature"]
     fid = feature["id"]
     targets = plan["targets"]
-
-    # Step 1: Append entry to testing/features.yaml.
     registry_text = registry_path.read_text()
-    entry_yaml = format_feature_yaml(feature, targets)
-    registry_path.write_text(append_feature_entry(registry_text, entry_yaml))
-
-    # Step 2: Ensure server ticket first, then non-server surfaces wired to it.
+    if fid in parse_registry_meta(registry_text)[2]:
+        raise ValueError(f"duplicate feature id {fid!r}: already in testing/features.yaml")
     server_full_id = None
     surface_assignments = {}
     held = []
     results = []
-    error = None
 
-    try:
-        for tplan in plan["tickets"]:
-            target = tplan["target"]
-            dep_server = server_full_id if target != SERVER_TARGET else None
-            payload = ticket_payload(feature, tplan, server_full_id=dep_server)
-            ensured = ensure_one_ticket(tasks, tplan["key"], payload, log)
-            if ensured is None:
-                held.append(tplan["key"])
-                results.append({**tplan, "status": "held", "dependencies": payload["dependencies"]})
-                if target == SERVER_TARGET:
-                    # Do not wire surface tickets when the server ticket is held.
-                    break
-                continue
-            results.append({
-                **tplan,
-                "status": "reused" if ensured["reused"] else "created",
-                "method": ensured["method"],
-                "ticketId": ensured["shortId"],
-                "fullTicketId": ensured["fullTicketId"],
-                "dependencies": payload["dependencies"],
-            })
+    for tplan in plan["tickets"]:
+        target = tplan["target"]
+        dep_server = server_full_id if target != SERVER_TARGET else None
+        payload = ticket_payload(feature, tplan, server_full_id=dep_server)
+        ensured = ensure_one_ticket(tasks, tplan["key"], payload, log)
+        if ensured is None:
+            held.append(tplan["key"])
+            results.append({**tplan, "status": "held", "dependencies": payload["dependencies"]})
             if target == SERVER_TARGET:
-                server_full_id = ensured["fullTicketId"]
-            else:
-                surface_assignments[target] = ensured["shortId"]
-    except Exception as exc:
-        error = exc
-    finally:
-        # Step 3: Write tickets: block for all ensured non-server surfaces.
-        if surface_assignments:
-            current_text = registry_path.read_text()
-            registry_path.write_text(
-                record_tickets(current_text, {fid: surface_assignments}, targets)
-            )
+                # Do not wire surface tickets when the server ticket is held.
+                break
+            continue
+        results.append({
+            **tplan,
+            "status": "reused" if ensured["reused"] else "created",
+            "method": ensured["method"],
+            "ticketId": ensured["shortId"],
+            "fullTicketId": ensured["fullTicketId"],
+            "dependencies": payload["dependencies"],
+        })
+        if target == SERVER_TARGET:
+            server_full_id = ensured["fullTicketId"]
+        else:
+            surface_assignments[target] = ensured["shortId"]
 
-    if error is not None:
-        raise error
-
-    # Step 4: Optionally add non-server release tickets to Corvint release membership.
     release_membership = None
-    if plan["addToRelease"] and feature.get("release"):
+    if not held and plan["addToRelease"] and feature.get("release"):
         release_surfaces = set(feature.get("releaseBlock") or {})
         to_add = [
             r["fullTicketId"]
@@ -985,14 +987,19 @@ def apply_plan(plan, registry_path, tasks, log, tasks_dir=None, registry_root=No
         ]
         release_membership = add_tickets_to_release(tasks, fid, feature["release"], to_add)
 
-    # Step 5: Best-effort sync of testing/features.yaml matrix into Corvint Tasks.
     warnings = list(plan["warnings"])
-    effective_tasks_dir = tasks_dir or getattr(tasks, "tasks_dir", None) or str(ROOT)
-    effective_root = registry_root or str(ROOT)
-    tasks_binary = getattr(tasks, "binary", "corvint-tasks")
-    matrix_sync = sync_feature_matrix(effective_tasks_dir, effective_root, tasks_binary=tasks_binary)
-    if not matrix_sync.get("synced"):
-        warnings.append(f"feature matrix sync skipped: {matrix_sync.get('reason', 'unknown error')}")
+    entry = format_feature_yaml(feature, targets, tickets=surface_assignments)
+    matrix_sync = None
+    if held:
+        warnings.append("registry unchanged; resolve held tickets and retry")
+    else:
+        publish_entry(registry_path, registry_text, entry)
+        effective_tasks_dir = tasks_dir or getattr(tasks, "tasks_dir", None) or str(ROOT)
+        effective_root = registry_root or str(ROOT)
+        tasks_binary = getattr(tasks, "binary", "corvint-tasks")
+        matrix_sync = sync_feature_matrix(effective_tasks_dir, effective_root, tasks_binary=tasks_binary)
+        if not matrix_sync.get("synced"):
+            warnings.append(f"feature matrix sync skipped: {matrix_sync.get('reason', 'unknown error')}")
 
     return {
         "mode": "apply",
@@ -1002,7 +1009,7 @@ def apply_plan(plan, registry_path, tasks, log, tasks_dir=None, registry_root=No
         "held": held,
         "releaseMembership": release_membership,
         "matrixSync": matrix_sync,
-        "yaml": format_feature_yaml(feature, targets, tickets=surface_assignments),
+        "yaml": entry,
     }
 
 
@@ -1039,7 +1046,8 @@ def print_dry_run(plan):
 
 def print_apply_summary(result):
     f = result["feature"]
-    print(f"APPLIED — feature intake: {f['id']}")
+    state = "HELD" if result["held"] else "APPLIED"
+    print(f"{state} — feature intake: {f['id']}")
     for w in result["warnings"]:
         print(f"  ! {w}")
     for t in result["tickets"]:

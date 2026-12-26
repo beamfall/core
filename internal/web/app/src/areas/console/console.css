@@ -69,6 +69,8 @@
 }
 
 .console-nav-group-label {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   margin: 0 0 4px;
   padding: 0 10px;
   font-size: 12px;
@@ -108,7 +110,7 @@
  * carried by fill alone, never by a keyline. */
 .console-nav-link.is-active {
   color: var(--text-primary);
-  background: var(--bg-raised);
+  background: var(--workspace-selection);
   font-weight: 600;
 }
 
@@ -186,7 +188,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-surface);
+  border-radius: var(--workspace-radius);
   background: var(--bg-surface);
   box-shadow: var(--surface-shadow);
   overflow: hidden;
@@ -272,6 +274,22 @@ a.console-status-cell:focus-visible {
   text-decoration: none;
   box-shadow: -1px -1px 0 var(--border-hairline);
   transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+/* A row that ends in a button, not a chevron: on a phone the button goes under
+   the text instead of squeezing it. 32px is the icon plus the gap. */
+@media (max-width: 639px) {
+  div.console-task {
+    flex-wrap: wrap;
+  }
+
+  div.console-task .console-task-text {
+    flex-basis: calc(100% - 32px);
+  }
+
+  div.console-task .console-task-end {
+    margin-inline-start: 32px;
+  }
 }
 
 a.console-task:hover {
@@ -451,7 +469,7 @@ a.console-task:hover .console-task-icon {
  * block of controls. */
 .console-fieldset {
   border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-surface);
+  border-radius: var(--workspace-radius);
   background: var(--bg-surface);
   box-shadow: var(--surface-shadow);
   padding: 0;
@@ -650,6 +668,8 @@ a.console-task:hover .console-task-icon {
   }
 
   .console-health-table tbody td {
+    height: auto;
+    min-height: 40px;
     border-bottom: none;
     padding: 4px 12px;
   }

@@ -101,8 +101,8 @@ test.describe("ADR-0100 a11y real-browser parity pass", () => {
 
   for (const surface of [
     { name: "Viewer", path: "/web/" },
-    { name: "Manage", path: "/web/manage/libraries" },
-    { name: "Console", path: "/web/console/config" },
+    { name: "Content", path: "/web/manage/folders" },
+    { name: "Server", path: "/web/console/config" },
   ]) {
     test(`${surface.name} passes axe and large-text reflow in Chromium`, async ({ page }) => {
       const errors = collectFatalErrors(page);
@@ -157,11 +157,7 @@ test.describe("ADR-0100 a11y real-browser parity pass", () => {
     "collections",
     "bulk",
     "tags",
-    "curation",
-    "entities",
-    "artwork",
-    "markers",
-    "field-locks",
+    "items",
     "navigation",
     "unmatched",
     "restrictions",
@@ -208,7 +204,7 @@ test.describe("ADR-0100 a11y real-browser parity pass", () => {
       page,
     }) => {
       await page.goto(`/web/console/${route}`);
-      await expect(page.getByRole("navigation", { name: "Console" })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Server" })).toBeVisible();
       await expect(page.locator("h1")).toHaveCount(1);
       await expect(page.locator("h1")).not.toBeEmpty();
       await settleFrames(page);
@@ -227,7 +223,7 @@ test.describe("ADR-0100 a11y real-browser parity pass", () => {
     await expect(page.locator("h1")).toHaveCount(1);
 
     await page.goto("/web/");
-    await page.getByRole("button", { name: "See all" }).first().click();
+    await page.getByRole("link", { name: "See all" }).first().click();
     await expect(page).toHaveURL(/\/seeall\//);
     await expect(page.locator("h1")).toHaveCount(1);
     await expect(page.locator("h1")).not.toBeEmpty();
@@ -259,7 +255,7 @@ test.describe("targets and scrollable regions", () => {
       "/web/console/plugins",
       "/web/console/activity",
       "/web/console/config",
-      "/web/manage/libraries",
+      "/web/manage/folders",
       "/web/manage/trash",
       "/web/",
     ]) {

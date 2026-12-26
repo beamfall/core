@@ -21,7 +21,7 @@ import (
 // it has lies under the scan root and is skipped by the rule. It runs before
 // the missing pass, which would otherwise hide those files from the stream.
 func (s *scanWalkState) retireExcludedImages() error {
-	if s.imageRule != ImagesAsArtwork || s.walkMediaFiles == 0 {
+	if s.imageRule != ImagesAsArtwork || (s.walkMediaFiles == 0 && !s.prunedBeforeCheckpoint) {
 		return nil
 	}
 	root := filepath.Clean(s.req.Root)

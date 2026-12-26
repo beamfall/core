@@ -76,20 +76,27 @@ export function OwnerTasks() {
     (watchers.data ?? []).every((watcher) => watcher.state === "watching");
 
   // Keys count only for plugins some Library uses: an unused plugin's key is
-  // not a setup step (CORE-2311).
+  // not a setup step (CORE-2311). Unknown until the Library read answers or
+  // fails, so a slow answer never opens this section for a key nobody needs.
   const pluginIDs = libraryPluginIDs(libraries.data);
-  const neededKeys = config.data
-    ? config.data.plugins
-        .filter((plugin) => plugin.active)
-        .flatMap((plugin) => groupProviderKeys(plugin.scrapers ?? []))
-        .filter((key) => keyNeededForLibraries(key, pluginIDs)).length
-    : null;
+  const neededKeys =
+    config.data && (libraries.data || libraries.failed)
+      ? config.data.plugins
+          .filter((plugin) => plugin.active)
+          .flatMap((plugin) => groupProviderKeys(plugin.scrapers ?? []))
+          .filter((key) => keyNeededForLibraries(key, pluginIDs)).length
+      : null;
   // The unmatched queue read is capped, so the count comes from Library health
   // when that answers (CORE-2310); the queue length is the fallback.
   const unmatchedCount = unmatchedTotal(health.data) ?? unmatched.data?.length ?? null;
 
   return (
-    <Section heading="ownerTasksHeading" lead="ownerTasksLead">
+    <Section
+      heading="ownerTasksHeading"
+      lead="ownerTasksLead"
+      collapsible
+      defaultOpen={(neededKeys ?? 0) > 0 || scanning}
+    >
       <div className="console-task-list">
         <div className="console-task">
           <RefreshCw className="console-task-icon" aria-hidden />

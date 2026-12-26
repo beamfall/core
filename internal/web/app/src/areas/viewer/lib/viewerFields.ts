@@ -5,6 +5,7 @@ import type {
   GenericMediaInfo,
   MediaCredit,
 } from "@/lib/graphql/types";
+import { formatDuration } from "./trackList";
 
 // Which of an item's stored fields the Viewer shows (CORE-1785).
 //
@@ -53,6 +54,13 @@ export interface ShownFacts {
 // bookkeeping a hydration stage writes, never a fact a viewer reads (CORE-2319).
 const INTERNAL_IDENTIFIER = /(?:^|[\s;:=])(?:sha\d+|blake\d*|md5|sample1):[0-9a-f]{16,}|;cel;/i;
 
+// A bare UUID is a provider's record key (a music release, a feed entry).
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** The declared name of a source's own key for the item, whatever its value looks like. */
+const RECORD_KEY_FIELD = "guid";
+/** The declared name of a running time, stored as whole seconds. */
+const DURATION_FIELD = "duration";
+
 /** isInternalIdentifier reports a value that is an internal content address. */
 export function isInternalIdentifier(value: string): boolean {
   return INTERNAL_IDENTIFIER.test(value);
@@ -83,6 +91,8 @@ function repeatsShownFact(field: EntityFieldInfo, shown: ShownFacts): boolean {
   }
   if (field.type === "date") return isYearOnlyDate(value, shown.year);
   if (field.type !== "number") return false;
+  // A source's own running time beside the runtime chip is the same fact twice.
+  if (field.name === DURATION_FIELD && shown.runtimeSeconds) return true;
   const number = Number(value);
   if (!Number.isFinite(number)) return false;
   if (shown.year && number === shown.year) return true;
@@ -113,6 +123,8 @@ export function viewerFacingFields(
       field.type !== "flag" &&
       !FACT_FIELDS.has(field.name) &&
       field.value.trim() !== "" &&
+      field.name !== RECORD_KEY_FIELD &&
+      !UUID.test(field.value.trim()) &&
       !isInternalIdentifier(field.value) &&
       !repeatsShownFact(field, shown),
   );
@@ -278,13 +290,18 @@ const DATE_VALUE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/;
  * A field's value as a viewer reads it. A `date` field is stored as an ISO
  * date or timestamp (2025-05-09T00:00:00Z); it shows as a calendar date in the
  * display locale (May 9, 2025). The stored day is kept as written, never
- * shifted into the viewer's time zone. Anything else, and a date that does not
- * parse, shows as stored.
+ * shifted into the viewer's time zone. A running time in seconds shows as a
+ * clock (2190 is 36:30). Anything else, and a date that does not parse, shows
+ * as stored.
  */
 export function fieldDisplayValue(
-  field: Pick<EntityFieldInfo, "type" | "value">,
+  field: Pick<EntityFieldInfo, "type" | "value"> & { name?: string },
   locale?: string,
 ): string {
+  if (field.type === "number" && field.name === DURATION_FIELD) {
+    const seconds = Number(field.value);
+    return Number.isInteger(seconds) && seconds > 0 ? formatDuration(seconds) : field.value;
+  }
   if (field.type !== "date") return field.value;
   const match = DATE_VALUE.exec(field.value.trim());
   if (!match) return field.value;

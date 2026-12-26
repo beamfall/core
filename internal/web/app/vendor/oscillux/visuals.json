@@ -2,13 +2,13 @@
   "source": {
     "repo": "oscillux",
     "paths": {
-      "shaders/manifest.json": "6e24504696c4ee020b2c233ae3ed9415fea4c41dc014ee5ec27ce1087870a56a",
-      "shaders/originals/manifest.json": "34aa8beec2a33d7ea8ea75c51438843ad298f56c0e131154287212f223ce7118"
+      "shaders/manifest.json": "c68b668cefb105ac4a09a87f2cfc04733e36edc5251fd05484c929cb4835f442",
+      "shaders/originals/manifest.json": "964044a6883443c9889e1fc0ac8506b900944f15d5cff916ea874f66a4d11ef4"
     },
-    "rev": "b99c254c4eaf893018806b43aa86d6a152e5937a",
-    "release": "v0.2.26",
+    "rev": "e1edbe062fdf954c49ae1663e0eb32a4cdb4b3ee",
+    "release": "v0.2.31",
     "license": "AGPL-3.0-only",
-    "note": "The release set the v0.2.26 shader legs ship (tools/shader/manifest.mjs loadReleaseSet at the pinned rev), in catalogOrder. A visual a rebuilt original overrides takes the original's header, palette, trailDecay and params and its post as the release set resolves it, and keeps the catalog's name, tier and calm flag; the paths map gives each manifest's SHA-256. Data only: the shader bytes are in glsl300/."
+    "note": "The release set the v0.2.31 shader legs ship (tools/shader/manifest.mjs loadReleaseSet at the pinned rev), in catalogOrder. A visual a rebuilt original overrides takes the original's header, palette, trailDecay and params and its post as the release set resolves it, and keeps the catalog's name, tier and calm flag; the paths map gives each manifest's SHA-256. Data only: the shader bytes are in glsl300/."
   },
   "visuals": [
     {
@@ -259,9 +259,9 @@
       "calm": false,
       "imageInput": false,
       "palette": [
-        8,
+        13,
         0,
-        8,
+        13,
         0
       ],
       "trailDecay": 0.42,
@@ -434,7 +434,7 @@
     {
       "id": "plasma",
       "name": "Plasma",
-      "header": "// Plasma: Smooth domain-warped plasma lit as a glossy relief over black: hot palette lobes outlined by clean complementary contour lines that creep outward and stream charge, a crisp discharge line sweeps the gas on each beat lighting the contours it crosses, and the gas runs hotter through bursts.",
+      "header": "// Plasma. Layers of luminous plasma fold into a ribbon. Bass thickens the folds and treble lights the fine strands.",
       "tier": "flagship",
       "calm": false,
       "imageInput": false,
@@ -679,9 +679,9 @@
       "calm": true,
       "imageInput": false,
       "palette": [
-        5,
+        25,
         0,
-        5,
+        25,
         0
       ],
       "trailDecay": 0.82,
@@ -739,9 +739,9 @@
       "calm": true,
       "imageInput": false,
       "palette": [
-        8,
+        9,
         0,
-        8,
+        9,
         0
       ],
       "trailDecay": 0.5,
@@ -794,14 +794,14 @@
     {
       "id": "drift",
       "name": "Drift",
-      "header": "// Drift: Liquid-glass droplets drift over a crisp caustic pool in the dark, magnifying and splitting its light nets; a ripple ring runs out every bar; artwork becomes a low-frequency tint.",
+      "header": "// Drift. A glass droplet magnifies the artwork. The pulse ripples its rim as small beads drift past.",
       "tier": "lite",
       "calm": true,
       "imageInput": true,
       "palette": [
-        8,
+        9,
         0,
-        8,
+        9,
         0
       ],
       "trailDecay": 0,
@@ -859,9 +859,9 @@
       "calm": true,
       "imageInput": false,
       "palette": [
-        30,
+        15,
         0,
-        30,
+        15,
         0
       ],
       "trailDecay": 0.68,
@@ -1159,9 +1159,9 @@
       "calm": false,
       "imageInput": false,
       "palette": [
-        23,
+        13,
         0,
-        23,
+        13,
         0
       ],
       "trailDecay": 0.78,
@@ -1219,9 +1219,9 @@
       "calm": false,
       "imageInput": false,
       "palette": [
-        31,
+        13,
         0,
-        31,
+        13,
         0
       ],
       "trailDecay": 0.84,
@@ -1334,7 +1334,7 @@
     {
       "id": "ink",
       "name": "Ink",
-      "header": "// Ink: Luminous ink in dark water: kicks launch warm plumes that mushroom upward, onsets burst dye open, treble draws a second cool ink in fraying wisps; the feedback buffer is the fluid.",
+      "header": "// Ink. Warm and cool plumes curl through dark water. Attacks open the caps and suspended colour follows the flow.",
       "tier": "flagship",
       "calm": false,
       "imageInput": false,
@@ -1459,9 +1459,9 @@
       "calm": false,
       "imageInput": false,
       "palette": [
-        3,
+        25,
         0,
-        3,
+        25,
         0
       ],
       "trailDecay": 0,
@@ -1514,7 +1514,7 @@
     {
       "id": "lens",
       "name": "Lens",
-      "header": "// Lens: Sound as mass: three band-sized bodies bend a bright nebula, star field and spiral galaxies into arcs and Einstein rings as the field streams past; sustained energy inspirals them into one.",
+      "header": "// Lens. A moving lens bends a river of stars. Bass deepens the curve and treble brings out pinpoints of light.",
       "tier": "flagship",
       "calm": false,
       "imageInput": false,
@@ -1541,7 +1541,7 @@
         {
           "id": "merge-eagerness",
           "uniform": "param1",
-          "label": "Merge Eagerness",
+          "label": "Core Focus",
           "labelKey": "visual.lens.merge-eagerness",
           "min": 0,
           "max": 1,
@@ -1694,7 +1694,7 @@
     {
       "id": "photo-particles",
       "name": "Photo Particles",
-      "header": "// Photo Particles: The photo as a wall of glossy beads that dissolves and streams toward the camera as chromatic particles.",
+      "header": "// Photo Particles. An irregular seam in the artwork sheds coloured flecks in time with the music.",
       "tier": "flagship",
       "calm": false,
       "imageInput": true,
@@ -1759,9 +1759,9 @@
       "calm": false,
       "imageInput": true,
       "palette": [
-        31,
+        25,
         0,
-        31,
+        25,
         0
       ],
       "trailDecay": 0,
@@ -1939,9 +1939,9 @@
       "calm": false,
       "imageInput": true,
       "palette": [
-        11,
+        9,
         0,
-        11,
+        9,
         0
       ],
       "trailDecay": 0,
@@ -1994,7 +1994,7 @@
     {
       "id": "photo-gallery",
       "name": "Photo gallery",
-      "header": "// Photo gallery: A tracking shot past floating holographic photo cards in a dark hall of fog and mirrored floor.",
+      "header": "// Photo Gallery. A single floating print with two dim detail studies behind it. Sound lights the edges of the glass.",
       "tier": "flagship",
       "calm": true,
       "imageInput": true,
@@ -2054,7 +2054,7 @@
     {
       "id": "photo-curtain",
       "name": "Photo Curtain",
-      "header": "// Photo Curtain: The photo printed across a kinetic curtain of glossy vertical slats that twist in spectral waves, backlit through the gaps.",
+      "header": "// Photo Curtain. A curtain of folded silk gathers at the edges of the artwork. Each fold catches a different frequency.",
       "tier": "flagship",
       "calm": false,
       "imageInput": true,
@@ -2184,7 +2184,7 @@
         10,
         0
       ],
-      "trailDecay": 0,
+      "trailDecay": 0.4,
       "params": [
         {
           "id": "speed",
@@ -2299,9 +2299,9 @@
       "calm": false,
       "imageInput": false,
       "palette": [
-        19,
+        24,
         0,
-        19,
+        24,
         0
       ],
       "trailDecay": 0.5,
@@ -2354,14 +2354,14 @@
     {
       "id": "helix",
       "name": "Helix",
-      "header": "// Helix: A flight down an avenue of double helices drawn in light over black, cyan and magenta backbones strung with beads and base-pair rungs that play the spectrum; each beat a wave of orange light runs down the helices, and streaks fly out of the vanishing point as the flight surges.",
+      "header": "// Helix. Two strands twist around a ladder of spectral light. A pulse runs along their crossing points.",
       "tier": "standard",
       "calm": false,
       "imageInput": false,
       "palette": [
-        3,
+        15,
         0,
-        3,
+        15,
         0
       ],
       "trailDecay": 0.84,
@@ -2419,9 +2419,9 @@
       "calm": false,
       "imageInput": false,
       "palette": [
-        3,
+        9,
         0,
-        3,
+        9,
         0
       ],
       "trailDecay": 0.8,
@@ -2894,7 +2894,7 @@
     {
       "id": "seismograph",
       "name": "Seismograph",
-      "header": "// Seismograph: a low flight over a landscape drawn in glowing seismic traces, where every beat sends a quake rippling through the lines.",
+      "header": "// Seismograph. Three pens trace high, middle and low frequencies from top to bottom. The paper moves at a steady rate through tempo changes.",
       "tier": "lite",
       "calm": true,
       "imageInput": false,
@@ -2954,7 +2954,7 @@
     {
       "id": "wave-cascade",
       "name": "Wave Cascade",
-      "header": "// Wave Cascade: A live glass ribbon of the spectrum runs along the lip of a waterfall of falling light strands; each beat shears off a glossy sheet that tears into rivulets and settles on a mirror pool, and every bass hit sends a torrent plunging down the falls into a crown of spray, mist and a ring.",
+      "header": "// Wave Cascade: A live glass ribbon of the spectrum runs along the lip of a waterfall of falling light strands; each beat shears off a glossy sheet that tears into rivulets and settles on a mirror pool, and every bass hit sends a surge plunging down the falls into a crown of spray, mist and a ring.",
       "tier": "flagship",
       "calm": false,
       "imageInput": false,
@@ -3319,9 +3319,9 @@
       "calm": false,
       "imageInput": false,
       "palette": [
-        4,
+        15,
         0,
-        4,
+        15,
         0
       ],
       "trailDecay": 0.82,
@@ -3559,9 +3559,9 @@
       "calm": false,
       "imageInput": false,
       "palette": [
-        6,
+        15,
         0,
-        6,
+        15,
         0
       ],
       "trailDecay": 0.72,
@@ -3739,9 +3739,9 @@
       "calm": false,
       "imageInput": false,
       "palette": [
-        8,
+        3,
         0,
-        8,
+        3,
         0
       ],
       "trailDecay": 0,
@@ -3789,6 +3789,126 @@
         "chroma": 0,
         "vignette": 0,
         "grain": 0
+      }
+    },
+    {
+      "id": "fireplace",
+      "name": "Fireplace",
+      "header": "// Fireplace: A log fire in a brick hearth, with embers and slow flame.",
+      "tier": "standard",
+      "calm": true,
+      "imageInput": false,
+      "palette": [
+        17,
+        0,
+        17,
+        0
+      ],
+      "trailDecay": 0,
+      "params": [
+        {
+          "id": "fire",
+          "uniform": "param0",
+          "label": "Fire size",
+          "labelKey": "visual.fireplace.fire",
+          "min": 0,
+          "max": 1,
+          "default": 0.6,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "shape"
+        },
+        {
+          "id": "lamp",
+          "uniform": "param1",
+          "label": "Room light",
+          "labelKey": "visual.fireplace.lamp",
+          "min": 0,
+          "max": 1,
+          "default": 0.4,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "color"
+        },
+        {
+          "id": "decorations",
+          "uniform": "param2",
+          "label": "Decorations",
+          "labelKey": "visual.fireplace.decorations",
+          "min": 0,
+          "max": 1,
+          "default": 0,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "detail"
+        }
+      ],
+      "post": {
+        "bloomStrength": 0.3,
+        "bloomThreshold": 0.9,
+        "chroma": 0,
+        "vignette": 0.25,
+        "grain": 0.02
+      }
+    },
+    {
+      "id": "fireplace-festive",
+      "name": "Festive Fireplace",
+      "header": "// Festive Fireplace: A log fire under a mantel hung with fir, fairy lights and stockings.",
+      "tier": "standard",
+      "calm": true,
+      "imageInput": false,
+      "palette": [
+        17,
+        0,
+        17,
+        0
+      ],
+      "trailDecay": 0,
+      "params": [
+        {
+          "id": "fire",
+          "uniform": "param0",
+          "label": "Fire size",
+          "labelKey": "visual.fireplace-festive.fire",
+          "min": 0,
+          "max": 1,
+          "default": 0.6,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "shape"
+        },
+        {
+          "id": "lamp",
+          "uniform": "param1",
+          "label": "Room light",
+          "labelKey": "visual.fireplace-festive.lamp",
+          "min": 0,
+          "max": 1,
+          "default": 0.4,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "color"
+        },
+        {
+          "id": "decorations",
+          "uniform": "param2",
+          "label": "Decorations",
+          "labelKey": "visual.fireplace-festive.decorations",
+          "min": 0,
+          "max": 1,
+          "default": 1,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "detail"
+        }
+      ],
+      "post": {
+        "bloomStrength": 0.3,
+        "bloomThreshold": 0.9,
+        "chroma": 0,
+        "vignette": 0.25,
+        "grain": 0.02
       }
     }
   ]

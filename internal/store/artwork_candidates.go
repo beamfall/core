@@ -108,7 +108,12 @@ func (s *Store) WithMediaArtworkSource(ctx context.Context, mediaID MediaID, lib
 		err := tx.QueryRowContext(ctx, `
 			SELECT 1 FROM media_file
 			WHERE media_id = ? AND path = ? AND content_fingerprint = ? AND missing_at_ms IS NULL
-		`, mediaID, path, fingerprint).Scan(&exists)
+			UNION ALL
+			SELECT 1 FROM media_file_copy c
+			JOIN media_file f ON f.content_fingerprint = c.content_fingerprint
+			WHERE f.media_id = ? AND c.path = ? AND c.content_fingerprint = ? AND f.missing_at_ms IS NULL
+			LIMIT 1
+		`, mediaID, path, fingerprint, mediaID, path, fingerprint).Scan(&exists)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errPlaneMediaNotFound
 		}

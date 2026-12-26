@@ -80,6 +80,52 @@ bool limiterRecent(uint s, int unit, float deltaMs) {
     return s > 0u && deltaMs <= COVERAGE_MS && (unit - (int(s) - 1) + 15) % 15 <= 5;
 }
 
+// The direction each channel last changed in (limiter-model.mjs, latestDirections), at most one
+// per channel: a channel firing now in bits 0..3 as limiterFires, else its newest recent stamp in w
+// in bits 4..7 (two of the same unit cancel). The two classes are netted apart (CORE-3327).
+uint limiterLatest(uint now, uint w, int unit, float deltaMs) {
+    uint outBits = 0u;
+    for (int c = 0; c < 4; c += 2) {
+        uint n = (now >> uint(c)) & 3u;
+        if (n != 0u) {
+            outBits |= n << uint(c);
+            continue;
+        }
+        uint su = (w >> uint(4 * c)) & 15u;
+        uint sd = (w >> uint(4 * c + 4)) & 15u;
+        bool ru = limiterRecent(su, unit, deltaMs);
+        bool rd = limiterRecent(sd, unit, deltaMs);
+        if (ru && rd) {
+            int au = (unit - (int(su) - 1) + 15) % 15;
+            int ad = (unit - (int(sd) - 1) + 15) % 15;
+            outBits |= (au < ad ? 1u : au > ad ? 2u : 0u) << uint(c + 4);
+        } else {
+            outBits |= (ru ? 1u : rd ? 2u : 0u) << uint(c + 4);
+        }
+    }
+    return outBits;
+}
+
+// Whether stamp s is at most REVERSAL_UNITS (4) old at unit: within the coverage interval
+// (limiter-model.mjs, reverses).
+bool limiterNear(uint s, int unit, float deltaMs) {
+    return s > 0u && deltaMs <= COVERAGE_MS && (unit - (int(s) - 1) + 15) % 15 <= 4;
+}
+
+// Whether a pixel reversed a channel within the coverage interval (limiter-model.mjs, reverses): it
+// fires one direction now and has a near stamp in w of the other, or has near stamps of both.
+// Moving detail passes a pixel and moves on; a pixel that changes back is flashing itself
+// (CORE-3327 r3).
+bool limiterReverses(uint now, uint w, int unit, float deltaMs) {
+    for (int c = 0; c < 4; c += 2) {
+        uint n = (now >> uint(c)) & 3u;
+        bool ru = limiterNear((w >> uint(4 * c)) & 15u, unit, deltaMs);
+        bool rd = limiterNear((w >> uint(4 * c + 4)) & 15u, unit, deltaMs);
+        if (n == 1u ? rd : n == 2u ? ru : n == 0u && ru && rd) return true;
+    }
+    return false;
+}
+
 // The audit counter's step on a tracker (extreme, distance, rising) for value v: returns
 // (extreme', distance', rising', change), change 1 rising, -1 falling, 0 none. A change of at least
 // stepSize whose darker side is below dark is a transition: against the direction from the extreme
@@ -104,6 +150,13 @@ ivec4 limiterTrackStep(int ext, int dist, int up, int v, int stepSize, int dark)
     // step: it becomes a transition when the trough goes on below dark (Codex round 18).
     if (ext >= dark) return ivec4(ext, stepSize - 1, 0, 0);
     return ivec4(ext, 0, 0, -1);
+}
+
+// The size of the change limiterTrackStep fires on, when it fires (limiter-model.mjs, trackSize):
+// from the extreme for a reversal, else from the reference to the new extreme (CORE-3327).
+int limiterTrackSize(int ext, int dist, int up, int v, int stepSize, int dark) {
+    if (up != 0) return ext - v >= stepSize && v < dark ? ext - v : max(ext, v) - min(ext - dist, v);
+    return v - ext >= stepSize && ext < dark ? v - ext : max(ext + dist, v) - min(ext, v);
 }
 
 // The luma tracker's step on tracker t for luma code v.
@@ -367,6 +420,21 @@ uint limiterFires(uvec4 t, ivec3 c, ivec3 h) {
     return (fl > 0 ? 1u : 0u) | (fl < 0 ? 2u : 0u) | (fr > 0 ? 4u : 0u) | (fr < 0 ? 8u : 0u);
 }
 
+// The sizes of the changes a texel written at 32 bits fires on now (limiter-model.mjs, texelSizes):
+// the luma tracker's, and the red tracker's, or -1 when the red direction is the chromaticity
+// step's or the saturation memory's. Only a channel that fires has a size (CORE-3327).
+ivec2 limiterSizes(uvec4 t, ivec3 c, ivec3 h) {
+    int ls = limiterTrackSize(int(t.x & LUMA_MASK), int(t.y & 4095u), (t.y & LUMA_UP) != 0u ? 1 : 0, limiterLuma(c), LUMA_STEP, LUMA_DARK);
+    int re = int(t.z & 255u);
+    int rd = int((t.z >> 8u) & 15u);
+    int ru = (t.z & RED_UP) != 0u ? 1 : 0;
+    int rv = limiterRed(c);
+    uvec4 hv;
+    uint kb;
+    bool sized = limiterUvStep(t, c, h, hv, kb) == 0 && limiterTrackStep(re, rd, ru, rv, RED_STEP, NO_DARK).w != 0;
+    return ivec2(ls, sized ? limiterTrackSize(re, rd, ru, rv, RED_STEP, NO_DARK) : -1);
+}
+
 // Whether tracker t fires on display values c after the previous output h in no direction outside
 // `allowed`.
 bool limiterSafe(uvec4 t, uint allowed, ivec3 c, ivec3 h) {
@@ -497,8 +565,9 @@ ivec3 limiterBytes(vec3 c) {
 // sub-block window (lu.limiter1.zw, bcols x brows sub-blocks) it places each over origin the cells
 // pass flagged whose window reaches this cell, from the cells whose origins lie up to a window left
 // of and above it: at most (bcols + 6) / 4 x (brows + 6) / 4 cells. Otherwise it sums the cells pass's counts over the cols x rows cells from each origin
-// whose window holds this cell, and marks the whole cell when one sum is over the area limit (more
-// than limit pixels); an origin whose window would leave the grid counts nothing. Input uC; output
+// whose window holds this cell, and its cells' largest direction firing now, and marks the whole
+// cell when one sum is over the area limit (more than limit pixels); an origin whose window would
+// leave the grid counts nothing. Input uC; output
 // oW = (sub-blocks inside no over window, 0, 0, 0). The limit is an integer below 2^24, exact in a
 // float; a window holds under 2^27 pixels.
 
@@ -538,10 +607,15 @@ void main() {
             for (int ox = max(cell.x - cols + 1, 0); ox <= cell.x && mask == 0u; ox++) {
                 if (ox + cols > GRID_X || oy + rows > GRID_Y) continue;
                 uint sum = 0u;
+                uint dirs = 0u;
                 for (int y = oy; y < oy + rows; y++) {
-                    for (int x = ox; x < ox + cols; x++) sum += LIM_U(uC, ivec2(x, y)).x;
+                    for (int x = ox; x < ox + cols; x++) {
+                        uvec4 c = LIM_U(uC, ivec2(x, y));
+                        sum += c.x;
+                        dirs += c.w;
+                    }
                 }
-                if (sum > limit) mask = 65535u;
+                if (sum > limit || dirs > limit) mask = 65535u;
             }
         }
     }

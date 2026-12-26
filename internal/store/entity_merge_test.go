@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"testing"
 	"time"
@@ -182,6 +183,51 @@ func TestMergeEntitiesUndoFullyReverses(t *testing.T) {
 	}
 }
 
+// TestMergeEntitiesUndoSkipsPurgedEnds: a Media or Entity purged after the
+// merge has no relation to restore, and must not block the rest of the undo.
+func TestMergeEntitiesUndoSkipsPurgedEnds(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	all := LibraryFilter{AllLibraries: true}
+
+	for _, id := range []EntityID{"winner", "loser", "purged"} {
+		if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []EntityRelation{
+		{FromEntityID: "winner", Name: "linked", ToMediaID: "media-alpha"},
+		{FromEntityID: "loser", Name: "linked", ToMediaID: "media-alpha"},
+		{FromEntityID: "loser", Name: "linked", ToMediaID: "media-archive"},
+		{FromEntityID: "loser", Name: "friend", ToEntityID: "purged"},
+		{FromEntityID: "purged", Name: "child", ToEntityID: "loser"},
+	} {
+		if err := st.UpsertEntityRelation(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch, err := st.MergeEntities(ctx, "winner", "loser", all, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`DELETE FROM media WHERE id = 'media-archive'`,
+		`DELETE FROM entity WHERE id = 'purged'`,
+	} {
+		if _, err := st.catalogW.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.UndoBatch(ctx, batch.ID, all, time.Now().UTC()); err != nil {
+		t.Fatalf("UndoBatch: %v", err)
+	}
+	for _, id := range []EntityID{"winner", "loser"} {
+		if got := mediaIDsForEntity(t, st, id); len(got) != 1 || got[0] != "media-alpha" {
+			t.Fatalf("%s media = %v, want only media-alpha", id, got)
+		}
+	}
+}
+
 // TestAuditUndoEntityMergePreservesThirdParty pins CORE-0743: when the loser's
 // first relation points at an unrelated Entity T, Undo must still reverse only
 // the loser/winner pair (the winner is journaled, not inferred) and leave every
@@ -334,6 +380,39 @@ func snapshotRelations(t *testing.T, st *Store) string {
 	return out
 }
 
+// TestMergeEntitiesUndoKeepsSearchOptOut: undoing a merge brings the loser back
+// to search only when its Kind opted in, as every other write does.
+func TestMergeEntitiesUndoKeepsSearchOptOut(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	filter := LibraryFilter{AllLibraries: true}
+	if err := st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{{Kind: "gizmo", FullTextSearchable: true}}); err != nil {
+		t.Fatal(err)
+	}
+	for kind, want := range map[string]int{"gizmo": 1, "gadget": 0} {
+		winner, loser := EntityID(kind+"-winner"), EntityID(kind+"-loser")
+		for id, title := range map[EntityID]string{winner: "Harbor", loser: "Beacon " + kind} {
+			if err := st.UpsertEntity(ctx, Entity{ID: id, LibraryID: "library-local", Kind: kind, Title: title}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		batch, err := st.MergeEntities(ctx, winner, loser, filter, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.UndoBatch(ctx, batch.ID, filter, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		items, err := st.SearchEntities(ctx, filter, "Beacon "+kind, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != want {
+			t.Errorf("search for the restored %s = %#v, want %d", kind, items, want)
+		}
+	}
+}
+
 // TestTrashEntityHidesAndRestoreBrings covers the standalone trash/restore
 // store methods: TrashEntity hides an Entity from the read path without
 // hard-deleting it, and RestoreEntity (which sees past the read-path trash
@@ -429,4 +508,216 @@ func TestMergeEntitiesTrashedExcludedFromListing(t *testing.T) {
 			t.Fatalf("trashed loser present in entity-items Source: %#v", items)
 		}
 	}
+}
+
+func TestMergeEntitiesUndoOutOfOrderRefusedUntilLatestUndone(t *testing.T) {
+	ctx := context.Background()
+	filter := LibraryFilter{AllLibraries: true}
+
+	t.Run("fan-in merges into same winner", func(t *testing.T) {
+		st := openSeeded(t)
+		now := time.Now().UTC()
+		for _, id := range []EntityID{"a", "b", "c"} {
+			if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i, pair := range []struct {
+			entity EntityID
+			path   string
+		}{
+			{"a", "/media/local/fanin-a.mp4"},
+			{"b", "/media/local/fanin-b.mp4"},
+			{"c", "/media/local/fanin-c.mp4"},
+		} {
+			m, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+				LibraryID: "library-local", Path: pair.path, Title: string(pair.entity),
+				Container: "mp4", Codec: "h264", Class: MediaClassVideo,
+				ContentFingerprint: "sha256:fanin-" + string(rune('1'+i)),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: pair.entity, Name: "contains", ToMediaID: m.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		b1, err := st.MergeEntities(ctx, "c", "a", filter, now)
+		if err != nil {
+			t.Fatalf("merge a->c: %v", err)
+		}
+		b2, err := st.MergeEntities(ctx, "c", "b", filter, now.Add(time.Second))
+		if err != nil {
+			t.Fatalf("merge b->c: %v", err)
+		}
+
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(2*time.Second)); !errors.Is(err, ErrLaterEntityMergeUndoConflict) {
+			t.Fatalf("out-of-order undo b1 = %v, want %v", err, ErrLaterEntityMergeUndoConflict)
+		}
+		// Reverse order (b2 then b1) succeeds and restores every entity's single relation.
+		if _, err := st.UndoBatch(ctx, b2.ID, filter, now.Add(3*time.Second)); err != nil {
+			t.Fatalf("undo b2: %v", err)
+		}
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(4*time.Second)); err != nil {
+			t.Fatalf("undo b1 after b2: %v", err)
+		}
+		for _, id := range []EntityID{"a", "b", "c"} {
+			if got := mediaIDsForEntity(t, st, id); len(got) != 1 {
+				t.Fatalf("entity %s media = %v, want 1", id, got)
+			}
+		}
+	})
+
+	t.Run("chain merges A into B then B into C", func(t *testing.T) {
+		st := openSeeded(t)
+		now := time.Now().UTC()
+		for _, id := range []EntityID{"a", "b", "c"} {
+			if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i, pair := range []struct {
+			entity EntityID
+			path   string
+		}{
+			{"a", "/media/local/chain-a.mp4"},
+			{"b", "/media/local/chain-b.mp4"},
+			{"c", "/media/local/chain-c.mp4"},
+		} {
+			m, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+				LibraryID: "library-local", Path: pair.path, Title: string(pair.entity),
+				Container: "mp4", Codec: "h264", Class: MediaClassVideo,
+				ContentFingerprint: "sha256:chain-" + string(rune('1'+i)),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: pair.entity, Name: "contains", ToMediaID: m.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		b1, err := st.MergeEntities(ctx, "b", "a", filter, now)
+		if err != nil {
+			t.Fatalf("merge a->b: %v", err)
+		}
+		b2, err := st.MergeEntities(ctx, "c", "b", filter, now.Add(time.Second))
+		if err != nil {
+			t.Fatalf("merge b->c: %v", err)
+		}
+
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(2*time.Second)); !errors.Is(err, ErrLaterEntityMergeUndoConflict) {
+			t.Fatalf("out-of-order chain undo b1 = %v, want %v", err, ErrLaterEntityMergeUndoConflict)
+		}
+		if _, err := st.UndoBatch(ctx, b2.ID, filter, now.Add(3*time.Second)); err != nil {
+			t.Fatalf("undo b2: %v", err)
+		}
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(4*time.Second)); err != nil {
+			t.Fatalf("undo b1 after b2: %v", err)
+		}
+		for _, id := range []EntityID{"a", "b", "c"} {
+			if got := mediaIDsForEntity(t, st, id); len(got) != 1 {
+				t.Fatalf("entity %s media = %v, want 1", id, got)
+			}
+		}
+	})
+
+	t.Run("related entity merge a->b then merge a->c then merge b->d", func(t *testing.T) {
+		st := openSeeded(t)
+		now := time.Now().UTC()
+		for _, id := range []EntityID{"a", "b", "c", "d"} {
+			if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: "a", Name: "linked", ToEntityID: "b"}); err != nil {
+			t.Fatal(err)
+		}
+		b1, err := st.MergeEntities(ctx, "c", "a", filter, now)
+		if err != nil {
+			t.Fatalf("merge a->c: %v", err)
+		}
+		b2, err := st.MergeEntities(ctx, "d", "b", filter, now.Add(time.Second))
+		if err != nil {
+			t.Fatalf("merge b->d: %v", err)
+		}
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(2*time.Second)); !errors.Is(err, ErrLaterEntityMergeUndoConflict) {
+			t.Fatalf("out-of-order related merge undo b1 = %v, want %v", err, ErrLaterEntityMergeUndoConflict)
+		}
+		if _, err := st.UndoBatch(ctx, b2.ID, filter, now.Add(3*time.Second)); err != nil {
+			t.Fatalf("undo b2: %v", err)
+		}
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(4*time.Second)); err != nil {
+			t.Fatalf("undo b1 after b2: %v", err)
+		}
+		if got := relatedEntityIDs(t, st, "a", "linked"); len(got) != 1 || got[0] != "b" {
+			t.Fatalf("a linked = %v, want [b]", got)
+		}
+		if got := relatedEntityIDs(t, st, "c", "linked"); len(got) != 0 {
+			t.Fatalf("c linked = %v, want empty", got)
+		}
+	})
+
+	t.Run("purged winner still allows undoing surviving loser", func(t *testing.T) {
+		st := openSeeded(t)
+		now := time.Now().UTC()
+		for _, id := range []EntityID{"winner", "loser"} {
+			if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b1, err := st.MergeEntities(ctx, "winner", "loser", filter, now)
+		if err != nil {
+			t.Fatalf("merge: %v", err)
+		}
+		if _, err := st.catalogW.ExecContext(ctx, `DELETE FROM entity WHERE id = ?`, "winner"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(time.Second)); err != nil {
+			t.Fatalf("undo with purged winner = %v, want nil", err)
+		}
+		if _, err := st.Entity(ctx, "loser", filter); err != nil {
+			t.Fatalf("loser not restored after undo with purged winner: %v", err)
+		}
+	})
+
+	t.Run("disjoint merges sharing an untouched neighbor undo in either order", func(t *testing.T) {
+		st := openSeeded(t)
+		now := time.Now().UTC()
+		for _, id := range []EntityID{"a", "b", "c", "d", "x"} {
+			if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: "a", Name: "linked", ToEntityID: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: "b", Name: "linked", ToEntityID: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		b1, err := st.MergeEntities(ctx, "c", "a", filter, now)
+		if err != nil {
+			t.Fatalf("merge a->c: %v", err)
+		}
+		b2, err := st.MergeEntities(ctx, "d", "b", filter, now.Add(time.Second))
+		if err != nil {
+			t.Fatalf("merge b->d: %v", err)
+		}
+		if _, err := st.UndoBatch(ctx, b1.ID, filter, now.Add(2*time.Second)); err != nil {
+			t.Fatalf("undo b1 sharing untouched neighbor x = %v, want nil", err)
+		}
+		if got := relatedEntityIDs(t, st, "a", "linked"); len(got) != 1 || got[0] != "x" {
+			t.Fatalf("a linked = %v, want [x]", got)
+		}
+		if got := relatedEntityIDs(t, st, "d", "linked"); len(got) != 1 || got[0] != "x" {
+			t.Fatalf("d linked = %v, want [x]", got)
+		}
+		if _, err := st.UndoBatch(ctx, b2.ID, filter, now.Add(3*time.Second)); err != nil {
+			t.Fatalf("undo b2: %v", err)
+		}
+		if got := relatedEntityIDs(t, st, "b", "linked"); len(got) != 1 || got[0] != "x" {
+			t.Fatalf("b linked = %v, want [x]", got)
+		}
+	})
 }

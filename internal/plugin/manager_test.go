@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/beamfall/core/internal/pluginserver"
@@ -129,6 +131,7 @@ func TestAddonManagerE2ERegistryInstallOfflineSideloadRemoveRollback(t *testing.
 			BaseURL:       srv.URL,
 			PublicKeys:    map[string]string{regKeyID: regPubEncoded},
 			ChecksVersion: checksVersion,
+			AllowLocal:    true,
 			Enabled:       true,
 		}},
 	})
@@ -170,6 +173,7 @@ func TestAddonManagerE2ERegistryInstallOfflineSideloadRemoveRollback(t *testing.
 				BaseURL:         tpSrv.URL,
 				PublicKeys:      map[string]string{regKeyID: regPubEncoded},
 				AllowThirdParty: true,
+				AllowLocal:      true,
 				Enabled:         true,
 			},
 		},
@@ -263,13 +267,22 @@ func TestAddonManagerE2ERegistryInstallOfflineSideloadRemoveRollback(t *testing.
 			BaseURL:       badSrv.URL,
 			PublicKeys:    map[string]string{regKeyID: regPubEncoded},
 			ChecksVersion: checksVersion,
+			AllowLocal:    true,
 			Enabled:       true,
 		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mgr.InstallFromCatalog(ctx, "tamper", "music", ""); !errors.Is(err, ErrArtifactRejected) {
-		t.Fatalf("InstallFromCatalog with tampered artifact = %v, want ErrArtifactRejected", err)
+	tamperedErr := func() error {
+		_, err := mgr.InstallFromCatalog(ctx, "tamper", "music", "")
+		return err
+	}()
+	if !errors.Is(tamperedErr, ErrArtifactRejected) {
+		t.Fatalf("InstallFromCatalog with tampered artifact = %v, want ErrArtifactRejected", tamperedErr)
+	}
+	tamperedSum := sha256.Sum256([]byte("tampered"))
+	if strings.Contains(tamperedErr.Error(), hex.EncodeToString(tamperedSum[:])) {
+		t.Fatalf("ErrArtifactRejected leaked actual response body SHA-256: %v", tamperedErr)
 	}
 
 	// 6. Sideload requires explicit confirm: true.
@@ -670,6 +683,10 @@ func TestAddonManagerNonOfficialServerTrustAndMobileStanding(t *testing.T) {
 				clone := req.Clone(req.Context())
 				clone.URL.Scheme = "http"
 				clone.URL.Host = strings.TrimPrefix(officialSrv.URL, "http://")
+				// The test pluginserver exposes only the generic schema 2 path.
+				if req.URL.String() == CatalogURL {
+					clone.URL.Path = "/catalog-index.v2.json"
+				}
 				return http.DefaultTransport.RoundTrip(clone)
 			}
 			return http.DefaultTransport.RoundTrip(req)
@@ -701,6 +718,7 @@ func TestAddonManagerNonOfficialServerTrustAndMobileStanding(t *testing.T) {
 		AuthorKeys:      map[string]string{commAuthKeyID: base64.RawURLEncoding.EncodeToString(commAuthPub)},
 		ChecksVersion:   checksVersion,
 		AllowThirdParty: true,
+		AllowLocal:      true,
 		Enabled:         true,
 	}
 	if !mgr.IsOfficialRegistry(officialSrc) {
@@ -971,6 +989,7 @@ func TestAddonManagerCustomPublicKeysPreservedWithoutChecksVersion(t *testing.T)
 		AuthorKeys:      map[string]string{"custom-auth": base64.RawURLEncoding.EncodeToString(authPub)},
 		AllowThirdParty: true,
 		AllowUnsigned:   false,
+		AllowLocal:      true,
 		Enabled:         true,
 	}
 
@@ -1054,12 +1073,244 @@ func TestAddonManagerDefaultSSRFHygiene(t *testing.T) {
 		}
 	}
 
-	// Redirect responses must never be followed and httptest loopback remains reachable.
+	// Redirect responses must never be followed and httptest loopback remains reachable with AllowLocal opt-in.
 	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
 	}))
 	defer redirectSrv.Close()
-	if _, status, err := mgr.downloadBounded(ctx, redirectSrv.URL+"/keys.json", 1024); err != nil || status != http.StatusFound {
+	if _, status, err := mgr.downloadBounded(withAllowLocalRegistry(ctx, true), redirectSrv.URL+"/keys.json", 1024); err != nil || status != http.StatusFound {
 		t.Fatalf("redirect response = (%d, %v), want (302, nil) without following redirect", status, err)
+	}
+}
+
+func TestOfficialPackageUpdate(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := PluginTrustRoots{Registries: map[string]RegistryTrustRoot{"registry": {PublicKey: pub}}}
+	active := InstalledAddonInfo{Version: "0.1.9", Origin: BundleOriginRegistry, TrustState: PluginTrusted, Provenance: ProvenanceFirstParty, registryKeyID: "registry"}
+	next := catalogindex.Entry{Version: "0.1.10", SDKFloor: sdk.Version, SDKCeiling: sdk.Version}
+	if !active.canUpdate(src, next) {
+		t.Fatal("expected compatible newer version")
+	}
+	// A saved single-key configuration does not remove another bundled root.
+	other, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := cloneTrustRoots(src)
+	roots.Registries["other"] = RegistryTrustRoot{PublicKey: other}
+	manager := NewAddonManager(t.TempDir(), nil, roots)
+	effective, _, err := manager.rootsForRegistry(RegistrySource{BaseURL: DefaultOfficialRegistryBaseURL, PublicKeys: map[string]string{"registry": base64.RawURLEncoding.EncodeToString(pub)}})
+	if err != nil || len(effective.Registries) != 2 {
+		t.Fatalf("expected both registry keys, got %d: %v", len(effective.Registries), err)
+	}
+	if active.canUpdate(effective, next) {
+		t.Fatal("ambiguous registry signer")
+	}
+	for _, version := range []string{"0.1.9", "0.1.9+build", "0.1.9-rc.1", "0.1.8", "invalid"} {
+		candidate := next
+		candidate.Version = version
+		if active.canUpdate(src, candidate) {
+			t.Errorf("unexpected update to %q", version)
+		}
+	}
+	incompatible := next
+	incompatible.SDKFloor, incompatible.SDKCeiling = "99.0.0", "99.0.0"
+	if active.canUpdate(src, incompatible) {
+		t.Fatal("incompatible SDK")
+	}
+	for name, change := range map[string]func(*InstalledAddonInfo){
+		"staged":       func(i *InstalledAddonInfo) { i.Staged = true },
+		"executable":   func(i *InstalledAddonInfo) { i.Executable = true },
+		"other signer": func(i *InstalledAddonInfo) { i.registryKeyID = "other" },
+		"untrusted":    func(i *InstalledAddonInfo) { i.TrustState = PluginRevoked },
+		"community":    func(i *InstalledAddonInfo) { i.Provenance = ProvenanceThirdParty },
+		"unknown":      func(i *InstalledAddonInfo) { i.Version = "invalid" },
+	} {
+		item := active
+		change(&item)
+		if item.canUpdate(src, next) {
+			t.Errorf("offered update for %s", name)
+		}
+	}
+}
+
+func TestStoreRefreshDeadlineAndRetry(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, signingKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := buildManagerTestCatalog(t, priv, "registry", 1, "music", "1.0.0", "music.json", strings.Repeat("a", 64), reviewer, signingKey)
+	inv, err := OpenInventory(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	author, authorKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := PluginTrustRoots{
+		Registries:             map[string]RegistryTrustRoot{"registry": {PublicKey: pub, ChecksVersions: map[string]struct{}{"checks-v1": {}}}},
+		Authors:                map[string]ed25519.PublicKey{"author": author},
+		FirstPartyAuthorKeyIDs: map[string]struct{}{"author": {}},
+		ChecksVersions:         map[string]struct{}{"checks-v1": {}},
+	}
+	old := inventoryBundle("music")
+	old.Version = "0.9.0"
+	raw := inventoryArtifact(t, old)
+	digest := artifactDigest(raw)
+	if _, err := inv.Stage(StageBundleRequest{
+		Artifact: raw, Origin: BundleOriginRegistry, Roots: roots,
+		Envelope: buildCountersignedEnvelope(t, "music", old.Version, digest, "author", authorKey, "registry", priv, "checks-v1"),
+		Catalog:  &catalogindex.Entry{PluginID: "music", Version: old.Version, SDKFloor: old.SDKFloor, SDKCeiling: old.SDKCeiling, ArtifactSHA256: digest, DeliveryRef: "music.json"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, applied, err := inv.Apply(); err != nil || !applied {
+		t.Fatalf("apply original package: applied=%v, err=%v", applied, err)
+	}
+	mgr := NewAddonManager(t.TempDir(), inv, roots)
+	cfg := RegistryConfig{SchemaVersion: 1}
+	for _, id := range []string{"one", "two", "three"} {
+		cfg.Registries = append(cfg.Registries, RegistrySource{ID: id, Name: id, BaseURL: "https://" + id + ".example.com", Enabled: true, PublicKeys: map[string]string{"registry": base64.RawURLEncoding.EncodeToString(pub)}})
+	}
+	cfg.Registries[0].BaseURL = DefaultOfficialRegistryBaseURL
+	if _, err := mgr.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		stalled := false
+		calls := 0
+		mgr.SetHTTPClient(&http.Client{Timeout: 30 * time.Second, Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			if stalled {
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(signed)))}, nil
+		})})
+		fresh := func() {
+			t.Helper()
+			before := calls
+			entries, stale, err := mgr.Catalog(t.Context(), "", true)
+			if err != nil || stale || len(entries) != 3 || calls-before != 3 {
+				t.Fatalf("refresh got %d entries, stale=%v, err=%v, requests=%d", len(entries), stale, err, calls-before)
+			}
+			if !entries[0].Official || !entries[0].UpdateAvailable || entries[0].InstalledVersion != old.Version {
+				t.Fatal("expected an official update from the installed version")
+			}
+		}
+		// An empty Store has no stale fallback. Retry with the same saved trust keys.
+		stalled = true
+		entries, _, err := mgr.Catalog(t.Context(), "one", true)
+		if !errors.Is(err, ErrCatalogUnavailable) || len(entries) != 0 || calls != 1 {
+			t.Fatalf("first refresh got %d entries, err=%v, requests=%d", len(entries), err, calls)
+		}
+		saved, err := mgr.Config()
+		if err != nil || len(saved.Registries) != 3 || saved.Registries[0].PublicKeys["registry"] != base64.RawURLEncoding.EncodeToString(pub) {
+			t.Fatalf("registry trust changed on timeout: %v", err)
+		}
+		stalled = false
+		fresh()
+		stalled = true
+		for _, tc := range []struct {
+			id              string
+			caller, want    time.Duration
+			count, requests int
+		}{
+			{"one", 30 * time.Second, 10 * time.Second, 1, 1},
+			{"", 30 * time.Second, 20 * time.Second, 3, 2},
+			{"one", time.Second, time.Second, 1, 1},
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), tc.caller)
+			start, before := time.Now(), calls
+			entries, stale, err := mgr.Catalog(ctx, tc.id, true)
+			cancel()
+			if elapsed := time.Since(start); elapsed != tc.want || calls-before != tc.requests {
+				t.Errorf("registry %q waited %v, want %v, requests=%d", tc.id, elapsed, tc.want, calls-before)
+			}
+			if !errors.Is(err, ErrCatalogUnavailable) || !stale || len(entries) != tc.count {
+				t.Fatalf("fallback got %d entries, stale=%v, err=%v", len(entries), stale, err)
+			}
+			for _, e := range entries {
+				if e.InstalledVersion != old.Version || !e.Stale || e.UpdateAvailable || e.Entry.Version != "1.0.0" {
+					t.Fatal("expected stale cached version without update")
+				}
+			}
+		}
+		stalled = false
+		fresh()
+	})
+}
+
+// Simulate a shared deadline whose timer callback has not yet run.
+type elapsedCatalogDeadline struct {
+	context.Context
+	at time.Time
+}
+
+func (c elapsedCatalogDeadline) Deadline() (time.Time, bool) { return c.at, true }
+
+func TestStoreRefreshElapsedDeadlineBeforeCancellation(t *testing.T) {
+	ctx := elapsedCatalogDeadline{Context: t.Context(), at: time.Now().Add(-time.Millisecond)}
+	if ctx.Err() != nil || time.Until(ctx.at) >= 0 {
+		t.Fatal("expected elapsed deadline with pending cancellation")
+	}
+	calls := 0
+	consumer := &CatalogConsumer{client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, errors.New("unexpected request")
+	})}}
+	_, err := consumer.fetch(ctx)
+	if calls != 0 || !errors.Is(err, ErrCatalogUnavailable) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("requests after deadline = %d, err = %v", calls, err)
+	}
+}
+
+func TestResolveArtifactURLPinsOrigin(t *testing.T) {
+	src := RegistrySource{ID: "reg", BaseURL: "https://plugins.example.com"}
+	if got, err := resolveArtifactURL(src, "https://plugins.example.com:443/artifacts/a.tar.gz"); err != nil || got != "https://plugins.example.com:443/artifacts/a.tar.gz" {
+		t.Fatalf("same-origin deliveryRef = (%q, %v)", got, err)
+	}
+	for _, bad := range []string{
+		"https://evil.example.com/artifacts/a.tar.gz",
+		"http://plugins.example.com/artifacts/a.tar.gz",
+		"http://169.254.169.254/latest/meta-data/",
+	} {
+		if got, err := resolveArtifactURL(src, bad); err == nil {
+			t.Fatalf("resolveArtifactURL(%q) = %q, want error", bad, got)
+		}
+	}
+}
+
+func TestConfiguredRegistryAllowsLocalCanonicalizesDefaultPorts(t *testing.T) {
+	cfg := RegistryConfig{
+		SchemaVersion: 1,
+		Registries: []RegistrySource{
+			{ID: "lan-http", BaseURL: "http://192.168.1.10", Enabled: true, AllowLocal: true},
+			{ID: "lan-https", BaseURL: "https://192.168.1.20:443", Enabled: true, AllowLocal: true},
+			{ID: "lan-disabled", BaseURL: "http://192.168.1.30", Enabled: false, AllowLocal: true},
+		},
+	}
+	if !configuredRegistryAllowsLocal(cfg, "http://192.168.1.10:80/keys.json") {
+		t.Fatal("expected http://192.168.1.10:80 to match http://192.168.1.10")
+	}
+	if !configuredRegistryAllowsLocal(cfg, "https://192.168.1.20/keys.json") {
+		t.Fatal("expected https://192.168.1.20 to match https://192.168.1.20:443")
+	}
+	if configuredRegistryAllowsLocal(cfg, "http://192.168.1.10:8080/keys.json") {
+		t.Fatal("expected non-default port :8080 to be rejected")
+	}
+	if configuredRegistryAllowsLocal(cfg, "https://192.168.1.10/keys.json") {
+		t.Fatal("expected scheme mismatch to be rejected")
+	}
+	if configuredRegistryAllowsLocal(cfg, "http://192.168.1.30:80/keys.json") {
+		t.Fatal("expected disabled registry to be rejected")
 	}
 }

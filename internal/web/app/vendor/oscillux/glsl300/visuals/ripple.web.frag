@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -914,7 +942,7 @@ vec3 rpEnv(vec3 d, RpLight L) {
         float br = length(bq);
         float disc = (1.0 - smoothstep(0.026, 0.031, br)) * (0.5 + 0.5 * smoothstep(0.01, 0.028, br));
         vec3 bc = mod(bj, 2.0) < 1.0 ? L.warm : L.cool;
-        col += mix(bc, vec3(1.0), 0.25) * disc * (0.3 + 0.35 * rpBand(L, bj));
+        col += mix(bc, vec3(1.0), 0.25) * disc * (0.3 + 0.35 * rpBand(L, bj) + 0.25 * L.accA);
     }
     // the overhead softbox: two panels with a seam
     vec2 sb = vec2(ax / 0.42, (e - 0.74) / 0.24);
@@ -1108,14 +1136,16 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // ---- the lights ----
     float chorus = step(2.0, mod(floor(u.beatCount / 16.0), 4.0));
     RpLight L;
-    L.warm = rpVivid(rpPal(P, mix(0.93, 0.99, chorus)) * vec3(1.0, 0.62, 0.34), 1.6);
-    L.cool = rpVivid(rpPal(P, mix(0.48, 0.4, chorus)) * vec3(0.7, 0.9, 1.0), 1.3);
+    float cBeat = osCalmBeat(u);
+    vec3 warm0 = rpVivid(rpPal(P, mix(0.93, 0.99, chorus)) * vec3(1.0, 0.62, 0.34), 1.6);
+    vec3 cool0 = rpVivid(rpPal(P, mix(0.48, 0.4, chorus)) * vec3(0.7, 0.9, 1.0), 1.3);
+    L.warm = mix(warm0, atLuma(cool0, max(luma(warm0), 1e-4)), 0.35 * cBeat);
+    L.cool = mix(cool0, atLuma(warm0, max(luma(cool0), 1e-4)), 0.35 * cBeat);
     L.soft = mix(vec3(1.0, 0.97, 0.92), L.warm, 0.1);
     L.acc = mod(n, 2.0) < 1.0 ? L.warm : L.cool;
-    // the strobe swells in just after the beat and fades out by the next, never a hard flash
-    L.accA = smoothstep(0.0, 0.2, ph) * (1.0 - ph) * (1.0 - ph) * 0.35;
+    L.accA = exp(-ph * 4.0) * (0.2 + 0.65 * cBeat);
     L.gx = 0.48 + 0.12 * sin(tw * 0.11);
-    L.gel = 0.22 + 0.12 * u.level;
+    L.gel = 0.15 + 0.10 * u.level + 0.06 * u.treble;
     vec3 lv3 = vec3(saturate(u.level));
     L.b0 = mix(lv3, vec3(bandAt(u, 0.04), bandAt(u, 0.16), bandAt(u, 0.3)), 0.25);
     L.b1 = mix(lv3, vec3(bandAt(u, 0.46), bandAt(u, 0.62), bandAt(u, 0.8)), 0.25);
@@ -1129,7 +1159,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 ro = vec3(rpPathX(zc) + 0.2 * sin(tw * 0.05), 0.42 + 0.06 * sin(tw * 0.07), zc);
     float zt = zc + RP_AHEAD;
     vec3 ta = vec3(rpPathX(zt) + 0.1 * sin(tw * 0.031), 0.2 + 0.05 * sin(tw * 0.043), zt);
-    float fov = 2.1 - 0.05 * rush;
+    float fov = 2.26 - 0.05 * rush;
     vec3 rd = osCamera(ro, ta, osBank(u, 0.04), fov, p);
     float pa = 2.0 / (u.resolution.y * fov);
 
@@ -1181,16 +1211,16 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             float wb = s < 0.0 ? w * 2.4 : w;
             if (abs(s) < wb * 3.5) {
                 float env = exp(-s * s / (wb * wb));
-                float amp = 0.0065 * c.z * exp(-age * persist) / (1.0 + 1.5 * r) * smoothstep(0.0, 0.1, age);
+                float amp = 0.0065 * c.z * exp(-age * persist) / (1.0 + 1.5 * r) * smoothstep(0.0, 0.1, age) * (1.0 + 0.55 * cBeat);
                 float cs = cos(kf * s), sn = sin(kf * s);
                 float dh = amp * (-2.0 * s / (wb * wb) * cs * exp(-pfw * pfw / (wb * wb)) - kf * sn * aaR) * env;
                 grad += dh * dir;
             }
             // the strobe flash glows through the water at the impact
-            glow += L.acc * exp(-r * r * 30.0) * exp(-age * 6.0) * smoothstep(0.0, 0.15, age) * 0.2;
+            glow += L.acc * exp(-r * r * 22.0) * exp(-age * 4.5) * 0.5 * L.accA;
         }
     }
-    float swell = 0.0016 + 0.0015 * u.level;
+    float swell = 0.0014 + 0.0011 * u.level + 0.0012 * u.bass;
 
     int nSwell = osSteps(2.0, 3.0, detail);
     for (int i = 0; i < 3; i++) {

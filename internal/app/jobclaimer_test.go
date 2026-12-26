@@ -371,10 +371,47 @@ func (*countingJobStore) YieldJob(context.Context, store.JobID, string, []byte, 
 	return nil
 }
 
+func (*countingJobStore) RefuseJob(context.Context, store.JobID, string, time.Time, time.Time) error {
+	return nil
+}
+
 func (*countingJobStore) ResumeInterruptedJobs(context.Context, time.Time) (int, error) {
 	return 0, nil
 }
 
 func (*countingJobStore) RecoverExpiredJobLeases(context.Context, time.Time) (int, error) {
 	return 0, nil
+}
+
+func TestDrainBackgroundJobsClaimsStrandedInteractiveJobs(t *testing.T) {
+	ctx := context.Background()
+	cfg := testConfig(t)
+	beamfall, err := New(ctx, cfg, nil, nil)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	defer beamfall.Close()
+
+	const kind = store.JobKind("test-stranded-interactive")
+	var ran atomic.Int64
+	beamfall.jobs.Register(kind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		ran.Add(1)
+		return jobs.Result{}, nil
+	})
+
+	now := time.Now().UTC()
+	if _, err := beamfall.store.EnqueueJob(ctx, store.Job{
+		Kind:      kind,
+		Class:     store.JobClassInteractive,
+		CreatedAt: now,
+		RunAfter:  now,
+	}); err != nil {
+		t.Fatalf("EnqueueJob: %v", err)
+	}
+
+	beamfall.drainBackgroundJobs(ctx)
+
+	if got := ran.Load(); got != 1 {
+		t.Fatalf("stranded interactive job runs = %d, want 1", got)
+	}
 }

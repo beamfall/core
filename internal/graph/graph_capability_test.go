@@ -43,7 +43,7 @@ func TestConversionCapabilityBlocksRetry(t *testing.T) {
 		*req = *req.WithContext(l10n.WithLocale(req.Context(), "de"))
 		authorizeManager(req)
 	})
-	assertCapabilityDisabled(t, errs, "Dieses Werkzeug ist unter Konsole → Optionale Funktionen deaktiviert.")
+	assertCapabilityDisabled(t, errs, "Dieses Werkzeug ist unter Server → Optionale Funktionen deaktiviert.")
 	if jobs, err := st.ListJobs(t.Context()); err != nil || len(jobs) != 1 || jobs[0].ID != job.ID || jobs[0].Status != store.JobStatusCanceled {
 		t.Fatalf("jobs after disabled retry = %v, %v", jobs, err)
 	}
@@ -91,7 +91,7 @@ func TestRenameCapabilityBlocksSingleAndBatchMutations(t *testing.T) {
 	}
 	for _, mutation := range []string{single, batch} {
 		_, errs := post(t, handler, mutation, authorizeManager)
-		assertCapabilityDisabled(t, errs, "This workflow is disabled in Console → Optional features.")
+		assertCapabilityDisabled(t, errs, "This workflow is disabled in Server → Optional features.")
 	}
 	for _, path := range []string{singlePath, batchPath} {
 		if _, err := os.Stat(path); err != nil {

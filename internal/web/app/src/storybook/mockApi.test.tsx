@@ -100,6 +100,9 @@ describe("Storybook mockApi & StoryDataDecorator", () => {
   });
 
   it("runs play() interactions on ViewerLibraryMasterDetail and PluginsInteractiveSurface", async () => {
+    // waitFor's default 1 s limit covers a whole play() run here, which is too
+    // short on a loaded gate host.
+    const slow = { timeout: 10_000 };
     const renderStory = (Story: (typeof composed)[keyof typeof composed]) =>
       render(
         <I18nProvider initialLocale="en">
@@ -120,7 +123,7 @@ describe("Storybook mockApi & StoryDataDecorator", () => {
         globals: { dataState: "populated" },
         parameters: {},
       } as never);
-    });
+    }, slow);
     cleanup();
 
     const view2 = renderStory(composed.PluginsInteractiveSurface);
@@ -130,6 +133,6 @@ describe("Storybook mockApi & StoryDataDecorator", () => {
         globals: { dataState: "populated" },
         parameters: {},
       } as never);
-    });
-  });
+    }, slow);
+  }, 30_000);
 });

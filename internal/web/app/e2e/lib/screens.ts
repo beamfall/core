@@ -109,7 +109,7 @@ export async function gotoScreen(page: Page, screen: string): Promise<void> {
       return;
     case "/seeall/:sourceId":
       await page.goto("/web/");
-      await page.getByRole("button", { name: "See all" }).first().click();
+      await page.getByRole("link", { name: "See all" }).first().click();
       await expect(page).toHaveURL(/\/seeall\//);
       return;
     case "/collections/:libraryId/:collectionId":
@@ -137,7 +137,7 @@ export async function gotoScreen(page: Page, screen: string): Promise<void> {
         page.getByRole("heading", { level: 1, name: FIXTURE_SMART_PLAYLIST.name }),
       ).toBeVisible();
       return;
-    case "/manage/items/:mediaID":
+    case "/manage/items/:mediaID/:tab?":
       await page.goto("/web/manage/items/media-alpha");
       // The editor's Details section renders only once the seeded Media has loaded.
       await expect(page.getByRole("heading", { level: 3, name: "Details" })).toBeVisible();
@@ -214,7 +214,7 @@ export async function gotoScreen(page: Page, screen: string): Promise<void> {
     default:
       await page.goto(`/web${screen}`);
       if (screen.startsWith("/console")) {
-        await expect(page.getByRole("navigation", { name: "Console" })).toBeVisible();
+        await expect(page.getByRole("navigation", { name: "Server" })).toBeVisible();
       }
   }
 }

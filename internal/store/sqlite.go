@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1215,7 +1216,7 @@ type demoMediaManifestFile struct {
 
 func loadDemoMediaManifest(dataDir string) map[MediaID]demoMediaManifestFile {
 	manifestPath := filepath.Join(dataDir, "seed-media", "demo", "manifest.json")
-	data, err := os.ReadFile(manifestPath)
+	data, err := os.ReadFile(manifestPath) //nolint:gosec // fixed demo manifest name inside the server data directory
 	if errors.Is(err, os.ErrNotExist) {
 		slog.Info("demo seed media manifest missing; using placeholder files", "path", manifestPath, "generator", "script/gen_demo_media.sh --data-dir "+dataDir)
 		return nil
@@ -1655,7 +1656,7 @@ func seedMediaClass(class MediaClass) MediaClass {
 
 // libraryColumns is the Library projection scanLibrary reads; it takes
 // libraryIconConfigPrefix as its one bind parameter.
-const libraryColumns = `id, title, plugin_id, is_restricted, preview_clips_enabled, ai_indexing_enabled, family_scope, custodial, encrypted, show_on_home, min_file_size,
+const libraryColumns = `id, title, plugin_id, is_restricted, preview_clips_enabled, ai_indexing_enabled, family_scope, custodial, encrypted, show_on_home, watch_history, min_file_size, follow_external_symlinks,
 			COALESCE((SELECT value FROM server_config WHERE key = ? || library.id), '')`
 
 // scanLibrary reads one libraryColumns row, followed by any extra columns the
@@ -1663,8 +1664,8 @@ const libraryColumns = `id, title, plugin_id, is_restricted, preview_clips_enabl
 func scanLibrary(rows *sql.Rows, extra ...any) (Library, error) {
 	var library Library
 	var plugin sql.NullString
-	var restricted, previewClips, aiIndexing, custodial, encrypted, showOnHome int
-	dest := append([]any{&library.ID, &library.Title, &plugin, &restricted, &previewClips, &aiIndexing, &library.FamilyScope, &custodial, &encrypted, &showOnHome, &library.MinFileSize, &library.Icon}, extra...)
+	var restricted, previewClips, aiIndexing, custodial, encrypted, showOnHome, watchHistory, followExternalSymlinks int
+	dest := append([]any{&library.ID, &library.Title, &plugin, &restricted, &previewClips, &aiIndexing, &library.FamilyScope, &custodial, &encrypted, &showOnHome, &watchHistory, &library.MinFileSize, &followExternalSymlinks, &library.Icon}, extra...)
 	if err := rows.Scan(dest...); err != nil {
 		return Library{}, err
 	}
@@ -1678,6 +1679,8 @@ func scanLibrary(rows *sql.Rows, extra ...any) (Library, error) {
 	library.Custodial = custodial != 0
 	library.Encrypted = encrypted != 0
 	library.ShowOnHome = showOnHome != 0
+	library.WatchHistory = watchHistory != 0
+	library.FollowExternalSymlinks = followExternalSymlinks != 0
 	return library, nil
 }
 
@@ -3385,12 +3388,16 @@ func (s *Store) upsertMediaFile(ctx context.Context, file MediaFile, now time.Ti
 
 // mediaFileCopyRecordedTx reports whether path holds a further copy of the
 // bytes of a live file recorded at another path that is still on disk, and
-// returns that recorded path when it does (CORE-2775).
+// returns that recorded path when it does (CORE-2775). When files trade or
+// shift names the recorded path is still on disk but holds another file, and
+// the recorded one is now at path: a move, not a copy.
 func mediaFileCopyRecordedTx(ctx context.Context, tx *sql.Tx, fingerprint, path string) (string, bool, error) {
 	var recorded string
+	var row recordedFileStat
 	err := tx.QueryRowContext(ctx, `
-		SELECT path FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL
-	`, fingerprint).Scan(&recorded)
+		SELECT path, size_bytes, mtime_ms, stat_inode
+		FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL
+	`, fingerprint).Scan(&recorded, &row.size, &row.mtime, &row.inode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -3401,7 +3408,26 @@ func mediaFileCopyRecordedTx(ctx context.Context, tx *sql.Tx, fingerprint, path 
 	if err != nil || !info.Mode().IsRegular() {
 		return "", false, nil
 	}
+	if !row.matches(info) {
+		if moved, err := os.Stat(path); err == nil && row.matches(moved) {
+			return "", false, nil
+		}
+	}
 	return recorded, true, nil
+}
+
+// recordedFileStat is the stat a media_file row keeps of its file.
+type recordedFileStat struct{ size, mtime, inode int64 }
+
+// matches reports whether info can be the recorded file. A rename keeps the
+// inode and mtime; a copy gets a new inode, so a backup made beside an edit does
+// not take the edited file's Media. A cleared field is unknown and matches.
+func (r recordedFileStat) matches(info os.FileInfo) bool {
+	if r.size != 0 && r.size != info.Size() || r.mtime != 0 && r.mtime != mediaFileTimeToMillis(info.ModTime()) {
+		return false
+	}
+	identity, ok := mountProbeFileIdentity(info)
+	return !ok || r.inode == 0 || strings.HasSuffix(identity, ":"+strconv.FormatUint(uint64(r.inode), 10)) // #nosec G115 -- raw inode bits
 }
 
 // mediaFileCopyTx reports whether path holds a further copy of the bytes of
@@ -3461,12 +3487,15 @@ func upsertMediaFileTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time
 		ON CONFLICT(content_fingerprint) DO UPDATE SET
 		  media_id = excluded.media_id,
 		  path = excluded.path,
+		  stat_device = CASE WHEN media_file.path = excluded.path THEN media_file.stat_device ELSE 0 END,
+		  stat_inode = CASE WHEN media_file.path = excluded.path THEN media_file.stat_inode ELSE 0 END,
+		  stat_ctime_ns = CASE WHEN media_file.path = excluded.path THEN media_file.stat_ctime_ns ELSE 0 END,
 		  -- Empty hashes never clobber stored ones: a re-scan without
 		  -- FFmpeg (no phash) must not erase an earlier computation.
 		  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,
 		  phash = CASE WHEN excluded.phash = '' THEN media_file.phash ELSE excluded.phash END,
 		  -- Refresh the cheap-triple stat (size/mtime) so a later scan can match
-		  -- it; a zero (unrecorded) value never clobbers a stored stat.
+		  -- it. A zero (unrecorded) value never clobbers a stored stat.
 		  size_bytes = CASE WHEN excluded.size_bytes = 0 THEN media_file.size_bytes ELSE excluded.size_bytes END,
 		  mtime_ms = CASE WHEN excluded.mtime_ms = 0 THEN media_file.mtime_ms ELSE excluded.mtime_ms END,
 		  missing_at_ms = NULL,
@@ -3752,6 +3781,17 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	}
 	defer tx.Rollback()
 
+	media, file, created, displaced, err := s.importMediaFileTx(ctx, plane, tx, imported, now, admittedSize, admittedMtime)
+	if err != nil {
+		return Media{}, MediaFile{}, false, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Media{}, MediaFile{}, false, nil, err
+	}
+	return media, file, created, displaced, nil
+}
+
+func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *sql.Tx, imported ImportMediaFile, now time.Time, admittedSize, admittedMtime int64) (Media, MediaFile, bool, []MediaID, error) {
 	if !imported.managedAdmission {
 		_, foreign, err := importFingerprintOwnerTx(ctx, tx, imported)
 		if err != nil {
@@ -3849,6 +3889,14 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		}
 		boundEntry = mediaID != ""
 	}
+	// Files that traded names displace each other's rows one at a time. The one
+	// whose row went missing first takes it back at its new path.
+	if mediaID == "" && !imported.managedAdmission {
+		mediaID, versionLabel, partOrdinal, err = displacedFileMediaTx(ctx, tx, imported)
+		if err != nil {
+			return Media{}, MediaFile{}, false, nil, err
+		}
+	}
 	// New bytes at a path whose live file they replace (a re-tag, remux or
 	// subtitle mux) keep that file's Media and Version/Part slot, so watch
 	// state, field locks, artwork and playlist membership stay (CORE-0369).
@@ -3895,11 +3943,22 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		if err != nil {
 			return Media{}, MediaFile{}, false, nil, err
 		}
+		// Restoring earlier bytes can match a historical row before the
+		// path lookup. Only replace the same live slot, never another copy.
+		if imported.TagHydrationMarker != "" && replacedFingerprint == "" && first != "" && first != imported.ContentFingerprint && !plane.encrypted && !imported.managedAdmission {
+			current, label, ordinal, fingerprint, err := modifiedInPlaceMediaTx(ctx, tx, imported)
+			if err != nil {
+				return Media{}, MediaFile{}, false, nil, err
+			}
+			if current == mediaID && label == versionLabel && ordinal == partOrdinal {
+				replacedFingerprint = fingerprint
+			}
+		}
 		if first != "" && first == replacedFingerprint {
 			// New bytes in the first Version's place describe it now.
 			first = imported.ContentFingerprint
 		}
-		keepTitle = first != "" && first != imported.ContentFingerprint
+		keepTitle = first != "" && (first != imported.ContentFingerprint || imported.KeepParsedTitle)
 		keepProbeFacts = keepTitle || (first != "" && imported.KeepProbeFacts)
 	}
 	// A further copy of bytes already live elsewhere leaves the Media as the
@@ -3912,6 +3971,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		keepTitle = true
 	}
 	if copied {
+		imported.Year = 0 // a secondary filename cannot date the canonical Media
 		keepProbeFacts = true
 	}
 	if boundEntry {
@@ -3924,9 +3984,32 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
+	if marker := imported.TagHydrationMarker; marker != "" && !keepTitle {
+		// A crash after this transaction must leave changed bytes or paths eligible
+		// for hydration even when the next scan takes the stat fast path.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_field_int WHERE media_id = ? AND field = ?
+            AND NOT EXISTS (SELECT 1 FROM media_field_provenance
+                WHERE media_id = ? AND field = ? AND source IN (?, ?, ?))`,
+			mediaID, marker, mediaID, marker, MutationSourceManual, MutationSourceLocal, MutationSourceOperator); err != nil {
+			return Media{}, MediaFile{}, false, nil, err
+		}
+		if imported.Year == 0 {
+			if err := clearScannedYearTx(ctx, tx, mediaID); err != nil {
+				return Media{}, MediaFile{}, false, nil, err
+			}
+		}
+	}
 	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, imported, plane.encrypted, keepTitle, keepProbeFacts)
 	if err != nil {
 		return Media{}, MediaFile{}, false, nil, err
+	}
+	if marker := imported.TagHydrationMarker; marker != "" && !keepTitle {
+		if err := deleteFieldProvenanceTx(ctx, tx, media.ID, pendingTagPrefix+marker); err != nil {
+			return Media{}, MediaFile{}, false, nil, err
+		}
+		if err := recordFieldProvenanceTx(ctx, tx, media.ID, tagMarkerPrefix+marker, MutationSourceScan); err != nil {
+			return Media{}, MediaFile{}, false, nil, err
+		}
 	}
 	file := MediaFile{
 		MediaID:            mediaID,
@@ -3996,9 +4079,6 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			}
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return Media{}, MediaFile{}, false, nil, err
-	}
 	return media, file, created, displaced, nil
 }
 
@@ -4012,16 +4092,7 @@ func rebindDuplicateEntryDownloadsTx(ctx context.Context, tx *sql.Tx, libraryID 
 		guid         string
 		media        MediaID
 	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT se.subscription_id, se.guid, se.media_id
-		FROM subscription_entry se
-		JOIN subscription s ON s.id = se.subscription_id
-		JOIN media m ON m.id = se.media_id
-		WHERE se.download_path = ? AND s.library_id = ? AND m.library_id = ? AND se.media_id <> ?
-		  AND NOT EXISTS (SELECT 1 FROM media_file f
-		    WHERE f.media_id = se.media_id AND f.missing_at_ms IS NULL AND f.provisional = 0)
-		ORDER BY se.subscription_id, se.guid
-	`, path, libraryID, libraryID, mediaID)
+	rows, err := tx.QueryContext(ctx, duplicateEntryDownloadsSQL, path, libraryID, libraryID, mediaID)
 	if err != nil {
 		return nil, err
 	}
@@ -4073,6 +4144,38 @@ func rebindDuplicateEntryDownloadsTx(ctx context.Context, tx *sql.Tx, libraryID 
 	return trashed, nil
 }
 
+// displacedFileMediaTx returns the Media and slot of the missing row recorded for
+// the very file now at the imported path: same bytes, size, mtime and, when both
+// are known, inode. It returns "" when the slot holds another live file.
+func displacedFileMediaTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (MediaID, string, int, error) {
+	var (
+		mediaID MediaID
+		label   string
+		ordinal int
+		row     recordedFileStat
+	)
+	err := tx.QueryRowContext(ctx, `
+		SELECT f.media_id, f.version_label, f.part_ordinal, f.size_bytes, f.mtime_ms, f.stat_inode
+		FROM media_file f JOIN media m ON m.id = f.media_id
+		WHERE f.content_fingerprint = ? AND f.missing_at_ms IS NOT NULL AND f.mtime_ms <> 0
+		  AND f.provisional = 0 AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM media_file live
+		    WHERE live.media_id = f.media_id AND live.version_label = f.version_label
+		      AND live.part_ordinal = f.part_ordinal AND live.missing_at_ms IS NULL)
+	`, imported.ContentFingerprint, imported.LibraryID).Scan(&mediaID, &label, &ordinal, &row.size, &row.mtime, &row.inode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", 0, nil
+	}
+	if err != nil {
+		return "", "", 0, err
+	}
+	info, err := os.Stat(imported.Path)
+	if err != nil || !row.matches(info) {
+		return "", "", 0, nil
+	}
+	return mediaID, label, ordinal, nil
+}
+
 // modifiedInPlaceMediaTx returns the Media, Version/Part slot and fingerprint
 // of the live file the import's path holds in its Library under other bytes,
 // or "" when the path holds none (CORE-0369). Only an untrashed Media
@@ -4110,10 +4213,30 @@ func mintImportMediaIDTx(ctx context.Context, tx *sql.Tx, fingerprint, path stri
 	if err != nil {
 		return "", err
 	}
+	seed := fingerprint
 	if superseded {
-		return mediaIDForFingerprint(HashMediaFilePath(fingerprint + "\x00copy\x00" + path)), nil
+		seed = HashMediaFilePath(seed + "\x00copy\x00" + path)
 	}
-	return mediaIDForFingerprint(fingerprint), nil
+	// The Media these bytes would name can still be playing other bytes: a file
+	// edited in place keeps the Media its first bytes minted, and the superseded
+	// row that says so is gone once a copy took it over. One slot holds one live
+	// file, so the returning bytes mint another Media.
+	for {
+		id := mediaIDForFingerprint(seed)
+		var taken bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (
+			  SELECT 1 FROM media_file WHERE media_id = ? AND version_label = '' AND part_ordinal = 0
+			    AND missing_at_ms IS NULL AND content_fingerprint <> ?
+			)
+		`, id, fingerprint).Scan(&taken); err != nil {
+			return "", err
+		}
+		if !taken {
+			return id, nil
+		}
+		seed = HashMediaFilePath(seed + "\x00copy\x00" + path)
+	}
 }
 
 // fingerprintSupersededInPlaceTx reports whether fingerprint's file row is
@@ -4131,23 +4254,41 @@ func fingerprintSupersededInPlaceTx(ctx context.Context, tx *sql.Tx, fingerprint
 	return superseded, err
 }
 
+// The two lookups by recorded download path run for each imported file. The
+// path index covers only non-empty paths, and SQLite uses such an index only when
+// the query states that condition too. Without it, it can read every Media of
+// the Library instead.
+const (
+	subscriptionEntryMediaForPathSQL = `
+		SELECT se.media_id
+		FROM subscription_entry se
+		JOIN subscription s ON s.id = se.subscription_id
+		JOIN media m ON m.id = se.media_id
+		WHERE se.download_path = ? AND se.download_path <> '' AND s.library_id = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM media_file mf
+		    WHERE mf.media_id = se.media_id AND mf.missing_at_ms IS NULL AND mf.provisional = 0)
+		ORDER BY se.first_seen_at_ms, se.subscription_id, se.guid
+		LIMIT 1
+	`
+	duplicateEntryDownloadsSQL = `
+		SELECT se.subscription_id, se.guid, se.media_id
+		FROM subscription_entry se
+		JOIN subscription s ON s.id = se.subscription_id
+		JOIN media m ON m.id = se.media_id
+		WHERE se.download_path = ? AND se.download_path <> '' AND s.library_id = ? AND m.library_id = ? AND se.media_id <> ?
+		  AND NOT EXISTS (SELECT 1 FROM media_file f
+		    WHERE f.media_id = se.media_id AND f.missing_at_ms IS NULL AND f.provisional = 0)
+		ORDER BY se.subscription_id, se.guid
+	`
+)
+
 // subscriptionEntryMediaForPathTx returns the untrashed, still file-less
 // Media of the Library's feed entry whose recorded download path is path, or
 // "" when none is. A provisional range-cache row from streaming the entry
 // does not count as a file (CORE-3039).
 func subscriptionEntryMediaForPathTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID, path string) (MediaID, error) {
 	var mediaID MediaID
-	err := tx.QueryRowContext(ctx, `
-		SELECT se.media_id
-		FROM subscription_entry se
-		JOIN subscription s ON s.id = se.subscription_id
-		JOIN media m ON m.id = se.media_id
-		WHERE se.download_path = ? AND s.library_id = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
-		  AND NOT EXISTS (SELECT 1 FROM media_file mf
-		    WHERE mf.media_id = se.media_id AND mf.missing_at_ms IS NULL AND mf.provisional = 0)
-		ORDER BY se.first_seen_at_ms, se.subscription_id, se.guid
-		LIMIT 1
-	`, path, libraryID, libraryID).Scan(&mediaID)
+	err := tx.QueryRowContext(ctx, subscriptionEntryMediaForPathSQL, path, libraryID, libraryID).Scan(&mediaID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -4226,6 +4367,24 @@ func checkManagedAdmissionFingerprintTx(ctx context.Context, tx *sql.Tx, importe
 	return "", ValidationError("a file with the same content is already in a library")
 }
 
+// An absent tag retracts only a previously scanned year. A filename-only
+// import or a year supplied by another source retains the usual fallback.
+func clearScannedYearTx(ctx context.Context, tx *sql.Tx, id MediaID) error {
+	source, err := fieldProvenanceTx(ctx, tx, id, "year")
+	if err != nil || (source != "" && source != MutationSourceScan) {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE media SET year = NULL WHERE id = ? AND year_identified = 0 AND year IS NOT NULL`, id)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	return deleteFieldProvenanceTx(ctx, tx, id, "year")
+}
+
 // upsertMediaRowForImportTx inserts or updates the Media row for an imported
 // file. keepProbeFacts leaves an existing row's duration, container, codec and
 // frame size as they are.
@@ -4288,9 +4447,8 @@ func upsertMediaRowForImportTx(ctx context.Context, tx *sql.Tx, mediaID MediaID,
 	// keeps its recorded source and a scan write never demotes it.
 	// The title always follows the filename; summary/year record only when the
 	// import carries a value (the same empty-never-clobbers arm as the CASE). The
-	// encrypted-library plane has no provenance table (it carries no media_field
-	// side tables either) — skip it there.
-	if !encrypted {
+	// protected plane records tag provenance alongside its local fields.
+	if !encrypted || imported.TagHydrationMarker != "" {
 		if err := recordFieldProvenanceTx(ctx, tx, media.ID, "title", MutationSourceScan); err != nil {
 			return Media{}, false, err
 		}
@@ -4691,6 +4849,9 @@ func upsertMediaFilePartTx(ctx context.Context, tx *sql.Tx, file MediaFile, now 
 		ON CONFLICT(content_fingerprint) DO UPDATE SET
 		  media_id = excluded.media_id,
 		  path = excluded.path,
+		  stat_device = CASE WHEN media_file.path = excluded.path THEN media_file.stat_device ELSE 0 END,
+		  stat_inode = CASE WHEN media_file.path = excluded.path THEN media_file.stat_inode ELSE 0 END,
+		  stat_ctime_ns = CASE WHEN media_file.path = excluded.path THEN media_file.stat_ctime_ns ELSE 0 END,
 		  version_label = excluded.version_label,
 		  part_ordinal = excluded.part_ordinal,
 		  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,
@@ -4751,6 +4912,9 @@ func (s *Store) addMediaFileVersionSQL(ctx context.Context, file MediaFile, stre
 			ON CONFLICT(content_fingerprint) DO UPDATE SET
 			  media_id = excluded.media_id,
 			  path = excluded.path,
+		  stat_device = CASE WHEN media_file.path = excluded.path THEN media_file.stat_device ELSE 0 END,
+		  stat_inode = CASE WHEN media_file.path = excluded.path THEN media_file.stat_inode ELSE 0 END,
+		  stat_ctime_ns = CASE WHEN media_file.path = excluded.path THEN media_file.stat_ctime_ns ELSE 0 END,
 			  version_label = excluded.version_label,
 			  part_ordinal = excluded.part_ordinal,
 			  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,

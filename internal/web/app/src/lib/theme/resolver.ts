@@ -113,13 +113,7 @@ export function isThemeRejection(value: ResolvedTheme | ThemeRejection): value i
 // Vocabularies
 
 type KnobName =
-  | "shape"
-  | "density"
-  | "type_scale"
-  | "typeface"
-  | "motion"
-  | "material"
-  | "artwork_tint";
+  "shape" | "density" | "type_scale" | "typeface" | "motion" | "material" | "artwork_tint";
 
 /** Knob vocabularies in specification order; the first value of each is its default. */
 const KNOB_VALUES: ReadonlyArray<readonly [KnobName, readonly string[]]> = [

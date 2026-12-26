@@ -19,7 +19,7 @@ export const migrationStrings = {
     migrationWizardRunning: "Import running…",
     migrationWizardProgress: "Progress",
     migrationWizardComplete: "Import complete",
-    migrationWizardViewUnmatched: "View unmatched records in Manage",
+    migrationWizardViewUnmatched: "View unmatched records in Content",
     migrationWizardError: "Import failed. Check the job log for details.",
     migrationWizardCredentials: "Credentials",
     migrationWizardCredentialsDesc:
@@ -67,7 +67,7 @@ export const migrationStrings = {
     migrationWizardRunning: "Import en cours…",
     migrationWizardProgress: "Progression",
     migrationWizardComplete: "Import terminé",
-    migrationWizardViewUnmatched: "Voir les enregistrements non appariés dans Gérer",
+    migrationWizardViewUnmatched: "Voir les enregistrements non appariés dans Contenu",
     migrationWizardError:
       "L'import a échoué. Consultez le journal des tâches pour plus de détails.",
     migrationWizardCredentials: "Identifiants",
@@ -116,7 +116,7 @@ export const migrationStrings = {
     migrationWizardRunning: "Import läuft…",
     migrationWizardProgress: "Fortschritt",
     migrationWizardComplete: "Import abgeschlossen",
-    migrationWizardViewUnmatched: "Nicht zugeordnete Datensätze in Verwalten anzeigen",
+    migrationWizardViewUnmatched: "Nicht zugeordnete Datensätze in „Inhalte“ anzeigen",
     migrationWizardError: "Import fehlgeschlagen. Details im Job-Protokoll.",
     migrationWizardCredentials: "Zugangsdaten",
     migrationWizardCredentialsDesc:
@@ -165,7 +165,7 @@ export const migrationStrings = {
     migrationWizardRunning: "Importación en curso…",
     migrationWizardProgress: "Progreso",
     migrationWizardComplete: "Importación completa",
-    migrationWizardViewUnmatched: "Ver registros no coincidentes en Gestionar",
+    migrationWizardViewUnmatched: "Ver registros no coincidentes en Contenido",
     migrationWizardError:
       "La importación falló. Consulta el registro de trabajos para más detalles.",
     migrationWizardCredentials: "Credenciales",
@@ -214,7 +214,7 @@ export const migrationStrings = {
     migrationWizardRunning: "Importação em andamento…",
     migrationWizardProgress: "Progresso",
     migrationWizardComplete: "Importação concluída",
-    migrationWizardViewUnmatched: "Ver registros não correspondidos em Gerenciar",
+    migrationWizardViewUnmatched: "Ver registros não correspondidos em Conteúdo",
     migrationWizardError: "A importação falhou. Consulte o registro de tarefas para mais detalhes.",
     migrationWizardCredentials: "Credenciais",
     migrationWizardCredentialsDesc:

@@ -61,9 +61,19 @@ type BulkOpBatch struct {
 // before the edit (only the ones that existed). Undo clears every Edited name,
 // then re-inserts the prior Fields — so a field the edit *created* (in Edited
 // but absent from Fields) is removed, and a field it *changed* is restored.
+// Provenance holds each edited field's write source before the edit locked it at
+// the manual tier, so undo also gives back that lock state. It is null in a
+// journal written before it was recorded; those undos leave the lock.
 type bulkEditItemState struct {
-	Edited []string     `json:"edited"`
-	Fields []MediaField `json:"fields"`
+	Edited     []string                        `json:"edited"`
+	Fields     []MediaField                    `json:"fields"`
+	Provenance map[string]priorFieldProvenance `json:"provenance"`
+}
+
+// priorFieldProvenance is one media_field_provenance row before an edit.
+type priorFieldProvenance struct {
+	Source      MutationSource `json:"source"`
+	ParserOwned int            `json:"parserOwned,omitempty"`
 }
 
 const encryptedBulkEditError = "bulk editing is unavailable for encrypted media"
@@ -232,9 +242,13 @@ func (s *Store) bulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
+	provenance, err := fieldProvenanceBatchTx(ctx, tx, editIDs, editedNames)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
 	items := make([]batchItemInsert, len(editIDs))
 	for i, id := range editIDs {
-		state, err := json.Marshal(bulkEditItemState{Edited: editedNames, Fields: prior[id]})
+		state, err := json.Marshal(bulkEditItemState{Edited: editedNames, Fields: prior[id], Provenance: provenance[id]})
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
@@ -475,6 +489,23 @@ func undoBulkEditItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) error
 	for _, field := range current {
 		if edited[field.Name] {
 			if err := rejectMediaFieldValueTx(ctx, tx, item.MediaID, field); err != nil {
+				return err
+			}
+		}
+	}
+	if state.Provenance != nil {
+		for _, name := range state.Edited {
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM media_field_provenance WHERE media_id = ? AND field = ?`, item.MediaID, name); err != nil {
+				return err
+			}
+			prior, ok := state.Provenance[name]
+			if !ok {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO media_field_provenance(media_id, field, source, parser_owned) VALUES (?, ?, ?, ?)
+			`, item.MediaID, name, string(prior.Source), prior.ParserOwned); err != nil {
 				return err
 			}
 		}
@@ -801,6 +832,49 @@ func clearMediaFieldsBatchTx(ctx context.Context, tx *sql.Tx, ids []MediaID, nam
 		}
 	}
 	return nil
+}
+
+// fieldProvenanceBatchTx reads the named fields' provenance for a set of Media.
+// Every id gets a map, empty when none of the fields has a row.
+func fieldProvenanceBatchTx(ctx context.Context, tx *sql.Tx, ids []MediaID, names []string) (map[MediaID]map[string]priorFieldProvenance, error) {
+	out := make(map[MediaID]map[string]priorFieldProvenance, len(ids))
+	for _, id := range ids {
+		out[id] = map[string]priorFieldProvenance{}
+	}
+	if len(names) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(ids); start += bulkWriteChunkSize {
+		chunk := ids[start:min(start+bulkWriteChunkSize, len(ids))]
+		args := make([]any, 0, len(chunk)+len(names))
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		for _, name := range names {
+			args = append(args, name)
+		}
+		// #nosec G202 -- generated placeholders only.
+		rows, err := tx.QueryContext(ctx, `
+			SELECT media_id, field, source, parser_owned FROM media_field_provenance
+			WHERE media_id IN (`+sqlPlaceholders(len(chunk))+`) AND field IN (`+sqlPlaceholders(len(names))+`)
+		`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id MediaID
+			var name string
+			var prior priorFieldProvenance
+			if err := rows.Scan(&id, &name, &prior.Source, &prior.ParserOwned); err != nil {
+				return nil, errors.Join(err, rows.Close())
+			}
+			out[id][name] = prior
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // recordFieldProvenanceBatchTx is the batched form of recordFieldProvenanceTx:

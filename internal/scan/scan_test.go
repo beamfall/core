@@ -3197,9 +3197,10 @@ func TestScanMarksExtrasByConventionExcludedFromBrowse(t *testing.T) {
 // test cleanup, so the file-stability gate is deterministic.
 func stubNow(t *testing.T, fixed time.Time) {
 	t.Helper()
-	original := now
+	original, sleep := now, settleSleep
 	now = func() time.Time { return fixed }
-	t.Cleanup(func() { now = original })
+	settleSleep = func(context.Context, time.Duration) error { return nil }
+	t.Cleanup(func() { now, settleSleep = original, sleep })
 }
 
 // TestScanSkipsFilesModifiedWithinStabilityWindow proves the ADR-0032 §4

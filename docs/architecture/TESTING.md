@@ -290,8 +290,12 @@ and worktree. `make gate` runs its seconds-long prelude (the web E2E runner self
 controls and the pin freshness checks), then queues for the slot in `script/gate-slot.py` and
 runs when the gates that arrived before it have ended. While it waits it prints who holds the slot
 (repository, branch, head, pid, elapsed time, command) and its own place in the queue.
-`python3 script/gate-slot.py --status` shows the same from any shell, and `--no-wait` or
-`BEAMFALL_GATE_SLOT_NOWAIT=1` exits 69 with `GATE_SLOT_BUSY` instead of queueing. The queue lives
+`python3 script/gate-slot.py status` (or `--status`) lists the holder and every waiter in order,
+with how long each has held the slot or waited, and `--no-wait` or `BEAMFALL_GATE_SLOT_NOWAIT=1`
+exits 69 with `GATE_SLOT_BUSY` instead of queueing. `gate-slot.py enqueue --label core#336@6d1b8e59
+-- COMMAND` is the same as `gate-slot.py -- COMMAND` with a label that `status` and waiters show;
+`BEAMFALL_GATE_SLOT_LABEL` supplies one to a gate that takes the slot itself, such as `make gate`.
+The next caller starts on its own when the holder exits, so no one hands the slot over (CORE-4845). The queue lives
 in `~/.beamfall/gate-slot` (`BEAMFALL_GATE_SLOT_DIR` moves it). An entry counts only while its
 process is alive, checked by pid and start time, so a killed gate frees the slot with no timeout to
 tune and a slow gate is never evicted. A preflight does not queue: it prints the holder and runs.
@@ -327,6 +331,22 @@ and without a core checkout the gate says so and runs without it. beamfall-andro
 repository gate capacity inside the slot. Each proves that with its own `<repo>/script/gate_slot_test.sh`.
 `script/gate_slot_test.py` proves the order,
 the refusal, the reclaim of a dead holder and the coordinator's use of the slot.
+
+**Linux gate host.** A core gate can run on a registered Linux host instead of the Mac (CORE-4852),
+so it no longer waits behind other repositories' gates. `tools/gate/linux-host/` defines the host:
+a container image pinned to core's Go, Node, JDK, Android SDK and linter versions (`check-pins.sh`
+compares them with `go.mod` and the gate workflow), and
+`provision.sh`, which builds it on the host. Hosts are listed in `~/.beamfall/gate-hosts.json`. Each
+host has its own slot on the Mac (`gate-slot.py status --host tower`). `script/gate-host.sh run
+--host tower` gates HEAD there and returns its status: the host's steps only, never a landing
+verdict. `script/gate-host.sh route tower` (or
+`auto`) routes the worktree's `make gate`, and so `corvint-tasks gate run --gate gate`: the host
+runs `make gate-linux`, the Mac then runs the macOS-only web UI E2E smoke and the internet-exposure
+gate (it renders Docker Compose files, and the host has no Compose) in its own slot, and the
+gate passes only if both pass for HEAD's tree. The host gates commits only, so a routed gate
+refuses uncommitted changes. The host has no Docker: the tone-map and image buildability steps skip
+there when the diff cannot reach them (the Mac always runs them) and fail when it can; gate such a
+change on the Mac. Setup and limits are in [`tools/gate/linux-host/README.md`](../../tools/gate/linux-host/README.md).
 
 ## 10. Web UI E2E goldens
 

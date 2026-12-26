@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -49,6 +50,7 @@ type upnpGateway struct {
 	controlURL  string
 	serviceType string
 	localIP     netip.Addr
+	pinnedIP    netip.Addr
 	client      *http.Client
 }
 
@@ -122,6 +124,9 @@ func (g *upnpGateway) call(ctx context.Context, action string, args [][2]string)
 
 	ctx, cancel := context.WithTimeout(ctx, upnpRequestBudget)
 	defer cancel()
+	if g.pinnedIP.IsValid() {
+		ctx = context.WithValue(ctx, upnpPinnedIPKey{}, g.pinnedIP)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.controlURL, &body)
 	if err != nil {
 		return nil, err
@@ -174,34 +179,79 @@ func soapLeafValues(raw []byte) map[string]string {
 	}
 }
 
+type upnpPinnedIPKey struct{}
+
+type ssdpHit struct {
+	location  string
+	responder netip.Addr
+}
+
 // upnpDiscoverer finds an IGD with SSDP and resolves its control URL.
 type upnpDiscoverer struct {
-	search  func(ctx context.Context) ([]string, error)
-	client  *http.Client
-	localIP func(ctx context.Context, host string) (netip.Addr, error)
+	search         func(ctx context.Context) ([]ssdpHit, error)
+	client         *http.Client
+	localIP        func(ctx context.Context, host string) (netip.Addr, error)
+	defaultGateway func() (netip.Addr, bool)
+}
+
+var awsMetadataIPv6Prefix = netip.MustParsePrefix("fd00:ec2::/32")
+
+func isAllowedLANAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsValid() && ip.Zone() == "" && ip.IsPrivate() && !awsMetadataIPv6Prefix.Contains(ip)
 }
 
 func newUPnPDiscoverer() *upnpDiscoverer {
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			pinned, hasPin := ctx.Value(upnpPinnedIPKey{}).(netip.Addr)
+			d := &net.Dialer{
+				Timeout: upnpRequestBudget,
+				Control: func(_, address string, _ syscall.RawConn) error {
+					host, _, err := net.SplitHostPort(address)
+					if err != nil {
+						return fmt.Errorf("remoteaccess: upnp dial invalid address %q: %w", address, err)
+					}
+					ip, err := netip.ParseAddr(host)
+					if err != nil {
+						return fmt.Errorf("remoteaccess: upnp dial invalid IP %q: %w", host, err)
+					}
+					ip = ip.Unmap()
+					if !isAllowedLANAddr(ip) {
+						return fmt.Errorf("remoteaccess: upnp dial to non-private IP %s refused", ip)
+					}
+					if hasPin && pinned.IsValid() && ip != pinned {
+						return fmt.Errorf("remoteaccess: upnp dial to %s refused (pinned to %s)", ip, pinned)
+					}
+					return nil
+				},
+			}
+			return d.DialContext(ctx, network, addr)
+		},
+	}
 	return &upnpDiscoverer{
 		search: ssdpSearch,
 		client: &http.Client{
-			Timeout: upnpRequestBudget,
+			Timeout:   upnpRequestBudget,
+			Transport: transport,
 			// A description or control URL never legitimately redirects; a
 			// redirect could point the request off the LAN.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		localIP: localIPToward,
+		localIP:        localIPToward,
+		defaultGateway: defaultGateway,
 	}
 }
 
 func (d *upnpDiscoverer) Discover(ctx context.Context) (Gateway, error) {
-	locations, err := d.search(ctx)
+	hits, err := d.search(ctx)
 	if err != nil {
 		return nil, err
 	}
 	lastErr := ErrNoGateway
-	for _, loc := range locations {
-		gw, err := d.resolve(ctx, loc)
+	for _, hit := range hits {
+		gw, err := d.resolve(ctx, hit)
 		if err != nil {
 			lastErr = err
 			continue
@@ -211,12 +261,32 @@ func (d *upnpDiscoverer) Discover(ctx context.Context) (Gateway, error) {
 	return nil, lastErr
 }
 
-func (d *upnpDiscoverer) resolve(ctx context.Context, location string) (*upnpGateway, error) {
-	locURL, err := lanURL(location)
+func (d *upnpDiscoverer) resolve(ctx context.Context, hit ssdpHit) (*upnpGateway, error) {
+	locURL, err := lanURL(hit.location)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, locURL.String(), nil)
+	locAddr, _ := netip.ParseAddr(locURL.Hostname())
+	locAddr = locAddr.Unmap()
+	if !hit.responder.IsValid() {
+		return nil, errors.New("remoteaccess: upnp SSDP hit missing responder IP")
+	}
+	responder := hit.responder.Unmap()
+	if locAddr != responder {
+		return nil, fmt.Errorf("remoteaccess: upnp location %s does not match SSDP responder %s", locAddr, responder)
+	}
+	if d.defaultGateway == nil {
+		return nil, errors.New("remoteaccess: upnp default gateway unavailable")
+	}
+	gw, ok := d.defaultGateway()
+	if !ok || !gw.IsValid() {
+		return nil, errors.New("remoteaccess: upnp default gateway unavailable")
+	}
+	if responder != gw.Unmap() {
+		return nil, fmt.Errorf("remoteaccess: upnp responder %s does not match default gateway %s", responder, gw.Unmap())
+	}
+	reqCtx := context.WithValue(ctx, upnpPinnedIPKey{}, locAddr)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, locURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -253,11 +323,16 @@ func (d *upnpDiscoverer) resolve(ctx context.Context, location string) (*upnpGat
 	if err != nil {
 		return nil, err
 	}
+	ctrlAddr, _ := netip.ParseAddr(controlURL.Hostname())
+	ctrlAddr = ctrlAddr.Unmap()
+	if ctrlAddr != locAddr {
+		return nil, fmt.Errorf("remoteaccess: upnp controlURL %s does not match pinned responder %s", ctrlAddr, locAddr)
+	}
 	local, err := d.localIP(ctx, controlURL.Hostname())
 	if err != nil {
 		return nil, err
 	}
-	return &upnpGateway{controlURL: controlURL.String(), serviceType: serviceType, localIP: local, client: d.client}, nil
+	return &upnpGateway{controlURL: controlURL.String(), serviceType: serviceType, localIP: local, pinnedIP: locAddr, client: d.client}, nil
 }
 
 // upnpDevice is the recursive device tree of an IGD description.
@@ -300,27 +375,34 @@ func findWANService(raw []byte) (serviceType, controlURL string, err error) {
 	return "", "", fmt.Errorf("%w: upnp device has no WAN connection service", ErrNoGateway)
 }
 
-// lanURL accepts only http URLs whose host is a private or link-local IP
-// literal: SSDP answers are unauthenticated, so a spoofed LOCATION must not
-// make the server fetch an arbitrary host.
+// lanURL accepts only http URLs whose host is a private IP literal without
+// userinfo: SSDP answers are unauthenticated, so a spoofed LOCATION must not
+// make the server fetch an arbitrary host or link-local IMDS (169.254.0.0/16).
 func lanURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return nil, fmt.Errorf("remoteaccess: upnp url: %w", err)
 	}
+	if u.User != nil {
+		return nil, errors.New("remoteaccess: upnp url must not carry userinfo")
+	}
 	if u.Scheme != "http" {
 		return nil, fmt.Errorf("remoteaccess: upnp url scheme %q is not http", u.Scheme)
 	}
 	addr, err := netip.ParseAddr(u.Hostname())
-	if err != nil || (!addr.IsPrivate() && !addr.IsLinkLocalUnicast()) {
+	if err != nil {
+		return nil, fmt.Errorf("remoteaccess: upnp url host %q is not a LAN address", u.Hostname())
+	}
+	addr = addr.Unmap()
+	if !isAllowedLANAddr(addr) {
 		return nil, fmt.Errorf("remoteaccess: upnp url host %q is not a LAN address", u.Hostname())
 	}
 	return u, nil
 }
 
 // ssdpSearch multicasts M-SEARCH for an IGD and collects LOCATION headers
-// until the wait ends.
-func ssdpSearch(ctx context.Context) ([]string, error) {
+// paired with their UDP responder IP until the wait ends.
+func ssdpSearch(ctx context.Context) ([]ssdpHit, error) {
 	conn, err := net.ListenUDP("udp4", nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: ssdp: %v", ErrNoGateway, err)
@@ -343,23 +425,42 @@ func ssdpSearch(ctx context.Context) ([]string, error) {
 	_ = conn.SetReadDeadline(deadline)
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
 	defer stop()
-	var locations []string
-	seen := map[string]bool{}
+	type ssdpKey struct {
+		responder netip.Addr
+		loc       string
+	}
+	var hits []ssdpHit
+	seen := map[ssdpKey]bool{}
 	buf := make([]byte, 2048)
 	for {
-		n, _, err := conn.ReadFrom(buf)
+		n, src, err := conn.ReadFrom(buf)
 		if err != nil {
 			break
 		}
-		if loc := ssdpLocation(buf[:n]); loc != "" && !seen[loc] {
-			seen[loc] = true
-			locations = append(locations, loc)
+		udpAddr, ok := src.(*net.UDPAddr)
+		if !ok {
+			continue
+		}
+		responder, ok := netip.AddrFromSlice(udpAddr.IP)
+		if !ok {
+			continue
+		}
+		responder = responder.Unmap()
+		if !isAllowedLANAddr(responder) {
+			continue
+		}
+		if loc := ssdpLocation(buf[:n]); loc != "" {
+			key := ssdpKey{responder: responder, loc: loc}
+			if !seen[key] {
+				seen[key] = true
+				hits = append(hits, ssdpHit{location: loc, responder: responder})
+			}
 		}
 	}
-	if len(locations) == 0 {
+	if len(hits) == 0 {
 		return nil, ErrNoGateway
 	}
-	return locations, nil
+	return hits, nil
 }
 
 // ssdpLocation extracts LOCATION from an SSDP response for an IGD search.

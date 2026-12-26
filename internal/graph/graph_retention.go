@@ -67,7 +67,7 @@ func (h *Handler) retentionRules(ctx context.Context, _ auth.Scope, _ request) (
 }
 
 // createRetentionRule builds a rule and mints its leaving-soon Smart Collection.
-// Admin-Session-gated. Autonomous retention is disabled when Trash is off
+// The rule is enabled unless the caller passes enabled: false. Admin-Session-gated. Autonomous retention is disabled when Trash is off
 // (invariant #6); the store's validateRetentionRule enforces this.
 func (h *Handler) createRetentionRule(ctx context.Context, _ auth.Scope, req request) (RetentionRuleInfo, error) {
 	v := newVars(req)
@@ -76,7 +76,7 @@ func (h *Handler) createRetentionRule(ctx context.Context, _ auth.Scope, req req
 	targetLibraryID, _ := v.String("targetLibraryID")
 	graceDays, hasGrace := v.Number("graceDays")
 	revealedAtAuthoring, _ := v.Bool("revealedAtAuthoring")
-	enabled, _ := v.Bool("enabled")
+	enabled, hasEnabled := v.Bool("enabled")
 	if err := v.Err(); err != nil {
 		return RetentionRuleInfo{}, err
 	}
@@ -92,6 +92,9 @@ func (h *Handler) createRetentionRule(ctx context.Context, _ auth.Scope, req req
 	grace := 7
 	if hasGrace {
 		grace = int(graceDays)
+	}
+	if !hasEnabled {
+		enabled = true
 	}
 	rule, err := h.store.CreateRetentionRule(ctx, store.RetentionRule{
 		Name:                name,

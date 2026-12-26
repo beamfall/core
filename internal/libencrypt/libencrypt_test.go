@@ -1005,3 +1005,35 @@ func assertFileTreeLacksBytes(t *testing.T, root, label string, needle []byte, a
 // matrix lives in atrest_v2_test.go). Every object in these flows shares it;
 // cross-object safety still holds because each v2 object gets a unique salt.
 var testObj = MediaObjectContext(testLib, "sha256:test-fixture")
+
+func TestPassphraseDEKRejectsOutOfBoundsArgon2Params(t *testing.T) {
+	salt := make([]byte, saltLen)
+	valid := keyBundle{
+		DEKUnderPassphrase: []byte("wrapped"),
+		PassphraseSalt:     salt,
+		Argon2Time:         1,
+		Argon2Memory:       8,
+		Argon2Threads:      1,
+		Argon2KeyLen:       dekLen,
+	}
+	cases := []struct {
+		name   string
+		mutate func(*keyBundle)
+	}{
+		{"time too high", func(b *keyBundle) { b.Argon2Time = pinMaxArgon2Time + 1 }},
+		{"memory too high", func(b *keyBundle) { b.Argon2Memory = pinMaxArgon2Memory + 1 }},
+		{"threads too high", func(b *keyBundle) { b.Argon2Threads = pinMaxArgon2Threads + 1 }},
+		{"memory below 8*threads", func(b *keyBundle) { b.Argon2Threads = 4; b.Argon2Memory = 16 }},
+		{"wrong keylen", func(b *keyBundle) { b.Argon2KeyLen = 16 }},
+		{"wrong salt length", func(b *keyBundle) { b.PassphraseSalt = []byte("short") }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := valid
+			tc.mutate(&b)
+			if _, err := passphraseDEK(b, "secret"); err == nil {
+				t.Fatal("passphraseDEK accepted out-of-bounds Argon2id parameters, want error")
+			}
+		})
+	}
+}

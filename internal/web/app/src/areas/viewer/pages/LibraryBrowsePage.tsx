@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { PageContainer } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -35,17 +35,19 @@ import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryD
 import { LibraryLetterRail } from "../components/LibraryLetterRail";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { MediaItemCard } from "../components/MediaItemCard";
+import { PhotoCullSession } from "../components/PhotoCullSession";
 import { PosterSizeControl } from "../components/PosterSizeControl";
 import { LETTER_RAIL_MIN_ITEMS, useLetterJump } from "../components/useLetterJump";
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
+import { VideoClickSelect } from "../components/VideoClickSelect";
 import { ViewerActions } from "../components/ViewerActions";
+import { trimPages } from "../lib/browseWindow";
 import { repeatedTitles, showsYear } from "../lib/cardTitles";
 import { isKaraokeLibrary } from "../lib/karaoke";
 import {
   browseFollowsEngagement,
   browseStateParams,
   DEFAULT_BROWSE_STATE,
-  fetchLibraryItems,
   isAudioOnly,
   LIBRARY_BROWSE_PAGE,
   type LibraryBrowseState,
@@ -59,9 +61,24 @@ import {
   TIMELINE_BROWSE_STATE,
 } from "../lib/libraryBrowse";
 import { LIBRARY_VIEW_PARAM } from "../lib/libraryViews";
+import {
+  clickQueue,
+  isVideoItem,
+  playsOnClick,
+  readVideoClick,
+  writeVideoClick,
+} from "../lib/libraryWatch";
 import { mediaPath } from "../lib/mediaAddress";
+import { offersCulling } from "../lib/photoCull";
 import { startPlayQueue } from "../lib/playQueue";
+import { readLibraryPage } from "../lib/sourceCatalog";
 import { useTimelineField } from "../lib/timeline";
+import { useLibraryChoice } from "../lib/useLibraryChoice";
+import {
+  RequestedSearchParamsProvider,
+  useRequestedSearchParams,
+} from "../lib/useRequestedSearchParams";
+import { type VideoOffsets, videoGrid } from "../lib/videoCopies";
 import { navTitleState, type PlayQueueItem, playQueueOf } from "../lib/watchQueue";
 import { LibraryViews } from "./LibraryViews";
 
@@ -112,20 +129,21 @@ export function LibraryBrowsePage() {
   }
   const { libraryID } = node;
   return (
-    <LibraryViews
-      key={libraryID}
-      libraryID={libraryID}
-      nodeID={node.id}
-      title={node.title}
-      media={(switcher) => (
-        <LibraryBrowse
-          libraryID={libraryID}
-          nodeID={node.id}
-          title={node.title}
-          switcher={switcher}
-        />
-      )}
-    />
+    <RequestedSearchParamsProvider key={libraryID}>
+      <LibraryViews
+        libraryID={libraryID}
+        nodeID={node.id}
+        title={node.title}
+        media={(switcher) => (
+          <LibraryBrowse
+            libraryID={libraryID}
+            nodeID={node.id}
+            title={node.title}
+            switcher={switcher}
+          />
+        )}
+      />
+    </RequestedSearchParamsProvider>
   );
 }
 
@@ -145,27 +163,43 @@ function LibraryBrowse({
   const displayLocale = useDisplayLocale();
   const navigate = useNavigate();
   const identity = useViewerIdentity();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { session } = useSession();
+  const { searchParams, requestedParams, requestParams } = useRequestedSearchParams();
   // A Library with a date to lay out (photos) opens on its Timeline, newest
   // first (CORE-2985); that default stays out of the URL like any other.
   const timelineField = useTimelineField(libraryID);
+  const { manifest } = useSession();
+  const plugin = manifest?.libraries?.find((l) => l.id === libraryID)?.pluginID;
+  const gallery = plugin === "photos";
   const defaults = timelineField ? TIMELINE_BROWSE_STATE : DEFAULT_BROWSE_STATE;
   const state = useMemo(() => parseBrowseState(searchParams, defaults), [searchParams, defaults]);
+  const requested = useMemo(
+    () => parseBrowseState(requestedParams, defaults),
+    [requestedParams, defaults],
+  );
   const stateKey = browseStateParams(state, defaults).toString();
   const heading = displayString(title, displayLocale);
 
   const [viewMode, chooseViewMode] = useLibraryViewMode(libraryID);
+  const [chosenClick, chooseVideoClick] = useLibraryChoice(
+    libraryID,
+    readVideoClick,
+    writeVideoClick,
+  );
+  // A photo gallery's videos are clips of its viewer, so it has no choice to make.
+  const videoClick = gallery ? null : chosenClick;
 
   const [total, setTotal] = useState<number | null>(null);
   const [facets, setFacets] = useState<LibraryItemsFacets>(EMPTY_FACETS);
-  const [letters, setLetters] = useState<LibraryItemsLetter[]>([]);
-  const [dates, setDates] = useState<LibraryItemsDate[]>([]);
+  const [rawLetters, setLetters] = useState<LibraryItemsLetter[]>([]);
+  const [rawDates, setDates] = useState<LibraryItemsDate[]>([]);
   const [failed, setFailed] = useState(false);
   const [starting, setStarting] = useState(false);
   const [refetching, setRefetching] = useState(false);
   // Pages arrive out of order as the window moves; the map is keyed by page
   // index and `loadedTick` re-renders when one lands.
   const pagesRef = useRef(new Map<number, SourceItem[]>());
+  const duplicateOffsets = useRef<VideoOffsets | undefined>(undefined);
   const pendingRef = useRef(new Set<number>());
   const pendingResetRef = useRef(false);
   const generationRef = useRef(0);
@@ -176,8 +210,12 @@ function LibraryBrowse({
   const [retryTick, setRetryTick] = useState(0);
   const showInitialSkeleton = useDelayedLoading(total === null && !failed);
 
+  const visiblePages = useRef({ first: 0, last: 0 });
   const applyPage = useCallback((pageIndex: number, page: LibraryItemsPage) => {
+    const { first, last } = visiblePages.current;
+    if (pageIndex !== 0 && (pageIndex < first - 1 || pageIndex > last + 1)) return;
     pagesRef.current.set(pageIndex, page.items);
+    if (pageIndex !== 0) trimPages(pagesRef.current, first, last);
     setAudioOnly((decided) => decided ?? (page.items.length > 0 ? isAudioOnly(page.items) : null));
     setTotal(page.total);
     if (pageIndex === 0) {
@@ -199,7 +237,7 @@ function LibraryBrowse({
       }
       const generation = generationRef.current;
       pendingRef.current.add(pageIndex);
-      fetchLibraryItems({
+      readLibraryPage({
         libraryID,
         state,
         timelineField,
@@ -211,6 +249,7 @@ function LibraryBrowse({
           pendingRef.current.delete(pageIndex);
           if (pendingResetRef.current && pageIndex === 0) {
             pagesRef.current = new Map();
+            duplicateOffsets.current = undefined;
             pendingResetRef.current = false;
             setRefetching(false);
           }
@@ -259,6 +298,9 @@ function LibraryBrowse({
   const recoveryEpoch = useServerRecoveryEpoch();
   const seenRecoveryEpochRef = useRef(recoveryEpoch);
   const [refreshTick, setRefreshTick] = useState(0);
+  // The last refresh came from an engagement change alone, so the culling session can keep its
+  // photos when that change was only the echo of its own rating write.
+  const [refreshEngagementOnly, setRefreshEngagementOnly] = useState(false);
   // Turning Hide watched on or off changes what a read with no watch filter
   // returns, so that read starts over too.
   const hideWatched = useHideWatched();
@@ -269,12 +311,9 @@ function LibraryBrowse({
   const followsEngagement = browseFollowsEngagement(state, hideWatched.on === true);
   useEffect(() => {
     const toggled = seenHideRef.current !== hideWatched.version;
-    const hid = hiddenKeyMoved(
-      seenHiddenKeyRef,
-      hiddenKey,
-      seenEpochRef.current !== engagementEpoch,
-    );
-    if (seenEpochRef.current === engagementEpoch && !toggled && !hid) return;
+    const epochMoved = seenEpochRef.current !== engagementEpoch;
+    const hid = hiddenKeyMoved(seenHiddenKeyRef, hiddenKey, epochMoved);
+    if (!epochMoved && !toggled && !hid) return;
     seenEpochRef.current = engagementEpoch;
     seenHideRef.current = hideWatched.version;
     if (!followsEngagement && !hid && !(toggled && unfiltered)) {
@@ -284,7 +323,7 @@ function LibraryBrowse({
       const generation = generationRef.current;
       const pageIndexes = new Set([...pagesRef.current.keys(), ...pendingRef.current]);
       for (const pageIndex of pageIndexes) {
-        fetchLibraryItems({
+        readLibraryPage({
           libraryID,
           state,
           timelineField,
@@ -307,9 +346,11 @@ function LibraryBrowse({
     }
     generationRef.current += 1;
     pagesRef.current = new Map();
+    duplicateOffsets.current = undefined;
     pendingRef.current = new Set();
     // The first page carries the count, so an empty result can gain an item.
     loadPage(0);
+    setRefreshEngagementOnly(epochMoved && !toggled && !hid);
     setRefreshTick((tick) => tick + 1);
   }, [engagementEpoch, hideWatched.version, hiddenKey, followsEngagement, unfiltered, loadPage]);
 
@@ -319,13 +360,24 @@ function LibraryBrowse({
     if (!failed) return;
     generationRef.current += 1;
     pagesRef.current = new Map();
+    duplicateOffsets.current = undefined;
     pendingRef.current = new Set();
     setFailed(false);
     loadPage(0);
+    setRefreshEngagementOnly(false);
     setRefreshTick((tick) => tick + 1);
   }, [recoveryEpoch, failed, loadPage]);
 
-  const itemCount = total ?? 0;
+  const grid = useMemo(
+    () => videoGrid(pagesRef.current, LIBRARY_BROWSE_PAGE, duplicateOffsets.current),
+    [loadedTick],
+  );
+  useEffect(() => {
+    duplicateOffsets.current = grid.offsets;
+  }, [grid]);
+  const letters = useMemo(() => grid.rail(rawLetters), [grid, rawLetters]);
+  const dates = useMemo(() => grid.rail(rawDates), [grid, rawDates]);
+  const itemCount = Math.max(0, (total ?? 0) - grid.removed);
   const listRef = useRef<HTMLUListElement | null>(null);
   // The list and table views draw one item per row.
   const rowColumns = viewMode === "list" || viewMode === "table" ? 1 : undefined;
@@ -344,11 +396,13 @@ function LibraryBrowse({
 
   useEffect(() => {
     if (end <= start) return;
-    const first = Math.floor(start / LIBRARY_BROWSE_PAGE);
-    const last = Math.floor((end - 1) / LIBRARY_BROWSE_PAGE);
+    const first = Math.floor(grid.raw(start) / LIBRARY_BROWSE_PAGE);
+    const last = Math.floor(grid.raw(end - 1) / LIBRARY_BROWSE_PAGE);
+    visiblePages.current = { first, last };
+    trimPages(pagesRef.current, first, last);
     for (let pageIndex = first; pageIndex <= last; pageIndex += 1) loadPage(pageIndex);
     // refreshTick re-runs this after an engagement change emptied the cache.
-  }, [start, end, loadPage, refreshTick]);
+  }, [start, end, loadPage, refreshTick, grid]);
 
   const showLetterRail =
     state.sort === "title" && letters.length > 0 && itemCount > LETTER_RAIL_MIN_ITEMS;
@@ -357,9 +411,7 @@ function LibraryBrowse({
     letters,
     enabled: showLetterRail,
     columns: rowColumns,
-    titleAt: (index) =>
-      pagesRef.current.get(Math.floor(index / LIBRARY_BROWSE_PAGE))?.[index % LIBRARY_BROWSE_PAGE]
-        ?.title,
+    titleAt: (index) => grid.at(index)?.title,
     loadedTick,
     resultKey: `${stateKey}:${retryTick}`,
   });
@@ -387,10 +439,10 @@ function LibraryBrowse({
   );
 
   function update(patch: Partial<LibraryBrowseState>) {
-    const params = browseStateParams({ ...state, ...patch }, defaults);
-    const view = searchParams.get(LIBRARY_VIEW_PARAM);
+    const params = browseStateParams({ ...requested, ...patch }, defaults);
+    const view = requestedParams.get(LIBRARY_VIEW_PARAM);
     if (view) params.set(LIBRARY_VIEW_PARAM, view);
-    startTransition(() => setSearchParams(params, { replace: true }));
+    requestParams(params);
   }
 
   // Leaving the page, or changing library, drops a Play all still loading:
@@ -425,8 +477,12 @@ function LibraryBrowse({
   // A card hands the player the loaded items around it as its queue
   // (CORE-1143): the run of contiguous loaded pages, so Previous and Next
   // never skip over a page that has not arrived yet.
-  const runQueues = new Map<number, PlayQueueItem[]>();
-  const queueForPage = (pageIndex: number): PlayQueueItem[] => {
+  interface RunQueue {
+    all: PlayQueueItem[];
+    videos: PlayQueueItem[];
+  }
+  const runQueues = new Map<number, RunQueue>();
+  const queueForPage = (pageIndex: number): RunQueue => {
     const known = runQueues.get(pageIndex);
     if (known) return known;
     const pages = pagesRef.current;
@@ -435,8 +491,13 @@ function LibraryBrowse({
     let last = pageIndex;
     while (pages.has(last + 1)) last += 1;
     const items: SourceItem[] = [];
-    for (let p = first; p <= last; p += 1) items.push(...(pages.get(p) ?? []));
-    const queue = playQueueOf(items);
+    for (let p = first; p <= last; p += 1) {
+      pages.get(p)?.forEach((_, i) => {
+        const card = grid.cards.get(p * LIBRARY_BROWSE_PAGE + i);
+        if (card) items.push(card);
+      });
+    }
+    const queue = { all: playQueueOf(items), videos: playQueueOf(items.filter(isVideoItem)) };
     for (let p = first; p <= last; p += 1) runQueues.set(p, queue);
     return queue;
   };
@@ -449,20 +510,43 @@ function LibraryBrowse({
     [deferredLoadedTick],
   );
   const repeated = useMemo(() => repeatedTitles(loadedItems), [loadedItems]);
+  // Sticky per Library, so the control does not come and go as filters reload pages.
+  const [videoLibraryID, setVideoLibraryID] = useState("");
+  const listsVideo = loadedItems.some(isVideoItem);
+  useEffect(() => {
+    if (listsVideo) setVideoLibraryID(libraryID);
+  }, [listsVideo, libraryID]);
+  const clickOffered = !gallery && videoLibraryID === libraryID;
+
+  // Photo culling (CORE-4759) is a mode of a photo gallery's grid, off by default. It needs a
+  // Profile-bound session, since flags are kept per Profile.
+  // Whether the gallery lists photos sticks once seen, so a page reload under an engagement
+  // change (which empties the loaded pages) does not end a culling session.
+  const cullProfileID = session?.profileID ?? "";
+  const [listsPhotos, setListsPhotos] = useState(false);
+  const pageListsPhotos = offersCulling(loadedItems);
+  useEffect(() => {
+    if (pageListsPhotos) setListsPhotos(true);
+  }, [pageListsPhotos]);
+  const cullOffered =
+    !!cullProfileID && (viewMode === "thumbnail" || viewMode === "poster") && listsPhotos;
+  const [culling, setCulling] = useState(false);
+  const cullingOn = culling && cullOffered;
+
   const cells = [];
   for (let index = start; index < end; index += 1) {
-    const pageIndex = Math.floor(index / LIBRARY_BROWSE_PAGE);
-    const page = pagesRef.current.get(pageIndex);
-    const item = page?.[index % LIBRARY_BROWSE_PAGE];
+    const pageIndex = Math.floor(grid.raw(index) / LIBRARY_BROWSE_PAGE);
+    const item = grid.at(index);
+    const queues = item && queueForPage(pageIndex);
     cells.push(
-      item ? (
+      item && queues ? (
         <MediaItemCard
           key={item.id}
           item={item}
-          queue={queueForPage(pageIndex)}
+          queue={clickQueue(item, videoClick, queues.all, queues.videos)}
           posInSet={index + 1}
           setSize={itemCount}
-          playOnActivate={viewMode === "list"}
+          playOnActivate={playsOnClick(item, videoClick, viewMode === "list")}
           showYear={showsYear(item, repeated)}
           display={viewMode}
           priority={index < 6}
@@ -487,28 +571,39 @@ function LibraryBrowse({
                   ? failed
                     ? ""
                     : t("loading")
-                  : t("libraryBrowseCount", { count: total })}
+                  : t("libraryBrowseCount", { count: itemCount })}
               </p>
               <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
-                <Button disabled={!itemCount || starting} onClick={() => void play(false)}>
+                {gallery && (
+                  <SlideshowButton source={{ kind: "all-items", libraryID }} items={loadedItems} />
+                )}
+                <Button
+                  variant={gallery ? "outline" : "default"}
+                  disabled={!itemCount || starting}
+                  onClick={() => void play(false)}
+                >
                   <Play aria-hidden fill="currentColor" />
                   {t("libraryBrowsePlayAll")}
                 </Button>
-                <Button
-                  variant="outline"
-                  disabled={!itemCount || starting}
-                  onClick={() => void play(true)}
-                >
-                  <Shuffle aria-hidden />
-                  {t("libraryBrowseShuffle")}
-                </Button>
-                <SlideshowButton source={{ kind: "all-items", libraryID }} items={loadedItems} />
+                {plugin !== "audiobook" && (
+                  <Button
+                    variant="outline"
+                    disabled={!itemCount || starting}
+                    onClick={() => void play(true)}
+                  >
+                    <Shuffle aria-hidden />
+                    {t("libraryBrowseShuffle")}
+                  </Button>
+                )}
+                {!gallery && (
+                  <SlideshowButton source={{ kind: "all-items", libraryID }} items={loadedItems} />
+                )}
               </div>
             </>
           }
         />
         <LibraryBrowseToolbar
-          state={state}
+          state={requested}
           facets={facets}
           audioOnly={audioOnly}
           onUpdate={update}
@@ -519,14 +614,44 @@ function LibraryBrowse({
             <>
               {/* App-wide (CORE-2893), so offered in every view mode; List sizes its thumbnails by it too. */}
               <PosterSizeControl />
+              {clickOffered && (
+                <VideoClickSelect
+                  value={videoClick ?? (viewMode === "list" ? "play" : "details")}
+                  onChange={chooseVideoClick}
+                />
+              )}
               <LibraryDisplayToggle
                 mode={viewMode}
                 onChange={(next) => startTransition(() => chooseViewMode(next))}
               />
               <HideWatchedToggle />
+              {cullOffered && (
+                <Button
+                  variant="outline"
+                  aria-pressed={cullingOn}
+                  onClick={() => setCulling((on) => !on)}
+                >
+                  {t("photoCullModeToggle")}
+                </Button>
+              )}
             </>
           }
         />
+
+        {cullingOn && (
+          <PhotoCullSession
+            key={`${identity}|${libraryID}`}
+            libraryID={libraryID}
+            request={{ state, timelineField }}
+            queryKey={stateKey}
+            profileID={cullProfileID}
+            revealed={session?.revealed === true}
+            engagementEpoch={engagementEpoch}
+            membershipEpoch={refreshTick}
+            membershipEngagementOnly={refreshEngagementOnly}
+            onExit={() => setCulling(false)}
+          />
+        )}
 
         {failed && (
           <div role="alert" className="bf-empty flex flex-col gap-3">
@@ -546,9 +671,10 @@ function LibraryBrowse({
           </div>
         )}
 
-        <div className="flex items-start gap-2">
+        <div className="flex items-start gap-2" hidden={cullingOn}>
           <ul
             ref={listRef}
+            data-gallery={gallery || undefined}
             aria-label={heading}
             aria-busy={total === null || refetching}
             className={`min-w-0 flex-1 transition-opacity ${libraryViewClass(viewMode)}${refetching ? " opacity-60" : ""}`}

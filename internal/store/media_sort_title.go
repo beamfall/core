@@ -81,13 +81,17 @@ func (s *Store) MediaSortTitle(ctx context.Context, id MediaID, filter LibraryFi
 	return sortTitle, err
 }
 
+// librarySortTitlesSQL reads the sort titles, usually few, before the Media.
+// CROSS JOIN keeps that order: left to choose, SQLite reads every Media.
+const librarySortTitlesSQL = `
+	SELECT s.media_id, s.sort_title FROM media_sort_title s
+	CROSS JOIN media m ON m.id = s.media_id
+	WHERE m.library_id = ?`
+
 // librarySortTitles adds the sort titles set on one catalog-plane Library's
 // items to out, keyed by Media ID.
 func librarySortTitles(ctx context.Context, reader *sql.DB, libraryID LibraryID, out map[MediaID]string) error {
-	rows, err := reader.QueryContext(ctx, `
-		SELECT s.media_id, s.sort_title FROM media_sort_title s
-		JOIN media m ON m.id = s.media_id
-		WHERE m.library_id = ?`, libraryID)
+	rows, err := reader.QueryContext(ctx, librarySortTitlesSQL, libraryID)
 	if err != nil {
 		return err
 	}

@@ -57,3 +57,20 @@ func TestParseNotesNeedsAscendingPair(t *testing.T) {
 		t.Fatalf("invalid stamp should be skipped: %+v", got)
 	}
 }
+
+// Notes that count minutes past the hour go on past 99 of them.
+func TestParseNotesKeepsMinutesPastNinetyNine(t *testing.T) {
+	got := ParseNotes("00:00 Intro\n62:30 Interview\n99:59 Break\n104:05 Questions\n(121:40) - Close")
+	want := []Chapter{
+		{Title: "Intro"}, {Title: "Interview", StartSeconds: 3750}, {Title: "Break", StartSeconds: 5999},
+		{Title: "Questions", StartSeconds: 6245}, {Title: "Close", StartSeconds: 7300},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("chapters = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("chapter %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}

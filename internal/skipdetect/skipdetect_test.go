@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -287,6 +288,55 @@ func TestChapterImportEmitsDetected(t *testing.T) {
 	}
 }
 
+// TestChapterTitleCuesAreWordBounded keeps ordinary chapter names, which only
+// contain a cue inside a longer word, from becoming auto-skipped segments.
+func TestChapterTitleCuesAreWordBounded(t *testing.T) {
+	for title, want := range map[string]string{
+		"Recap": "recap", "Previously on...": "recap",
+		"Intro": "intro", "Intro2": "intro", "Introduction": "intro", "Introducción": "intro", "Introduccio\u0301n": "intro", "Introdução": "intro", "Introduc\u0327a\u0303o": "intro", "OPENING": "intro", "Opening Credits": "intro", "Main Theme": "intro",
+		"End Credits": "credits", "end_credits": "credits", "EndCredits": "credits", "Credits": "credits", "Ending": "credits",
+		"Defending the Bridge": "", "Sending for Help": "", "A Happy Spending Spree": "", "Introducing Ada": "",
+		"Reopening the Case": "", "The Recapture": "", "Chapter 1": "", "": "",
+	} {
+		if got := kindFromChapterTitle(title); got != want {
+			t.Errorf("kindFromChapterTitle(%q) = %q, want %q", title, got, want)
+		}
+	}
+}
+
+// TestChapterImportDropsSegmentsNoLongerNamed: a segment imported from a title
+// that names no segment goes on the next sweep; the ones still named stay.
+func TestChapterImportDropsSegmentsNoLongerNamed(t *testing.T) {
+	st := storetest.Open(t)
+	media, path := seedVideo(t, st, "library-local", "stale-chapter", 1800)
+	enable(t, st, "library-local")
+	ctx := context.Background()
+	if err := st.ReplaceDetectedMarkers(ctx, media.ID, MethodChapterImport, []store.Marker{{Title: "Defending the Bridge", StartSeconds: 600}}, serverFilter, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ReplaceDetectedSegment(ctx, media.ID, "credits", 600, 900, MethodChapterImport, 1, store.FlavorNone, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	det := &fakeDetector{chaptersByPath: map[string][]ffmpeg.Chapter{path: {
+		{StartSeconds: 0, EndSeconds: 60, Title: "Intro"},
+		{StartSeconds: 600, EndSeconds: 900, Title: "Defending the Bridge"},
+	}}}
+	svc := &Service{store: st, detector: det, now: fixedClock()}
+	if err := svc.DetectForMedia(ctx, media.ID); err != nil {
+		t.Fatalf("DetectForMedia: %v", err)
+	}
+	markers := markersOf(t, st, media.ID)
+	if credits, ok := segmentOfKind(markers, "credits"); ok {
+		t.Fatalf("credits = %+v, want none", credits)
+	}
+	if _, ok := segmentOfKind(markers, "intro"); !ok {
+		t.Fatal("the named intro is missing")
+	}
+	if !slices.ContainsFunc(markers, func(m store.Marker) bool { return m.SegmentKind == "" && m.Title == "Defending the Bridge" }) {
+		t.Fatalf("markers = %+v, want the navigation chapter kept", markers)
+	}
+}
+
 // TestDefaultOffNoDetection verifies the per-Library toggle default-off: with
 // the Library never opted in, no detection runs and no segment is written.
 func TestDefaultOffNoDetection(t *testing.T) {
@@ -520,6 +570,57 @@ func TestFingerprintSharedCreditsUsesTailAndInvalidatesOldHeadResult(t *testing.
 	}
 	if det.tailCalls != 2 {
 		t.Fatalf("tail calls = %d, want self+sibling", det.tailCalls)
+	}
+}
+
+// A titled chapter states the segment; a shared-audio guess for the same kind
+// must not replace it, while a kind the chapters do not name is still detected.
+func TestFingerprintDoesNotReplaceChapterSegments(t *testing.T) {
+	st := storetest.Open(t)
+	a, pathA := seedVideo(t, st, "library-local", "both-a", 1800)
+	b, pathB := seedVideo(t, st, "library-local", "both-b", 1800)
+	enable(t, st, "library-local")
+	linkOrderedContainer(t, st, "library-local", "container-both", a.ID, b.ID)
+	det := &fakeDetector{
+		chaptersByPath: map[string][]ffmpeg.Chapter{pathA: {{StartSeconds: 5, EndSeconds: 65, Title: "Intro"}}},
+		fingerprintByPath: map[string][]float64{
+			pathA: append(repeat(0.5, 40), repeat(0.1, 140)...),
+			pathB: append(repeat(0.5, 40), repeat(0.9, 140)...),
+		},
+		tailByPath: map[string][]float64{
+			pathA: append(repeat(0.1, fingerprintTailWindows-45), repeat(0.7, 45)...),
+			pathB: append(repeat(0.9, fingerprintTailWindows-45), repeat(0.7, 45)...),
+		},
+	}
+	svc := &Service{store: st, detector: det, now: fixedClock()}
+	for range 2 {
+		if err := svc.DetectForMedia(context.Background(), a.ID); err != nil {
+			t.Fatalf("DetectForMedia: %v", err)
+		}
+		markers := markersOf(t, st, a.ID)
+		intro, ok := segmentOfKind(markers, "intro")
+		if !ok || intro.Method != MethodChapterImport || intro.StartSeconds != 5 || intro.EndSeconds == nil || *intro.EndSeconds != 65 {
+			t.Fatalf("intro = %+v, want the chapter's [5,65]", intro)
+		}
+		if credits, ok := segmentOfKind(markers, "credits"); !ok || credits.Method != MethodFingerprint {
+			t.Fatalf("credits = %+v, want the fingerprint match", credits)
+		}
+	}
+
+	// The other way round: credits named by a chapter, the intro only heard.
+	det.chaptersByPath[pathA] = []ffmpeg.Chapter{{StartSeconds: 1700, EndSeconds: 1790, Title: "End Credits"}}
+	if err := st.ReplaceDetectedMarkers(context.Background(), a.ID, MethodChapterImport, nil, serverFilter, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DetectForMedia(context.Background(), a.ID); err != nil {
+		t.Fatalf("DetectForMedia: %v", err)
+	}
+	markers := markersOf(t, st, a.ID)
+	if credits, ok := segmentOfKind(markers, "credits"); !ok || credits.Method != MethodChapterImport || credits.StartSeconds != 1700 {
+		t.Fatalf("credits = %+v, want the chapter's [1700,1790]", credits)
+	}
+	if intro, ok := segmentOfKind(markers, "intro"); !ok || intro.Method != MethodFingerprint {
+		t.Fatalf("intro = %+v, want the fingerprint match", intro)
 	}
 }
 

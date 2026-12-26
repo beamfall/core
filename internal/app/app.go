@@ -97,13 +97,16 @@ type integrationActionRunnerHolder struct {
 }
 
 type App struct {
-	cfg   config.Config
-	store *store.Store
+	origins *nodehostd.Hub
+	cfg     config.Config
+	store   *store.Store
 	// degraded is set when the store booted with a corrupt database latched
 	// (CORE-0483); the app then serves only this handler. See degraded.go.
-	degraded   http.Handler
-	libEncrypt *libencrypt.Manager
-	plugins    *plugin.Registry
+	degraded       http.Handler
+	libEncrypt     *libencrypt.Manager
+	checkpointOnce sync.Once
+	checkpointErr  error
+	plugins        *plugin.Registry
 	// shippedPlugins is every plugin this server ships, including bundles a
 	// Console override keeps out of plugins.
 	shippedPlugins  *plugin.Registry
@@ -259,6 +262,16 @@ func (s wakingScheduleStore) EnqueueScheduleOccurrenceMember(ctx context.Context
 
 func enqueueAndWake(ctx context.Context, st *store.Store, wake *jobWake, job store.Job) (store.Job, error) {
 	created, err := st.EnqueueJob(ctx, job)
+	if err == nil {
+		wake.notify()
+	}
+	return created, err
+}
+
+// enqueueForChangeAndWake is enqueueAndWake for a scan asked for because files
+// changed, which a scan already under way may have walked past.
+func enqueueForChangeAndWake(ctx context.Context, st *store.Store, wake *jobWake, job store.Job) (store.Job, error) {
+	created, err := st.EnqueueJobForChange(ctx, job)
 	if err == nil {
 		wake.notify()
 	}
@@ -591,6 +604,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		selected := ffmpeg.SelectHWAccel(probe, configured)
 		startupHW = probe.HardwareEncode(selected)
 		ffmpegRunner.SetHardwareEncode(startupHW)
+		if hooks.HostEncoder != nil {
+			hooks.HostEncoder(startupHW)
+		}
 		cfg.HardwareAcceleration = hardwareAccelReport(probe)
 		cfg.HardwareAcceleration.RenderNodes = renderNodeReports(renderNodes)
 		cfg.HardwareAcceleration.RenderNode = renderNode.Path
@@ -758,6 +774,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	scanIdentify := &deferredScanIdentifier{scanIdentifier: autoIdentifier, requests: st}
 	sourceHealthTracker := newSourceHealthTracker()
 	scanHandler := scanHandlerWithWorkerGovernor(st, observingProber{inner: ffmpegRunner, observability: observabilityController}, ffmpegRunner, parsers, interactiveSidecarExts, scanIdentify, localExtractors, metadataHydrators, resourceGovernor, artworkService)
+	// CORE-2393: a live transcode preempts scans like generation; source-health
+	// backoff wraps outside so unreachable roots yield without preempting sweeps.
+	scanHandler = scanYieldsToPlayback(resourceGovernor, logger, scanHandler)
 	scanHandler = scanpkg.HandlerWithSourceHealth(scanHandler, sourceHealthTracker)
 	// First-party EmbeddingProvider seam. The flag records
 	// operator intent and is read at process start. The bundled provider contains
@@ -780,8 +799,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	var encryptedBackupCipher func() store.EncryptedLibraryDBCipher
-	// CORE-2393: a live transcode preempts scans like generation.
-	scanHandler = scanYieldsToPlayback(resourceGovernor, logger, scanHandler)
+	// (keep placement comment removed; wrapped above around line 767)
 	jobRegistry.Register(scanpkg.JobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
 		// A scan queued before its Library was deleted completes at once:
 		// no playback wait, no walk and no post-scan follow-ups (CORE-1279).
@@ -834,6 +852,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 				logger.Warn("library health cache refresh failed", "error", cacheErr)
 			}
 			runPostScanHooks(ctx, st, executablePlugins, hooks.PostScanHooks, job, logger)
+		}
+		if hooks.HostScanResult != nil && ctx.Err() == nil && !errors.Is(err, jobs.ErrYielded) && !errors.Is(err, context.Canceled) {
+			hooks.HostScanResult(err == nil)
 		}
 		return result, err
 	})
@@ -1032,10 +1053,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// or sent off the server (CORE-3842).
 	stallRecorder := stalldiag.NewRecorder(stallRecorderConfig(cfg.StallDiagnosis))
 	var hlsSessions *playback.Sessions
+	hlsMode := playback.WithHLSOnDemand(cfg.HLSOnDemand)
 	if startupScratchDir == "" && !cfg.TranscodeScratchDirExplicit {
-		hlsSessions, err = playback.NewSessions(ffmpegRunner, cfg.DataDir, time.Now)
+		hlsSessions, err = playback.NewSessions(ffmpegRunner, cfg.DataDir, time.Now, hlsMode)
 	} else {
-		hlsSessions, err = playback.NewSessionsInDir(ffmpegRunner, startupScratchDir, time.Now)
+		hlsSessions, err = playback.NewSessionsInDir(ffmpegRunner, startupScratchDir, time.Now, hlsMode)
 	}
 	if err != nil {
 		return nil, errors.Join(err, st.Close())
@@ -1099,6 +1121,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	mediaHTTP := mediahttp.NewHandler(st, authService, tokenService, artworkService, hlsSessions)
+	origins := &nodehostd.Hub{}
+	mediaHTTP.OpenOrigin = func(ctx context.Context, library store.LibraryID, file store.MediaFile, valid func() bool) (io.ReadSeekCloser, error) {
+		id, _, err := st.OriginBinding(ctx, library)
+		if err != nil || id == "" {
+			return nil, nodehostd.ErrOffline
+		}
+		return origins.Open(ctx, id, originDigest(file.Path), file.SizeBytes, valid)
+	}
 	mediaHTTP.SetPrewarmEnvMode(cfg.PrewarmMode)
 	mediaHTTP.SetPlayback(playbackInfo)
 	managedSubtitles.handler.Store(mediaHTTP)
@@ -1212,7 +1242,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		st,
 		authService,
 		tokenService,
-		scrapeEngine,
+		proxyOrigin(scrapeEngine),
 		filepath.Join(cfg.DataDir, "proxy-archive"),
 	)
 	if err != nil {
@@ -2162,6 +2192,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		jobClaimSafetyInterval: jobClaimSafetyInterval,
 		directHTTPS:            directHTTPS,
 		selfSigned:             selfSigned,
+		origins:                origins,
 		relay:                  relayClient,
 		portMapping:            portMap,
 		addrReady:              make(chan struct{}),
@@ -2550,15 +2581,26 @@ func (a *App) Close() error {
 	if a.degraded != nil {
 		return a.store.Close()
 	}
-	return closeBounded(a.checkpointRuntimeState, a.store.Close, closeCheckpointBound)
+	return closeBounded(a.checkpointRuntimeState(closeCheckpointBound), a.store.Close, closeCheckpointBound)
 }
 
 // checkpointRuntimeState stops stateful runtime resources while the store is
 // still open. Shutdown calls this only after job claimers and other in-flight
-// workers have drained, so their final durable bookkeeping lands first. Every
-// close it drives is itself idempotent, so Close after Run — the in-process
-// harness pattern — replays it harmlessly.
-func (a *App) checkpointRuntimeState() error {
+// workers have drained, so their final durable bookkeeping lands first. Concurrent Close
+// calls and Close after Run share the same result, including seal errors.
+func (a *App) checkpointRuntimeState(bound time.Duration) func() error {
+	return func() error {
+		a.checkpointOnce.Do(func() {
+			// Leave time for cancellation to unwind before Close needs the store lock.
+			ctx, cancel := context.WithTimeout(context.Background(), bound-bound/10)
+			defer cancel()
+			a.checkpointErr = a.stopRuntime(ctx)
+		})
+		return a.checkpointErr
+	}
+}
+
+func (a *App) stopRuntime(ctx context.Context) error {
 	var err error
 	// Best effort: a lost save costs only yield history and waiting order.
 	if saveErr := a.saveGovernorState(); saveErr != nil {
@@ -2592,7 +2634,7 @@ func (a *App) checkpointRuntimeState() error {
 			err = errors.Join(err, closeErr)
 		}
 	}
-	return err
+	return errors.Join(err, a.sealEncryptedLibraries(ctx))
 }
 
 // RunPendingJobs drains the queued jobs of the given classes (default: both
@@ -2643,6 +2685,22 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 	claimsCtx, stopClaims := context.WithCancel(context.Background())
 	claimsDrained := make(chan struct{})
 	var jobsDone sync.WaitGroup
+	jobsDone.Add(1)
+	go func() {
+		defer jobsDone.Done()
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			if err := a.store.ExpireIdleDevices(jobsCtx, time.Now()); err != nil && jobsCtx.Err() == nil {
+				a.logger.Error("device expiry", "error", err)
+			}
+			select {
+			case <-jobsCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	jobsDone.Add(1)
 	go func() {
 		defer jobsDone.Done()
@@ -2744,7 +2802,7 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 			joinWorkers:     jobsDone.Wait,
 			joinBound:       workerJoinBound,
 			joinAfter:       time.After,
-			checkpoint:      a.checkpointRuntimeState,
+			checkpoint:      a.checkpointRuntimeState(checkpointBound),
 			checkpointBound: checkpointBound,
 			checkpointAfter: time.After,
 			closeStore:      a.store.Close,
@@ -2890,7 +2948,14 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 	// ADR-0118's "no cert ⇒ carrier off" premise, which assumed a LAN-only server
 	// had no identity to terminate with.
 	if a.relay != nil {
-		if backendLn, lerr := relayBackendListener(a.hostMetrics, carrierTLS); lerr != nil {
+		backendTLS := carrierTLS
+		if path := a.cfg.RemoteAccess.Relay.TLSBundle; path != "" {
+			backendTLS = a.selfSigned.RelayTLSConfig(a.relay.PublicHost(), path)
+			if a.portMapping != nil {
+				backendTLS = a.portMapping.responder.WrapTLSConfig(backendTLS)
+			}
+		}
+		if backendLn, lerr := relayBackendListener(a.hostMetrics, backendTLS); lerr != nil {
 			a.logger.Warn("relay carrier backend listener failed", "error", lerr)
 		} else {
 			bsrv := &http.Server{
@@ -2955,6 +3020,8 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 			mtls.ClientAuth = tls.RequireAnyClientCert
 			nodeSvc := nodehost.NewServiceWithRegistry(time.Now, a.selfSigned, nodehost.NewStoreRegistry(a.store))
 			nsrv := nodehostd.NewServer(nodeSvc, nodehostd.ProductionPolicy(), mtls, a.logger)
+			a.configureOrigins(nodeSvc)
+			nsrv.Origins = a.origins
 			a.logger.Info("node-host session listener starting", "addr", nodeLn.Addr().String())
 			jobsDone.Add(1)
 			go func() {
@@ -3387,7 +3454,7 @@ func (a *App) drainBackgroundJobs(ctx context.Context) {
 
 func (a *App) drainBackgroundJobsUntil(ctx, claimsCtx context.Context) {
 	for ctx.Err() == nil && claimsCtx.Err() == nil {
-		if _, err := a.jobs.RunOne(ctx, []store.JobClass{store.JobClassBackground}, time.Now()); err != nil {
+		if _, err := a.jobs.RunOne(ctx, []store.JobClass{store.JobClassInteractive, store.JobClassBackground}, time.Now()); err != nil {
 			if !errors.Is(err, jobs.ErrNoRunnable) && !errors.Is(err, context.Canceled) {
 				a.logger.Error("job run failed", "error", err)
 			}
@@ -3815,7 +3882,7 @@ func v1ScanEnqueuer(st *store.Store, wake *jobWake) server.V1ScanEnqueuer {
 		if err != nil {
 			return "", err
 		}
-		created, err := enqueueAndWake(ctx, st, wake, job)
+		created, err := enqueueForChangeAndWake(ctx, st, wake, job)
 		if err != nil {
 			return "", err
 		}
@@ -3886,7 +3953,7 @@ func rootContains(root, path string) bool {
 func enqueueScanJob(ctx context.Context, st *store.Store, logger *slog.Logger, wake *jobWake, libraryID store.LibraryID, root string) {
 	job, err := newScanJob(libraryID, root, time.Now().UTC())
 	if err == nil {
-		_, err = enqueueAndWake(ctx, st, wake, job)
+		_, err = enqueueForChangeAndWake(ctx, st, wake, job)
 	}
 	if err != nil {
 		logger.Warn("scan enqueue failed", "library", string(libraryID), "root", root, "error", err)
@@ -5308,8 +5375,8 @@ func (c appOperationDBCipher) UnsealDBFile(_ context.Context, libraryID store.Li
 	return c.cipher.UnsealDBFile(string(libraryID), ciphertextPath, workingPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
 }
 
-func (c appOperationDBCipher) SealDBFile(_ context.Context, libraryID store.LibraryID, workingPath, ciphertextPath string) error {
-	return c.cipher.SealDBFile(string(libraryID), workingPath, ciphertextPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
+func (c appOperationDBCipher) SealDBFile(ctx context.Context, libraryID store.LibraryID, workingPath, ciphertextPath string) error {
+	return c.cipher.SealDBFileContext(ctx, string(libraryID), workingPath, ciphertextPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
 }
 
 // SealObjectFile seals one Library object (CORE-3761 artwork) under the

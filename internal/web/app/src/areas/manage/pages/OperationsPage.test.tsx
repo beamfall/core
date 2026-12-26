@@ -74,8 +74,8 @@ describe("Schedules name the Library of a per-Library schedule (CORE-2326)", () 
       </I18nProvider>,
     );
 
-    expect(await screen.findByText("Films")).toBeInTheDocument();
-    expect(screen.getByText("playback-precompute:lib-gone")).toBeInTheDocument();
+    expect(await screen.findByText(/^Films · /)).toBeVisible();
+    expect(screen.getByText(/^playback-precompute:lib-gone · /)).toBeInTheDocument();
   });
 
   it("still lists schedules when the Libraries cannot load", async () => {
@@ -90,7 +90,7 @@ describe("Schedules name the Library of a per-Library schedule (CORE-2326)", () 
       </I18nProvider>,
     );
 
-    expect(await screen.findByText("scan:lib-a")).toBeInTheDocument();
+    expect(await screen.findByText(/^scan:lib-a · /)).toBeInTheDocument();
   });
 });
 
@@ -113,6 +113,12 @@ describe("Schedule times are picked from a list (CORE-2445)", () => {
       </I18nProvider>,
     );
 
+    // The row stays one line until opened; its switch does not (CORE-5036).
+    const row = (await screen.findByRole("heading", { level: 3 })).closest("details");
+    expect(row).not.toHaveAttribute("open");
+    expect(screen.getByRole("switch")).toBeVisible();
+    await user.click(screen.getByRole("heading", { level: 3 }));
+    expect(row).toHaveAttribute("open");
     const time = await screen.findByRole("combobox", { name: "Time" });
     expect(time).toHaveTextContent("02:00");
     expect(screen.getByRole("button", { name: "Help: Repeat" })).toBeInTheDocument();

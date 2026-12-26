@@ -141,7 +141,7 @@ func (s *Store) OrganizeApply(ctx context.Context, libraryID LibraryID, template
 	if err := insertBatchTx(ctx, tx, batchID, opKindOrganize, now); err != nil {
 		return BulkOpBatch{}, err
 	}
-	moved, err := applyFileMovesTx(ctx, tx, batchID, plan)
+	moved, err := applyFileMovesTx(ctx, tx, batchID, plan, now)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
@@ -540,7 +540,22 @@ func (s *Store) organizePlanLocked(ctx context.Context, libraryID LibraryID, tem
 // Returns the number moved. The stored mtime is cleared with the path so the
 // next scan takes the full path for the moved file and re-derives metadata that
 // depends on its path, as updateManagedMediaPathsTx does.
-func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []organizeMove) (int, error) {
+//
+// After each disk move confirms the target path did not exist on disk, any
+// stale live media_file row still occupying newPath is marked missing unless it
+// belongs to this batch (so chained renames that free and reuse a path never
+// mark a moving sibling missing).
+func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []organizeMove, now time.Time) (int, error) {
+	batchFingerprints := make(map[string]bool, len(plan))
+	for _, m := range plan {
+		rows, err := managedMediaRows(ctx, tx, `missing_at_ms IS NULL AND media_id = ?`, []any{m.mediaID}, m.oldPath, "file", false)
+		if err != nil {
+			return 0, err
+		}
+		for _, row := range rows {
+			batchFingerprints[row.fingerprint] = true
+		}
+	}
 	seq := 0
 	for _, m := range plan {
 		state, err := json.Marshal(fileMoveItemState{OldPath: m.oldPath, NewPath: m.newPath})
@@ -549,6 +564,9 @@ func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []or
 		}
 		if err := executeManagedMove(m.move, m.oldPath, m.newPath); err != nil {
 			return 0, compensateFileMoves(err, plan[:seq])
+		}
+		if err := markStaleManagedMediaMissingTx(ctx, tx, m.newPath, "file", false, now, batchFingerprints); err != nil {
+			return 0, compensateFileMoves(err, plan[:seq+1])
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE media_file SET path = ?, mtime_ms = 0 WHERE media_id = ? AND path = ?`,

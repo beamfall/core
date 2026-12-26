@@ -9,6 +9,7 @@ import {
   playQueueTitle,
   previousInPlayQueue,
   readAllPlayQueueItems,
+  snapshotAudioQueue,
   startPlayQueue,
 } from "./playQueue";
 
@@ -277,4 +278,17 @@ describe("play queue", () => {
     await startPlayQueue(request);
     expect(await readAllPlayQueueItems(abort.signal)).toBeNull();
   });
+});
+
+it("keeps unread native pages after the player route leaves", async () => {
+  fetchLibraryItems.mockImplementation(async ({ offset }: LibraryItemsRequest) =>
+    offset ? page(["c"], 3) : page(["a", "b"], 3),
+  );
+  await startPlayQueue(request);
+  const adopted = snapshotAudioQueue("b")!;
+  leavePlayQueue(playQueueHandle());
+  expect(adopted.copies.map((c) => c.item.id)).toEqual(["a", "b"]);
+  const tail = await adopted.more!(new AbortController().signal);
+  expect(tail.items.map((c) => c.item.id)).toEqual(["c"]);
+  expect(tail.more).toBeUndefined();
 });

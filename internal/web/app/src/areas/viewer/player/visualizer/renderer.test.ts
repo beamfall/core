@@ -14,6 +14,49 @@ import {
   sameFrame,
   switchAction,
 } from "./renderer";
+import { SwitchCosts } from "./switchCost";
+import { VISUALS } from "./visuals";
+
+describe("visual feedback precision", () => {
+  it.each([
+    ["cover-drift", 0x8058, false, 0],
+    ["cover-drift", 0x881a, false, 0.4],
+    ["cover-drift", 0x881a, true, 0],
+    ["ribbons", 0x8058, false, 0.4],
+    ["ribbons", 0x8058, true, 0],
+  ] as const)(
+    "sets %s decay for format %i and reduced motion %s",
+    (id, internal, reduced, expected) => {
+      const gl = {
+        RGBA8: 0x8058,
+        getUniformLocation: (_: unknown, name: string) => name,
+        uniform1f: vi.fn(),
+        uniform1i: vi.fn(),
+        uniform2f: vi.fn(),
+        uniform4f: vi.fn(),
+        uniform4fv: vi.fn(),
+      };
+      const renderer = Object.assign(Object.create(Renderer.prototype), {
+        gl,
+        feedbackFormat: { internal },
+        osc: { paletteTour: () => 0 },
+        level: 0,
+        time: 0,
+        presentBlock: new Float32Array(8),
+      });
+      const visual = { id, params: [0, 0, 0], paletteOffset: 0, trailDecay: 0.4 };
+      renderer.setVisualUniforms(
+        { visual, locations: new Map() },
+        64,
+        36,
+        1 / 60,
+        silentFrame(),
+        reduced,
+      );
+      expect(gl.uniform1f).toHaveBeenCalledWith("u.trailDecay", expected);
+    },
+  );
+});
 
 describe("switchAction (CORE-2219)", () => {
   it("blends from one visual to another", () => {
@@ -156,7 +199,8 @@ function recordingGl() {
   const lastClear = new Map<unknown, number[]>();
   const formatReads: unknown[] = [];
   const packed = new Uint32Array(4);
-  const gpu = { busy: false };
+  // Fences in `pending` stay unsignalled even when the GPU is otherwise idle.
+  const gpu = { busy: false, pending: new Set<unknown>() };
   const waits: number[] = [];
   // The order of the frames' blits to the canvas, the fences and the pack buffer reads; the
   // framebuffer status checks; and the textures created.
@@ -222,7 +266,7 @@ function recordingGl() {
       if (key === "clientWaitSync")
         return (_: unknown, __: unknown, timeout: number) => {
           waits.push(timeout);
-          return gpu.busy ? TIMEOUT_EXPIRED : CONDITION_SATISFIED;
+          return gpu.busy || gpu.pending.has(_) ? TIMEOUT_EXPIRED : CONDITION_SATISFIED;
         };
       if (key === "getBufferSubData")
         return (_: unknown, __: unknown, into: Uint32Array) => {
@@ -296,7 +340,7 @@ describe("Renderer geometry (CORE-2516)", () => {
       switchProgress: () => null,
       cadence: { sample: () => null },
       governor: { level: QUALITY_LADDER.length - 1 },
-      drawVisual: (_: unknown, feedback: unknown[]) => feedback[1],
+      drawVisual: () => {},
       packPresent: () => undefined,
       presentBlock: new Float32Array(92),
       grantWord: new Uint32Array(4),
@@ -362,8 +406,329 @@ describe("Renderer geometry (CORE-2516)", () => {
       for (let i = 0; i < 17 + BLACK_FRAMES; i++) frame(125);
     };
     const limiter = () => (r.size as { limiter: Limiter }).limiter;
-    return { r, renderer, flash, draw, drawIn, through, limiter, fadeGrant, ...recorded };
+    return { r, renderer, flash, draw, drawIn, through, limiter, fadeGrant, gl, ...recorded };
   };
+
+  it("draws from its own quad after another renderer of the canvas is disposed", () => {
+    const { draw, r, gl } = make();
+    const quad = {};
+    let bound: unknown = null;
+    let attribute: unknown = {};
+    const drawnFrom: unknown[] = [];
+    const ARRAY_BUFFER = 0x8892;
+    const calls: Record<string | symbol, unknown> = {
+      ARRAY_BUFFER,
+      bindBuffer: (target: number, buffer: unknown) => {
+        if (target === ARRAY_BUFFER) bound = buffer;
+      },
+      vertexAttribPointer: () => {
+        attribute = bound;
+      },
+      drawArrays: () => drawnFrom.push(attribute),
+    };
+    const shared = new Proxy(gl, { get: (target, key) => calls[key] ?? target[key] });
+    r.quad = quad;
+    r.gl = shared;
+    r.flash = new FrameLimiter(shared as unknown as WebGL2RenderingContext, new Array(6));
+    // The other renderer's dispose deleted the quad the shared attribute pointed to.
+    attribute = null;
+    draw(640, 360);
+    expect(drawnFrom.length).toBeGreaterThan(0);
+    expect(new Set(drawnFrom)).toEqual(new Set([quad]));
+  });
+
+  it("keeps both histories separate while recycling the third target for the blend", () => {
+    const { draw, r } = make();
+    draw(640, 360);
+    const { feedback } = r.size as { feedback: unknown[] };
+    feedback.push({ tex: {}, fbo: {} });
+    const layer = vi.fn();
+    const blend = vi.fn();
+    r.switchProgress = () => 0.5;
+    r.outgoing = {};
+    r.drawVisual = layer;
+    r.blend = blend;
+    for (let frame = 0; frame < 4; frame++) {
+      const [current, scratch, outgoing] = feedback;
+      expect(new Set(feedback).size).toBe(3);
+      draw(640, 360);
+      expect(layer.mock.calls[2 * frame]?.slice(1, 3)).toEqual([current, scratch]);
+      expect(layer.mock.calls[2 * frame + 1]?.slice(1, 3)).toEqual([outgoing, current]);
+      expect(blend.mock.lastCall?.slice(1, 4)).toEqual([current, scratch, outgoing]);
+      expect(feedback).toEqual([scratch, outgoing, current]);
+    }
+    r.switchProgress = () => null;
+    const [current, scratch, spare] = feedback;
+    draw(640, 360);
+    expect(feedback).toEqual([scratch, current, spare]);
+  });
+
+  // CORE-4757: a switch predicted over the frame budget draws both visuals and the blend in
+  // targets of its own below the render size, and hands the incoming visual's last frame back.
+  it("draws a switch over budget below the render size and hands its last frame back", () => {
+    const { draw, r, blits, blitFrom } = make();
+    draw(640, 360);
+    const size = r.size as { feedback: unknown[]; renderWidth: number; renderHeight: number };
+    const full = [...size.feedback];
+    const priv = Renderer.prototype as unknown as Record<string, (...a: unknown[]) => void>;
+    priv.startReduced.call(r, size, 0.5);
+    const reduced = r.reduced as {
+      targets: { fbo: unknown }[];
+      renderWidth: number;
+      renderHeight: number;
+      active: boolean;
+    };
+    const W = size.renderWidth / 2;
+    const H = size.renderHeight / 2;
+    expect([reduced.renderWidth, reduced.renderHeight, reduced.active]).toEqual([W, H, true]);
+    // The outgoing visual's frame, scaled into the switch's outgoing target.
+    expect(blits.at(-1)).toEqual([0, 0, size.renderWidth, size.renderHeight, 0, 0, W, H]);
+    expect(blitFrom.at(-1)).toBe(reduced.targets[2]?.fbo);
+    const layer = vi.fn();
+    const blend = vi.fn();
+    Object.assign(r, { switchProgress: () => 0.5, outgoing: {}, drawVisual: layer, blend });
+    const [current, scratch, outgoing] = reduced.targets;
+    draw(640, 360);
+    expect(layer.mock.calls[0]?.slice(1, 5)).toEqual([current, scratch, W, H]);
+    expect(layer.mock.calls[1]?.slice(1, 5)).toEqual([outgoing, current, W, H]);
+    expect(blend.mock.lastCall?.slice(0, 4)).toEqual([reduced, current, scratch, outgoing]);
+    expect(size.feedback).toEqual(full);
+    // The end of the switch scales the incoming visual's frame into its feedback.
+    const image = {};
+    Object.assign(r, { transition: { reset: () => {} }, image, outgoing: { image } });
+    priv.endSwitch.call(r);
+    expect(reduced.active).toBe(false);
+    expect(blits.at(-1)).toEqual([0, 0, W, H, 0, 0, size.renderWidth, size.renderHeight]);
+    expect(blitFrom.at(-1)).toBe((size.feedback[0] as { fbo: unknown }).fbo);
+    r.switchProgress = () => null;
+    draw(640, 360);
+    expect(layer.mock.lastCall?.slice(3, 5)).toEqual([size.renderWidth, size.renderHeight]);
+  });
+
+  // CORE-4757: allocating at the start of a switch stalls it, so targets kept from an earlier
+  // switch serve a later one that may render larger, and the scale only steps down.
+  it("reuses a switch's lower-scale targets for a later switch that fits them", () => {
+    const { draw, r, count, blits } = make();
+    draw(640, 360);
+    const size = r.size as { renderWidth: number; renderHeight: number };
+    const priv = Renderer.prototype as unknown as Record<string, (...a: unknown[]) => void>;
+    const reduced = () => r.reduced as { renderWidth: number; renderHeight: number };
+    priv.startReduced.call(r, size, 0.6);
+    const first = reduced();
+    const textures = count.textures;
+    priv.startReduced.call(r, size, 0.9);
+    expect(reduced()).toBe(first);
+    expect(count.textures).toBe(textures);
+    // The outgoing frame fills the kept targets whole, not the larger size this switch asked for.
+    expect(blits.at(-1)).toEqual([
+      0,
+      0,
+      size.renderWidth,
+      size.renderHeight,
+      0,
+      0,
+      first.renderWidth,
+      first.renderHeight,
+    ]);
+    // A switch that needs fewer pixels steps down once.
+    priv.startReduced.call(r, size, 0.5);
+    expect(reduced()).not.toBe(first);
+    expect(reduced().renderWidth).toBe(size.renderWidth / 2);
+    expect(count.textures).toBe(textures + 3);
+  });
+
+  // CORE-4757: the cost of a visual is learned from fences polled without waiting. Chrome on
+  // ANGLE Metal signals a frame's fences together, so a frame is timed from its submission, or
+  // from the end of the frame the GPU was still on, to the poll interval its end was seen in.
+  describe("GPU cost probe (CORE-4757)", () => {
+    type Probe = { end: unknown; start: number | null; submitted: number; polled: number };
+    const poll = (r: Record<string, unknown>) =>
+      (Renderer.prototype as unknown as { pollProbe: () => void }).pollProbe.call(r);
+    const setup = () => {
+      const m = make();
+      m.draw(640, 360);
+      const costs = new SwitchCosts();
+      Object.assign(m.r, { costs, probeAt: 0, visual: { visual: { id: "a" } } });
+      const size = m.r.size as { renderWidth: number; renderHeight: number };
+      const ms = () =>
+        ((costs.visualMsPerMp(`a|${m.r.level}`) ?? 0) * size.renderWidth * size.renderHeight) / 1e6;
+      return { ...m, costs, ms };
+    };
+    // The probe's times moved back so its end is seen about `ms` after it started.
+    const age = (probe: Probe, ms: number) => {
+      const now = performance.now();
+      probe.start = now - ms - 1;
+      probe.submitted = now - ms - 1;
+      probe.polled = now - 2;
+    };
+
+    it("times a frame from its first pass's flush to its end, never waiting", () => {
+      const { draw, r, waits, costs, ms } = setup();
+      const issued = performance.now();
+      draw(640, 360);
+      const probe = r.probe as Probe;
+      // From the visual pass's flush, not from the end of the draw call.
+      expect(probe.start).toBeGreaterThanOrEqual(issued);
+      expect(probe.start).toBeLessThan(probe.submitted);
+      age(probe, 10);
+      poll(r);
+      expect(r.probe).toBeNull();
+      expect(ms()).toBeGreaterThanOrEqual(9);
+      expect(ms()).toBeLessThan(11);
+      // One frame alone cannot separate the passes at the canvas size.
+      expect(costs.fixedMsPerMp).toBeUndefined();
+      expect(waits.every((t) => t === 0)).toBe(true);
+      // The next frame within PROBE_INTERVAL_MS starts no probe.
+      draw(640, 360);
+      expect(r.probe).toBeNull();
+    });
+
+    it("keeps polling a slow frame and times it to the poll it ended in", () => {
+      const { draw, r, gpu, ms } = setup();
+      draw(640, 360);
+      const probe = r.probe as Probe;
+      gpu.pending.add(probe.end);
+      poll(r);
+      poll(r);
+      expect(r.probe).toBe(probe);
+      gpu.pending.clear();
+      age(probe, 20);
+      poll(r);
+      expect(r.probe).toBeNull();
+      expect(ms()).toBeGreaterThanOrEqual(19);
+      expect(ms()).toBeLessThan(21);
+    });
+
+    it("drops a frame whose end was seen after a late poll", () => {
+      const { draw, r, costs } = setup();
+      draw(640, 360);
+      const probe = r.probe as Probe;
+      age(probe, 10);
+      probe.polled -= 20;
+      poll(r);
+      expect(r.probe).toBeNull();
+      expect(costs.visualMsPerMp(`a|${r.level}`)).toBeUndefined();
+    });
+
+    it("times a frame queued behind another from that frame's end", () => {
+      const { draw, r, gpu, ms } = setup();
+      // The GPU is still on the frame before the probed one when it is drawn.
+      gpu.busy = true;
+      r.probeAt = Number.POSITIVE_INFINITY;
+      draw(640, 360);
+      r.probeAt = 0;
+      draw(640, 360);
+      const probe = r.probe as Probe & { before: unknown };
+      expect(probe.before).toBeTruthy();
+      expect(probe.start).toBeNull();
+      // The frame before ends; the probed one has not.
+      gpu.busy = false;
+      gpu.pending.add(probe.end);
+      poll(r);
+      expect(probe.start).not.toBeNull();
+      gpu.pending.clear();
+      age(probe, 6);
+      poll(r);
+      expect(r.probe).toBeNull();
+      expect(ms()).toBeGreaterThanOrEqual(5);
+      expect(ms()).toBeLessThan(7);
+    });
+
+    // Greptile review of PR 320 and its follow-up review: an idle GPU can finish the first
+    // passes and wait on the rest while they are still issued, whenever its end is seen.
+    it("starts no probe for an idle frame issued over a poll's gap", () => {
+      const { draw, r, costs } = setup();
+      let clock = 1000;
+      const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+      try {
+        // Issuing the flash limiter and the passes after the first takes 12 ms.
+        const limit = (r.limit as (...a: unknown[]) => unknown).bind(r);
+        r.limit = (...a: unknown[]) => {
+          clock += 12;
+          return limit(...a);
+        };
+        draw(640, 360);
+        expect(r.probe ?? null).toBeNull();
+        clock += 2;
+        poll(r);
+        expect(costs.visualMsPerMp(`a|${r.level}`)).toBeUndefined();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("times an idle frame issued within a poll's gap from its first pass", () => {
+      const { draw, r, ms } = setup();
+      let clock = 1000;
+      const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+      try {
+        const limit = (r.limit as (...a: unknown[]) => unknown).bind(r);
+        r.limit = (...a: unknown[]) => {
+          clock += 3;
+          return limit(...a);
+        };
+        draw(640, 360);
+        const probe = r.probe as Probe & { before: unknown };
+        expect(probe.before).toBeNull();
+        expect(probe.polled).toBe(1000);
+        clock += 2;
+        poll(r);
+        expect(r.probe).toBeNull();
+        // Seen halfway between the first pass (1000) and the poll (1005).
+        expect(ms()).toBeCloseTo(2.5, 1);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    // Codex review of PR 320: the frame before can end while the probed one is still issued.
+    it("drops a queued frame whose frame before ended during a long submission", () => {
+      const { draw, r, gpu, costs } = setup();
+      let clock = 1000;
+      const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+      try {
+        gpu.busy = true;
+        r.probeAt = Number.POSITIVE_INFINITY;
+        draw(640, 360);
+        r.probeAt = 0;
+        // Issuing the probed frame takes longer than a poll's gap after the busy check.
+        const take = (r.takeBusyFrame as (p: boolean) => unknown).bind(r);
+        r.takeBusyFrame = (p: boolean) => {
+          const sync = take(p);
+          clock += 12;
+          return sync;
+        };
+        draw(640, 360);
+        const probe = r.probe as Probe & { before: unknown };
+        expect(probe.before).toBeTruthy();
+        expect(probe.polled).toBe(1000);
+        gpu.busy = false;
+        gpu.pending.add(probe.end);
+        clock += 1;
+        poll(r);
+        expect(r.probe).toBeNull();
+        expect(costs.visualMsPerMp(`a|${r.level}`)).toBeUndefined();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("drops a queued frame whose end was seen with the end of the frame before it", () => {
+      const { draw, r, gpu, costs, deleted } = setup();
+      gpu.busy = true;
+      r.probeAt = Number.POSITIVE_INFINITY;
+      draw(640, 360);
+      r.probeAt = 0;
+      draw(640, 360);
+      const probe = r.probe as Probe & { before: unknown };
+      gpu.busy = false;
+      poll(r);
+      expect(r.probe).toBeNull();
+      expect(costs.visualMsPerMp(`a|${r.level}`)).toBeUndefined();
+      expect(deleted.has(probe.before)).toBe(true);
+      expect(deleted.has(probe.end)).toBe(true);
+    });
+  });
 
   // Codex round 24: the host cannot know what the canvas replaced on screen, so the first frame
   // starts with every budget spent, like any other.
@@ -412,6 +777,7 @@ describe("Renderer geometry (CORE-2516)", () => {
     draw(640, 360, BLACK_S);
     expect(r.size).toBe(null);
     expect(clears).toEqual([null]);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
     expect(renderer.settled(640, 360, 1)).toBe(false);
 
     black((ms) => draw(640, 360, ms / 1000), BLACK_FRAMES - 1);
@@ -430,6 +796,8 @@ describe("Renderer geometry (CORE-2516)", () => {
     expect(blits).toEqual([[0, 0, 640, 360, 0, 0, 640, 360]]);
     expect(blocks.at(-1)?.[3]).toBe(0);
     expect(renderer.settled(640, 360, 1)).toBe(true);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(true);
+    expect(renderer.canHoldPicture(640, 360, 1, 639, 360)).toBe(false);
     expect(BLACK_S).toBeGreaterThan(1 / 15);
     // An owed red change expires after more than a second of black, 1.25 s with the margin
     // (Oscillux shaders/limiter/README.md): the seed is sound only after that much.
@@ -595,6 +963,8 @@ describe("Renderer geometry (CORE-2516)", () => {
     const zw = blocks.at(-1)?.slice(6, 8) ?? [];
     expect(zw).toHaveLength(2);
     expect(Math.min(...zw)).toBeGreaterThan(0);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
+    expect(renderer.canHoldPicture(800, 450, 1, 800, 450)).toBe(false);
     expect(renderer.settled(800, 450, 1)).toBe(false);
     expect(renderer.settled(640, 360, 1)).toBe(false);
   });
@@ -1406,6 +1776,38 @@ describe("Renderer geometry (CORE-2516)", () => {
     expect(new Set(refills)).toEqual(new Set([6502, 6503]));
     expect(refills.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(65024);
   });
+
+  // CORE-4757: under reduced motion a switch installs the new visual at once, but the canvas
+  // still shows the old one until a draw. Holding the picture for input meanwhile would freeze
+  // the previous visual for as long as the pointer moves.
+  it("holds no picture after an instant switch until the new visual is drawn", () => {
+    const { r, renderer, draw } = make();
+    draw(640, 360);
+    draw(640, 360);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(true);
+    Object.assign(r, { visual: { visual: { id: "aurora" } }, reducedMotion: true, image: null });
+    (r.apply as (v: unknown, p: unknown) => void).call(r, { id: "nebula" }, {});
+    expect((r.visual as { visual: { id: string } }).visual.id).toBe("nebula");
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
+    // A withdrawn first draw puts the old picture back on screen: still no hold.
+    draw(640, 360);
+    renderer.withdraw();
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
+    draw(640, 360);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(true);
+    // An instant replacement after a drawn frame, then a withdraw of that frame before the new
+    // visual's first draw: the withdraw must not mark the replacement drawn.
+    draw(640, 360);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(true);
+    Object.assign(r, { reducedMotion: true, image: null });
+    (r.apply as (v: unknown, p: unknown) => void).call(r, { id: "prism" }, {});
+    expect((r.visual as { visual: { id: string } }).visual.id).toBe("prism");
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
+    renderer.withdraw();
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
+    draw(640, 360);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(true);
+  });
 });
 
 describe("limiterWindow", () => {
@@ -1449,6 +1851,77 @@ describe("frameSize", () => {
   });
 });
 
+describe("manual visual selection", () => {
+  it("treats loading, blending and queued choices as an active switch", () => {
+    const renderer = Object.create(Renderer.prototype) as Renderer;
+    const [current, next] = VISUALS;
+    Object.assign(renderer, { visual: { visual: current }, wanted: next });
+    expect(renderer.switching).toBe(true);
+    Object.assign(renderer, { visual: { visual: next }, outgoing: { visual: current } });
+    expect(renderer.switching).toBe(true);
+    Object.assign(renderer, { outgoing: null, pending: { visual: current } });
+    expect(renderer.switching).toBe(true);
+    Object.assign(renderer, { pending: null });
+    expect(renderer.switching).toBe(false);
+  });
+
+  it("cancels a pending choice when the current visual is selected during a resize", async () => {
+    const renderer = Object.create(Renderer.prototype) as Renderer;
+    Object.assign(renderer, { visual: { visual: VISUALS[0] }, pending: { visual: VISUALS[1] } });
+    await renderer.use(VISUALS[0]);
+    expect(renderer).toMatchObject({ pending: null, wanted: VISUALS[0] });
+  });
+
+  it("rechecks stability after loading and releases failed neighbour programs without retrying", async () => {
+    const [current, next] = VISUALS;
+    const gl = {
+      createProgram: vi.fn(() => ({})),
+      createShader: () => ({}),
+      shaderSource: vi.fn(),
+      compileShader: vi.fn(),
+      attachShader: vi.fn(),
+      bindAttribLocation: vi.fn(),
+      linkProgram: vi.fn(),
+      isContextLost: () => false,
+      LINK_STATUS: 1,
+      getProgramParameter: (_: unknown, name: number) => name !== 1,
+      getAttachedShaders: () => [],
+      getProgramInfoLog: () => "link failed",
+      deleteProgram: vi.fn(),
+      deleteShader: vi.fn(),
+    };
+    const renderer = Object.create(Renderer.prototype) as Renderer;
+    const state = {
+      gl,
+      parallel: true,
+      size: {},
+      fadeLeft: 0,
+      wanted: current,
+      visual: { visual: current },
+      programs: new Map(),
+      linked: new Map(),
+      compiling: new Map(),
+      failedNeighbours: new Set(),
+      building: 0,
+    };
+    Object.assign(renderer, state);
+    expect(renderer.canPrepareNeighbour(current)).toBe(true);
+    const loading = renderer.prepare(next, current);
+    Object.assign(renderer, { size: null });
+    expect(await loading).toBeNull();
+    expect(gl.createProgram).not.toHaveBeenCalled();
+    Object.assign(renderer, { size: {} });
+    await expect(renderer.prepare(next, current)).rejects.toThrow("link failed");
+    expect(gl.deleteProgram).toHaveBeenCalledTimes(1);
+    expect(gl.deleteShader).toHaveBeenCalledTimes(2);
+    expect(state.linked.size).toBe(0);
+    expect(await renderer.prepare(next, current)).toBeNull();
+    expect(gl.createProgram).toHaveBeenCalledTimes(1);
+    await expect(renderer.prepare(next)).rejects.toThrow("link failed");
+    expect(gl.createProgram).toHaveBeenCalledTimes(2);
+  });
+});
+
 // CORE-2724: the incoming visual's feedback starts black, so the outgoing visual shows only
 // through the switch pass and leaves nothing in the incoming one's trails.
 describe("Renderer switch feedback (CORE-2724)", () => {
@@ -1459,7 +1932,7 @@ describe("Renderer switch feedback (CORE-2724)", () => {
       { tex: { id: "a" }, fbo: { id: "fa" } },
       { tex: { id: "b" }, fbo: { id: "fb" } },
     ];
-    const size = { renderWidth: 64, renderHeight: 36, feedback, outgoing: null };
+    const size = { renderWidth: 64, renderHeight: 36, feedback };
     Object.assign(r, {
       gl,
       size,
@@ -1472,20 +1945,26 @@ describe("Renderer switch feedback (CORE-2724)", () => {
       endSwitch: () => undefined,
     });
     const apply = (r.apply as (v: unknown, p: unknown) => void).bind(r);
-    return { apply, size, feedback, recorded };
+    return { apply, size, feedback, recorded, r };
   };
 
   it("blends into a fresh black pair without copying the outgoing feedback", () => {
-    const { apply, size, feedback, recorded } = make(false);
+    const { apply, size, feedback, recorded, r } = make(false);
+    const original = feedback[0];
     apply({ id: "nebula" }, {});
     expect(recorded.blits).toHaveLength(0);
-    expect(size.outgoing).toBe(feedback);
-    expect(size.feedback).not.toBe(feedback);
+    expect(size.feedback).toHaveLength(3);
+    expect(size.feedback[2]).toBe(original);
     const fresh = size.feedback as unknown as { fbo: unknown }[];
     expect(recorded.fills.map(([f, i, v]) => [f, i, v.join()])).toEqual([
       [fresh[0].fbo, 0, "0,0,0,1"],
       [fresh[1].fbo, 0, "0,0,0,1"],
     ]);
+    const targets = new Set(size.feedback);
+    r.outgoing = null;
+    apply({ id: "aurora" }, {});
+    expect(new Set(size.feedback)).toEqual(targets);
+    expect(recorded.fills.slice(-2).map(([f]) => f)).toEqual([original.fbo, feedback[1].fbo]);
   });
 
   it("clears the feedback when the visual changes at once", () => {
@@ -1505,22 +1984,26 @@ describe("Renderer switch style and length (CORE-2234)", () => {
   it("plays the picked style and rebuilds the scheduler only for a new length", () => {
     const { gl } = recordingGl();
     const built: number[] = [];
+    const configs: TransitionConfig[] = [];
     class TransitionConfig {
       easing = 0;
       fallbackSeconds = 0;
-      preRollSeconds = 0;
+      // Nonzero so a rebuild that kept the default would fail the zero pre-roll check.
+      preRollSeconds = 0.5;
       autoAdvanceBars = 0;
       free() {}
     }
     class Transition {
-      request = vi.fn(() => 0);
+      request = vi.fn((..._args: number[]) => 0);
       free = vi.fn();
       constructor(config: TransitionConfig) {
         built.push(config.fallbackSeconds);
+        configs.push(config);
       }
     }
     const first = new Transition(new TransitionConfig());
     built.length = 0;
+    configs.length = 0;
     const r = Object.create(Renderer.prototype) as Record<string, unknown>;
     const feedback = [
       { tex: { id: "a" }, fbo: { id: "fa" } },
@@ -1541,6 +2024,7 @@ describe("Renderer switch style and length (CORE-2234)", () => {
       transitionSeconds: 1.2,
       blendStyle: 0,
       endSwitch: () => undefined,
+      time: 3.25,
     });
     const apply = (r.apply as (v: unknown, p: unknown) => void).bind(r);
     const setSwitch = (r.setSwitch as (style: number, seconds: number) => void).bind(r);
@@ -1554,6 +2038,10 @@ describe("Renderer switch style and length (CORE-2234)", () => {
     const second = r.transition as Transition;
     expect(second).not.toBe(first);
     expect(second.request).toHaveBeenCalledOnce();
+    // A manual switch keeps zero pre-roll and starts now, without waiting for a beat.
+    expect(configs).toHaveLength(1);
+    expect(configs[0].preRollSeconds).toBe(0);
+    expect(second.request).toHaveBeenCalledWith(r.time, 0, 0, 0, 0, 0, 0);
     expect(r.blendStyle).toBe(2);
 
     // The same length keeps the scheduler; a new style still applies.

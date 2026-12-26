@@ -224,14 +224,14 @@ describe("SessionProvider production identity wiring", () => {
     await user.tab();
     expect(screen.getByRole("radio", { name: "All" })).toHaveFocus();
     await user.keyboard("{ArrowRight}");
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Listen" })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Watch" })).toBeChecked());
     expect(writes).toHaveBeenCalledExactlyOnceWith({
-      view: "listen",
+      view: "watch",
       timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
     first.unmount();
     renderControl();
-    expect(await screen.findByRole("radio", { name: "Listen" })).toBeChecked();
+    expect(await screen.findByRole("radio", { name: "Watch" })).toBeChecked();
     expect(writes).toHaveBeenCalledTimes(1);
   });
 

@@ -1167,6 +1167,9 @@ export function MigrationWizard() {
   const displayLocale = useDisplayLocale();
   const { data, failed } = useAsync(fetchImporters);
   const importers = data ?? [];
+  // The lead already says an import only adds, so the column earns its place
+  // only when an importer does something else.
+  const showEffect = importers.some((imp) => imp.conflict !== "additive");
   const [active, setActive] = useState<ImporterInfo | null>(null);
 
   if (active) {
@@ -1189,7 +1192,7 @@ export function MigrationWizard() {
             columns={[
               { key: "name", label: t("title") },
               { key: "input", label: t("migrationWizardInput") },
-              { key: "conflict", label: t("accessHelpMigrateEffect") },
+              ...(showEffect ? [{ key: "conflict", label: t("accessHelpMigrateEffect") }] : []),
               { key: "action", label: "" },
             ]}
           >
@@ -1199,9 +1202,11 @@ export function MigrationWizard() {
                   {displayString(imp.displayName, displayLocale)}
                 </TableCell>
                 <TableCell>{importerInputLabel(imp, t)}</TableCell>
-                <TableCell>
-                  {imp.conflict === "additive" ? t("migrationConflictAdditive") : imp.conflict}
-                </TableCell>
+                {showEffect && (
+                  <TableCell>
+                    {imp.conflict === "additive" ? t("migrationConflictAdditive") : imp.conflict}
+                  </TableCell>
+                )}
                 <TableCell className="text-right">
                   <Button size="sm" variant="outline" onClick={() => setActive(imp)}>
                     {t("migrationWizardConfigure")}

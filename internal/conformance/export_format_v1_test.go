@@ -211,6 +211,7 @@ func catalogExportToPackage(t *testing.T, ce store.CatalogExport, profiles []sto
 				"previewClips": lib.PreviewClips,
 				"aiIndexing":   lib.AIIndexing,
 				"showOnHome":   lib.ShowOnHome,
+				"watchHistory": lib.WatchHistory,
 				"custodial":    lib.Custodial,
 				"familyScope":  lib.FamilyScope,
 			},

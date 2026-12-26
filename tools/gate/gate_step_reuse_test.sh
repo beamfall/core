@@ -11,8 +11,10 @@ unset GATE_DIFF_BASE GATE_DIFF_HEAD GATE_MODE GATE_PREFLIGHT RELAY_VECTORS_PATH 
   GATE_STEP_REUSE GATE_STEP_REUSE_DIR GATE_STEP_REUSE_MAX_AGE_S PLAYWRIGHT_BROWSERS_PATH \
   npm_config_playwright_browsers_path npm_package_config_playwright_browsers_path XDG_CACHE_HOME
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+root="$(mktemp -d "${TMPDIR:-/tmp}/gate-step-reuse.XXXXXXXX")"
+trap 'rm -rf "$root"' EXIT
+TMP="$root/records"
+mkdir "$TMP"
 # Browser steps key Playwright's directory under HOME; the host's shared cache
 # changes while other jobs install browsers, so the fixture uses its own HOME.
 mkdir -p "$TMP/default-home"
@@ -85,6 +87,44 @@ git -C "$REPO" add -A
 git -C "$REPO" commit -q -m base
 BASE="$(git -C "$REPO" rev-parse HEAD)"
 
+# CORE-4953: keep the paths fixed while comparing live and recorded versions.
+# Only these five version queries are invariant in this fixture. In particular,
+# Go workspace discovery, Python, Git and every other invocation stay live.
+VERSIONS="$TMP/versions"
+mkdir "$VERSIONS"
+version_probe() {
+  local tool="$1" flag="$2" real probe="$VERSIONS/$1"
+  real="$(type -P "$tool" || true)"
+  # A tool that is missing, resolves to a relative path or fails its version
+  # query is replaced by a stub with fixed output, so every tool's version is
+  # still exercised on machines that do not have it installed.
+  if [[ "$real" == /* ]] && (cd "$REPO" && "$real" "$flag") >"$probe.out" 2>/dev/null; then
+    :
+  else
+    printf '%s fixed stub 1.0\n' "$tool" >"$probe.out"
+    real=
+  fi
+  printf '%s\n' "$real" >"$probe.real"
+  printf '%s\n' "$flag" >"$probe.flag"
+  cat >"$probe" <<'SH'
+#!/usr/bin/env bash
+set -eu
+if [[ ( -f "${0%/*}/replay" || -z "$(<"$0.real")" ) && $# == 1 && $1 == "$(<"$0.flag")" ]]; then
+  printf '%s\n' "$(<"$0.out")"
+else
+  exec "$(<"$0.real")" "$@"
+fi
+SH
+  chmod +x "$probe"
+}
+version_probe npm --version
+version_probe node --version
+version_probe golangci-lint version
+version_probe ffmpeg -version
+version_probe ffprobe -version
+original_path=$PATH
+export PATH="$VERSIONS:$original_path"
+
 COUNT="$TMP/count"
 : >"$COUNT"
 runs() { wc -l <"$COUNT" | tr -d ' '; }
@@ -134,6 +174,11 @@ git -C "$REPO" worktree add -q "$TMP/other" HEAD
 expect_ran 1 "same tree in another worktree is reused"
 git -C "$REPO" worktree remove --force "$TMP/other"
 
+# The exact gate code must reuse the live pass with recorded versions.
+: >"$VERSIONS/replay"
+step "go vet"; expect_ran 1 "recorded versions match the real toolchain"
+grep -q '^REUSE go vet (run=run-1 ' "$TMP/out"
+
 # Any input change runs the step.
 printf 'two\n' >>"$REPO/tracked.txt"
 step "go vet"; expect_ran 2 "tracked edit"
@@ -147,6 +192,9 @@ GOFLAGS=-mod=mod step "go vet"; expect_ran 5 "gate-relevant environment"
 git -C "$REPO" add -A && git -C "$REPO" commit -q -m two
 step "go vet"; expect_ran 5 "committing the same content keeps the pass"
 
+# Keep the original tool paths for the group that reuses and corrupts
+# the live pass. Other groups start from private copies of this tree.
+record_cases() {
 # Switches and modes that must always run.
 GATE_STEP_REUSE=0 step "go vet"; expect_ran 6 "GATE_STEP_REUSE=0"
 GATE_MODE=release step "go vet"; expect_ran 7 "release mode"
@@ -157,7 +205,7 @@ step "unlisted step"; step "unlisted step"; expect_ran 10 "unlisted steps"
 if step "go build" bash -c 'echo ran >>"$1"; exit 3' _ "$COUNT"; then echo "failing step passed" >&2; exit 1; fi
 if step "go build" bash -c 'echo ran >>"$1"; exit 3' _ "$COUNT"; then echo "failing step passed" >&2; exit 1; fi
 expect_ran 12 "failures are never reused"
-! grep -q REUSE "$TMP/out"
+! grep -q REUSE "$TMP/out" || { echo "step reuse: failed command was reused" >&2; exit 1; }
 
 # A step that changes its own inputs has no input state to bind the pass to.
 step "race-prove" bash -c 'echo ran >>"$1"; echo moved >>tracked.txt' _ "$COUNT"
@@ -211,7 +259,18 @@ printf 'padded\n' >>"$REPO/tracked.txt"
 GATE_STEP_REUSE_MAX_AGE_S=09 step "go vet"; expect_ran "$((before + 8))" "zero-padded age limit runs"
 step "go vet"; expect_ran "$((before + 8))" "zero-padded age limit records"
 git -C "$REPO" checkout -q -- tracked.txt
+}
 
+# Recreate the ignored bundle and installed lockfile left by the web cases.
+web_inputs() {
+printf 'internal/web/app-dist/\n' >>"$REPO/.gitignore"
+printf 'node_modules\n' >>"$REPO/.git/info/exclude"
+mkdir -p "$REPO/internal/web/app-dist/production" "$REPO/internal/web/app/node_modules"
+printf fresh >"$REPO/internal/web/app-dist/production/index.html"
+printf '{}\n' >"$REPO/internal/web/app/node_modules/.package-lock.json"
+}
+
+policy_cases() {
 # The support selftests are a listed step; a step off the list always runs.
 before="$(runs)"
 step "support script tests"; step "support script tests"
@@ -286,6 +345,30 @@ STEPS="$TMP/bound-steps.sh" step "secret scan selftest"
 expect_ran "$((before + 3))" "an unbound step beside a mode-bound one"
 git -C "$REPO" checkout -q -- tracked.txt
 
+web_inputs
+
+# No usable store means the step runs; reuse never turns into a failure.
+before="$(runs)"
+GATE_STEP_REUSE_DIR="$TMP/count/not-a-dir" step "go vet"
+GATE_STEP_REUSE_DIR="$TMP/count/not-a-dir" step "go vet"
+expect_ran "$((before + 2))" "unwritable store"
+
+# Change just one version at a time, keeping the executable path constant.
+before="$(runs)"
+step "go vet"; step "go vet"
+expect_ran "$((before + 1))" "fresh version baseline followed by a hit"
+grep -q '^REUSE go vet ' "$TMP/out"
+for tool in npm node golangci-lint ffmpeg ffprobe; do
+  before="$(runs)"
+  mv "$VERSIONS/$tool.out" "$TMP/saved-version"
+  printf '%s changed\n' "$tool" >"$VERSIONS/$tool.out"
+  step "go vet"; expect_ran "$((before + 1))" "$tool version changed"
+  mv "$TMP/saved-version" "$VERSIONS/$tool.out"
+  step "go vet"; expect_ran "$((before + 1))" "$tool version restored"
+done
+}
+
+input_cases() {
 # race-short selects packages from the diff base, so the base is part of its key.
 before="$(runs)"
 step "race-short"; step "race-short"
@@ -399,6 +482,14 @@ expect_ran "$((before + 3))" "unstaging returns to the state that already passed
 step "secret scan selftest"; step "secret scan selftest"
 expect_ran "$((before + 4))" "the secret-scan selftest is an index-reading step"
 rm -f "$REPO/staged.txt"
+}
+
+browser_cases() {
+# Start with the same committed diff and web inputs as the end of input_cases.
+printf 'raced later\n' >>"$REPO/tracked.txt"
+git -C "$REPO" add -A
+git -C "$REPO" commit -q -m "commit the edit"
+web_inputs
 
 # The web E2E step keys the browsers in Playwright's registry directory for
 # this host, and runs whenever that directory cannot be established; other
@@ -421,6 +512,17 @@ os Plan9 "go build"; os Plan9 "go build"
 expect_ran "$((before + 3))" "go build on a host without a known browser directory"
 HOME="" os Linux "$SMOKE"; HOME="" os Linux "$SMOKE"
 expect_ran "$((before + 5))" "web E2E smoke on Linux without HOME or XDG_CACHE_HOME"
+# CORE-4760: installing another browser changes only the browser inventory.
+# Exercise ordinary and diff-scoped keys against the same cache as the smoke.
+for name in "go vet" "race-short" "web app build" "web app typecheck + tests"; do
+  before="$(runs)"
+  XDG_CACHE_HOME="$TMP/xdg" GATE_DIFF_BASE="$BASE" os Linux "$name"
+  expect_ran "$((before + 1))" "$name before the browser install"
+  mkdir "$TMP/xdg/ms-playwright/chromium_headless_shell-$before"
+  XDG_CACHE_HOME="$TMP/xdg" GATE_DIFF_BASE="$BASE" os Linux "$name"
+  expect_ran "$((before + 1))" "$name after an unrelated browser install"
+  grep -q '^REUSE ' "$TMP/out"
+done
 before="$(runs)"
 XDG_CACHE_HOME="$TMP/xdg" os Linux "$SMOKE"; XDG_CACHE_HOME="$TMP/xdg" os Linux "$SMOKE"
 expect_ran "$((before + 1))" "web E2E smoke on Linux with the same browsers"
@@ -449,14 +551,53 @@ expect_ran "$((before + 2))" "web E2E smoke after an in-package browser install"
 PLAYWRIGHT_BROWSERS_PATH="$TMP/xdg/ms-playwright" os Plan9 "$SMOKE"
 PLAYWRIGHT_BROWSERS_PATH="$TMP/xdg/ms-playwright" os Plan9 "$SMOKE"
 expect_ran "$((before + 3))" "web E2E smoke with an explicit browser directory"
+}
 
-# No usable store means the step runs; reuse never turns into a failure.
-before="$(runs)"
-GATE_STEP_REUSE_DIR="$TMP/count/not-a-dir" step "go vet"
-GATE_STEP_REUSE_DIR="$TMP/count/not-a-dir" step "go vet"
-expect_ran "$((before + 2))" "unwritable store"
-
+check_index() {
 # The real index is never touched by the content-address computation.
 git -C "$REPO" diff --cached --quiet || { echo "step reuse staged files in the real index" >&2; exit 1; }
+}
 
+run_cases() {
+  set +m
+  TMP="$root/$1"
+  REPO="$TMP/repo"
+  COUNT="$TMP/count"
+  VERSIONS="$TMP/versions"
+  export PATH="$VERSIONS:$original_path" HOME="$TMP/default-home"
+  "$2"
+  check_index
+  : >"$TMP.ok"
+}
+
+# Snapshot before any worker writes. Git metadata, counters, browser
+# directories, version probes and evidence all belong to a single worker.
+for copy in policy inputs browsers; do
+  cp -R "$TMP" "$root/$copy"
+done
+cancel_cases() {
+  trap '' HUP INT TERM
+  kill -KILL %1 2>/dev/null || true
+  kill -KILL %2 2>/dev/null || true
+  kill -KILL %3 2>/dev/null || true
+  kill -KILL %4 2>/dev/null || true
+  wait
+  exit 1
+}
+trap cancel_cases HUP INT TERM
+# Use separate process groups and keep errexit active inside each worker.
+# Bash 3.2 can report success on a shell abort, so require every end marker.
+set -m
+run_cases records record_cases & records=$!
+run_cases policy policy_cases & policy=$!
+run_cases inputs input_cases & inputs=$!
+run_cases browsers browser_cases & browsers=$!
+rc=0
+for worker in "$records" "$policy" "$inputs" "$browsers"; do
+  wait "$worker" || rc=1
+done
+[ "$rc" = 0 ] || exit 1
+for group in records policy inputs browsers; do
+  [ -f "$root/$group.ok" ] || exit 1
+done
 echo "gate step reuse test: passed"

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/beamfall/core/internal/config"
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/genassets"
 	"github.com/beamfall/core/internal/graph"
 	"github.com/beamfall/core/internal/identify"
@@ -31,6 +32,9 @@ import (
 // composition root. Core validates and activates these contributions against
 // the post-override plugin registry before use.
 type Hooks struct {
+	HostEncoder func(ffmpeg.HardwareEncode)
+	// HostScanResult is a process-local observer supplied only by the host executable.
+	HostScanResult                 func(success bool)
 	Parsers                        map[string]scan.FilenameParser
 	IdentifyScorers                map[string]IdentifyScorerHook
 	MigrationSourceFactories       map[MigrationSourceKey]MigrationSourceFactory

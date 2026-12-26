@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -988,7 +1016,7 @@ vec3 wcScene(vec2 uv, float g, float life, int nSheets, float detail, float aspe
     // Live trace position here, for the curtain and the backlight.
     float mPhase = tw * 0.25;
     vec2 mShape = wcShape(uv.x, 0.0, mPhase, 0.15, tw, B, u);
-    float mAmp = 0.10 * (0.85 + 0.2 * u.level);
+    float mAmp = 0.10 * (0.71 + 0.34 * u.level + 0.12 * u.onset);
     float yM = WC_TOP + wcShape(uv.x, 0.0, mPhase, 0.0, tw, B, u).x * mAmp;
     float below = uv.y - yM;
     float belowT = uv.y - (WC_TOP + mShape.x * mAmp);
@@ -1077,11 +1105,11 @@ vec3 wcScene(vec2 uv, float g, float life, int nSheets, float detail, float aspe
         float veilLen = min(0.015 + vel * 0.5, 0.13);
         // falling sheets come toward the viewer: they widen with a slight drift
         float grow = 1.0 + 0.09 * age;
-        float reach = 0.105 * grow * exp(-age * 0.30) * (0.85 + 0.2 * u.level);
+        float reach = 0.105 * grow * exp(-age * 0.30) * (0.71 + 0.34 * u.level + 0.12 * u.onset);
         if (d0 < -reach - 0.04 - 3.0 * veilLen || d0 > reach + 0.13) continue;
         float xq = 0.5 + (uv.x - 0.5) / grow + age * 0.010;
         float live = 1.0 - smoothstep(0.0, 0.45, age);
-        float amp = 0.085 * grow * exp(-age * 0.30) * (0.85 + 0.2 * u.level) * mix(1.0, 0.45, settled);
+        float amp = 0.085 * grow * exp(-age * 0.30) * (0.71 + 0.34 * u.level + 0.12 * u.onset) * mix(1.0, 0.45, settled);
         vec2 sh = wcShape(xq, seed, seed + live * ph, live, tw, B, u);
         float ys = yj + sh.x * amp;
         float slope = sh.y * amp / (aspect * grow);
@@ -1220,7 +1248,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     }
 
     // ---- splash crowns: droplets thrown up where each torrent lands ----
-    int nDrop = osSteps(10.0, 20.0, detail);
+    int nDrop = osSteps(8.0, 16.0, detail);
     for (int j = 0; j < 2; ++j) {
         vec3 hh = j == 0 ? h0 : h1;
         vec3 heroC = j == 0 ? hc0 : hc1;
@@ -1257,9 +1285,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     }
 
     // ---- onset spray: droplets flung off the newest detachment, with depth of field ----
-    int nSpray = osSteps(10.0, 24.0, detail);
+    int nSpray = osSteps(6.0, 18.0, detail);
     float sprayFade = exp(-ph * 2.2) * (1.0 - smoothstep(0.7, 1.0, ph));
-    float sprayGain = (0.1 + 0.1 * u.level + 0.04 * u.onset) * sprayAmt * sprayFade;
+    float sprayGain = (0.052 + 0.11 * u.level + 0.115 * u.onset) * sprayAmt * sprayFade;
     if (sprayGain > 0.002) {
         float sk = mod(seedN, 512.0);
         for (int i = 0; i < 24; ++i) {

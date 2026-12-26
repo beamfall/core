@@ -73,6 +73,7 @@ var destructiveGraphStoreMethods = map[string]destructiveAuditRequirement{
 	"RestoreLibrary":                         graphAudit("ActivityLibraryRestore"),
 	"RestoreManagedPath":                     graphAudit("ActivityManagedFileRestore"),
 	"RestoreMedia":                           graphAudit("ActivityMediaRestore"),
+	"SetLibraryFollowExternalSymlinks":       graphAudit("ActivityLibraryFollowExternalSymlinks"),
 	"TrashCollection":                        graphAudit("ActivityCollectionTrash"),
 	"TrashMedia":                             graphAudit("ActivityMediaTrash"),
 	"TrashSmartCollection":                   graphAudit("ActivitySmartCollectionDelete"),

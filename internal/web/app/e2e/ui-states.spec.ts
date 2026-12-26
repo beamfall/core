@@ -4,7 +4,6 @@
 // carry "UI state inventory" so the smoke runs them once, in its unfiltered run, where the
 // coverage reporter reads them.
 
-import { join } from "node:path";
 import { gotoScreen } from "./lib/screens";
 import {
   applyLargeText,
@@ -12,9 +11,15 @@ import {
   expectForcedColorsActive,
   expectLargeTextApplied,
   expectNoHorizontalDocumentOverflow,
-  harnessAuthDir,
 } from "./lib/spec";
-import { type Browser, expect, markProfilePicked, type Page, test } from "./lib/test";
+import {
+  type Browser,
+  expect,
+  markProfilePicked,
+  type Page,
+  type StorageState,
+  test,
+} from "./lib/test";
 import {
   FIXTURE_COLLECTION,
   FIXTURE_ENTITY,
@@ -156,8 +161,8 @@ test.describe("UI state inventory in-page states", () => {
     await page.getByRole("combobox", { name: "Target type" }).first().click();
     await expect(page.getByRole("option", { name: "Media" })).toBeVisible();
     await page.keyboard.press("Escape");
-    await page.getByLabel("Target ID", { exact: true }).fill("media-alpha");
-    await page.getByLabel("Target ID", { exact: true }).press("Enter");
+    await page.getByLabel("Item to tag", { exact: true }).fill("media-alpha");
+    await page.getByLabel("Item to tag", { exact: true }).press("Enter");
     await expect(page.getByRole("button", { name: "Unassign Favorites" })).toBeVisible();
     await openSelect("Assign", "Archive");
     await page.getByRole("combobox", { name: "Target type" }).last().click();
@@ -381,14 +386,17 @@ test.describe("UI state inventory enroll golden", () => {
   });
 });
 
-// Each role is a storage state global-setup writes; the default seeded Profile is the owner.
+// Each role is a storage state global-setup writes, or an enrolled one (the worker's
+// own viewer device, never the shared viewer.json: CORE-4643); the default seeded
+// Profile is the owner. Only the empty state stays unenrolled.
+const UNENROLLED: StorageState = { cookies: [], origins: [] };
+
 async function asRole(
   browser: Browser,
-  state: string | { cookies: []; origins: [] },
+  storageState: StorageState,
 ): Promise<{ page: Page; close: () => Promise<void> }> {
-  const storageState = typeof state === "string" ? join(harnessAuthDir(), state) : state;
   const context = await browser.newContext({ storageState });
-  if (typeof state === "string") await markProfilePicked(context);
+  if (storageState !== UNENROLLED) await markProfilePicked(context);
   const page = await context.newPage();
   return { page, close: () => context.close() };
 }
@@ -401,8 +409,8 @@ test.describe("UI state inventory roles", () => {
   test("the owner reaches every area", async ({ page }, testInfo) => {
     await page.goto("/web/");
     await expectOneHeading(page);
-    await gotoScreen(page, "/manage/libraries");
-    await expect(page.getByRole("navigation", { name: "Manage" })).toBeVisible();
+    await gotoScreen(page, "/manage/folders");
+    await expect(page.getByRole("navigation", { name: "Content" })).toBeVisible();
     await gotoScreen(page, "/console");
     await page.goto("/web/promote");
     await expectOneHeading(page);
@@ -415,12 +423,12 @@ test.describe("UI state inventory roles", () => {
     );
   });
 
-  test("other Profiles see the viewer home", async ({ browser }, testInfo) => {
-    for (const [state, id] of [
-      ["non-owner-viewer.json", "area:viewer@role:adult-non-owner"],
-      ["managed-viewer.json", "area:viewer@role:managed"],
+  test("other Profiles see the viewer home", async ({ browser, workerDeviceState }, testInfo) => {
+    for (const [device, id] of [
+      ["non-owner-viewer", "area:viewer@role:adult-non-owner"],
+      ["managed-viewer", "area:viewer@role:managed"],
     ] as const) {
-      const { page, close } = await asRole(browser, state);
+      const { page, close } = await asRole(browser, await workerDeviceState(device));
       try {
         await page.goto("/web/");
         await expect(page).toHaveURL(/\/web\/?$/);
@@ -432,12 +440,15 @@ test.describe("UI state inventory roles", () => {
     }
   });
 
-  test("a viewer device is turned away from Manage", async ({ browser }, testInfo) => {
-    const { page, close } = await asRole(browser, "viewer.json");
+  test("a viewer device is turned away from Manage", async ({
+    browser,
+    workerDeviceState,
+  }, testInfo) => {
+    const { page, close } = await asRole(browser, await workerDeviceState());
     try {
-      await page.goto("/web/manage/libraries");
+      await page.goto("/web/manage/folders");
       await expect(page).toHaveURL(/\/web\/?$/);
-      await expect(page.getByRole("navigation", { name: "Manage" })).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Content" })).toHaveCount(0);
       coverUiStates(testInfo, "area:manage@role:viewer-device");
     } finally {
       await close();
@@ -447,7 +458,7 @@ test.describe("UI state inventory roles", () => {
   test("an unenrolled browser lands on enroll, or on setup for a fresh server", async ({
     browser,
   }, testInfo) => {
-    const { page, close } = await asRole(browser, { cookies: [], origins: [] });
+    const { page, close } = await asRole(browser, UNENROLLED);
     try {
       await page.goto("/web/");
       await expect(page).toHaveURL(/\/web\/enroll$/);

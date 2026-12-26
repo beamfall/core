@@ -279,6 +279,9 @@ func (s *Service) compileHomeConfigLayout(ctx context.Context, scope auth.Scope,
 				src = SourceSpec{Kind: "next-up", Value: "video"}
 			case "continue-listening":
 				src = SourceSpec{Kind: "next-up", Value: "audio"}
+			case "random":
+				// Keeps the home-shelf Source, whose seed changes with time: a
+				// bare random Source carries no seed, and one seed is one order.
 			default:
 				src = SourceSpec{Kind: sh.Source.BuiltinKind}
 			}

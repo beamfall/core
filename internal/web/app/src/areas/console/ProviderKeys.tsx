@@ -80,7 +80,11 @@ export function ProviderKeyRow({
     <div className="py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-sm font-medium">{providerKey.label || fieldLabel(providerKey)}</div>
+          <div className="text-sm font-medium">
+            {/* A provider can take two keys, its main one and a personal one: the
+                personal key goes by its own name so the rows differ. */}
+            {(!providerKey.personal && providerKey.label) || fieldLabel(providerKey)}
+          </div>
           <div className="text-xs text-muted-foreground">
             {t("pluginKeySentTo", { hosts: hosts.join(", ") })}
           </div>

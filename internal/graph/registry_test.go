@@ -435,6 +435,8 @@ var originalScopedFields = []string{
 	"setlibrarybacking",
 	"setlibrarypreviewclips",
 	"setlibraryshowonhome",
+	"setlibrarywatchhistory",
+	"setlibraryfollowexternalsymlinks",
 	"setlibraryrestricted",
 	"setlibraryroots",
 	"setmediafieldlock",
@@ -734,7 +736,7 @@ func TestFieldHandlerWireMetadataExceptions(t *testing.T) {
 		"queueclear":           {"queueClear", "queue", fieldMutation, roleSession, fieldDispatchPlan{30}},
 		"queuemove":            {"queueMove", "queue", fieldMutation, roleSession, fieldDispatchPlan{30}},
 		"queueremove":          {"queueRemove", "queue", fieldMutation, roleSession, fieldDispatchPlan{30}},
-		"createmarker":         {"createMarker", "createMarker", fieldMutation, roleSession | roleManager, fieldDispatchPlan{14}},
+		"createmarker":         {"createMarker", "createMarker", fieldMutation, roleSession | roleManager | roleAdultProfile, fieldDispatchPlan{14}},
 		"artworkcandidates":    {"artworkCandidates", "artworkCandidates", fieldRead, roleSession | roleManager, fieldDispatchPlan{16}},
 		"pinartworkcandidate":  {"pinArtworkCandidate", "pinArtworkCandidate", fieldMutation, roleSession | roleManager | roleAdultProfile, fieldDispatchPlan{16}},
 		"notifications":        {"notifications", "notifications", fieldRead, roleSession, fieldDispatchPlan{88}},
@@ -1217,12 +1219,14 @@ func TestAdminAPITokenDiscoversLibraries(t *testing.T) {
 
 	id := string(library.ID)
 	for name, body := range map[string]string{
-		"createLibrary":          `{"query":"mutation { createLibrary(title:\"x\") { id } }"}`,
-		"setLibraryRoots":        `{"query":"mutation { setLibraryRoots(libraryID:\"` + id + `\", roots:[\"/tmp\"]) { id } }"}`,
-		"setLibraryRestricted":   `{"query":"mutation { setLibraryRestricted(libraryID:\"` + id + `\", restricted:true) { id } }"}`,
-		"setLibraryPreviewClips": `{"query":"mutation { setLibraryPreviewClips(libraryID:\"` + id + `\", enabled:true) { id } }"}`,
-		"setLibraryShowOnHome":   `{"query":"mutation { setLibraryShowOnHome(libraryID:\"` + id + `\", enabled:false) { id } }"}`,
-		"deleteLibrary":          `{"query":"mutation { deleteLibrary(libraryID:\"` + id + `\") { id } }"}`,
+		"createLibrary":                    `{"query":"mutation { createLibrary(title:\"x\") { id } }"}`,
+		"setLibraryRoots":                  `{"query":"mutation { setLibraryRoots(libraryID:\"` + id + `\", roots:[\"/tmp\"]) { id } }"}`,
+		"setLibraryRestricted":             `{"query":"mutation { setLibraryRestricted(libraryID:\"` + id + `\", restricted:true) { id } }"}`,
+		"setLibraryPreviewClips":           `{"query":"mutation { setLibraryPreviewClips(libraryID:\"` + id + `\", enabled:true) { id } }"}`,
+		"setLibraryShowOnHome":             `{"query":"mutation { setLibraryShowOnHome(libraryID:\"` + id + `\", enabled:false) { id } }"}`,
+		"setLibraryWatchHistory":           `{"query":"mutation { setLibraryWatchHistory(libraryID:\"` + id + `\", enabled:false) { id } }"}`,
+		"setLibraryFollowExternalSymlinks": `{"query":"mutation { setLibraryFollowExternalSymlinks(libraryID:\"` + id + `\", enabled:true) { id } }"}`,
+		"deleteLibrary":                    `{"query":"mutation { deleteLibrary(libraryID:\"` + id + `\") { id } }"}`,
 	} {
 		_, errs := post(t, handler, body, authorize)
 		if len(errs) == 0 || errs[0].Message != "admin session required" {

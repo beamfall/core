@@ -1,0 +1,306 @@
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { type Binding, mergedLibraries } from "@/lib/circleDirectory";
+import { I18nProvider } from "@/lib/i18n";
+import { LibrarySidebar } from "./LibrarySidebar";
+import { SharedSidebar } from "./SharedSidebar";
+import { parseSidebarPrefs, type SidebarLibraryPrefs, serializeSidebarPrefs } from "./sidebarPrefs";
+
+const state = vi.hoisted(() => ({
+  members: ["Development", "Production"].map((source) => ({
+    source,
+    id: "library",
+    pluginID: "demo",
+    title: "Samples",
+  })),
+  bindings: [] as Binding[],
+  save: vi.fn(),
+  bindingState: "ready",
+  saving: false,
+  offline: [],
+}));
+vi.mock("@/lib/session", () => ({ useSession: () => ({}) }));
+vi.mock("@/lib/circleDirectory", async (original) => ({
+  ...(await original<typeof import("@/lib/circleDirectory")>()),
+  enabled: true,
+  useDirectory: () => state,
+}));
+afterEach(() => {
+  cleanup();
+  state.bindings = [];
+  state.save.mockClear();
+});
+async function open() {
+  const [group] = mergedLibraries(state.members, state.bindings);
+  const pathname = "/merged/" + group.id;
+  render(
+    <MemoryRouter initialEntries={[pathname]}>
+      <I18nProvider initialLocale="en">
+        <SharedSidebar pathname={pathname} onNavigate={() => {}} />
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole("link", { name: group.name })).toHaveAttribute("href", pathname);
+  fireEvent.click(screen.getByRole("button", { name: "Merge libraries" }));
+  return within(await screen.findByRole("dialog"));
+}
+it("customizes an automatic view only after Save and can restore the original pairing", async () => {
+  const dialog = await open();
+  const input = dialog.getByRole("textbox");
+  expect(input).toHaveValue("Samples");
+  expect(dialog.getAllByRole("checkbox", { checked: true })).toHaveLength(2);
+  expect(state.save).not.toHaveBeenCalled();
+  const save = dialog.getByRole("button", { name: "Save library" });
+  expect(save).toBeDisabled();
+  fireEvent.change(input, { target: { value: "My picks" } });
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(state.save).toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({ name: "My picks", plugin: "demo" }),
+    ),
+  );
+  const custom = state.save.mock.calls[0][1];
+  expect(custom.id).not.toContain("auto.");
+  state.bindings = [custom];
+  cleanup();
+  const edited = await open();
+  fireEvent.click(edited.getByRole("button", { name: "Restore automatic grouping (Samples)" }));
+  await waitFor(() => expect(state.save).toHaveBeenLastCalledWith(custom, undefined));
+});
+it("edits the automatic and server lists independently and preserves local choices", async () => {
+  const save = vi.fn(async (_p: SidebarLibraryPrefs) => {});
+  const more = state.members.map((m) => ({ ...m, id: "other", title: "Second" }));
+  state.members.push(...more);
+  const prefs = { order: ["main"], hidden: [], personal: { order: ["history"], hidden: [] } };
+  const view = (value: SidebarLibraryPrefs) => (
+    <I18nProvider initialLocale="en">
+      <MemoryRouter>
+        <LibrarySidebar
+          id="side"
+          navigation={[]}
+          libraries={[]}
+          activeNodeId=""
+          collapsed={false}
+          drawer={false}
+          onNavigate={() => {}}
+          prefs={value}
+          prefsReady
+          onSavePrefs={save}
+        />
+      </MemoryRouter>
+    </I18nProvider>
+  );
+  try {
+    const { rerender } = render(view(prefs));
+    const edit = (name: string) =>
+      fireEvent.click(screen.getByRole("button", { name: "Edit libraries · " + name }));
+    edit("Merged libraries");
+    fireEvent.click(screen.getByRole("button", { name: "Move Second up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    const next = parseSidebarPrefs(serializeSidebarPrefs(save.mock.calls[0][0]));
+    expect(next).toMatchObject(prefs);
+    expect(next.sectionOrders?.["circle:merged"]).toEqual(
+      mergedLibraries(state.members, [])
+        .map((g) => g.id)
+        .reverse(),
+    );
+    rerender(view(next));
+    edit("Production");
+    fireEvent.click(screen.getByRole("button", { name: "Move Second up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(save).toHaveBeenCalledTimes(1);
+    edit("Production");
+    fireEvent.click(screen.getByRole("button", { name: "Move Second up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1][0].sectionOrders).toEqual({
+      ...next.sectionOrders,
+      "circle:peer:production": ["other", "library"],
+    });
+  } finally {
+    state.members.splice(2);
+  }
+});
+it("puts the merged section between servers, retains collapsed and list choices, and cancels a later change", async () => {
+  const save = vi.fn(async (_p: SidebarLibraryPrefs) => {});
+  const view = (prefs: SidebarLibraryPrefs) => (
+    <I18nProvider initialLocale="en">
+      <MemoryRouter>
+        <LibrarySidebar
+          id="side"
+          navigation={[
+            { id: "n", title: "Example", view: "layout", layoutID: "test", libraryID: "library" },
+          ]}
+          libraries={[{ id: "library", title: "Example", pluginID: "demo", previewClips: false }]}
+          activeNodeId=""
+          collapsed={false}
+          drawer={false}
+          onNavigate={() => {}}
+          prefs={prefs}
+          prefsReady
+          onSavePrefs={save}
+        />
+      </MemoryRouter>
+    </I18nProvider>
+  );
+  const start = {
+    order: ["library"],
+    hidden: [],
+    sectionOrders: { "circle:peer:production": ["library"] },
+  };
+  const button = (name: string) => screen.getByRole("button", { name });
+  const { unmount } = render(view(start));
+  fireEvent.click(button("Production"));
+  fireEvent.click(button("Reorder sections"));
+  fireEvent.click(button("Move Development up"));
+  fireEvent.click(button("Move Development up"));
+  fireEvent.click(button("Done"));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  const stored = parseSidebarPrefs(serializeSidebarPrefs(save.mock.calls[0][0]));
+  expect(stored.sectionOrders).toEqual({
+    ...start.sectionOrders,
+    "circle:sections": ["local", "merged", "peer:production"],
+  });
+  unmount();
+  render(view(stored));
+  const headings = () =>
+    screen
+      .getAllByRole("heading")
+      .map((h) => h.textContent)
+      .slice(0, 3);
+  expect(headings()).toEqual(["Development", "Merged libraries", "Production"]);
+  expect(button("Production")).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(button("Reorder sections"));
+  fireEvent.click(button("Move Merged libraries down"));
+  fireEvent.click(button("Cancel"));
+  expect(headings()).toEqual(["Development", "Merged libraries", "Production"]);
+  expect(save).toHaveBeenCalledTimes(1);
+  fireEvent.click(button("Production"));
+});
+it("hides both server sections without changing merged membership, then restores just one", async () => {
+  const save = vi.fn(async (_p: SidebarLibraryPrefs) => {});
+  const view = (prefs: SidebarLibraryPrefs) => (
+    <I18nProvider initialLocale="en">
+      <MemoryRouter>
+        <LibrarySidebar
+          id="side"
+          navigation={[
+            { id: "n", title: "Example", view: "layout", layoutID: "test", libraryID: "library" },
+          ]}
+          libraries={[{ id: "library", title: "Example", pluginID: "demo", previewClips: false }]}
+          activeNodeId=""
+          collapsed={false}
+          drawer={false}
+          onNavigate={() => {}}
+          prefs={prefs}
+          prefsReady
+          onSavePrefs={save}
+        />
+      </MemoryRouter>
+    </I18nProvider>
+  );
+  const button = (name: string) => screen.getByRole("button", { name });
+  const click = (name: string) => fireEvent.click(button(name));
+  const start = {
+    order: [],
+    hidden: [],
+    sectionOrders: { "circle:sections": ["local", "peer:production", "merged"] },
+  };
+  const { rerender } = render(view(start));
+  click("Reorder sections");
+  click("Hide Development");
+  click("Hide Production");
+  expect(screen.queryByRole("button", { name: "Hide Merged libraries" })).toBeNull();
+  click("Cancel");
+  expect(save).not.toHaveBeenCalled();
+  expect(button("Production")).toBeVisible();
+  click("Reorder sections");
+  click("Hide Development");
+  click("Hide Production");
+  click("Done");
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  const stored = parseSidebarPrefs(serializeSidebarPrefs(save.mock.calls[0][0]));
+  expect(stored).toEqual({ ...start, hiddenServers: ["local", "peer:production"] });
+  rerender(view(stored));
+  expect(screen.queryByText("Production")).toBeNull();
+  expect(screen.queryByText("Development")).toBeNull();
+  expect(screen.queryByText("Server settings")).toBeNull();
+  expect(screen.getByRole("link", { name: "Samples" })).toBeVisible();
+  click("Reorder sections");
+  click("Show Production");
+  click("Done");
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save.mock.calls[1][0]).toEqual({ ...start, hiddenServers: ["local"] });
+  rerender(view(save.mock.calls[1][0]));
+  expect(button("Production")).toBeVisible();
+  expect(screen.queryByText("Development")).toBeNull();
+  expect(state.save).not.toHaveBeenCalled();
+});
+it("can hide and restore the only link independently in merged, peer, and local lists", async () => {
+  const save = vi.fn(async (_p: SidebarLibraryPrefs) => {});
+  const view = (prefs: SidebarLibraryPrefs) => (
+    <I18nProvider initialLocale="en">
+      <MemoryRouter>
+        <LibrarySidebar
+          id="side"
+          navigation={[
+            { id: "n", title: "Example", view: "layout", layoutID: "test", libraryID: "library" },
+          ]}
+          libraries={[{ id: "library", title: "Example", pluginID: "demo", previewClips: false }]}
+          activeNodeId=""
+          collapsed={false}
+          drawer={false}
+          onNavigate={() => {}}
+          prefs={prefs}
+          prefsReady
+          onSavePrefs={save}
+        />
+      </MemoryRouter>
+    </I18nProvider>
+  );
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  let prefs: SidebarLibraryPrefs = { order: ["library"], hidden: [] };
+  const { rerender } = render(view(prefs));
+  const choices = [
+    ["Edit libraries · Merged libraries", "Samples", "Samples"],
+    ["Edit libraries · Production", "Samples", "Samples · Production"],
+    ["Edit libraries", "Example", "Example"],
+  ];
+  for (const action of ["Hide", "Show"]) {
+    for (const [edit, title, link] of choices) {
+      click(edit);
+      click(action + " " + title);
+      click("Done");
+      await waitFor(() => expect(screen.getByRole("button", { name: edit })).toBeEnabled());
+      prefs = parseSidebarPrefs(serializeSidebarPrefs(save.mock.lastCall![0]));
+      rerender(view(prefs));
+      const entry = screen.queryByRole("link", { name: link });
+      if (action === "Hide") expect(entry).toBeNull();
+      else expect(entry).toBeVisible();
+      if (edit === "Edit libraries · Merged libraries" && action === "Hide")
+        expect(screen.getByRole("link", { name: "Samples · Production" })).toBeVisible();
+    }
+  }
+  expect(prefs.hiddenLibraries).toBeUndefined();
+  expect(prefs.hidden).toEqual([]);
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it("keeps the linked library selected across its pivots", () => {
+  const pathname = "/shared/Production/library/categories";
+  render(
+    <MemoryRouter initialEntries={[pathname]}>
+      <I18nProvider initialLocale="en">
+        <SharedSidebar pathname={pathname} onNavigate={() => {}} />
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole("link", { name: "Samples · Production" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 )
 
@@ -86,5 +87,77 @@ func TestChannelContextExcludedFromResumeProjection(t *testing.T) {
 	after := mustSourceItems(t, st, filter, SourceQuery{Kind: "continue-watching", ProfileID: "profile-default"})
 	if afterIDs := sourceItemIDs(after); len(afterIDs) != 1 || afterIDs[0] != directMedia {
 		t.Fatalf("after watched: continue-watching = %v, want [%s]", afterIDs, directMedia)
+	}
+}
+
+// TestChannelGrazeKeepsDirectResume pins ADR-0214 B: a Media made resumable by
+// direct playback is not un-resumed by a partial Channel play.
+func TestChannelGrazeKeepsDirectResume(t *testing.T) {
+	const profile ProfileID = "profile-default"
+	direct := func(position int, at int64) PlaybackProgress {
+		return PlaybackProgress{PositionSeconds: position, DurationSeconds: 3600, EventTimeMS: at}
+	}
+	channel := func(position int, at int64) PlaybackProgress {
+		return PlaybackProgress{PositionSeconds: position, DurationSeconds: 3600, EventTimeMS: at, ChannelContext: true}
+	}
+	cases := []struct {
+		name      string
+		plays     []PlaybackProgress
+		position  int
+		watched   bool
+		playCount int
+		resumable bool
+	}{
+		{"later graze", []PlaybackProgress{direct(900, 0), channel(700, 0)}, 900, false, 0, true},
+		{"later timed graze", []PlaybackProgress{direct(900, 100), channel(700, 200)}, 900, false, 0, true},
+		{"graze without a duration", []PlaybackProgress{direct(900, 0), {PositionSeconds: 700, ChannelContext: true}}, 900, false, 0, true},
+		{"later direct play", []PlaybackProgress{direct(900, 100), channel(700, 200), direct(1200, 300)}, 1200, false, 0, true},
+		{"older direct play", []PlaybackProgress{direct(900, 100), channel(700, 200), direct(300, 50)}, 900, false, 0, true},
+		{"graze then completion", []PlaybackProgress{direct(900, 100), channel(700, 200), channel(3600, 300)}, 3600, true, 1, false},
+		{"channel only", []PlaybackProgress{channel(700, 100), channel(800, 200)}, 800, false, 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := openSeeded(t)
+			id := importChannelMedia(t, st, 1)[0]
+			for _, play := range tc.plays {
+				play.ProfileID, play.MediaID = profile, id
+				if err := st.UpsertPlaybackProgress(ctx, play, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, ok, err := st.PlaybackProgressFor(ctx, profile, id)
+			if err != nil || !ok {
+				t.Fatalf("progress read: ok=%v err=%v", ok, err)
+			}
+			if got.Watched != tc.watched || got.PlayCount != tc.playCount || (!tc.watched && got.PositionSeconds != tc.position) || got.DurationSeconds != 3600 {
+				t.Fatalf("progress = %+v, want position %d watched %v plays %d", got, tc.position, tc.watched, tc.playCount)
+			}
+			var lastPlayed sql.NullInt64
+			if err := st.eventsR.QueryRowContext(ctx, `SELECT last_played_at_ms FROM playback_progress WHERE profile_id = ? AND media_id = ?`,
+				profile, id).Scan(&lastPlayed); err != nil {
+				t.Fatal(err)
+			}
+			if lastPlayed.Valid != tc.watched {
+				t.Fatalf("last played = %v, want set %v", lastPlayed, tc.watched)
+			}
+			filter := LibraryFilter{Revealed: true, AllLibraries: true}
+			for _, query := range []SourceQuery{
+				{Kind: "continue-watching", ProfileID: profile},
+				{Kind: "resume-progress", Value: "in-progress", ProfileID: profile},
+			} {
+				if shown := mediaIDSet(mustSourceItems(t, st, filter, query))[id]; shown != tc.resumable {
+					t.Fatalf("%s shows item = %v, want %v", query.Kind, shown, tc.resumable)
+				}
+			}
+			live := snapshotEngagementProjections(t, st.eventsR)
+			if err := st.rebuildEngagementProjections(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if name := firstDifferingProjection(live, snapshotEngagementProjections(t, st.eventsR)); name != "" {
+				t.Fatalf("rebuild differs from live projection %q", name)
+			}
+		})
 	}
 }

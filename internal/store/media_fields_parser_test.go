@@ -123,10 +123,7 @@ func TestRefreshParserMediaFieldsHoldsProbeAndLegacyFieldsUntilAuthoritative(t *
 	if err := st.SetPrimaryMediaFile(ctx, id, path); err != nil {
 		t.Fatal(err)
 	}
-	paths, err := st.LibraryFilePathsWithLegacyParserFields(ctx, "library-local")
-	if err != nil {
-		t.Fatal(err)
-	}
+	paths := backfillPaths(t, st, "library-local", "", lacksSettledParserFields)
 	if _, ok := paths[path]; !ok || len(paths) != 1 {
 		t.Fatalf("legacy file paths = %v, want only %s", paths, path)
 	}
@@ -146,8 +143,8 @@ func TestRefreshParserMediaFieldsHoldsProbeAndLegacyFieldsUntilAuthoritative(t *
 	if got := parserMarker(t, st, id, "class"); got != parserOwnedProbe {
 		t.Fatalf("class marker = %d, want %d", got, parserOwnedProbe)
 	}
-	if paths, err := st.LibraryFilePathsWithLegacyParserFields(ctx, "library-local"); err != nil || len(paths) != 0 {
-		t.Fatalf("legacy paths after settling = %v (%v), want none", paths, err)
+	if paths := backfillPaths(t, st, "library-local", "", lacksSettledParserFields); len(paths) != 0 {
+		t.Fatalf("legacy paths after settling = %v, want none", paths)
 	}
 
 	// Without the probe the parse disagrees, and the probe-dependent class stays.
@@ -386,4 +383,155 @@ func TestRefreshParserMediaFieldsYieldsAbsenceToApprovedValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertMood("restored then probed parse", "restored")
+}
+
+// CORE-1150: a removed tag can only retract a value written by the scanner's
+// hydration pass. Parser values share its source tier but have separate ownership.
+func TestReplaceProbedMediaFieldsOnlyRetractsScanTags(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const id MediaID = "media-alpha"
+	field := func(name string) MediaField { return MediaField{Name: name, Type: EntityFieldText, Text: "kept"} }
+	if err := st.RefreshParserMediaFields(ctx, id, ParserFieldRefresh{Fields: []MediaField{field("parsed")}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, source := range map[string]MutationSource{"identified": MutationSourceOperator, "gone": MutationSourceScan, "other": MutationSourceScan} {
+		if err := st.UpsertMediaFieldsWithSource(ctx, id, []MediaField{field(name)}, source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.ReplaceProbedMediaFields(ctx, id, nil, []string{"gone", "identified", "parsed"}); err != nil {
+		t.Fatal(err)
+	}
+	got := parserFieldsByName(t, st, id)
+	if _, ok := got["gone"]; ok {
+		t.Fatal("removed scan value survived")
+	}
+	if source, err := st.MediaFieldProvenance(ctx, id, "gone"); err != nil || source != "" {
+		t.Fatalf("removed tag provenance = %q, %v", source, err)
+	}
+	for _, name := range []string{"identified", "parsed", "other"} {
+		if got[name].Text != "kept" {
+			t.Errorf("%s lost after tag removal", name)
+		}
+	}
+}
+
+func TestTagRefreshPreservesCopyYearAndLockedMarker(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	lib, err := st.CreateLibrary(ctx, "Recordings", false, "audio", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	imported := ImportMediaFile{LibraryID: lib.ID, Path: filepath.Join(root, "original.mp3"), Title: "Original", Year: 2022, Class: MediaClassAudio, Container: "mp3", Codec: "mp3", ContentFingerprint: "same-bytes", TagHydrationMarker: "complete"}
+	if err := os.WriteFile(imported.Path, []byte("same bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, imported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := LibraryFilter{AllLibraries: true, Revealed: true}
+	if err := st.UpsertMediaFields(ctx, media.ID, []MediaField{{Name: "complete", Type: EntityFieldFlag, Flag: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetMediaFieldLock(ctx, media.ID, "complete", true, filter); err != nil {
+		t.Fatal(err)
+	}
+	duplicate := imported
+	duplicate.Path, duplicate.Year = filepath.Join(root, "2025.mp3"), 2025
+	if err := os.WriteFile(duplicate.Path, []byte("same bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ImportMediaFile(ctx, duplicate); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.Media(ctx, media.ID, filter); err != nil || got.Year != 2022 {
+		t.Errorf("copy changed year to %d, %v", got.Year, err)
+	}
+	imported.ContentFingerprint = "changed-bytes"
+	if _, _, err := st.ImportMediaFile(ctx, imported); err != nil {
+		t.Fatal(err)
+	}
+	if !parserFieldsByName(t, st, media.ID)["complete"].Flag {
+		t.Error("lost locked marker")
+	}
+}
+
+func TestEncryptedTagRefreshReopensMarkerAfterRename(t *testing.T) {
+	ctx := t.Context()
+	st, media := seededEncryptedMedia(t, "tag-refresh")
+	defer st.Close()
+	item := encryptedImport(media.LibraryID, "sha256:tag-refresh", "/enc/renamed.mkv")
+	item.TagHydrationMarker = "complete"
+	item.Year = 2024
+	if _, _, err := st.ImportMediaFile(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMediaFields(ctx, media.ID, []MediaField{{Name: "complete", Type: EntityFieldFlag, Flag: true}}); err != nil {
+		t.Fatal(err)
+	}
+	item.Path = "/enc/renamed-again.mkv"
+	item.Year = 0
+	if _, _, err := st.ImportMediaFile(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := parserFieldsByName(t, st, media.ID)["complete"]; ok {
+		t.Error("retained pre-move marker")
+	}
+	got, err := st.Media(ctx, media.ID, LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil || got.Year != 0 {
+		t.Errorf("retained year %d %v", got.Year, err)
+	}
+}
+
+func TestTagRefreshUnlockBetweenImportAndCompletion(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	lib, err := st.CreateLibrary(ctx, "Recordings", false, "audio", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := ImportMediaFile{LibraryID: lib.ID, Path: filepath.Join(t.TempDir(), "a.mp3"), Title: "Old", Year: 2022, Class: MediaClassAudio, Container: "mp3", Codec: "mp3", ContentFingerprint: "same-bytes", TagHydrationMarker: "complete"}
+	media, _, err := st.ImportMediaFile(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(locked bool) {
+		t.Helper()
+		for _, name := range []string{"title", "year"} {
+			if _, err := st.SetMediaFieldLock(ctx, media.ID, name, locked, LibraryFilter{AllLibraries: true, Revealed: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	set(true)
+	input.Title, input.Year = "New", 2025
+	readAfterImport := func() (Media, error) {
+		if _, _, err := st.ImportMediaFile(ctx, input); err != nil {
+			t.Fatal(err)
+		}
+		return st.Media(ctx, media.ID, LibraryFilter{AllLibraries: true, Revealed: true})
+	}
+	held, err := readAfterImport()
+	if err != nil || held.Title != "Old" || held.Year != 2022 {
+		t.Fatalf("locked import: %+v %v", held, err)
+	}
+	set(false)
+	complete := func() bool {
+		t.Helper()
+		if err := st.ReplaceProbedMediaFields(ctx, media.ID, []MediaField{{Name: "complete", Type: EntityFieldFlag, Flag: true}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return parserFieldsByName(t, st, media.ID)["complete"].Flag
+	}
+	if complete() {
+		t.Error("stale hydration suppressed the retry")
+	}
+	retried, err := readAfterImport()
+	if err != nil || retried.Title != input.Title || retried.Year != input.Year || !complete() {
+		t.Fatalf("retry failed: %+v %v", retried, err)
+	}
 }

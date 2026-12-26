@@ -32,11 +32,12 @@ func NewJob(req JobRequest) (store.Job, error) {
 		return store.Job{}, err
 	}
 	payload, err := json.Marshal(jobPayload{
-		Version:        2,
-		LibraryID:      req.LibraryID,
-		Root:           root,
-		Backfill:       req.Backfill,
-		RetryUnmatched: req.RetryUnmatched,
+		Version:                2,
+		LibraryID:              req.LibraryID,
+		Root:                   root,
+		Backfill:               req.Backfill,
+		RetryUnmatched:         req.RetryUnmatched,
+		FollowExternalSymlinks: req.FollowExternalSymlinks,
 	})
 	if err != nil {
 		return store.Job{}, err
@@ -234,11 +235,23 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 	}
 	var latest []byte
 	filesThisRun := 0
+	var lastCheckpointWrite time.Time
+	writtenCounts := checkpoint.counts()
+	const checkpointWriteEvery = 25
+	const checkpointWriteInterval = 2 * time.Second
 	// The budget counts from the run's first checkpoint, not from the claim:
 	// a resumed run walks the whole tree up to its checkpoint again before it
 	// reaches new work, and on a large slow share that walk alone outlasted
 	// the budget, so every run yielded at its first checkpoint and a scan
 	// advanced by a few files per attempt (CORE-2353).
+	// Always re-read the live Library policy on each job claim so disabling
+	// FollowExternalSymlinks revokes access even for a scan queued or resumed
+	// while it was enabled (CORE-5153).
+	liveFollow, err := st.LibraryFollowExternalSymlinks(ctx, req.LibraryID)
+	if err != nil {
+		return jobs.Result{}, err
+	}
+	req.FollowExternalSymlinks = liveFollow
 	var workStarted time.Time
 	tally := newIdentifyTally(checkpoint.Unidentified)
 	result, err := scanFromCheckpoint(withIdentifyTally(ctx, tally), st, prober, grabber, parsers, interactiveSidecarExts, identifier, localExtractors, metadataHydrators, gov, imageDeriver, req, checkpoint, scanStarted, func(checkpoint jobCheckpoint, progress store.JobProgress) error {
@@ -248,15 +261,23 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 			return err
 		}
 		latest = data
-		if err := st.UpdateJobCheckpoint(ctx, job.ID, job.LeaseOwner, data, progress, time.Now().UTC()); err != nil {
-			return err
-		}
 		filesThisRun++
 		now := scanJobClock()
 		if workStarted.IsZero() {
 			workStarted = now
 		}
-		if filesThisRun >= scanJobFileBatchSize || now.Sub(workStarted) >= scanJobRunBudget {
+		yielding := filesThisRun >= scanJobFileBatchSize || now.Sub(workStarted) >= scanJobRunBudget
+		// A file that moved a summary count is saved at once: after a crash it
+		// replays as unchanged and would never be counted again.
+		counts := checkpoint.counts()
+		if checkpoint.mustSave || counts != writtenCounts || filesThisRun == 1 || yielding || filesThisRun%checkpointWriteEvery == 0 || now.Sub(lastCheckpointWrite) >= checkpointWriteInterval {
+			if err := st.UpdateJobCheckpoint(ctx, job.ID, job.LeaseOwner, data, progress, time.Now().UTC()); err != nil {
+				return err
+			}
+			lastCheckpointWrite = now
+			writtenCounts = counts
+		}
+		if yielding {
 			return jobs.ErrYielded
 		}
 		return nil

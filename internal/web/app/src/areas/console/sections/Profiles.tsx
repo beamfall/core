@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp, GripVertical } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useContext, useEffect, useRef, useState } from "react";
 import { PinSetupForm } from "@/components/beamfall/PinSetupForm";
 import { AvatarChooser, ProfileAvatar, ProfilePhotoEditor } from "@/components/beamfall/profile";
 import { EmptyState, ErrorState, HelpTip } from "@/components/beamfall/workbench";
@@ -37,6 +37,7 @@ import {
 } from "@/lib/graphql";
 import type { ProfileAdminInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { SessionContext } from "@/lib/sessionContext";
 import { getAdminEpochSignal } from "../adminEpoch";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
@@ -64,6 +65,7 @@ export function Profiles() {
   const t = useT();
   const profiles = useAsync(fetchProfilesAdmin);
   const players = useAsync(fetchPlayerProfiles);
+  const refreshSwitcher = useContext(SessionContext)?.refreshProfiles;
   function refreshPlayers() {
     void players.refresh();
     announcePlayerProfilesChanged();
@@ -98,7 +100,14 @@ export function Profiles() {
     }
   }, [recovering, recoverySettled, profiles.loading, profiles.failed]);
 
+  // Switch profile lists the session's own copy, which otherwise stays as it
+  // was when the page loaded.
+  function updateSwitcher() {
+    void refreshSwitcher?.().catch(() => {});
+  }
+
   function refreshAfterChange() {
+    updateSwitcher();
     // The reorder's final refresh also picks up changes made during the save.
     if (saving.current) return;
     if (recovery.current) void refreshRecovery();
@@ -136,6 +145,7 @@ export function Profiles() {
     }
     if (session?.aborted) return;
     if (saved) {
+      updateSwitcher();
       void profiles.refresh();
       return;
     }
@@ -369,7 +379,7 @@ function ProfileRow({
               type="button"
               variant="ghost"
               size="icon"
-              className="size-6"
+              className="size-8"
               aria-label={t("consoleProfilesMoveUp", { name: profile.name })}
               disabled={locked || index === 0}
               onClick={() => onMove(index, index - 1)}
@@ -380,7 +390,7 @@ function ProfileRow({
               type="button"
               variant="ghost"
               size="icon"
-              className="size-6"
+              className="size-8"
               aria-label={t("consoleProfilesMoveDown", { name: profile.name })}
               disabled={locked || index === count - 1}
               onClick={() => onMove(index, index + 1)}
@@ -495,6 +505,7 @@ function ProfileEntryPin({
               onSaved();
             }}
             onCancel={() => setOpen(false)}
+            focusOnOpen
           />
         </DialogContent>
       </Dialog>

@@ -70,6 +70,7 @@ import {
 } from "../lib/containerChildren";
 import {
   ancestorOf,
+  confirmedEmptyCopies,
   groupHeading,
   groupSections,
   nextUpName,
@@ -172,6 +173,7 @@ export function EntityPage() {
   const [entity, setEntity] = useState<EntityInfo | null>(
     () => readViewerCache<EntityInfo>(identity, entityCacheKey(entityId)) ?? null,
   );
+  const [emptyCopies, setEmptyCopies] = useState<ReadonlySet<string>>();
   const [loading, setLoading] = useState(!entity);
   const [notFound, setNotFound] = useState(false);
   const [fallback, setFallback] = useState<SourceItem[] | null>(
@@ -444,7 +446,10 @@ export function EntityPage() {
     [entity, fallback],
   );
   const groups = { ...heroGrouped, containers: withoutItem(heroGrouped.containers, ancestor?.id) };
-  const containerCardCount = groups.containers.reduce((sum, group) => sum + group.items.length, 0);
+  const containerCardCount = groups.containers.reduce(
+    (sum, group) => sum + group.items.filter((item) => !emptyCopies?.has(item.id)).length,
+    0,
+  );
   const directMediaCount = fallback ? withoutShownCards(fallback, groups.containers).length : null;
   const listedMediaCount =
     directMediaCount !== null || containerCardCount > 0
@@ -572,6 +577,7 @@ export function EntityPage() {
     const key = entityCacheKey(entityId);
     const cached = readViewerCache<EntityInfo>(identity, key);
     setEntity(cached ?? null);
+    setEmptyCopies(undefined);
     setLoading(!cached);
     setNotFound(false);
     fetchEntity(entityId, controller.signal)
@@ -585,6 +591,14 @@ export function EntityPage() {
         }
         writeViewerCache(identity, key, e);
         setEntity(e);
+        void confirmedEmptyCopies(
+          e.relatedEntities ?? [],
+          (id) => fetchMediaForEntity(id, controller.signal),
+          (id) => fetchEntity(id, controller.signal),
+          controller.signal,
+        ).then((empty) => {
+          if (alive && empty.size) setEmptyCopies(empty);
+        });
       })
       .catch((err: unknown) => {
         if (!alive) return;
@@ -709,14 +723,27 @@ export function EntityPage() {
     if (unique.length === 0) return;
     let alive = true;
     const controller = new AbortController();
-    Promise.allSettled(unique.map((id) => fetchEntity(id, controller.signal))).then((reads) => {
-      if (!alive) return;
-      const found = reads.map((read) => (read.status === "fulfilled" ? read.value : null));
-      setSimilar({
-        id: similarFrom.id,
-        items: similarContainers(similarFrom, found, SIMILAR_LIMIT),
-      });
-    });
+    Promise.allSettled(unique.map((id) => fetchEntity(id, controller.signal))).then(
+      async (reads) => {
+        if (!alive) return;
+        const found = reads.map((read) => (read.status === "fulfilled" ? read.value : null));
+        setSimilar({
+          id: similarFrom.id,
+          items: similarContainers(similarFrom, found, SIMILAR_LIMIT),
+        });
+        const empty = await confirmedEmptyCopies(
+          found.flatMap((e) => e?.relatedEntities ?? []).filter((g) => g.kind === similarFrom.kind),
+          (id) => fetchMediaForEntity(id, controller.signal),
+          (id) => fetchEntity(id, controller.signal),
+          controller.signal,
+        );
+        if (!alive || !empty.size) return;
+        setSimilar({
+          id: similarFrom.id,
+          items: similarContainers(similarFrom, found, SIMILAR_LIMIT, empty),
+        });
+      },
+    );
     return () => {
       alive = false;
       controller.abort();
@@ -1013,6 +1040,11 @@ export function EntityPage() {
         <div
           className={`bf-detail bf-entity-detail flex flex-col ${isAlbumHero ? "gap-6" : "gap-8"}`}
         >
+          {isAlbumHero && photo && (
+            <div className="bf-album-background" aria-hidden="true">
+              <img src={artworkBucketURL(photo, "w320")} alt="" />
+            </div>
+          )}
           <DetailHeroLayout
             as="header"
             compact={compactHeader}
@@ -1254,7 +1286,7 @@ export function EntityPage() {
           {/* Child containers first, each card counting its items; a kind the
               plugin splits by a field (a release type) heads each run (CORE-2769). */}
           {groups.containers.flatMap((group) => {
-            const sections = groupSections(group, displayLocale);
+            const sections = groupSections(group, displayLocale, emptyCopies);
             return sections.map((section) => {
               const sectionItems = section.items.map((item) =>
                 withFallbackPoster(withItemCount(item, itemCount, displayLocale), photo),
@@ -1502,7 +1534,7 @@ function RelatedGroup({
         <span>{title}</span>
         {count !== undefined && <span className="bf-section-count">{count}</span>}
       </h2>
-      <ul className="bf-grid">
+      <ul className="bf-grid bf-related-artwork">
         {items.map((item, index) => (
           <MediaItemCard
             key={`${item.id}-${index}`}

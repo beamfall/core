@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
+import { Button } from "@/components/ui/button";
 import { fetchPlaybackMarkers } from "@/lib/graphql";
 import type { PlaybackMarker } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
@@ -19,10 +20,12 @@ export function MediaChapters({
   mediaID,
   positionSeconds,
   playable = true,
+  onPlayAt,
 }: {
   mediaID: string;
   positionSeconds?: number;
   playable?: boolean;
+  onPlayAt?: (seconds: number) => void;
 }) {
   const t = useT();
   const [markers, setMarkers] = useState<{ mediaID: string; markers: PlaybackMarker[] } | null>(
@@ -65,7 +68,16 @@ export function MediaChapters({
           );
           return (
             <li key={chapter.startSeconds} aria-current={chapter.current ? "true" : undefined}>
-              {playable ? (
+              {playable && onPlayAt ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="bf-detail-chapter-row w-full"
+                  onClick={() => onPlayAt(Math.floor(chapter.startSeconds))}
+                >
+                  {content}
+                </Button>
+              ) : playable ? (
                 <Link to={`${mediaPath("watch", mediaID)}?t=${Math.floor(chapter.startSeconds)}`}>
                   {content}
                 </Link>

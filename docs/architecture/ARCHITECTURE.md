@@ -862,3 +862,30 @@ idle hardware-encoder slots, but interactive playback acquisition can preempt th
    `server` → `app` → `cmd`.
 7. `conformance` golden/reveal/route suites; I/O E2E; gate + skills
    (AGENT-TOOLING.md).
+
+## Source-independent libraries (CORE-4726)
+
+Music, Film/TV and Audiobooks each have one viewer implementation across local,
+linked and merged libraries. This requirement is scoped to these mergeable
+plugins. Merge eligibility is a separate decision. A new plugin enters this
+contract when its capabilities and all three source modes pass the parity suite.
+
+The plugin supplies presentation, ordering, grouping and playback policy.
+The viewer selects its layout, view, controls, item actions and queue behavior
+once. Source adapters supply authorized pages, resolve playable versions and
+transport media. Keep source branches out of plugin feature code. A merged
+library combines adapters and retains the provenance of every copy. Only
+advertise actions supported by the selected owners and current profile.
+
+A source reference includes the server, library and item. A presentation match
+can group copies, but only verified equivalent content can share personal
+state. Preserve edition and part boundaries. Keep one visible play action for
+one playable file and offer a choice when multiple files are playable.
+Authorize again at playback, including automatic advances. Never substitute
+an unrelated file or widen a filtered request when a source disappears.
+Profile and Reveal transitions retire queued items and pending reads.
+
+Every change to a covered feature must exercise local-only, linked-only and
+mixed libraries with equivalent fixtures. Include browse-only and revoked
+grants, colliding IDs, paging, duplicate versions and profile changes where
+applicable. See the viewer library source tests and the Circle catalog tests.

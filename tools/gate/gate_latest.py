@@ -13,6 +13,11 @@ preflight lock and keeps its latest-wins generation apart from full gates, so a
 preflight never supersedes a full gate in the same worktree. Every lock wait is
 announced on stderr with the recorded holder, then again periodically.
 
+A routed gate (GATE_LATEST_ROUTED=1, set by gate-entry.sh when the worktree's
+gate runs on a Linux gate host, CORE-4852) keeps latest-wins with the other full
+gates of its worktree but takes neither the machine slot nor repository
+capacity: its work runs on the host, under that host's own slot.
+
 A full gate first queues for the machine-wide gate slot (script/gate-slot.py,
 CORE-1470), which every repository's gate shares, and holds it until its worker
 and the worker's descendants are gone. A gate already running under the slot's
@@ -429,6 +434,7 @@ def supervise_canonical_coordinator(command: list[str]) -> None:
 
 def supervise(command: list[str]) -> int:
     preflight = os.environ.get("GATE_PREFLIGHT") == "1"
+    routed = not preflight and os.environ.get("GATE_LATEST_ROUTED") == "1"
     state_dir = Path(
         os.environ.get("GATE_LATEST_STATE_DIR", ROOT / ".agent-evidence" / "gate-latest")
     )
@@ -469,11 +475,17 @@ def supervise(command: list[str]) -> int:
             capacity_path = common_dir / "beamfall-gate.preflight.lock"
             capacity_label = f"the gate-preflight lock ({capacity_path})"
             capacity_fd = None
+        elif routed:
+            # Not repository capacity: a per-worktree lock, so a newer gate of
+            # this worktree, routed or local, still cancels this one.
+            capacity_path = state_dir / "routed.lock"
+            capacity_label = f"this worktree's routed-gate lock ({capacity_path})"
+            capacity_fd = None
         else:
             capacity_path = common_dir / "beamfall-gate.capacity.lock"
             capacity_label = f"gate capacity ({capacity_path})"
             capacity_fd = inherited_capacity_lock(capacity_path)
-        capacity_inherited = not preflight and capacity_held_above()
+        capacity_inherited = not preflight and not routed and capacity_held_above()
         if capacity_fd is None:
             capacity_fd = os.open(
                 capacity_path,
@@ -482,7 +494,7 @@ def supervise(command: list[str]) -> int:
             )
         with ExitStack() as locks:
             capacity_lock = locks.enter_context(os.fdopen(capacity_fd, "a+b"))
-            proceed, machine_slot = take_machine_slot(
+            proceed, machine_slot = (True, None) if routed else take_machine_slot(
                 locks,
                 preflight,
                 capacity_inherited,
@@ -540,7 +552,9 @@ def supervise(command: list[str]) -> int:
             environment.pop(COORDINATOR_SUPERVISED_FLAG, None)
             environment.pop(PROCESS_SUPERVISOR_SIGNAL_GRACE, None)
             environment["GATE_RUN_ID"] = str(generation)
-            if preflight:
+            if routed:
+                environment.pop(CAPACITY_LOCK_FD, None)
+            elif preflight:
                 # The preflight lock is not gate capacity: never name it as
                 # such, and tell gate.sh not to re-acquire capacity itself.
                 environment.pop(CAPACITY_LOCK_FD, None)

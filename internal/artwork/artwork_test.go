@@ -1696,3 +1696,44 @@ func TestSweepUploadedOriginalsRemovesOnlyUnreferencedAgedOriginals(t *testing.T
 		t.Fatalf("sealed original after sweep: %v", err)
 	}
 }
+
+func TestArtworkRejectsInvalidIDAndSlotAndConfinesPurge(t *testing.T) {
+	dataDir := t.TempDir()
+	svc := NewService(nil, nil, dataDir)
+	validPoster := svc.ArtworkPath("media-alpha", SlotPoster)
+	if err := os.MkdirAll(filepath.Dir(validPoster), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(validPoster, []byte("poster"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(dataDir, "keep-me.txt")
+	if err := os.WriteFile(sentinel, []byte("important"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, badID := range []store.MediaID{"", ".", "..", "a/b", `a\b`, "a\x00b"} {
+		if got := svc.ArtworkPath(badID, SlotPoster); got != "" {
+			t.Fatalf("ArtworkPath(%q, poster) = %q, want empty", badID, got)
+		}
+		if got := svc.EntityArtworkPath(store.EntityID(badID), SlotPoster); got != "" {
+			t.Fatalf("EntityArtworkPath(%q, poster) = %q, want empty", badID, got)
+		}
+		if err := svc.PurgeMediaArtwork(badID); err == nil {
+			t.Fatalf("PurgeMediaArtwork(%q) succeeded, want error", badID)
+		}
+	}
+
+	if got := svc.ArtworkPath("media-alpha", "../escape"); got != "" {
+		t.Fatalf("ArtworkPath with invalid slot = %q, want empty", got)
+	}
+	if got := svc.EntityArtworkPath("entity-alpha", "unknown-slot"); got != "" {
+		t.Fatalf("EntityArtworkPath with unknown slot = %q, want empty", got)
+	}
+	if _, err := os.Stat(validPoster); err != nil {
+		t.Fatalf("valid artwork was deleted by invalid purge: %v", err)
+	}
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Fatalf("dataDir sentinel was deleted by invalid purge: %v", err)
+	}
+}

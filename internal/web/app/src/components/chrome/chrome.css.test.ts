@@ -73,6 +73,21 @@ describe("account menu viewport scroll", () => {
   });
 });
 
+describe("Folders view split", () => {
+  // CORE-3853: a wide sidebar can leave the view narrow in a wide window.
+  it("stacks the panes while half the view cannot fit one thumbnail card", () => {
+    const at = css.indexOf("@container folder-view (max-width: ");
+    expect(at).toBeGreaterThan(-1);
+    const block = css.slice(at, css.indexOf("\n}\n", at));
+    expect(block).toMatch(/\.bf-folder-split\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);/);
+    expect(block).toMatch(/\.bf-folder-resizer\s*\{\s*display:\s*none;/);
+    const stackedUpTo = Number(block.match(/max-width: (\d+)px/)?.[1]);
+    const card = Number(css.match(/--bf-grid-wide-min: (\d+)px/)?.[1]);
+    // The narrowest side-by-side view, less the 17px handle and two 8px gaps.
+    expect((stackedUpTo + 1) / 2 - 33).toBeGreaterThanOrEqual(card);
+  });
+});
+
 describe("folder list wrapping for reduced motion and touch pointers", () => {
   it("wraps .bf-folder-name instead of animating marquee truncation", () => {
     const marker = "@media (prefers-reduced-motion: reduce), (pointer: coarse) {";
@@ -117,6 +132,14 @@ describe("poster dominantColor backing and 140ms fade-in", () => {
   it("tints .bf-poster[data-dominant-color] with --bf-poster-tint", () => {
     const rule = rules('[data-register="viewer"] .bf-poster[data-dominant-color]').join("\n");
     expect(rule).toMatch(/var\(--bf-poster-tint\)/);
+  });
+
+  it("keeps artwork inside the frame on hover", () => {
+    const hover = rules('[data-register="viewer"] .bf-card:hover .bf-poster img').join("\n");
+    expect(hover).not.toMatch(/scale\(/);
+    expect(
+      rules('[data-register="viewer"] .bf-related-artwork .bf-card .bf-poster img').join(""),
+    ).toContain("object-fit: contain");
   });
 
   it("fades card poster images from opacity 0 to 1 over 140ms while keeping other posters visible", () => {

@@ -237,7 +237,7 @@ export interface LibraryView {
  * still offers the Media and Folders views.
  */
 export function libraryViews(
-  kinds: readonly LibraryEntityKind[],
+  kinds: readonly Pick<LibraryEntityKind, "kind" | "label" | "kindDisplayName">[],
   allLabel: DisplayString | undefined,
   locale: string,
   mediaFallback: string,

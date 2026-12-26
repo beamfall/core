@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // TestMuteRoundTrip exercises the ADR-0054 per-Profile Mute storage reservation:
@@ -164,18 +165,34 @@ func TestMuteBroadCategoryYieldsToPositiveSignal(t *testing.T) {
 	favorited := muteMediaInLibrary(t, st, "library-local", "cat-fav")
 	watching := muteMediaInLibrary(t, st, "library-local", "cat-cw")
 	plain := muteMediaInLibrary(t, st, "library-local", "cat-plain")
+	grazed := muteMediaInLibrary(t, st, "library-local", "cat-channel")
 	if err := st.UpsertEntity(ctx, widgetEntity("entity-genre", "library-local")); err != nil {
 		t.Fatal(err)
 	}
 	muteRelate(t, st, "entity-genre", favorited)
 	muteRelate(t, st, "entity-genre", watching)
 	muteRelate(t, st, "entity-genre", plain)
+	muteRelate(t, st, "entity-genre", grazed)
 
 	filter := LibraryFilter{AllLibraries: true}
 	if err := st.SetMediaFavorite(ctx, profile, favorited, true, filter); err != nil {
 		t.Fatal(err)
 	}
 	mustReport(t, st, profile, watching, 30, 120, false) // active CW
+	// A later partial Channel play leaves that resume point alone (ADR-0214 B).
+	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+		ProfileID: profile, MediaID: watching,
+		PositionSeconds: 20, DurationSeconds: 120, ChannelContext: true,
+	}, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatal(err)
+	}
+	// A Channel's partial play is not continue-watching (ADR-0158 Decision 4).
+	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+		ProfileID: profile, MediaID: grazed,
+		PositionSeconds: 30, DurationSeconds: 120, ChannelContext: true,
+	}, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Broad category mute (IncludeDescendants=true) of the genre.
 	if err := st.SetMute(ctx, profile, MuteKindTag, "entity-genre", true, true); err != nil {
@@ -191,6 +208,9 @@ func TestMuteBroadCategoryYieldsToPositiveSignal(t *testing.T) {
 	}
 	if got[plain] {
 		t.Fatalf("plain member must drop under broad mute, got %v", got)
+	}
+	if got[grazed] {
+		t.Fatalf("member only played on a Channel must drop under broad mute, got %v", got)
 	}
 }
 
@@ -524,5 +544,49 @@ func TestAnnotateMutedFlagsEntitySearch(t *testing.T) {
 		if items[i].Muted != want {
 			t.Fatalf("entity %s Muted=%v, want %v", items[i].ID, items[i].Muted, want)
 		}
+	}
+}
+
+// TestMuteLeadingItemDoesNotEmptyLimitedPage proves paging follows the
+// Profile's unmuted sequence: with the newest Continue Watching item muted,
+// Limit 1 still returns the next unmuted item (CORE-0771).
+func TestMuteLeadingItemDoesNotEmptyLimitedPage(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	const profile ProfileID = "profile-default"
+	filter := LibraryFilter{AllLibraries: true}
+
+	older := muteMediaInLibrary(t, st, "library-local", "page-older")
+	middle := muteMediaInLibrary(t, st, "library-local", "page-middle")
+	newest := muteMediaInLibrary(t, st, "library-local", "page-newest")
+	if err := st.UpsertEntity(ctx, widgetEntity("entity-page", "library-local")); err != nil {
+		t.Fatal(err)
+	}
+	muteRelate(t, st, "entity-page", newest)
+	mustReport(t, st, profile, older, 30, 120, false)
+	time.Sleep(5 * time.Millisecond)
+	mustReport(t, st, profile, middle, 30, 120, false)
+	time.Sleep(5 * time.Millisecond)
+	mustReport(t, st, profile, newest, 30, 120, false)
+	if err := st.SetMute(ctx, profile, MuteKindEntity, "entity-page", false, true); err != nil {
+		t.Fatal(err)
+	}
+
+	page := func(limit, offset int) []MediaID {
+		items := mustSourceItems(t, st, filter, SourceQuery{Kind: "continue-watching", ProfileID: profile, Limit: limit, Offset: offset})
+		ids := make([]MediaID, 0, len(items))
+		for _, item := range items {
+			ids = append(ids, item.ID)
+		}
+		return ids
+	}
+	if got := page(1, 0); len(got) != 1 || got[0] != middle {
+		t.Fatalf("Limit 1 page 1 = %v, want [%s]", got, middle)
+	}
+	if got := page(1, 1); len(got) != 1 || got[0] != older {
+		t.Fatalf("Limit 1 page 2 = %v, want [%s]", got, older)
+	}
+	if got := page(1, 2); len(got) != 0 {
+		t.Fatalf("Limit 1 page 3 = %v, want empty", got)
 	}
 }

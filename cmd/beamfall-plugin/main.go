@@ -62,7 +62,7 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 		return cmdRun(args[1:], stdout, stderr)
 	case "repo":
 		if len(args) < 2 || args[1] != "build" {
-			return errors.New("usage: beamfall-plugin repo build --dir <plugins-dir> --out <repo-dir> --base-url <url> --sign-key <reg.key> --key-id <reg-kid>")
+			return errors.New("usage: beamfall-plugin repo build (--evidence-dir <dir> | --test-only | --empty) --dir <plugins-dir> --out <repo-dir> --base-url <url> --sign-key <reg.key> --key-id <reg-kid>")
 		}
 		return cmdRepoBuild(args[2:], stdout)
 	case "-h", "--help", "help":
@@ -84,7 +84,7 @@ Usage:
   beamfall-plugin pack --bundle <bundle.json> [--wasm <plugin.wasm>] [--manifest <manifest.json>] --out <out.bfp> [--sign-key <priv>] [--key-id <kid>] [--envelope-out <out.sig.json>]
   beamfall-plugin verify <file.bfp> [--envelope <file.sig.json>] [--pub-key <base64-or-file>] [--key-id <kid>]
   beamfall-plugin run <file.bfp> --op <op> --input <json|@file> [--config k=v] [--secret k=v] [--allow-origin origin] [--state-file path]
-  beamfall-plugin repo build --dir <plugins-dir> --out <repo-dir> --base-url <url> --sign-key <reg.key> --key-id <reg-kid> [--author-key <auth.key> --author-kid <auth-kid>] [--allow-third-party]`)
+  beamfall-plugin repo build (--evidence-dir <dir> | --test-only | --empty) --dir <plugins-dir> --out <repo-dir> --base-url <url> --sign-key <reg.key> --key-id <reg-kid> [--author-key <auth.key> --author-kid <auth-kid>] [--allow-third-party]`)
 }
 
 // --- validate ---
@@ -853,7 +853,11 @@ func (s *cliStateStore) ListPluginState(_ context.Context, pluginID, prefix stri
 func cmdRepoBuild(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("repo build", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var pluginsDir, outDir, baseURL string
+	var pluginsDir, outDir, baseURL, evidenceDir string
+	var testOnly, empty bool
+	fs.StringVar(&evidenceDir, "evidence-dir", "", "per-artifact evidence directories containing provenance.json, source.tar and notices")
+	fs.BoolVar(&testOnly, "test-only", false, "synthesize metadata for local fixtures only")
+	fs.BoolVar(&empty, "empty", false, "bootstrap an empty signed registry")
 	var signKeyPath, keyID, authorKeyPath, authorKID, reviewerKeyPath, reviewerKID string
 	var checksVersion, licenseExpr string
 	var sequence uint64
@@ -878,6 +882,9 @@ func cmdRepoBuild(args []string, stdout io.Writer) error {
 		return errors.New("repo build requires --dir, --out, --base-url, and --sign-key")
 	}
 
+	if (evidenceDir != "") == (testOnly || empty) || (testOnly && empty) {
+		return errors.New("select exactly one of --evidence-dir, --test-only or --empty")
+	}
 	regPriv, err := loadPrivateKey(signKeyPath)
 	if err != nil {
 		return fmt.Errorf("load --sign-key: %w", err)
@@ -936,7 +943,10 @@ func cmdRepoBuild(args []string, stdout io.Writer) error {
 		}
 	}
 	sort.Strings(artifactPaths)
-	if len(artifactPaths) == 0 {
+	if empty && len(artifactPaths) > 0 {
+		return errors.New("--empty requires no artifacts")
+	}
+	if !empty && len(artifactPaths) == 0 {
 		return fmt.Errorf("no .bfp or .json plugin artifacts found in %s", pluginsDir)
 	}
 
@@ -989,6 +999,39 @@ func cmdRepoBuild(args []string, stdout io.Writer) error {
 		sum := sha256.Sum256(raw)
 		digestHex := hex.EncodeToString(sum[:])
 		deliveryRef := fmt.Sprintf("%s-%s%s", bundle.ID, bundle.Version, ext)
+		entry := catalogindex.Entry{
+			PluginID:       string(bundle.ID),
+			Version:        bundle.Version,
+			SDKFloor:       bundle.SDKFloor,
+			SDKCeiling:     bundle.SDKCeiling,
+			ArtifactSHA256: digestHex,
+			DeliveryRef:    deliveryRef,
+			Legal: catalogindex.Legal{
+				LicenseExpression: licenseExpr,
+				RightsAttestation: catalogindex.RightsAttestation{
+					ReviewerKeyID:    revKID,
+					ReviewerIdentity: "Repository Maintainer",
+					ReviewedAt:       now,
+					Disposition:      catalogindex.DispositionApproved,
+				},
+			},
+		}
+		if testOnly {
+			entry.Legal.Notices = []catalogindex.Notice{{Path: "LICENSE", SHA256: digestHex}}
+			entry.Legal.SourceRepository = cleanBase + "/source/" + string(bundle.ID)
+			entry.Legal.SourceCommit = digestHex[:40]
+			entry.Legal.SourceSHA256 = digestHex
+			entry.Legal.ProvenanceSHA256 = digestHex
+		} else if err := applyEvidence(&entry, raw, filepath.Join(evidenceDir, filepath.Base(path))); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		entry.Legal.RightsAttestation, err = catalogindex.SignRightsAttestation(entry, policyDigest, revPriv)
+		if err != nil {
+			return err
+		}
+		if err := catalogindex.VerifyEntry(entry, policy, map[string]ed25519.PublicKey{regKID: regPub}, now); err != nil {
+			return err
+		}
 		if err := os.WriteFile(filepath.Join(artifactsOutDir, deliveryRef), raw, 0o600); err != nil { // #nosec G703 -- sanitized deliveryRef under CLI output dir
 			return err
 		}
@@ -1000,37 +1043,11 @@ func cmdRepoBuild(args []string, stdout io.Writer) error {
 			return err
 		}
 
-		entry := catalogindex.Entry{
-			PluginID:       string(bundle.ID),
-			Version:        bundle.Version,
-			SDKFloor:       bundle.SDKFloor,
-			SDKCeiling:     bundle.SDKCeiling,
-			ArtifactSHA256: digestHex,
-			DeliveryRef:    deliveryRef,
-			Legal: catalogindex.Legal{
-				LicenseExpression: licenseExpr,
-				Notices:           []catalogindex.Notice{{Path: "LICENSE", SHA256: digestHex}},
-				SourceRepository:  cleanBase + "/source/" + string(bundle.ID),
-				SourceCommit:      digestHex[:40],
-				SourceSHA256:      digestHex,
-				ProvenanceSHA256:  digestHex,
-				RightsAttestation: catalogindex.RightsAttestation{
-					ReviewerKeyID:    revKID,
-					ReviewerIdentity: "Repository Maintainer",
-					ReviewedAt:       now,
-					Disposition:      catalogindex.DispositionApproved,
-				},
-			},
-		}
-		entry.Legal.RightsAttestation, err = catalogindex.SignRightsAttestation(entry, policyDigest, revPriv)
-		if err != nil {
-			return err
-		}
 		catalogEntries = append(catalogEntries, entry)
 	}
 
 	signedCatalog, err := catalogindex.SignIndex(catalogindex.Index{
-		SchemaVersion: catalogindex.SchemaVersion,
+		SchemaVersion: catalogindex.SchemaVersionV2, // The repository endpoint promises schema 2.
 		Sequence:      sequence,
 		IssuedAt:      now,
 		Entries:       catalogEntries,

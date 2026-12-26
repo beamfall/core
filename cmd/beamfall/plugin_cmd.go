@@ -229,6 +229,7 @@ func pluginRegistryCommand(ctx context.Context, args []string, stdout io.Writer)
 			checksVersion   string
 			allowThirdParty bool
 			allowUnsigned   bool
+			allowLocal      bool
 			fetchKeys       bool
 			disabled        bool
 			keys            registryKeyFlagMap
@@ -245,6 +246,7 @@ func pluginRegistryCommand(ctx context.Context, args []string, stdout io.Writer)
 		fs.Var(&authorKeys, "author-key", "trusted community author public key KID=BASE64_RAW_URL_ED25519_PUBLIC_KEY (repeatable)")
 		fs.BoolVar(&allowThirdParty, "allow-third-party", false, "admit third-party plugin IDs from this registry")
 		fs.BoolVar(&allowUnsigned, "allow-unsigned", false, "admit unsigned bundles matching the verified catalog from this registry")
+		fs.BoolVar(&allowLocal, "allow-local", false, "allow connecting to loopback or private-network addresses for this registry")
 		fs.BoolVar(&fetchKeys, "fetch-keys", false, "fetch registry public keys from <url>/keys.json")
 		fs.BoolVar(&disabled, "disabled", false, "add registry in disabled state")
 		if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped { // #nosec G602 -- args length checked above
@@ -255,7 +257,7 @@ func pluginRegistryCommand(ctx context.Context, args []string, stdout io.Writer)
 			return err
 		}
 		if fetchKeys {
-			fetched, err := mgr.FetchRegistryKeys(ctx, baseURL)
+			fetched, err := mgr.FetchRegistryKeysWithOptions(ctx, baseURL, allowLocal)
 			if err != nil {
 				return err
 			}
@@ -286,6 +288,7 @@ func pluginRegistryCommand(ctx context.Context, args []string, stdout io.Writer)
 			ChecksVersion:   checksVersion,
 			AllowThirdParty: allowThirdParty,
 			AllowUnsigned:   allowUnsigned,
+			AllowLocal:      allowLocal,
 			Enabled:         !disabled,
 		}
 		replaced := false

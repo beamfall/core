@@ -57,7 +57,6 @@ export const libraryOperationsStrings = {
     libraryFileTools: "Manage files on disk",
     libraryFileToolsHint:
       "Create, rename, move or delete folders and files inside this Library's folders. Changes apply to the files on disk.",
-    rootsPlaceholder: "One folder per line",
     sourceNotAnswering: "Not answering",
     sourceNotAnsweringSince: "Not answering since {time}",
     browse: "Browse",
@@ -73,11 +72,11 @@ export const libraryOperationsStrings = {
     retentionDeleteAfterPlayed: "Delete after played",
     addSubscription: "Add Subscription",
     pairingCodes: "Pairing codes",
-    pairingCodesLead: "Mint a one-time code (valid 10 minutes) to enroll a new device.",
+    pairingCodesLead: "Create a one-time code (valid 10 minutes) to add a device.",
     newViewerCode: "New viewer code",
     newManagerCode: "New manager code",
     apiTokens: "API tokens",
-    apiTokensLead: "Create and revoke manager automation tokens for this server.",
+    apiTokensLead: "For scripts that manage this server. For limited access, use an API key.",
     apiTokenName: "Token name",
     createAPIToken: "Create token",
     noAPITokens: "No API tokens.",
@@ -147,7 +146,6 @@ export const libraryOperationsStrings = {
     libraryFileTools: "Gérer les fichiers sur le disque",
     libraryFileToolsHint:
       "Créez, renommez, déplacez ou supprimez des dossiers et des fichiers dans les dossiers de cette bibliothèque. Les changements s’appliquent aux fichiers sur le disque.",
-    rootsPlaceholder: "Un dossier par ligne",
     sourceNotAnswering: "Ne répond pas",
     sourceNotAnsweringSince: "Ne répond pas depuis {time}",
     browse: "Parcourir",
@@ -168,7 +166,8 @@ export const libraryOperationsStrings = {
     newViewerCode: "Nouveau code de visionneuse",
     newManagerCode: "Nouveau code gestionnaire",
     apiTokens: "Jetons d’API",
-    apiTokensLead: "Créez et révoquez des jetons d’automatisation gestionnaire pour ce serveur.",
+    apiTokensLead:
+      "Pour les scripts qui gèrent ce serveur. Pour un accès limité, utilisez une clé API.",
     apiTokenName: "Nom du jeton",
     createAPIToken: "Créer un jeton",
     noAPITokens: "Aucun jeton d’API.",
@@ -238,7 +237,6 @@ export const libraryOperationsStrings = {
     libraryFileTools: "Dateien auf dem Datenträger verwalten",
     libraryFileToolsHint:
       "Ordner und Dateien in den Ordnern dieser Bibliothek erstellen, umbenennen, verschieben oder löschen. Änderungen gelten für die Dateien auf dem Datenträger.",
-    rootsPlaceholder: "Ein Ordner pro Zeile",
     sourceNotAnswering: "Antwortet nicht",
     sourceNotAnsweringSince: "Antwortet nicht seit {time}",
     browse: "Durchsuchen",
@@ -259,7 +257,8 @@ export const libraryOperationsStrings = {
     newViewerCode: "Neuer Viewer-Code",
     newManagerCode: "Neuer Manager-Code",
     apiTokens: "API-Token",
-    apiTokensLead: "Erstelle und widerrufe Manager-Automatisierungstoken für diesen Server.",
+    apiTokensLead:
+      "Für Skripte, die diesen Server verwalten. Für begrenzten Zugriff nutze einen API-Schlüssel.",
     apiTokenName: "Tokenname",
     createAPIToken: "Token erstellen",
     noAPITokens: "Keine API-Token.",
@@ -329,7 +328,6 @@ export const libraryOperationsStrings = {
     libraryFileTools: "Gestionar archivos en disco",
     libraryFileToolsHint:
       "Crea, renombra, mueve o elimina carpetas y archivos dentro de las carpetas de esta biblioteca. Los cambios se aplican a los archivos en disco.",
-    rootsPlaceholder: "Una carpeta por línea",
     sourceNotAnswering: "No responde",
     sourceNotAnsweringSince: "No responde desde {time}",
     browse: "Explorar",
@@ -350,7 +348,8 @@ export const libraryOperationsStrings = {
     newViewerCode: "Nuevo código de visor",
     newManagerCode: "Nuevo código de administrador",
     apiTokens: "Tokens de API",
-    apiTokensLead: "Crea y revoca tokens de automatización de administrador para este servidor.",
+    apiTokensLead:
+      "Para scripts que administran este servidor. Para un acceso limitado, usa una clave de API.",
     apiTokenName: "Nombre del token",
     createAPIToken: "Crear token",
     noAPITokens: "No hay tokens de API.",
@@ -420,7 +419,6 @@ export const libraryOperationsStrings = {
     libraryFileTools: "Gerenciar arquivos no disco",
     libraryFileToolsHint:
       "Crie, renomeie, mova ou exclua pastas e arquivos dentro das pastas desta biblioteca. As alterações se aplicam aos arquivos no disco.",
-    rootsPlaceholder: "Uma pasta por linha",
     sourceNotAnswering: "Não responde",
     sourceNotAnsweringSince: "Não responde desde {time}",
     browse: "Navegar",
@@ -441,7 +439,8 @@ export const libraryOperationsStrings = {
     newViewerCode: "Novo código de visualizador",
     newManagerCode: "Novo código de gerente",
     apiTokens: "Tokens de API",
-    apiTokensLead: "Crie e revogue tokens de automação de gerente para este servidor.",
+    apiTokensLead:
+      "Para scripts que gerenciam este servidor. Para acesso limitado, use uma chave de API.",
     apiTokenName: "Nome do token",
     createAPIToken: "Criar token",
     noAPITokens: "Nenhum token de API.",

@@ -5,13 +5,15 @@ import { buttonVariants } from "@/components/ui/button";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { plainTextLine } from "@/lib/plainText";
 import { useViewerIdentity } from "@/lib/session";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
 import { cardByline } from "../lib/cardArt";
-import { cardRating } from "../lib/cardState";
+import { cardRating, viewerSummary } from "../lib/cardState";
 import { cardHeading } from "../lib/cardTitles";
 import { entityLinkState } from "../lib/entityPreview";
 import { mediaPath } from "../lib/mediaAddress";
+import { resumeProgress } from "../lib/mediaDetail";
 import { rememberRenderFocus } from "../lib/renderFocus";
 import { isSpoilerCandidate, useSpoilerGuard } from "../lib/spoilerGuard";
 import { runtimeParts, serverDurationSummary } from "../lib/viewerFields";
@@ -56,6 +58,7 @@ export function Hero({
       ? (item.container?.artwork?.poster ?? "")
       : artworkSlotURL(item, "backdrop") || artworkSlotURL(item, "poster"));
   const isMedia = item.kind === "media";
+  const progress = isMedia && !spoilerHidden ? resumeProgress(item) : null;
   const { heading, lead } = cardHeading(item, true, displayLocale);
   const rating = cardRating(item, displayLocale, t);
   const seconds = item.durationSeconds ?? 0;
@@ -69,7 +72,7 @@ export function Hero({
     rating?.text ?? "",
     runtime,
   ].filter(Boolean);
-  const summary = item.summary?.trim() ?? "";
+  const summary = plainTextLine(viewerSummary(item, t)?.trim() ?? "");
   const showSummary =
     !!summary &&
     summary !== lead &&
@@ -130,27 +133,37 @@ export function Hero({
             </p>
           )}
           {showSummary && <p className="bf-hero-summary">{summary}</p>}
-          <button
-            type="button"
-            onClick={activate}
-            onFocus={() => {
-              if (navigationID) {
-                rememberRenderFocus({
-                  navigation: navigationID,
-                  section: section.id,
-                  item: item.id,
-                });
-              }
-            }}
-            data-focus-item={navigationID ? "" : undefined}
-            data-focus-navigation={navigationID}
-            data-focus-section={navigationID ? section.id : undefined}
-            data-focus-id={navigationID ? item.id : undefined}
-            className={`${buttonVariants({ size: "lg" })} bf-hero-action`}
-          >
-            {isMedia && <Play aria-hidden fill="currentColor" />}
-            {isMedia ? t("play") : t("open")}
-          </button>
+          <div className="bf-hero-transport">
+            <button
+              type="button"
+              onClick={activate}
+              onFocus={() => {
+                if (navigationID) {
+                  rememberRenderFocus({
+                    navigation: navigationID,
+                    section: section.id,
+                    item: item.id,
+                  });
+                }
+              }}
+              data-focus-item={navigationID ? "" : undefined}
+              data-focus-navigation={navigationID}
+              data-focus-section={navigationID ? section.id : undefined}
+              data-focus-id={navigationID ? item.id : undefined}
+              className={`${buttonVariants({ size: "lg" })} bf-hero-action`}
+            >
+              {isMedia && <Play aria-hidden fill="currentColor" />}
+              {progress ? t("mediaDetailResume") : isMedia ? t("play") : t("open")}
+            </button>
+            {progress && (
+              <span className="bf-hero-progress">
+                <span aria-hidden="true">
+                  <span style={{ width: `${progress.percent}%` }} />
+                </span>
+                {t("mediaDetailProgress", { percent: progress.percent })}
+              </span>
+            )}
+          </div>
         </div>
       </div>
     </section>

@@ -306,3 +306,23 @@ func TestResolverProviderPrecedenceAndFallback(t *testing.T) {
 		t.Fatalf("nil resolver = (%+v, %q), want sidecar-txt", doc, src)
 	}
 }
+
+func TestResolveRejectsSymlinkedSidecars(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	track := filepath.Join(dir, "song.mp3")
+	if err := os.WriteFile(track, []byte("audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideLRC := filepath.Join(outside, "secret.lrc")
+	if err := os.WriteFile(outsideLRC, []byte("[00:01.00]secret line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideLRC, filepath.Join(dir, "song.lrc")); err != nil {
+		t.Fatal(err)
+	}
+	doc, src := Resolve(track, "")
+	if !doc.Empty() || src != "" {
+		t.Fatalf("Resolve followed symlinked sidecar: (%+v, %q), want empty", doc, src)
+	}
+}

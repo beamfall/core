@@ -408,7 +408,6 @@ func builtinHomeFilterFields() []HomeFilterField {
 		{Key: "title", Label: plugin.L("Title"), ValueType: "text", Group: "general", Operators: textOps},
 		{Key: "year", Label: plugin.L("Year"), ValueType: "number", Group: "general", Operators: numOps},
 		{Key: "duration", Label: plugin.L("Duration (seconds)"), ValueType: "number", Group: "general", Operators: numOps},
-		{Key: "addedAt", Label: plugin.L("Date Added"), ValueType: "date", Group: "general", Operators: dateOps},
 		{Key: "watched", Label: plugin.L("Watched"), ValueType: "boolean", Group: "activity", Operators: boolOps},
 		{Key: "inProgress", Label: plugin.L("In Progress"), ValueType: "boolean", Group: "activity", Operators: boolOps},
 		{Key: "favorited", Label: plugin.L("Favorited"), ValueType: "boolean", Group: "activity", Operators: boolOps},

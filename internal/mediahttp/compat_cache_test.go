@@ -153,6 +153,15 @@ func TestDecisionBoundArtworkIgnoresFileDates(t *testing.T) {
 			if rec.Code != http.StatusOK || rec.Body.String() != body {
 				t.Fatalf("date-only revalidation = %d %q, want 200 with %q", rec.Code, rec.Body.String(), body)
 			}
+			if tc.encrypted {
+				if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+					t.Fatalf("encrypted Cache-Control = %q, want no-store", got)
+				}
+				if got := rec.Header().Get("ETag"); got != "" {
+					t.Fatalf("encrypted ETag = %q, want empty", got)
+				}
+				return
+			}
 			if got := rec.Header().Get("Last-Modified"); got != "" {
 				t.Fatalf("Last-Modified = %q, want no date validator", got)
 			}

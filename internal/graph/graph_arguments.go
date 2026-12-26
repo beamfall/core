@@ -423,6 +423,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"clearmediaordinal": fieldArguments["clearmediaordinal"],
 	"setmediaordinal":   fieldArguments["setmediaordinal"],
 	"fetchpluginregistrykeys": {
+		{Name: "allowLocal", Kind: "boolean", Optional: true},
 		{Name: "url", Kind: "string"},
 	},
 	"fixmatch": fieldArguments["fixmatch"],
@@ -1236,6 +1237,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"setconsoleconfig": {
 		{Name: "adminSessionMinutes", Kind: "number", Optional: true},
 		{Name: "backgroundWorkers", Kind: "number", Optional: true},
+		{Name: "deviceExpiryDays", Kind: "number", Optional: true},
 		{Name: "eventsRetentionDays", Kind: "number", Optional: true},
 		{Name: "libraryIcon", Kind: "string", Optional: true},
 		{Name: "lanViewerAutoJoin", Kind: "boolean", Optional: true},
@@ -1300,6 +1302,14 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "libraryID", Kind: "string"},
 	},
 	"setlibraryshowonhome": {
+		{Name: "enabled", Kind: "boolean"},
+		{Name: "libraryID", Kind: "string"},
+	},
+	"setlibrarywatchhistory": {
+		{Name: "enabled", Kind: "boolean"},
+		{Name: "libraryID", Kind: "string"},
+	},
+	"setlibraryfollowexternalsymlinks": {
 		{Name: "enabled", Kind: "boolean"},
 		{Name: "libraryID", Kind: "string"},
 	},

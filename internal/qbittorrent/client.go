@@ -20,9 +20,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -139,8 +142,16 @@ func (c *Client) SetHTTPClient(client *http.Client) {
 // pointed at, not an attacker-influenced scrape target.
 func newHardenedHTTPClient() *http.Client {
 	jar := newCookieJar()
+	dialer := &net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			return checkQBitDialAddress(address)
+		},
+	}
 	transport := &http.Transport{
 		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
 		TLSHandshakeTimeout:   defaultTimeout,
 		ResponseHeaderTimeout: defaultTimeout,
 	}
@@ -154,6 +165,53 @@ func newHardenedHTTPClient() *http.Client {
 			return http.ErrUseLastResponse
 		},
 	}
+}
+
+var (
+	qbitThisNetworkPrefix    = netip.MustParsePrefix("0.0.0.0/8")
+	qbitIPv4CompatiblePrefix = netip.MustParsePrefix("::/96")
+	qbitCloudMetadataPrefix  = netip.MustParsePrefix("fd00:ec2::/32")
+	qbitNeverRoutable        = func() []netip.Prefix {
+		raw := []string{
+			"192.0.0.0/24", "192.0.2.0/24", "192.31.196.0/24", "192.52.193.0/24",
+			"192.88.99.0/24", "192.175.48.0/24", "198.18.0.0/15", "198.51.100.0/24",
+			"203.0.113.0/24", "240.0.0.0/4",
+			"64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "100:0:0:1::/64", "2001::/23",
+			"2001:db8::/32", "2002::/16", "2620:4f:8000::/48", "3fff::/20", "5f00::/16",
+		}
+		prefixes := make([]netip.Prefix, len(raw))
+		for i, s := range raw {
+			prefixes[i] = netip.MustParsePrefix(s)
+		}
+		return prefixes
+	}()
+)
+
+func checkQBitDialAddress(address string) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return errors.New("qbittorrent: refused dial to unparseable address")
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return errors.New("qbittorrent: refused dial to invalid IP")
+	}
+	addr = addr.WithZone("").Unmap()
+	if !addr.IsValid() || addr.IsUnspecified() || qbitThisNetworkPrefix.Contains(addr) ||
+		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
+		addr.IsInterfaceLocalMulticast() || addr.IsMulticast() ||
+		qbitCloudMetadataPrefix.Contains(addr) {
+		return errors.New("qbittorrent: refused dial to disallowed address class")
+	}
+	if qbitIPv4CompatiblePrefix.Contains(addr) && !addr.IsLoopback() {
+		return errors.New("qbittorrent: refused dial to disallowed address class")
+	}
+	for _, prefix := range qbitNeverRoutable {
+		if prefix.Contains(addr) {
+			return errors.New("qbittorrent: refused dial to disallowed address class")
+		}
+	}
+	return nil
 }
 
 // Login authenticates the Web API session. It is idempotent: a successful login

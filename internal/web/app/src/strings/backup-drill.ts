@@ -1,13 +1,13 @@
 // Restore drill strings (CORE-0778 BKUP-15, ADR-0192 §5 L3 and §6), split from backup-ops.ts.
 export const backupDrillStrings = {
   en: {
-    backupOpsLastDrill: "Last restore drill",
+    backupOpsLastDrill: "Last restore test",
     backupOpsDrillPass: "Pass",
     backupOpsDrillFail: "Fail",
     backupOpsDrillNever: "Never run",
     backupOpsDrillOverdue:
-      "No restore drill has passed in the last 90 days. Run Verify my backup now.",
-    backupOpsTrustedPoint: "Trusted recovery point",
+      "No restore test has passed in the last 90 days. Run Verify my backup now.",
+    backupOpsTrustedPoint: "Last backup proven to restore",
     backupOpsTrustedNone: "None yet",
     backupOpsVerifyHeading: "Verify my backup now",
     backupOpsVerifyLead:
@@ -18,20 +18,20 @@ export const backupDrillStrings = {
     backupOpsVerifyRunning: "Verifying…",
     backupOpsVerifyPassed:
       "Restore verified: {databases} databases and {libraries} Libraries read back from {set}.",
-    backupOpsVerifyFailedResult: "The restore drill for {set} failed ({reason}).",
+    backupOpsVerifyFailedResult: "The restore test for {set} failed ({reason}).",
     backupOpsDrillReasonTimeout: "timed out",
     backupOpsDrillReasonAssertions: "restored data failed verification",
     backupOpsDrillReasonUnknown: "unknown reason",
-    backupOpsVerifyFailed: "The restore drill could not run.",
+    backupOpsVerifyFailed: "The restore test could not run.",
   },
   fr: {
-    backupOpsLastDrill: "Dernier exercice de restauration",
+    backupOpsLastDrill: "Dernier test de restauration",
     backupOpsDrillPass: "Réussi",
     backupOpsDrillFail: "Échoué",
     backupOpsDrillNever: "Jamais exécuté",
     backupOpsDrillOverdue:
-      "Aucun exercice de restauration n’a réussi au cours des 90 derniers jours. Lancez Vérifier ma sauvegarde maintenant.",
-    backupOpsTrustedPoint: "Point de récupération fiable",
+      "Aucun test de restauration n’a réussi au cours des 90 derniers jours. Lancez Vérifier ma sauvegarde maintenant.",
+    backupOpsTrustedPoint: "Dernière sauvegarde dont la restauration est vérifiée",
     backupOpsTrustedNone: "Aucun pour l’instant",
     backupOpsVerifyHeading: "Vérifier ma sauvegarde maintenant",
     backupOpsVerifyLead:
@@ -42,20 +42,20 @@ export const backupDrillStrings = {
     backupOpsVerifyRunning: "Vérification…",
     backupOpsVerifyPassed:
       "Restauration vérifiée : {databases} bases de données et {libraries} bibliothèques relues depuis {set}.",
-    backupOpsVerifyFailedResult: "L’exercice de restauration de {set} a échoué ({reason}).",
+    backupOpsVerifyFailedResult: "Le test de restauration de {set} a échoué ({reason}).",
     backupOpsDrillReasonTimeout: "délai dépassé",
     backupOpsDrillReasonAssertions: "les données restaurées ont échoué à la vérification",
     backupOpsDrillReasonUnknown: "raison inconnue",
-    backupOpsVerifyFailed: "L’exercice de restauration n’a pas pu s’exécuter.",
+    backupOpsVerifyFailed: "Le test de restauration n’a pas pu s’exécuter.",
   },
   de: {
-    backupOpsLastDrill: "Letzte Wiederherstellungsprobe",
+    backupOpsLastDrill: "Letzter Wiederherstellungstest",
     backupOpsDrillPass: "Bestanden",
     backupOpsDrillFail: "Fehlgeschlagen",
     backupOpsDrillNever: "Noch nie ausgeführt",
     backupOpsDrillOverdue:
-      "In den letzten 90 Tagen wurde keine Wiederherstellungsprobe bestanden. Führen Sie Mein Backup jetzt prüfen aus.",
-    backupOpsTrustedPoint: "Vertrauenswürdiger Wiederherstellungspunkt",
+      "In den letzten 90 Tagen wurde kein Wiederherstellungstest bestanden. Führen Sie Mein Backup jetzt prüfen aus.",
+    backupOpsTrustedPoint: "Letztes nachweislich wiederherstellbares Backup",
     backupOpsTrustedNone: "Noch keiner",
     backupOpsVerifyHeading: "Mein Backup jetzt prüfen",
     backupOpsVerifyLead:
@@ -67,20 +67,20 @@ export const backupDrillStrings = {
     backupOpsVerifyPassed:
       "Wiederherstellung geprüft: {databases} Datenbanken und {libraries} Bibliotheken aus {set} gelesen.",
     backupOpsVerifyFailedResult:
-      "Die Wiederherstellungsprobe für {set} ist fehlgeschlagen ({reason}).",
+      "Der Wiederherstellungstest für {set} ist fehlgeschlagen ({reason}).",
     backupOpsDrillReasonTimeout: "Zeitüberschreitung",
     backupOpsDrillReasonAssertions: "wiederhergestellte Daten haben die Prüfung nicht bestanden",
     backupOpsDrillReasonUnknown: "unbekannter Grund",
-    backupOpsVerifyFailed: "Die Wiederherstellungsprobe konnte nicht ausgeführt werden.",
+    backupOpsVerifyFailed: "Der Wiederherstellungstest konnte nicht ausgeführt werden.",
   },
   es: {
-    backupOpsLastDrill: "Último simulacro de restauración",
+    backupOpsLastDrill: "Última prueba de restauración",
     backupOpsDrillPass: "Correcto",
     backupOpsDrillFail: "Fallido",
     backupOpsDrillNever: "Nunca ejecutado",
     backupOpsDrillOverdue:
-      "Ningún simulacro de restauración ha pasado en los últimos 90 días. Ejecuta Verificar mi copia ahora.",
-    backupOpsTrustedPoint: "Punto de recuperación fiable",
+      "Ninguna prueba de restauración se ha superado en los últimos 90 días. Ejecuta Verificar mi copia ahora.",
+    backupOpsTrustedPoint: "Última copia con restauración comprobada",
     backupOpsTrustedNone: "Ninguno todavía",
     backupOpsVerifyHeading: "Verificar mi copia ahora",
     backupOpsVerifyLead:
@@ -91,11 +91,11 @@ export const backupDrillStrings = {
     backupOpsVerifyRunning: "Verificando…",
     backupOpsVerifyPassed:
       "Restauración verificada: {databases} bases de datos y {libraries} bibliotecas leídas de {set}.",
-    backupOpsVerifyFailedResult: "El simulacro de restauración de {set} falló ({reason}).",
+    backupOpsVerifyFailedResult: "La prueba de restauración de {set} falló ({reason}).",
     backupOpsDrillReasonTimeout: "tiempo de espera agotado",
     backupOpsDrillReasonAssertions: "los datos restaurados no superaron la verificación",
     backupOpsDrillReasonUnknown: "motivo desconocido",
-    backupOpsVerifyFailed: "No se pudo ejecutar el simulacro de restauración.",
+    backupOpsVerifyFailed: "No se pudo ejecutar la prueba de restauración.",
   },
   pt: {
     backupOpsLastDrill: "Último teste de restauração",
@@ -104,7 +104,7 @@ export const backupDrillStrings = {
     backupOpsDrillNever: "Nunca executado",
     backupOpsDrillOverdue:
       "Nenhum teste de restauração foi aprovado nos últimos 90 dias. Execute Verificar meu backup agora.",
-    backupOpsTrustedPoint: "Ponto de recuperação confiável",
+    backupOpsTrustedPoint: "Último backup com restauração comprovada",
     backupOpsTrustedNone: "Nenhum ainda",
     backupOpsVerifyHeading: "Verificar meu backup agora",
     backupOpsVerifyLead:

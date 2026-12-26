@@ -47,7 +47,7 @@ export const migrationUnmatchedStrings = {
       "Match these above. To help future scans, rename the folder in Libraries or the file in Rename.",
     unmatchedNoPath: "No file path recorded.",
     unmatchedOpenRename: "Open Rename",
-    unmatchedOpenLibraries: "Open Libraries",
+    unmatchedOpenLibraries: "Open Folders",
     unmatchedManualNoCatalog:
       "This source has no catalog to search, so these items cannot be matched here. Rename them so a catalog source finds them, or hide them.",
     unmatchedTruncated: "Showing the first {count} items. Fix or hide some to see the rest.",
@@ -111,7 +111,7 @@ export const migrationUnmatchedStrings = {
       "Associez-les ci-dessus. Pour aider les prochaines analyses, renommez le dossier dans Bibliothèques ou le fichier dans Renommer.",
     unmatchedNoPath: "Aucun chemin de fichier enregistré.",
     unmatchedOpenRename: "Ouvrir Renommer",
-    unmatchedOpenLibraries: "Ouvrir Bibliothèques",
+    unmatchedOpenLibraries: "Ouvrir Dossiers",
     unmatchedManualNoCatalog:
       "Cette source n'a pas de catalogue à rechercher : ces éléments ne peuvent pas être associés ici. Renommez-les pour qu'une source avec catalogue les trouve, ou masquez-les.",
     unmatchedTruncated:
@@ -175,7 +175,7 @@ export const migrationUnmatchedStrings = {
       "Ordne sie oben zu. Damit spätere Scans sie erkennen, benenne den Ordner unter Bibliotheken oder die Datei unter Umbenennen um.",
     unmatchedNoPath: "Kein Dateipfad gespeichert.",
     unmatchedOpenRename: "Umbenennen öffnen",
-    unmatchedOpenLibraries: "Bibliotheken öffnen",
+    unmatchedOpenLibraries: "Ordner öffnen",
     unmatchedManualNoCatalog:
       "Diese Quelle hat keinen durchsuchbaren Katalog, daher lassen sich diese Elemente hier nicht zuordnen. Benenne sie um, damit eine Quelle mit Katalog sie findet, oder blende sie aus.",
     unmatchedTruncated:
@@ -238,7 +238,7 @@ export const migrationUnmatchedStrings = {
       "Asócialos arriba. Para ayudar a los próximos análisis, renombra la carpeta en Bibliotecas o el archivo en Renombrar.",
     unmatchedNoPath: "No hay ruta de archivo registrada.",
     unmatchedOpenRename: "Abrir Renombrar",
-    unmatchedOpenLibraries: "Abrir Bibliotecas",
+    unmatchedOpenLibraries: "Abrir Carpetas",
     unmatchedManualNoCatalog:
       "Esta fuente no tiene un catálogo para buscar, así que estos elementos no se pueden asociar aquí. Renómbralos para que una fuente con catálogo los encuentre, u ocúltalos.",
     unmatchedTruncated:
@@ -301,7 +301,7 @@ export const migrationUnmatchedStrings = {
       "Associe-os acima. Para ajudar as próximas verificações, renomeie a pasta em Bibliotecas ou o arquivo em Renomear.",
     unmatchedNoPath: "Nenhum caminho de arquivo registrado.",
     unmatchedOpenRename: "Abrir Renomear",
-    unmatchedOpenLibraries: "Abrir Bibliotecas",
+    unmatchedOpenLibraries: "Abrir Pastas",
     unmatchedManualNoCatalog:
       "Esta fonte não tem catálogo para pesquisar, então estes itens não podem ser associados aqui. Renomeie-os para que uma fonte com catálogo os encontre, ou oculte-os.",
     unmatchedTruncated:

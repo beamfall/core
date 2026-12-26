@@ -148,3 +148,25 @@ describe("--border-control", () => {
     );
   });
 });
+
+describe("--direct-ink", () => {
+  const preset = read("styles/tokens-preset.css");
+  const value = (name: string) =>
+    new RegExp(`--theme-${name}:\\s*(#[0-9a-f]{6});`).exec(preset)?.[1] as string;
+
+  it.each([
+    ["dark", "dark-state-direct", "dark-bg-root"],
+    ["light", "light-state-direct", "light-bg-raised"],
+  ])("%s text clears 4.5:1 on a state-direct fill", (_label, fill, ink) => {
+    expect(contrast(value(ink), value(fill))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("theme.css maps it per scheme and the culling Picked chip uses it", () => {
+    const theme = read("styles/theme.css");
+    expect(theme).toContain("--direct-ink: var(--bg-root);");
+    expect(theme).toContain("--direct-ink: var(--bg-raised);");
+    const view = read("areas/viewer/components/PhotoCullView.tsx");
+    expect(view).toContain("bg-[var(--state-direct)] text-[var(--direct-ink)]");
+    expect(view).not.toContain("bg-[var(--state-direct)] text-[var(--accent-ink)]");
+  });
+});

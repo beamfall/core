@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/beamfall/plugin-sdk/catalogindex"
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -57,6 +59,7 @@ type RegistrySource struct {
 	ChecksVersion   string            `json:"checksVersion,omitempty"`
 	AllowThirdParty bool              `json:"allowThirdParty,omitempty"`
 	AllowUnsigned   bool              `json:"allowUnsigned,omitempty"`
+	AllowLocal      bool              `json:"allowLocal,omitempty"`
 	Enabled         bool              `json:"enabled"`
 }
 
@@ -74,6 +77,7 @@ type CatalogPluginEntry struct {
 	Entry            catalogindex.Entry `json:"entry"`
 	Official         bool               `json:"official"`
 	Installed        bool               `json:"installed"`
+	UpdateAvailable  bool               `json:"updateAvailable"`
 	InstalledVersion string             `json:"installedVersion,omitempty"`
 	Staged           bool               `json:"staged"`
 	Stale            bool               `json:"stale"`
@@ -89,6 +93,7 @@ type CatalogInstallOptions struct {
 
 // InstalledAddonInfo describes an installed, executable, or staged bundle on this server.
 type InstalledAddonInfo struct {
+	registryKeyID  string
 	PluginID       string           `json:"pluginID"`
 	Version        string           `json:"version"`
 	ArtifactSHA256 string           `json:"artifactSHA256"`
@@ -187,6 +192,7 @@ func (m *AddonManager) SaveConfig(cfg RegistryConfig) (RegistryConfig, error) {
 	if err != nil {
 		return RegistryConfig{}, err
 	}
+	prev, prevErr := m.loadConfigLocked()
 	raw, err := json.MarshalIndent(normalized, "", "  ")
 	if err != nil {
 		return RegistryConfig{}, err
@@ -194,7 +200,54 @@ func (m *AddonManager) SaveConfig(cfg RegistryConfig) (RegistryConfig, error) {
 	if err := writeStateFile(m.configPath(), raw); err != nil {
 		return RegistryConfig{}, fmt.Errorf("save plugin registry config: %w", err)
 	}
+	if prevErr == nil && localAccessRevoked(prev, normalized) {
+		if m.client != nil {
+			if closer, ok := m.client.Transport.(interface{ closeLocalIdleConnections() }); ok {
+				closer.closeLocalIdleConnections()
+			}
+		}
+	}
 	return normalized, nil
+}
+
+func localAccessRevoked(prev, next RegistryConfig) bool {
+	if next.OfflineMode && !prev.OfflineMode {
+		return true
+	}
+	allowedNext := make(map[string]bool, len(next.Registries))
+	for _, r := range next.Registries {
+		if r.Enabled && r.AllowLocal {
+			allowedNext[r.ID] = true
+		}
+	}
+	for _, r := range prev.Registries {
+		if r.Enabled && r.AllowLocal && !allowedNext[r.ID] {
+			return true
+		}
+	}
+	return false
+}
+
+func configuredRegistryAllowsLocal(cfg RegistryConfig, targetURL string) bool {
+	targetScheme, targetHost, ok := canonicalRegistryOrigin(targetURL)
+	if !ok {
+		return false
+	}
+	for _, r := range cfg.Registries {
+		if !r.Enabled || !r.AllowLocal {
+			continue
+		}
+		for _, raw := range []string{r.BaseURL, r.CatalogURL, r.RevocationsURL} {
+			if raw == "" {
+				continue
+			}
+			scheme, host, rawOK := canonicalRegistryOrigin(raw)
+			if rawOK && scheme == targetScheme && host == targetHost {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (m *AddonManager) validateConfig(cfg RegistryConfig) (RegistryConfig, error) {
@@ -303,7 +356,7 @@ func (src RegistrySource) effectiveRevocationsURL() string {
 // registry endpoint and release-bundled official registry trust roots with
 // third-party/unsigned overrides disabled.
 func (m *AddonManager) IsOfficialRegistry(src RegistrySource) bool {
-	if m == nil || len(m.roots.Registries) == 0 || src.AllowThirdParty || src.AllowUnsigned || len(src.AuthorKeys) > 0 {
+	if m == nil || len(m.roots.Registries) == 0 || src.AllowThirdParty || src.AllowUnsigned || src.AllowLocal || len(src.AuthorKeys) > 0 {
 		return false
 	}
 	if len(src.PublicKeys) == 0 || !matchesOfficialRegistryURLs(src) {
@@ -332,7 +385,7 @@ func matchesOfficialRegistryURLs(src RegistrySource) bool {
 	if base != "" && base != strings.TrimRight(DefaultOfficialRegistryBaseURL, "/") {
 		return false
 	}
-	if cat != "" && cat != CatalogURL {
+	if cat != "" && cat != CatalogURL && cat != legacyCatalogURL {
 		return false
 	}
 	if rev != "" && rev != RevocationsURL {
@@ -345,8 +398,16 @@ func matchesOfficialRegistryURLs(src RegistrySource) bool {
 }
 
 // FetchRegistryKeys retrieves Ed25519 public keys from a plugin server's
-// /keys.json endpoint for operator TOFU pinning.
+// /keys.json endpoint for operator TOFU pinning. If a configured registry
+// sharing the same endpoint origin already has AllowLocal enabled, that
+// opt-in is honored; otherwise loopback and private-network targets stay blocked.
 func (m *AddonManager) FetchRegistryKeys(ctx context.Context, rawURL string) (map[string]string, error) {
+	return m.FetchRegistryKeysWithOptions(ctx, rawURL, false)
+}
+
+// FetchRegistryKeysWithOptions retrieves Ed25519 public keys from rawURL,
+// honoring allowLocal or an existing AllowLocal opt-in for the same origin.
+func (m *AddonManager) FetchRegistryKeysWithOptions(ctx context.Context, rawURL string, allowLocal bool) (map[string]string, error) {
 	cfg, err := m.Config()
 	if err != nil {
 		return nil, err
@@ -365,7 +426,8 @@ func (m *AddonManager) FetchRegistryKeys(ctx context.Context, rawURL string) (ma
 	if err != nil {
 		return nil, fmt.Errorf("registry keys URL: %w", err)
 	}
-	body, statusCode, err := m.downloadBounded(ctx, keysURL, maxKeysDownloadBytes)
+	effectiveAllowLocal := allowLocal || configuredRegistryAllowsLocal(cfg, keysURL)
+	body, statusCode, err := m.downloadBounded(withAllowLocalRegistry(ctx, effectiveAllowLocal), keysURL, maxKeysDownloadBytes)
 	if err != nil {
 		return nil, fmt.Errorf("%w: fetch registry keys: %w", ErrRegistryUnavailable, err)
 	}
@@ -471,8 +533,14 @@ func (m *AddonManager) rootsForRegistry(src RegistrySource) (PluginTrustRoots, P
 }
 
 func (m *AddonManager) newCatalogConsumer(src RegistrySource, roots PluginTrustRoots) (*CatalogConsumer, error) {
+	endpoint := src.effectiveCatalogURL()
+	// Upgrade saved official sources without rewriting their configuration
+	// or resetting the cached sequence floor.
+	if m.IsOfficialRegistry(src) {
+		endpoint = CatalogURL
+	}
 	consumer, err := NewCatalogConsumerForURLWithOptions(
-		src.effectiveCatalogURL(),
+		endpoint,
 		m.cachePath(src.ID, "catalog.v2"),
 		roots,
 		catalogindex.VerifyOptions{AllowThirdParty: src.AllowThirdParty},
@@ -515,7 +583,19 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 		return nil, false, err
 	}
 	registryID = strings.TrimSpace(registryID)
-	installedVersions, stagedIDs := m.installationIndex()
+	items, err := m.ListInstalled()
+	if err != nil {
+		return nil, false, err
+	}
+	installedByID := installationIndex(items)
+
+	// Leave time for verified cache fallback before the web client's 30s
+	// deadline, even when several registries stall in sequence.
+	if refresh && !cfg.OfflineMode {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+	}
 
 	var (
 		results  []CatalogPluginEntry
@@ -545,7 +625,10 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 		if cfg.OfflineMode || !refresh {
 			avail, err = consumer.CachedOnly()
 		} else {
-			avail, err = consumer.CheckAll(ctx)
+			// Keep the shared artifact client's longer timeout for downloads.
+			fetchCtx, cancel := context.WithTimeout(withAllowLocalRegistry(ctx, src.AllowLocal), catalogFetchTimeout)
+			avail, err = consumer.CheckAll(fetchCtx)
+			cancel()
 		}
 		if avail.Stale {
 			anyStale = true
@@ -559,14 +642,15 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 		}
 		official := m.IsOfficialRegistry(src)
 		for _, entry := range avail.Entries {
-			ver, installed := installedVersions[entry.PluginID]
+			item, installed := installedByID[entry.PluginID]
 			results = append(results, CatalogPluginEntry{
 				RegistryID:       src.ID,
 				Entry:            entry,
 				Official:         official,
 				Installed:        installed,
-				InstalledVersion: ver,
-				Staged:           stagedIDs[entry.PluginID],
+				InstalledVersion: item.Version,
+				UpdateAvailable:  official && refresh && !cfg.OfflineMode && !avail.Stale && err == nil && item.canUpdate(catalogRoots, entry),
+				Staged:           item.Staged,
 				Stale:            avail.Stale,
 			})
 		}
@@ -632,8 +716,8 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 			lastErr = err
 			continue
 		}
-		avail, checkErr := consumer.CheckAll(ctx)
-		if checkErr != nil && len(avail.Entries) == 0 {
+		avail, checkErr := consumer.CheckAll(withAllowLocalRegistry(ctx, src.AllowLocal))
+		if checkErr != nil && (len(avail.Entries) == 0 || m.IsOfficialRegistry(src)) {
 			lastErr = checkErr
 			continue
 		}
@@ -673,8 +757,9 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 	if err != nil {
 		return InventoryEntry{}, err
 	}
+	fetchCtx := withAllowLocalRegistry(ctx, chosenSrc.AllowLocal)
 	if revConsumer != nil {
-		revStatus, revErr := revConsumer.Check(ctx)
+		revStatus, revErr := revConsumer.Check(fetchCtx)
 		if revErr != nil {
 			// Only a bare 404 with no prior cache is optional. A joined cache
 			// error must block installation even for an implicit endpoint.
@@ -690,7 +775,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 	if err != nil {
 		return InventoryEntry{}, err
 	}
-	artifact, statusCode, err := m.downloadBounded(ctx, artifactURL, maxArtifactDownloadBytes)
+	artifact, statusCode, err := m.downloadBounded(fetchCtx, artifactURL, maxArtifactDownloadBytes)
 	if err != nil {
 		return InventoryEntry{}, fmt.Errorf("download plugin artifact: %w", err)
 	}
@@ -701,7 +786,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 	sum := sha256.Sum256(artifact)
 	digestHex := hex.EncodeToString(sum[:])
 	if !strings.EqualFold(digestHex, strings.TrimSpace(chosenEntry.ArtifactSHA256)) {
-		return InventoryEntry{}, fmt.Errorf("%w: artifact digest mismatch (got %s, want %s)", ErrArtifactRejected, digestHex, chosenEntry.ArtifactSHA256)
+		return InventoryEntry{}, fmt.Errorf("%w: artifact digest mismatch (want %s)", ErrArtifactRejected, chosenEntry.ArtifactSHA256)
 	}
 
 	sigURL, err := validateRegistryEndpointURL(artifactURL + ".sig.json")
@@ -709,7 +794,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 		return InventoryEntry{}, err
 	}
 	var envelope []byte
-	sigBytes, sigStatus, sigErr := m.downloadBounded(ctx, sigURL, maxEnvelopeDownloadBytes)
+	sigBytes, sigStatus, sigErr := m.downloadBounded(fetchCtx, sigURL, maxEnvelopeDownloadBytes)
 	if sigErr != nil {
 		return InventoryEntry{}, fmt.Errorf("download plugin signature envelope: %w", sigErr)
 	}
@@ -744,6 +829,19 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 	defer m.mu.Unlock()
 	if m.inventory == nil {
 		return InventoryEntry{}, errors.New("plugin inventory is not initialized")
+	}
+	// Check the active package again after downloading. The Store may have
+	// refreshed before another request changed the inventory.
+	if m.IsOfficialRegistry(*chosenSrc) {
+		items, err := listInstalled(m.inventory)
+		if err != nil {
+			return InventoryEntry{}, err
+		}
+		if current, exists := installationIndex(items)[chosenEntry.PluginID]; exists {
+			if assessment.State != PluginTrusted || !current.canUpdate(catalogRoots, *chosenEntry) {
+				return InventoryEntry{}, fmt.Errorf("%w: no eligible official update", ErrArtifactRejected)
+			}
+		}
 	}
 	return m.inventory.Stage(StageBundleRequest{
 		Artifact:            artifact,
@@ -837,8 +935,11 @@ func (m *AddonManager) HistoryCount() (int, error) {
 // ListInstalled returns executable, active dynamic, and staged dynamic bundles.
 func (m *AddonManager) ListInstalled() ([]InstalledAddonInfo, error) {
 	m.mu.Lock()
-	inv := m.inventory
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	return listInstalled(m.inventory)
+}
+
+func listInstalled(inv *Inventory) ([]InstalledAddonInfo, error) {
 	if inv == nil {
 		return nil, errors.New("plugin inventory is not initialized")
 	}
@@ -877,6 +978,11 @@ func (m *AddonManager) ListInstalled() ([]InstalledAddonInfo, error) {
 		}
 		id := string(bundle.ID)
 		activeIDs[id] = struct{}{}
+		// Inventory predates registry IDs. Bind updates to the original countersigner.
+		var envelope countersignedArtifact
+		if decodeTrustEnvelope(entry.Envelope, &envelope) != nil {
+			envelope = countersignedArtifact{}
+		}
 		staged := false
 		if hasStaged {
 			if stagedEntry, ok := stagedByID[id]; !ok || stagedEntry.ArtifactSHA256 != entry.ArtifactSHA256 {
@@ -884,6 +990,7 @@ func (m *AddonManager) ListInstalled() ([]InstalledAddonInfo, error) {
 			}
 		}
 		out = append(out, InstalledAddonInfo{
+			registryKeyID:  envelope.RegistryKeyID,
 			PluginID:       id,
 			Version:        bundle.Version,
 			ArtifactSHA256: entry.ArtifactSHA256,
@@ -933,20 +1040,25 @@ func artifactHasWASM(raw []byte) bool {
 	return err == nil && pkg.Manifest.Runtime == BFPRuntimeWasmWASIV1
 }
 
-func (m *AddonManager) installationIndex() (map[string]string, map[string]bool) {
-	versions := make(map[string]string)
-	staged := make(map[string]bool)
-	items, err := m.ListInstalled()
-	if err != nil {
-		return versions, staged
-	}
+func installationIndex(items []InstalledAddonInfo) map[string]InstalledAddonInfo {
+	index := make(map[string]InstalledAddonInfo, len(items))
 	for _, item := range items {
-		versions[item.PluginID] = item.Version
-		if item.Staged {
-			staged[item.PluginID] = true
-		}
+		index[item.PluginID] = item
 	}
-	return versions, staged
+	return index
+}
+
+// Use the effective verification roots, not the configured subset. With more
+// than one possible countersigner the verified index alone cannot identify it.
+func (item InstalledAddonInfo) canUpdate(roots PluginTrustRoots, entry catalogindex.Entry) bool {
+	if item.Executable || item.Staged || item.Origin != BundleOriginRegistry ||
+		item.TrustState != PluginTrusted || item.Provenance != ProvenanceFirstParty ||
+		len(roots.Registries) != 1 || item.registryKeyID == "" || roots.Registries[item.registryKeyID].PublicKey == nil {
+		return false
+	}
+	current, next := normalizeSemver(item.Version), normalizeSemver(entry.Version)
+	return semver.IsValid(current) && semver.IsValid(next) && semver.Compare(next, current) > 0 &&
+		validateSDKCompatibility(Bundle{SDKFloor: entry.SDKFloor, SDKCeiling: entry.SDKCeiling}) == nil
 }
 
 func (m *AddonManager) downloadBounded(ctx context.Context, rawURL string, maxBytes int64) ([]byte, int, error) {
@@ -979,13 +1091,47 @@ func (m *AddonManager) downloadBounded(ctx context.Context, rawURL string, maxBy
 	return body, resp.StatusCode, nil
 }
 
+func canonicalRegistryOrigin(rawURL string) (scheme, host string, ok bool) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+		return "", "", false
+	}
+	scheme = strings.ToLower(u.Scheme)
+	hostname := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(hostname, port)
+	} else if strings.Contains(hostname, ":") {
+		host = "[" + hostname + "]"
+	} else {
+		host = hostname
+	}
+	return scheme, host, true
+}
+
 func resolveArtifactURL(src RegistrySource, deliveryRef string) (string, error) {
 	ref := strings.TrimSpace(deliveryRef)
 	if ref == "" {
 		return "", errors.New("catalog entry has empty delivery reference")
 	}
 	if strings.HasPrefix(ref, "https://") || strings.HasPrefix(ref, "http://") {
-		return validateRegistryEndpointURL(ref)
+		cleaned, err := validateRegistryEndpointURL(ref)
+		if err != nil {
+			return "", err
+		}
+		originRaw := strings.TrimRight(src.BaseURL, "/")
+		if originRaw == "" {
+			originRaw = src.CatalogURL
+		}
+		wantScheme, wantHost, wantOK := canonicalRegistryOrigin(originRaw)
+		gotScheme, gotHost, gotOK := canonicalRegistryOrigin(cleaned)
+		if !wantOK || !gotOK || gotScheme != wantScheme || gotHost != wantHost {
+			return "", fmt.Errorf("%w: artifact URL %q does not match registry %q origin", ErrInvalidRegistryEndpoint, ref, src.ID)
+		}
+		return cleaned, nil
 	}
 	if strings.Contains(ref, "..") || strings.Contains(ref, "\\") || strings.HasPrefix(ref, "/") {
 		return "", fmt.Errorf("invalid catalog delivery reference %q", deliveryRef)

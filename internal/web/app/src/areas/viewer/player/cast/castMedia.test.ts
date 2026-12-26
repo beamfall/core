@@ -33,6 +33,7 @@ describe("CAST_RECEIVER_PROFILE", () => {
     expect(CAST_RECEIVER_PROFILE.containers).toEqual(["mp4"]);
     expect(CAST_RECEIVER_PROFILE.videoCodecs.map((cap) => cap.codec)).toEqual(["h264"]);
     expect(CAST_RECEIVER_PROFILE.audioCodecs).toEqual([{ codec: "aac", maxChannels: 2 }]);
+    expect(CAST_RECEIVER_PROFILE.hdrFormats).toEqual(["sdr"]);
     expect(CAST_RECEIVER_PROFILE.subtitleFormats).toEqual(["webvtt"]);
   });
 
@@ -182,4 +183,20 @@ describe("buildCastLoad", () => {
       "no-route",
     );
   });
+});
+
+it.each([
+  "https://other.example/api/media/direct/token",
+  "https://user@relay.example/api/media/direct/token",
+  "/api/graphql",
+  "//other.example/live",
+])("refuses unsafe receiver stream or caption URL %s", (url) => {
+  const options = { origin: "https://relay.example", title: "Sample" };
+  expect(buildCastLoad({ streams: [{ url, kind: "direct-play" }] }, options)).toBe("no-route");
+  expect(
+    buildCastLoad(
+      { ...info, captionTracks: [{ url: url + ".vtt", format: "srt", language: "en", id: "bad" }] },
+      options,
+    ),
+  ).toBe("no-route");
 });

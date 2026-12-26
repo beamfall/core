@@ -153,7 +153,7 @@ func (p *previewState) walkRoot(ctx context.Context, root string) ([]PreviewChan
 			return nil
 		}
 		path = filepath.Clean(path)
-		if !previewSupportedMediaFile(path, info, p.imageRule) || now().Sub(info.ModTime()) < stabilityWindow {
+		if !previewSupportedMediaFile(path, info, p.imageRule) || !settledAt(info.ModTime()) {
 			return nil
 		}
 		walked++

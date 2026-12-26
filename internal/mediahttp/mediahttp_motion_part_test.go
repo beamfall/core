@@ -72,6 +72,13 @@ func importMotionPairWithClip(t *testing.T, f *partBookFixture, clip []byte) (st
 // still.
 func TestDirectStreamsMotionPartOfStill(t *testing.T) {
 	f := newPartBookFixture(t)
+	// This test exercises the CORE-2987 Part streaming route with placeholder
+	// bytes; stripping-ON fail-closed behaviour is tested separately
+	// (CORE-5045) and TestMotionPartServedWithoutLocationMetadata tests real
+	// QuickTime stripping.
+	if _, err := f.store.SetConsoleConfig(t.Context(), store.ConsoleConfigPatch{StripPhotoMetadata: new(false)}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	still, _, _ := importMotionPair(t, f)
 
 	info := f.playbackInfo(t, still, f.allCodecs)
@@ -253,6 +260,26 @@ func TestMotionPartServedWithoutLocationMetadata(t *testing.T) {
 		rec := mf.get(info.Streams[0].URL+"/parts/"+info.Parts[1].Selector, "")
 		if rec.Code != http.StatusNotFound || bytes.Contains(rec.Body.Bytes(), []byte("+37.7749")) {
 			t.Fatalf("malformed motion Part = %d %q, want 404 without GPS marker", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("timed metadata track refused while stripping", func(t *testing.T) {
+		box := func(typ string, payload ...[]byte) []byte {
+			var body []byte
+			for _, p := range payload {
+				body = append(body, p...)
+			}
+			b := binary.BigEndian.AppendUint32(nil, uint32(8+len(body))) //nolint:gosec // G115: test boxes are small.
+			return append(append(b, typ...), body...)
+		}
+		mf := newPartBookFixture(t)
+		hdlr := box("hdlr", []byte("\x00\x00\x00\x00\x00\x00\x00\x00gpmd"))
+		gpmd := append(append([]byte{}, ftyp...), box("moov", box("trak", box("mdia", hdlr)))...)
+		still, _, _ := importMotionPairWithClip(t, mf, gpmd)
+		info := mf.playbackInfo(t, still, mf.allCodecs)
+		rec := mf.get(info.Streams[0].URL+"/parts/"+info.Parts[1].Selector, "")
+		if rec.Code != http.StatusNotFound || bytes.Contains(rec.Body.Bytes(), []byte("gpmd")) {
+			t.Fatalf("gpmd motion Part = %d %q, want 404 without raw bytes", rec.Code, rec.Body.String())
 		}
 	})
 }

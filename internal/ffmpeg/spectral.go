@@ -103,7 +103,9 @@ func (r *Runner) spectralFingerprint(ctx context.Context, src string, seconds in
 	args = append(args, inputSeek...)
 	args = append(args,
 		"-t", strconv.Itoa(seconds),
-		"-protocol_whitelist", productionProtocolAllowlist,
+	)
+	args = append(args, inputProtocolArgs()...)
+	args = append(args,
 		"-i", src,
 		"-map", "0:a:0",
 		// Raw PCM carries no timestamps: pad any delay before the stream's

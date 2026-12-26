@@ -41,6 +41,16 @@ func (s DirectorySealer) SealDirectory(ctx context.Context, sourceDir, dest stri
 	if err != nil {
 		return "", fmt.Errorf("backup public wrap key is not provisioned: %w", err)
 	}
+	// The Store stages every protected catalog under encrypted-library.
+	// Never silently publish such a set under a legacy-only recipient.
+	// The server cannot derive the hybrid recipient from a public key alone.
+	if !key.HasHybrid() {
+		if _, statErr := os.Lstat(filepath.Join(sourceDir, "encrypted-library")); statErr == nil {
+			return "", errors.New("encrypted library backup requires a hybrid recipient: run beamfall backup upgrade-key with the matching Backup Key")
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return "", fmt.Errorf("inspect protected backup staging: %w", statErr)
+		}
+	}
 	if err := SealDirectory(ctx, key, sourceDir, dest); err != nil {
 		return "", err
 	}
@@ -63,9 +73,17 @@ func NewDirectoryOpener(key BackupKey) DirectoryOpener {
 	return DirectoryOpener{key: key}
 }
 
-// OpenDirectory decrypts envelopePath into destDir.
+// OpenDirectory decrypts envelopePath into destDir using the default archive
+// entry and byte limits.
 func (o DirectoryOpener) OpenDirectory(ctx context.Context, envelopePath, destDir string) error {
 	_, err := OpenDirectory(ctx, o.key, envelopePath, destDir)
+	return err
+}
+
+// OpenDirectoryWithOptions decrypts envelopePath into destDir with explicit
+// restore limits (or AllowOversized for trusted legacy backups).
+func (o DirectoryOpener) OpenDirectoryWithOptions(ctx context.Context, envelopePath, destDir string, opts RestoreOptions) error {
+	_, err := OpenDirectoryWithOptions(ctx, o.key, envelopePath, destDir, opts)
 	return err
 }
 
@@ -146,9 +164,45 @@ func sealDirectory(ctx context.Context, key PublicWrapKey, sourceDir, dest strin
 	return tarErr
 }
 
+// RestoreOptions configures extraction bounds for OpenDirectoryWithOptions.
+// The zero value enforces the default entry and byte limits.
+type RestoreOptions struct {
+	// AllowOversized disables the default entry and byte limits so an operator
+	// can explicitly restore a trusted backup created before or above them.
+	AllowOversized bool
+	// MaxEntries overrides the default entry limit when positive (ignored when
+	// AllowOversized is true).
+	MaxEntries int
+	// MaxBytes overrides the default byte limit when positive (ignored when
+	// AllowOversized is true).
+	MaxBytes int64
+}
+
+func (o RestoreOptions) resolved() (int, int64, bool) {
+	if o.AllowOversized {
+		return 0, 0, false
+	}
+	entries := o.MaxEntries
+	if entries <= 0 {
+		entries = maxExtractTarEntries
+	}
+	bytesLimit := o.MaxBytes
+	if bytesLimit <= 0 {
+		bytesLimit = maxExtractTarBytes
+	}
+	return entries, bytesLimit, true
+}
+
 // OpenDirectory decrypts an envelope-v1/v2/v3/v4 tar stream into a new owner-only
-// directory. Any authentication or extraction failure removes staged output.
+// directory using the default extraction limits. Any authentication or
+// extraction failure removes staged output.
 func OpenDirectory(ctx context.Context, key BackupKey, envelopePath, destDir string) (EnvelopeInfo, error) {
+	return OpenDirectoryWithOptions(ctx, key, envelopePath, destDir, RestoreOptions{})
+}
+
+// OpenDirectoryWithOptions decrypts an envelope-v1/v2/v3/v4 tar stream into a
+// new owner-only directory using opts.
+func OpenDirectoryWithOptions(ctx context.Context, key BackupKey, envelopePath, destDir string, opts RestoreOptions) (EnvelopeInfo, error) {
 	if strings.TrimSpace(envelopePath) == "" {
 		return EnvelopeInfo{}, errors.New("backup: envelope path is required")
 	}
@@ -185,7 +239,7 @@ func OpenDirectory(ctx context.Context, key BackupKey, envelopePath, destDir str
 		_ = writer.CloseWithError(decryptErr)
 		decryptDone <- decryptResult{info: info, err: decryptErr}
 	}()
-	extractErr := extractDirectoryTar(ctx, reader, destDir)
+	extractErr := extractDirectoryTarWithOptions(ctx, reader, destDir, opts)
 	if extractErr == nil {
 		// The tar reader stops at the end-of-archive marker. Read the rest of
 		// the plaintext so the decrypt side finishes writing and authenticates
@@ -277,16 +331,29 @@ func writeDirectoryTarWithHooks(ctx context.Context, dst io.Writer, sourceDir st
 	}
 
 	tw := tar.NewWriter(dst)
+	var entryCount int
+	var totalBytes int64
 	for index := range snapshot.entries {
 		entry := &snapshot.entries[index]
 		if err := ctx.Err(); err != nil {
 			_ = tw.Close()
 			return err
 		}
-		if entry.info.Mode().IsRegular() && entry.file == nil {
-			if _, err := snapshot.prepareEntry(ctx, entry, hooks, false); err != nil {
+		entryCount++
+		if entryCount > maxExtractTarEntries {
+			_ = tw.Close()
+			return fmt.Errorf("backup: archive exceeds %d entry limit", maxExtractTarEntries)
+		}
+		if entry.info.Mode().IsRegular() {
+			if entry.info.Size() < 0 || entry.info.Size() > maxExtractTarBytes-totalBytes {
 				_ = tw.Close()
-				return err
+				return fmt.Errorf("backup: archive exceeds %d byte backup limit", maxExtractTarBytes)
+			}
+			if entry.file == nil {
+				if _, err := snapshot.prepareEntry(ctx, entry, hooks, false); err != nil {
+					_ = tw.Close()
+					return err
+				}
 			}
 		}
 		if want, ok := snapshot.expected[entry.name]; ok && entry.digest != want.digest {
@@ -353,17 +420,34 @@ func writeDirectoryTarWithHooks(ctx context.Context, dst io.Writer, sourceDir st
 			_ = tw.Close()
 			return err
 		}
+		totalBytes += written
 	}
 	return tw.Close()
 }
 
+var (
+	// maxExtractTarEntries and maxExtractTarBytes bound tar extraction in
+	// extractDirectoryTar so a malformed or hostile archive cannot exhaust
+	// inodes or disk space.
+	maxExtractTarEntries       = 100_000
+	maxExtractTarBytes   int64 = 16 << 30 // 16 GiB
+)
+
 func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) error {
+	return extractDirectoryTarWithOptions(ctx, src, destDir, RestoreOptions{})
+}
+
+func extractDirectoryTarWithOptions(ctx context.Context, src io.Reader, destDir string, opts RestoreOptions) error {
 	destRoot, err := os.OpenRoot(destDir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = destRoot.Close() }()
+	maxEntries, maxBytes, enforceLimits := opts.resolved()
 	tr := tar.NewReader(src)
+	var entryCount int
+	var totalBytes int64
+	createdDirs := map[string]struct{}{".": {}}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -375,17 +459,30 @@ func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) err
 		if err != nil {
 			return err
 		}
+		entryCount++
+		if enforceLimits && entryCount > maxEntries {
+			return fmt.Errorf("backup: archive exceeds %d entry limit", maxEntries)
+		}
 		path, err := confinedArchivePath(destDir, header.Name)
 		if err != nil {
 			return err
 		}
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := destRoot.MkdirAll(path, 0o700); err != nil {
+			if err := mkdirAllCounted(destRoot, filepath.Dir(path), createdDirs, &entryCount, maxEntries, enforceLimits); err != nil {
+				return err
+			}
+			if err := ensureArchiveDir(destRoot, path, createdDirs); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			if err := destRoot.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			if header.Size < 0 {
+				return fmt.Errorf("backup: invalid negative archive entry size for %q", header.Name)
+			}
+			if enforceLimits && header.Size > maxBytes-totalBytes {
+				return fmt.Errorf("backup: archive exceeds %d byte extraction limit", maxBytes)
+			}
+			if err := mkdirAllCounted(destRoot, filepath.Dir(path), createdDirs, &entryCount, maxEntries, enforceLimits); err != nil {
 				return err
 			}
 			file, err := destRoot.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -401,6 +498,7 @@ func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) err
 			if written != header.Size {
 				return errors.New("backup: truncated archive entry")
 			}
+			totalBytes += written
 			if syncErr != nil {
 				return syncErr
 			}
@@ -411,6 +509,73 @@ func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) err
 			return fmt.Errorf("backup: unsupported archive entry type for %q", header.Name)
 		}
 	}
+}
+
+func mkdirAllCounted(destRoot *os.Root, dir string, createdDirs map[string]struct{}, entryCount *int, maxEntries int, enforceLimits bool) error {
+	clean := filepath.Clean(dir)
+	if clean == "." || clean == "" {
+		return nil
+	}
+	if _, ok := createdDirs[clean]; ok {
+		return nil
+	}
+	var current string
+	for _, part := range strings.Split(clean, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		if current == "" {
+			current = part
+		} else {
+			current = filepath.Join(current, part)
+		}
+		if _, ok := createdDirs[current]; ok {
+			continue
+		}
+		info, err := destRoot.Lstat(current)
+		if err == nil {
+			if !info.IsDir() {
+				return fmt.Errorf("backup: archive parent path %q is not a directory", current)
+			}
+			createdDirs[current] = struct{}{}
+			continue
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		*entryCount++
+		if enforceLimits && *entryCount > maxEntries {
+			return fmt.Errorf("backup: archive exceeds %d entry limit", maxEntries)
+		}
+		if err := destRoot.Mkdir(current, 0o700); err != nil {
+			return err
+		}
+		createdDirs[current] = struct{}{}
+	}
+	return nil
+}
+
+func ensureArchiveDir(destRoot *os.Root, path string, createdDirs map[string]struct{}) error {
+	clean := filepath.Clean(path)
+	if _, ok := createdDirs[clean]; ok {
+		return nil
+	}
+	info, err := destRoot.Lstat(clean)
+	if err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("backup: archive directory path %q is not a directory", clean)
+		}
+		createdDirs[clean] = struct{}{}
+		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := destRoot.Mkdir(clean, 0o700); err != nil {
+		return err
+	}
+	createdDirs[clean] = struct{}{}
+	return nil
 }
 
 func confinedArchivePath(root, name string) (string, error) {

@@ -1,5 +1,11 @@
 export const profileDevicePairingStrings = {
   en: {
+    idleDeviceTitle: "Revoke inactive devices",
+    idleDeviceHint:
+      "After this long without connecting, a device must pair again. Active playback is protected.",
+    idleDeviceOff: "Off",
+    idleDeviceDays: "{days} days",
+    idleDeviceError: "Could not save. Try again.",
     deviceActive: "Active",
     deviceRevoked: "Revoked",
     deviceSignedOut: "Signed out",
@@ -11,11 +17,11 @@ export const profileDevicePairingStrings = {
       "Revoke every other device? This signs out all browsers and devices except this one and invalidates their sessions and stream tokens. This one stays signed in.",
     deviceAddHeading: "Add a device",
     deviceAddLead:
-      "Mint a one-time pairing code, then enter it on the new browser or device to enroll it.",
+      "Create a one-time pairing code, then enter it on the new browser or device to add it.",
     deviceMintViewer: "Viewer code",
     deviceMintManager: "Manager code",
     deviceMintManagerConfirm:
-      "Mint a manager pairing code? Whoever redeems it can manage this server, not just watch. Share it carefully.",
+      "Create a manager pairing code? Whoever uses it can manage this server, not just watch. Share it carefully.",
     deviceMintHint: "Each code works once and expires 10 minutes after it's made.",
     // The minted-code panel (CORE-1607).
     deviceCodeShownFor: "{role} pairing code. Copy it now, then enter it on the new device.",
@@ -30,7 +36,7 @@ export const profileDevicePairingStrings = {
     deviceQrScan: "Or scan this with the new device's camera:",
     deviceQrLabel: "QR code that opens {url}",
     deviceQrNeedsLan:
-      "To show a QR code for a phone, open this Console at the server's network address instead of localhost.",
+      "To show a QR code for a phone, open this page at the server's network address instead of localhost.",
     remoteEnrollHeading: "Remote enrollment",
     remoteEnrollLead: "Control whether devices can enroll from outside your local network.",
     remoteEnrollToggle: "Allow remote enrollment",
@@ -51,6 +57,12 @@ export const profileDevicePairingStrings = {
     deviceIDDetail: "ID …{id}",
   },
   fr: {
+    idleDeviceTitle: "Révoquer les appareils inactifs",
+    idleDeviceHint:
+      "Après ce délai sans connexion, il faut associer à nouveau l’appareil. La lecture en cours est protégée.",
+    idleDeviceOff: "Désactivé",
+    idleDeviceDays: "{days} jours",
+    idleDeviceError: "Échec de l’enregistrement. Réessayez.",
     deviceActive: "Actif",
     deviceRevoked: "Révoqué",
     deviceSignedOut: "Déconnecté",
@@ -80,7 +92,7 @@ export const profileDevicePairingStrings = {
     deviceQrScan: "Ou scannez ceci avec la caméra du nouvel appareil :",
     deviceQrLabel: "Code QR qui ouvre {url}",
     deviceQrNeedsLan:
-      "Pour afficher un code QR pour un téléphone, ouvrez cette console à l’adresse réseau du serveur plutôt que sur localhost.",
+      "Pour afficher un code QR pour un téléphone, ouvrez cette page à l’adresse réseau du serveur plutôt que sur localhost.",
     remoteEnrollHeading: "Enregistrement à distance",
     remoteEnrollLead:
       "Choisissez si des appareils peuvent s’enregistrer depuis l’extérieur de votre réseau local.",
@@ -103,6 +115,12 @@ export const profileDevicePairingStrings = {
     deviceIDDetail: "ID …{id}",
   },
   de: {
+    idleDeviceTitle: "Inaktive Geräte entfernen",
+    idleDeviceHint:
+      "Nach diesem Zeitraum ohne Verbindung ist eine neue Kopplung nötig. Laufende Wiedergaben bleiben geschützt.",
+    idleDeviceOff: "Aus",
+    idleDeviceDays: "{days} Tage",
+    idleDeviceError: "Speichern fehlgeschlagen. Erneut versuchen.",
     deviceActive: "Aktiv",
     deviceRevoked: "Widerrufen",
     deviceSignedOut: "Abgemeldet",
@@ -133,7 +151,7 @@ export const profileDevicePairingStrings = {
     deviceQrScan: "Oder scanne das mit der Kamera des neuen Geräts:",
     deviceQrLabel: "QR-Code, der {url} öffnet",
     deviceQrNeedsLan:
-      "Um einen QR-Code für ein Smartphone anzuzeigen, öffne diese Console über die Netzwerkadresse des Servers statt über localhost.",
+      "Um einen QR-Code für ein Smartphone anzuzeigen, öffne diese Seite über die Netzwerkadresse des Servers statt über localhost.",
     remoteEnrollHeading: "Registrierung aus der Ferne",
     remoteEnrollLead:
       "Lege fest, ob sich Geräte von außerhalb deines lokalen Netzwerks registrieren dürfen.",
@@ -155,6 +173,12 @@ export const profileDevicePairingStrings = {
     deviceIDDetail: "ID …{id}",
   },
   es: {
+    idleDeviceTitle: "Revocar dispositivos inactivos",
+    idleDeviceHint:
+      "Tras este tiempo sin conexión, se debe volver a vincular el dispositivo. La reproducción activa queda protegida.",
+    idleDeviceOff: "Desactivado",
+    idleDeviceDays: "{days} días",
+    idleDeviceError: "No se pudo guardar. Inténtalo de nuevo.",
     deviceActive: "Activo",
     deviceRevoked: "Revocado",
     deviceSignedOut: "Sesión cerrada",
@@ -184,7 +208,7 @@ export const profileDevicePairingStrings = {
     deviceQrScan: "O escanea esto con la cámara del nuevo dispositivo:",
     deviceQrLabel: "Código QR que abre {url}",
     deviceQrNeedsLan:
-      "Para mostrar un código QR para un teléfono, abre esta Console desde la dirección de red del servidor en lugar de localhost.",
+      "Para mostrar un código QR para un teléfono, abre esta página desde la dirección de red del servidor en lugar de localhost.",
     remoteEnrollHeading: "Registro remoto",
     remoteEnrollLead:
       "Controla si los dispositivos pueden registrarse desde fuera de tu red local.",
@@ -208,6 +232,12 @@ export const profileDevicePairingStrings = {
     deviceIDDetail: "ID …{id}",
   },
   pt: {
+    idleDeviceTitle: "Revogar dispositivos inativos",
+    idleDeviceHint:
+      "Após esse tempo sem conexão, é preciso emparelhar o dispositivo novamente. A reprodução ativa fica protegida.",
+    idleDeviceOff: "Desativado",
+    idleDeviceDays: "{days} dias",
+    idleDeviceError: "Não foi possível salvar. Tente novamente.",
     deviceActive: "Ativo",
     deviceRevoked: "Revogado",
     deviceSignedOut: "Desconectado",
@@ -237,7 +267,7 @@ export const profileDevicePairingStrings = {
     deviceQrScan: "Ou escaneie isto com a câmera do novo dispositivo:",
     deviceQrLabel: "Código QR que abre {url}",
     deviceQrNeedsLan:
-      "Para mostrar um código QR para um celular, abra este Console pelo endereço de rede do servidor em vez de localhost.",
+      "Para mostrar um código QR para um celular, abra esta página pelo endereço de rede do servidor em vez de localhost.",
     remoteEnrollHeading: "Cadastro remoto",
     remoteEnrollLead: "Controle se dispositivos podem se cadastrar de fora da sua rede local.",
     remoteEnrollToggle: "Permitir cadastro remoto",

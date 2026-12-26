@@ -17,10 +17,10 @@ export const setupFinishStrings = {
     setupScanConnectionLost:
       "Lost contact with the server. Retrying; the scan keeps running on the server.",
     setupScanStopped:
-      "The scan stopped before it finished. Browse what's ready, then scan this Library again from Console › Libraries.",
+      "The scan stopped before it finished. Browse what's ready, then scan this Library again from Server › Libraries.",
     setupScanTitleDone: "Your library is ready",
     setupScanLeadDone:
-      "The first scan finished. Browse your Library now; Console › Overview lists what you can set up next.",
+      "The first scan finished. Browse your Library now; Server › Overview lists what you can set up next.",
     setupScanTitleStopped: "The scan stopped",
   },
   fr: {
@@ -41,10 +41,10 @@ export const setupFinishStrings = {
     setupScanConnectionLost:
       "Contact perdu avec le serveur. Nouvelle tentative ; le scan continue sur le serveur.",
     setupScanStopped:
-      "Le scan s’est arrêté avant la fin. Parcourez ce qui est prêt, puis relancez le scan de cette bibliothèque depuis Console › Bibliothèques.",
+      "Le scan s’est arrêté avant la fin. Parcourez ce qui est prêt, puis relancez le scan de cette bibliothèque depuis Serveur › Bibliothèques.",
     setupScanTitleDone: "Votre bibliothèque est prête",
     setupScanLeadDone:
-      "Le premier scan est terminé. Parcourez votre bibliothèque ; Console › Vue d’ensemble liste ce que vous pouvez configurer ensuite.",
+      "Le premier scan est terminé. Parcourez votre bibliothèque ; Serveur › Vue d’ensemble liste ce que vous pouvez configurer ensuite.",
     setupScanTitleStopped: "Le scan s’est arrêté",
   },
   de: {
@@ -65,10 +65,10 @@ export const setupFinishStrings = {
     setupScanConnectionLost:
       "Verbindung zum Server verloren. Neuer Versuch läuft; der Scan läuft auf dem Server weiter.",
     setupScanStopped:
-      "Der Scan wurde vor dem Ende gestoppt. Stöbere in dem, was fertig ist, und scanne diese Bibliothek dann in Console › Bibliotheken erneut.",
+      "Der Scan wurde vor dem Ende gestoppt. Stöbere in dem, was fertig ist, und scanne diese Bibliothek dann in Server › Bibliotheken erneut.",
     setupScanTitleDone: "Deine Bibliothek ist bereit",
     setupScanLeadDone:
-      "Der erste Scan ist fertig. Durchsuche jetzt deine Bibliothek; Console › Übersicht zeigt, was du als Nächstes einrichten kannst.",
+      "Der erste Scan ist fertig. Durchsuche jetzt deine Bibliothek; Server › Übersicht zeigt, was du als Nächstes einrichten kannst.",
     setupScanTitleStopped: "Der Scan wurde angehalten",
   },
   es: {
@@ -89,10 +89,10 @@ export const setupFinishStrings = {
     setupScanConnectionLost:
       "Se perdió el contacto con el servidor. Reintentando; el análisis sigue en el servidor.",
     setupScanStopped:
-      "El análisis se detuvo antes de terminar. Explora lo que ya está listo y vuelve a analizar esta biblioteca desde Console › Bibliotecas.",
+      "El análisis se detuvo antes de terminar. Explora lo que ya está listo y vuelve a analizar esta biblioteca desde Servidor › Bibliotecas.",
     setupScanTitleDone: "Tu biblioteca está lista",
     setupScanLeadDone:
-      "El primer escaneo terminó. Explora tu biblioteca; Console › Resumen muestra lo que puedes configurar después.",
+      "El primer escaneo terminó. Explora tu biblioteca; Servidor › Resumen muestra lo que puedes configurar después.",
     setupScanTitleStopped: "El escaneo se detuvo",
   },
   pt: {
@@ -113,10 +113,10 @@ export const setupFinishStrings = {
     setupScanConnectionLost:
       "Contato com o servidor perdido. Tentando de novo; a verificação continua no servidor.",
     setupScanStopped:
-      "A verificação parou antes de terminar. Explore o que já está pronto e verifique esta biblioteca de novo em Console › Bibliotecas.",
+      "A verificação parou antes de terminar. Explore o que já está pronto e verifique esta biblioteca de novo em Servidor › Bibliotecas.",
     setupScanTitleDone: "Sua biblioteca está pronta",
     setupScanLeadDone:
-      "A primeira varredura terminou. Navegue pela sua biblioteca; Console › Visão geral lista o que você pode configurar em seguida.",
+      "A primeira varredura terminou. Navegue pela sua biblioteca; Servidor › Visão geral lista o que você pode configurar em seguida.",
     setupScanTitleStopped: "A varredura parou",
   },
 } as const;

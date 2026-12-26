@@ -178,11 +178,12 @@ function renderPage() {
 }
 
 describe("BackupExportPage", () => {
-  it("exposes the offline operator-run restore assistant", () => {
+  it("exposes the offline operator-run restore assistant", async () => {
     const { container } = renderPage();
 
     expect(container.querySelector("#restore")).toBeInTheDocument();
     expect(screen.getByText("Guided restore")).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("heading", { name: "Restore offline instead" }));
     expect(screen.getByText(/beamfall restore --manifest/)).toBeVisible();
     expect(screen.getByText(/won't run while Beamfall is running/)).toBeVisible();
     expect(screen.getByText(/never overwrites a live database: a staged restore/)).toBeVisible();
@@ -328,9 +329,14 @@ describe("BackupExportPage", () => {
     await screen.findByText("beamfall-1f9a");
 
     // Manifest is empty until a set is selected.
-    expect(screen.getByText(/Select a backup set to see its manifest/)).toBeVisible();
+    expect(screen.getByText(/Select a backup set to see its manifest/)).toBeInTheDocument();
+    const manifest = () =>
+      screen.getByRole("heading", { name: "Manifest detail" }).closest("details");
+    expect(manifest()).not.toHaveAttribute("open");
 
+    // Selecting a set opens its manifest.
     await user.click(screen.getByText("beamfall-1f9a"));
+    expect(manifest()).toHaveAttribute("open");
 
     expect(screen.getByText("/backups/beamfall-1f9a/manifest.json")).toBeVisible();
     expect(screen.getByText("Recovery Keys are NOT in this backup")).toBeVisible();
@@ -436,6 +442,7 @@ describe("BackupExportPage", () => {
     });
 
     renderPage();
+    await user.click(screen.getByRole("heading", { name: "Metadata export" }));
     await user.click(screen.getByRole("button", { name: "Generate export" }));
     await waitFor(() => expect(signals).toHaveLength(1));
     expect(signals[0]?.aborted).toBe(false);
@@ -463,6 +470,7 @@ describe("BackupExportPage", () => {
     const { unmount } = renderPage();
     await user.type(screen.getByLabelText("Destination"), "/backups");
     await user.click(screen.getByRole("button", { name: "Load history" }));
+    await user.click(screen.getByRole("heading", { name: "Metadata export" }));
     await user.click(screen.getByRole("button", { name: "Generate export" }));
     await waitFor(() => expect(pending.signals).toHaveLength(1));
     await waitFor(() => expect(exportSignals).toHaveLength(1));
@@ -669,7 +677,8 @@ describe("BackupExportPage", () => {
     it("keeps the update gate soft by default", async () => {
       renderPage();
       expect(await screen.findByText("No open backup incidents.")).toBeVisible();
-      const toggle = screen.getByRole("switch", { name: "Hard block" });
+      await userEvent.setup().click(screen.getByRole("heading", { name: "Before an update" }));
+      const toggle = screen.getByRole("switch", { name: "Require a verified backup" });
       expect(toggle).toHaveAttribute("aria-checked", "false");
       expect(toggle).toHaveAttribute("data-upgrade-gate", "soft");
       expect(screen.queryByRole("alert")).toBeNull();
@@ -702,7 +711,8 @@ describe("BackupExportPage", () => {
       const user = userEvent.setup();
       mockSetGate.mockResolvedValue({ ...QUIET_STATUS, upgradeGate: "hard" });
       renderPage();
-      const toggle = await screen.findByRole("switch", { name: "Hard block" });
+      await user.click(await screen.findByRole("heading", { name: "Before an update" }));
+      const toggle = screen.getByRole("switch", { name: "Require a verified backup" });
       await waitFor(() => expect(toggle).toBeEnabled());
       await user.click(toggle);
       expect(mockSetGate).toHaveBeenCalledWith("hard");
@@ -722,7 +732,9 @@ describe("BackupExportPage", () => {
         durationMs: 900,
       });
       renderPage();
-      expect(screen.getByText("Select a Backup Set in the history to verify it.")).toBeVisible();
+      expect(
+        screen.getByText("Select a Backup Set in the history to verify it."),
+      ).toBeInTheDocument();
 
       await user.type(screen.getByLabelText("Destination"), "/backups");
       await user.click(screen.getByRole("button", { name: "Load history" }));
@@ -775,7 +787,7 @@ describe("BackupExportPage", () => {
       expect(screen.queryByText("Pass")).toBeNull();
       expect(
         screen.getByText(
-          "The restore drill for beamfall-1f9a failed (restored data failed verification).",
+          "The restore test for beamfall-1f9a failed (restored data failed verification).",
         ),
       ).toBeVisible();
 
@@ -793,7 +805,7 @@ describe("BackupExportPage", () => {
       await user.type(screen.getByLabelText("Backup key for the drill"), "drill-key-words");
       await user.click(screen.getByRole("button", { name: "Verify my backup now" }));
       await waitFor(() => expect(mockBackupStatus).toHaveBeenCalledTimes(2));
-      const drillCard = screen.getByText("Last restore drill").closest('[data-evidence="drill"]');
+      const drillCard = screen.getByText("Last restore test").closest('[data-evidence="drill"]');
       expect(drillCard).not.toBeNull();
       expect(within(drillCard as HTMLElement).getByText("Fail")).toBeVisible();
     });

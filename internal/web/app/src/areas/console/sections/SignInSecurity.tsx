@@ -216,7 +216,12 @@ export function SignInSecurity() {
   }
 
   return (
-    <Section heading="signinSecurityHeading" lead="signinSecurityLead" collapsible>
+    <Section
+      heading="signinSecurityHeading"
+      lead="signinSecurityLead"
+      collapsible
+      defaultOpen={loadFailed}
+    >
       {loadFailed && (
         <div
           role="alert"
@@ -249,7 +254,7 @@ export function SignInSecurity() {
                   value={mode}
                   checked={selected === mode}
                   onChange={() => setSelected(mode)}
-                  className="mt-1"
+                  className="mt-0.5 size-4 shrink-0 accent-[var(--accent)]"
                 />
                 <span className="grid gap-0.5">
                   <span className="flex items-center gap-2 font-medium text-foreground">

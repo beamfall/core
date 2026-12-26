@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -887,9 +915,9 @@ float gyRingRot(float k, float spin) {
 float gyDepth(float k, float j, float n, VisualUniforms u) {
     float f = abs(fract((j + 0.5) / n) * 2.0 - 1.0);
     int bi = int(clamp(30.0 + f * 27.0 + k, 0.0, 63.0));
-    float b = mix(saturate(u.level), band(u, bi), 0.5);
+    float b = mix(saturate(u.level), band(u, bi), 0.78);
 
-    return 0.32 + 0.045 * saturate(u.level) + 0.015 * b;
+    return 0.27 + 0.061 * saturate(u.level) + 0.078 * b + 0.07 * osCalmBeat(u);
 
 }
 
@@ -1030,7 +1058,7 @@ vec3 gyEnv(vec3 rf, vec3 warm, vec3 cool) {
 }
 
 vec3 osBody(vec2 uv, VisualUniforms u) {
-    vec2 p = centered(uv, u.resolution);
+    vec2 p = centered(uv, u.resolution) * mix(1.0, 1.22, smoothstep(1.0, 1.9, u.resolution.y / u.resolution.x));
     p.y = -p.y;
     float detail = osDetail(u);
 
@@ -1046,7 +1074,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float orb = ph * 0.02;
     float yaw = 0.62 * sin(orb) + 0.18 * sin(orb * 0.43 + 1.0);
     float pitch = 0.22 * sin(orb * 0.71 + 0.6);
-    float dist = 3.5 - 0.4 * sin(orb * 0.37 + 2.0);
+    float dist = 3.89 - 0.24 * sin(orb * 0.37 + 2.0);
     vec3 ro = dist * vec3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch));
     float roll = osBank(u, 0.015);
     vec3 rd = osCamera(ro, vec3(0.0, 0.0, 0.0), roll, 1.55, p);
@@ -1065,12 +1093,12 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 cool = gyPal(P, 0.78);
     vec3 deep = gyPal(P, 0.97);
     // the beat ring: a front that runs out through the rings on every beat
-    float bw = saturate(u.beatPhase) * (rings + 1.5) - 0.5;
-    float bwAmp = 0.06 * (1.0 - smoothstep(0.6, 1.0, saturate(u.beatPhase)));
+    float cBeat = osCalmBeat(u), bw = saturate(u.beatPhase) * (rings + 1.5) - 0.5;
+    float bwAmp = 0.25 * cBeat + 0.15 * u.bassImpact;
     vec3 coreCol = peakWhite(warm, 0.37);
     float lv = saturate(u.level);
-    float corePow = 1.3 + 0.05 * lv;
-    float lensPow = 1.2 + 0.05 * lv;
+    float corePow = 1.3 + 0.05 * lv + 0.35 * cBeat;
+    float lensPow = 1.2 + 0.05 * lv + 0.35 * cBeat;
     // the light that fills the frame only breathes with the smoothed level
     float fillPow = 1.25 + 0.04 * lv;
 
@@ -1161,11 +1189,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
             vec3 ec = gySat(gyPal(P, clamp(eh, 0.4, 0.86)), 1.3);
             // the beat front lights each ring as it passes and warms it to gold
-            float wv = bwAmp * exp(-2.5 * (l.w - bw) * (l.w - bw));
-            ec = mix(ec, gySat(gyPal(P, 0.22 + 0.03 * l.w), 1.5), 0.35 * wv);
+            float wv = bwAmp * (0.4 + 0.6 * exp(-2.5 * (l.w - bw) * (l.w - bw)));
+            ec = mix(ec, atLuma(gySat(gyPal(P, 0.22 + 0.03 * l.w), 1.5), max(luma(ec), 1e-4)), saturate(0.65 * wv));
             // the tallest segments run white hot
             vec3 eh2 = peakWhite(ec, smoothstep(0.7, 1.0, depth) * 0.45);
-            col += eh2 * face * ins * (0.55 + 1.1 * depth + 0.05 * wv);
+            col += eh2 * face * ins * (0.55 + 1.1 * depth + 0.35 * wv);
             // the sides: dark coloured film, the inlay's light spilling down
             // from the face and the core's warm light on the inner walls
             float side = 1.0 - face;
@@ -1184,14 +1212,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         } else if (m < 1.5) {
             // crown: engraved glowing channel along its face
             float groove = aaLine(pr - GY_ROUT + 0.02, 0.01) * step(0.15, pos.z);
-            col += gySat(gyPal(P, 0.72 + inHue * 0.5), 1.2) * groove * (1.6 + 0.1 * lv);
+            col += gySat(gyPal(P, 0.72 + inHue * 0.5), 1.2) * groove * (1.6 + 0.1 * lv + 0.45 * u.beat);
         } else if (m < 2.5) {
             // halo: a dark band with a thin emissive line that runs round it
             float a01 = atan2_(pos.y, pos.x) / 6.2831853 + 0.5;
             float run = 0.5 + 0.5 * sin(a01 * 37.699112 - u.time * 0.12);
             col *= 0.4;
             col += mix(cool, warm, run) * smoothstep(0.85, 1.0, nor.z)
-                 * (0.12 + (0.4 + 0.1 * lv) * run * run);
+                 * (0.12 + (0.4 + 0.1 * lv + 0.3 * u.beat) * run * run);
         } else {
             // core lens: hot centre, coloured iris rings
             float c = saturate(dot(nor, v));

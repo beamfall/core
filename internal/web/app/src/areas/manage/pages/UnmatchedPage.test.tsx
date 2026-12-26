@@ -287,7 +287,7 @@ describe("UnmatchedPage", () => {
     expect(fixMatch).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the path and links to Rename and Libraries", async () => {
+  it("shows the path and links to Rename and Folders", async () => {
     renderPage();
     await openedOnGroup();
 
@@ -296,9 +296,9 @@ describe("UnmatchedPage", () => {
       "href",
       "/manage/rename",
     );
-    expect(screen.getByRole("link", { name: "Open Libraries" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open Folders" })).toHaveAttribute(
       "href",
-      "/manage/libraries",
+      "/manage/folders",
     );
     expect(screen.queryByRole("button", { name: "Rescan these" })).not.toBeInTheDocument();
   });

@@ -128,6 +128,11 @@ async function openGovernor() {
   await userEvent.setup().click(await screen.findByRole("heading", { name: "Resource governor" }));
 }
 
+// Limits fold behind their heading (CORE-5036).
+async function openLimits() {
+  await userEvent.setup().click(await screen.findByRole("heading", { name: "Background work" }));
+}
+
 function renderPanel(locale?: "fr", displayLocale?: string) {
   return render(
     <I18nProvider initialLocale={locale} initialDisplayLocale={displayLocale}>
@@ -245,6 +250,7 @@ describe("OperationsControls", () => {
   it("queues events compaction on demand", async () => {
     const user = userEvent.setup();
     renderPanel();
+    await openLimits();
     await screen.findByLabelText("Events retention days");
 
     await user.click(screen.getByRole("button", { name: "Compact events now" }));
@@ -361,7 +367,7 @@ describe("OperationsControls", () => {
   });
 
   it("shows the server's refusal when conversion is disabled", async () => {
-    const refusal = "This workflow is disabled in Console → Optional features.";
+    const refusal = "This workflow is disabled in Server → Optional features.";
     vi.mocked(fetchConsoleJobs).mockResolvedValue([
       job({ kind: "convert-managed-file", status: "failed" }),
     ]);
@@ -679,6 +685,7 @@ describe("OperationsControls", () => {
 
   it("gives events compaction its own help text (CORE-2352)", async () => {
     renderPanel();
+    await openLimits();
     await screen.findByLabelText("Events retention days");
 
     expect(
@@ -687,7 +694,9 @@ describe("OperationsControls", () => {
       ),
     ).toHaveLength(1);
     expect(
-      screen.getByText("Prunes disposable events.db rows older than the retention cutoff."),
+      screen.getByText(
+        "Deletes routine server events older than the number of days you keep them.",
+      ),
     ).toBeVisible();
   });
 
@@ -872,6 +881,7 @@ describe("OperationsControls", () => {
 
     expect(screen.getByText(/^Rescan all libraries queues a scan/)).toBeVisible();
     expect(screen.getAllByText("Background work")).toHaveLength(1);
+    await openLimits();
     expect(screen.getByRole("group", { name: "Background work" })).toBeVisible();
   });
 
@@ -917,7 +927,10 @@ describe("OperationsControls in the Normal view (CORE-1117)", () => {
   it("shows the job queue and low-power switch and keeps a changed setting in view", async () => {
     renderPanel();
 
-    expect(await screen.findByRole("switch", { name: "Low-power mode" })).toBeVisible();
+    const lowPower = await screen.findByRole("switch", { name: "Low-power mode" });
+    expect(lowPower).not.toBeVisible();
+    await openLimits();
+    expect(lowPower).toBeVisible();
     // Four workers is not the default, so the field stays visible.
     expect(await screen.findByLabelText("Background workers")).toBeVisible();
     expect(screen.queryByLabelText("Events retention days")).toBeNull();

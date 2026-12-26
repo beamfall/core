@@ -1,11 +1,12 @@
 import { Check, Play } from "lucide-react";
-import type { CSSProperties, MouseEvent, PointerEvent } from "react";
+import type { CSSProperties, MouseEvent, PointerEvent, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useCardImageSizes } from "@/components/chrome/posterSize";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { plainText, plainTextLine } from "@/lib/plainText";
 import { useViewerIdentity } from "@/lib/session";
 import { useManifest } from "@/lib/sessionContext";
 import { supportsViewTransitions, withViewTransition } from "@/lib/viewTransitions";
@@ -20,7 +21,7 @@ import {
 } from "../lib/artworkCache";
 import { artFrameClass } from "../lib/cardArt";
 import { cardPreviewAllowed } from "../lib/cardPreview";
-import { cardAccessibleName, cardRating, cardState } from "../lib/cardState";
+import { cardAccessibleName, cardRating, cardState, viewerSummary } from "../lib/cardState";
 import { cardHeading, cardSubline, showsAudioEntityDetails } from "../lib/cardTitles";
 import { entityLinkState } from "../lib/entityPreview";
 import type { LibraryViewMode } from "../lib/libraryBrowse";
@@ -31,6 +32,7 @@ import { prefetchEntityDetail, prefetchMediaDetail } from "../lib/prefetch";
 import { type RenderFocusAnchor, rememberRenderFocus } from "../lib/renderFocus";
 import { isSpoilerCandidate, revealItem, useSpoilerGuard } from "../lib/spoilerGuard";
 import { formatDuration } from "../lib/trackList";
+import { serverDurationSummary } from "../lib/viewerFields";
 import {
   navTitleState,
   type PlayerNavState,
@@ -40,6 +42,7 @@ import {
   rememberFullCatalogQueue,
 } from "../lib/watchQueue";
 import { preloadPlayer } from "../player/preload";
+import { LibraryStage, type Stage } from "./LibraryStage";
 import { MediaItemCardMenu } from "./MediaItemCardMenu";
 import { PosterGlyph } from "./PosterGlyph";
 import { SpoilerRevealButton } from "./SpoilerGuard";
@@ -66,7 +69,9 @@ const CARD_BUCKETS = ["w320", "w640"] as const;
 // It is an anchor with an href (CORE-2511), so a modifier or middle click opens
 // the page in a new tab. Play and More are sibling controls outside the link.
 export function MediaItemCard({
+  stage,
   item,
+  destination,
   posInSet,
   setSize,
   focusAnchor,
@@ -81,8 +86,19 @@ export function MediaItemCard({
   quickPlay = true,
   continueWatching = false,
   priority = false,
+  onPlay,
+  current = false,
 }: {
   item: SourceItem;
+  stage?: Stage;
+  /** A scoped navigation target supplies artwork and playback without treating its ID as local. */
+  destination?: {
+    spoilerScope?: string;
+    to: string;
+    artwork: ReactNode;
+    play?: () => void;
+    menu?: ReactNode;
+  };
   /** 1-based aria-posinset for grid a11y; omit outside a grid. */
   posInSet?: number;
   setSize?: number;
@@ -120,6 +136,13 @@ export function MediaItemCard({
   continueWatching?: boolean;
   /** Prioritize above-the-fold poster loading with `fetchPriority="high"` and `loading="eager"`. */
   priority?: boolean;
+  /**
+   * Plays the item on the page the card is on (CORE-4977). A plain click calls
+   * this; a modifier click still opens the card's own link.
+   */
+  onPlay?: (item: SourceItem) => void;
+  /** The item is the one playing on this page. */
+  current?: boolean;
 }) {
   const navigate = useNavigate();
   const cardImageSizes = useCardImageSizes();
@@ -139,11 +162,15 @@ export function MediaItemCard({
   // An unplayed child draws its container's poster, or the glyph, instead of
   // its own art, drops its summary and never plays a hover preview (spoiler
   // guard, CORE-3057).
-  const spoiler = useSpoilerGuard(isSpoilerCandidate(item, item.container?.id));
-  const spoilerState = spoiler.state(item, item.container?.id);
+  const scope = destination?.spoilerScope;
+  const scopedID = (id: string) => (scope ? JSON.stringify([scope, id]) : id);
+  const revealID = scopedID(item.id);
+  const containerID = item.container?.id ? scopedID(item.container.id) : undefined;
+  const spoiler = useSpoilerGuard(isSpoilerCandidate(item, containerID));
+  const spoilerState = spoiler.state(scope ? { ...item, id: revealID } : item, containerID);
   const spoilerHidden = spoilerState === "hidden";
   const subline = cardSubline(
-    spoilerHidden ? { ...item, summary: undefined } : item,
+    { ...item, summary: spoilerHidden ? undefined : viewerSummary(item, t) },
     showYear || isTable,
     displayLocale,
     lead,
@@ -171,12 +198,16 @@ export function MediaItemCard({
     isMedia && item.mediaClass === "video" && !!queue?.some((q) => q.mediaClass === "image");
   const opensViewer = isImage || isClip;
   // The page the card's own activation opens (and the More menu's copied link).
-  const path = `/${isMedia ? (opensViewer ? "view" : playOnActivate ? "watch" : "media") : "entity"}/${encodeURIComponent(item.id)}`;
+  const path =
+    destination?.to ??
+    `/${isMedia ? (opensViewer ? "view" : playOnActivate ? "watch" : "media") : "entity"}/${encodeURIComponent(item.id)}`;
   const primaryLabel = isMedia
     ? t(state.progressPercent === undefined ? "play" : "cardResume")
     : t("cardOpen");
   const poster = spoilerHidden
-    ? (item.container?.artwork?.poster ?? "")
+    ? scope
+      ? ""
+      : (item.container?.artwork?.poster ?? "")
     : wide
       ? artworkSlotURL(item, "thumb") || artworkSlotURL(item, "poster")
       : artworkSlotURL(item, "poster") ||
@@ -340,6 +371,11 @@ export function MediaItemCard({
   const opensDetail = !isMedia || (!playOnActivate && !opensViewer);
 
   function play() {
+    if (destination) return destination.play?.();
+    if (onPlay) {
+      onPlay(item);
+      return;
+    }
     withViewTransition(
       () =>
         navigate(opensViewer ? mediaPath("view", item.id) : mediaPath("watch", item.id), {
@@ -351,6 +387,7 @@ export function MediaItemCard({
 
   // The navigation state the card's link carries to the page it opens.
   function linkState(): unknown {
+    if (destination) return undefined;
     if (isMedia && (playOnActivate || opensViewer)) return playState();
     if (isMedia) {
       const link = mediaLinkState(item, identity, focusAnchor?.section);
@@ -393,7 +430,7 @@ export function MediaItemCard({
 
   function scheduleDetailPrefetch() {
     clearPrefetchTimer();
-    if (!identity || !item.id) return;
+    if (destination || !identity || !item.id) return;
     prefetchTimerRef.current = setTimeout(() => {
       prefetchTimerRef.current = null;
       if (isMedia) {
@@ -435,19 +472,19 @@ export function MediaItemCard({
   function revealFromArt(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
-    revealItem(item.id);
+    revealItem(revealID);
   }
 
   // Cards whose actions sit beside them (child rows) get the reveal toggle
   // there too, including a locked child that has no More menu.
-  const reveal = showPlayButton && isMedia && (
-    <SpoilerRevealButton itemID={item.id} title={item.title} state={spoilerState} />
+  const reveal = (showPlayButton || destination) && isMedia && spoilerState !== "none" && (
+    <SpoilerRevealButton itemID={revealID} title={item.title} state={spoilerState} />
   );
 
   function canStartPreview(event?: PointerEvent<HTMLAnchorElement>) {
     // Films and TV, and items whose Library cannot be told, stay still
     // artwork (CORE-0391, the CORE-3407 rule the Apple clients share).
-    if (!isMedia || spoilerHidden || !cardPreviewAllowed(manifest, item)) {
+    if (destination || !isMedia || spoilerHidden || !cardPreviewAllowed(manifest, item)) {
       return false;
     }
     if (event?.pointerType && event.pointerType !== "mouse") {
@@ -456,43 +493,81 @@ export function MediaItemCard({
     return mediaQueryMatches(POINTER_PREVIEW_QUERY) && !mediaQueryMatches(REDUCED_MOTION_QUERY);
   }
 
-  const menu = !(showPlayButton && isMedia && item.locked) && (
-    <MediaItemCardMenu
-      // The actions target this item, not the container its card is headed by.
-      title={item.title}
-      primaryLabel={primaryLabel}
-      isMedia={isMedia}
-      isAudio={item.mediaClass === "audio"}
-      mediaClass={item.mediaClass}
-      lockState={item.locked ? "locked" : "unlocked"}
-      containerID={item.container?.id}
-      libraryID={item.libraryID}
-      href={new URL(`${import.meta.env.BASE_URL}${path.slice(1)}`, window.location.origin).href}
-      target={itemTargetFor(item)}
-      continueWatching={continueWatching}
-      onPrimary={isMedia ? play : open}
-      onDetails={
-        isMedia
-          ? () =>
-              withViewTransition(
-                () =>
-                  navigate(mediaPath("media", item.id), {
-                    state: {
-                      ...mediaLinkState(item, identity, focusAnchor?.section),
-                      ...queueState(),
+  const menu = destination
+    ? destination.menu
+    : !(showPlayButton && isMedia && item.locked) && (
+        <MediaItemCardMenu
+          // The actions target this item, not the container its card is headed by.
+          title={item.title}
+          primaryLabel={primaryLabel}
+          isMedia={isMedia}
+          isAudio={item.mediaClass === "audio"}
+          mediaClass={item.mediaClass}
+          lockState={item.locked ? "locked" : "unlocked"}
+          containerID={item.container?.id}
+          libraryID={item.libraryID}
+          playsAlone={item.playsAlone}
+          href={new URL(`${import.meta.env.BASE_URL}${path.slice(1)}`, window.location.origin).href}
+          target={itemTargetFor(item)}
+          continueWatching={continueWatching}
+          onPrimary={isMedia ? play : open}
+          onDetails={
+            isMedia
+              ? () =>
+                  withViewTransition(
+                    () =>
+                      navigate(mediaPath("media", item.id), {
+                        state: {
+                          ...mediaLinkState(item, identity, focusAnchor?.section),
+                          ...queueState(),
+                        },
+                      }),
+                    {
+                      direction: "forward",
+                      heroPoster: posterRef.current,
                     },
-                  }),
-                {
-                  direction: "forward",
-                  heroPoster: posterRef.current,
-                },
-              )
-          : undefined
-      }
-      onReveal={spoilerHidden ? () => revealItem(item.id) : undefined}
-    />
-  );
+                  )
+              : undefined
+          }
+          onReveal={spoilerHidden ? () => revealItem(revealID) : undefined}
+        />
+      );
 
+  if (stage && !item.locked) {
+    const landscape =
+      stage.kind === "archive" || stage.kind === "filmtv" || stage.kind === "photos";
+    const art =
+      !spoilerHidden && landscape
+        ? artworkSlotURL(item, "backdrop") || artworkSlotURL(item, "thumb") || poster
+        : poster;
+    const facts = [
+      lead,
+      item.byline?.join(", "),
+      item.year,
+      isMedia && item.durationSeconds ? formatDuration(item.durationSeconds) : "",
+    ].filter(Boolean);
+    return (
+      <li>
+        <LibraryStage
+          stage={stage}
+          title={heading}
+          byline={Array.from(new Set(facts)).join(" · ")}
+          description={
+            !spoilerHidden &&
+            item.summary !== serverDurationSummary(item.durationSeconds ?? 0) &&
+            plainTextLine(viewerSummary(item, t) ?? "") !== subline &&
+            !facts.includes(item.summary)
+              ? plainText(viewerSummary(item, t) ?? "") || undefined
+              : undefined
+          }
+          art={art}
+          progress={spoilerHidden ? undefined : state.progressPercent}
+          open={open}
+          play={isMedia && !opensViewer ? play : undefined}
+        />
+      </li>
+    );
+  }
   return (
     <li
       className={`bf-card-shell list-none${hasPlayButton ? " bf-card-shell-with-play" : ""}`}
@@ -503,8 +578,13 @@ export function MediaItemCard({
         to={path}
         state={showPlayButton ? undefined : linkState()}
         onClick={
-          showPlayButton || viewTransition ? (event) => activateLink(event, open) : undefined
+          onPlay
+            ? (event) => activateLink(event, () => onPlay(item))
+            : showPlayButton || viewTransition
+              ? (event) => activateLink(event, open)
+              : undefined
         }
+        aria-current={current ? "true" : undefined}
         aria-label={cardAccessibleName({ ...item, title: labelTitle }, state, rating)}
         onBlur={stopPreview}
         onPointerCancel={stopPreview}
@@ -532,7 +612,9 @@ export function MediaItemCard({
             style={posterTint ? ({ "--bf-poster-tint": posterTint } as CSSProperties) : undefined}
             onClick={spoilerHidden ? revealFromArt : undefined}
           >
-            {showArtwork ? (
+            {destination && !spoilerHidden ? (
+              destination.artwork
+            ) : showArtwork ? (
               <img
                 ref={imgRef}
                 key={poster}
@@ -596,32 +678,13 @@ export function MediaItemCard({
             )}
           </div>
         )}
-        <div className="bf-card-copy">
-          <span className="bf-card-title" dir="auto">
-            {heading}
-          </span>
-          {subline && (
-            <span className="bf-card-sub" dir="auto">
-              {subline}
-            </span>
-          )}
-          {!isRow && isMedia && !isClip && (item.durationSeconds ?? 0) > 0 && (
-            <span aria-hidden="true" className="bf-card-sub bf-card-runtime">
-              {formatDuration(item.durationSeconds ?? 0)}
-            </span>
-          )}
-          {rating && (
-            <span aria-hidden="true" className="bf-card-rating">
-              {rating.text && <span className="bf-card-cert">{rating.text}</span>}
-              {rating.score && <span>{`\u2605 ${rating.score}`}</span>}
-            </span>
-          )}
-        </div>
-        {isRow && isMedia && item.durationSeconds ? (
-          <span aria-hidden="true" className="bf-card-runtime">
-            {formatDuration(item.durationSeconds)}
-          </span>
-        ) : null}
+        <CardCopy
+          heading={heading}
+          subline={subline}
+          rating={rating}
+          isRow={isRow}
+          durationSeconds={isMedia && (isRow || !isClip) ? item.durationSeconds : undefined}
+        />
       </Link>
       {hasPlayButton ? (
         <div className="bf-child-actions">
@@ -707,7 +770,7 @@ function quickPlayTitle(labelTitle: string, heading: string, lead: string, title
 
 // The state drawn on the artwork. Decorative for assistive technology: the
 // card link's accessible name already says the same thing in words.
-function CardStateOverlay({
+export function CardStateOverlay({
   finished,
   remainingCount,
   remainingLabel,
@@ -745,4 +808,49 @@ function mediaQueryMatches(query: string): boolean {
     return false;
   }
   return window.matchMedia(query).matches;
+}
+
+export function CardCopy({
+  heading,
+  subline,
+  rating,
+  isRow,
+  durationSeconds,
+}: {
+  heading: string;
+  subline?: string;
+  rating: ReturnType<typeof cardRating>;
+  isRow: boolean;
+  durationSeconds?: number;
+}) {
+  return (
+    <>
+      <div className="bf-card-copy">
+        <span className="bf-card-title" dir="auto">
+          {heading}
+        </span>
+        {subline && (
+          <span className="bf-card-sub" dir="auto">
+            {subline}
+          </span>
+        )}
+        {!isRow && (durationSeconds ?? 0) > 0 && (
+          <span aria-hidden="true" className="bf-card-sub bf-card-runtime">
+            {formatDuration(durationSeconds ?? 0)}
+          </span>
+        )}
+        {rating && (
+          <span aria-hidden="true" className="bf-card-rating">
+            {rating.text && <span className="bf-card-cert">{rating.text}</span>}
+            {rating.score && <span>{`\u2605 ${rating.score}`}</span>}
+          </span>
+        )}
+      </div>
+      {isRow && durationSeconds ? (
+        <span aria-hidden="true" className="bf-card-runtime">
+          {formatDuration(durationSeconds)}
+        </span>
+      ) : null}
+    </>
+  );
 }

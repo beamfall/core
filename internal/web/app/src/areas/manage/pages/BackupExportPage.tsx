@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { withAdminEpoch } from "@/areas/console/adminEpoch";
 import {
+  CollapsibleCard,
   EmptyLine,
   ErrorLine,
   ErrorState,
@@ -143,7 +144,7 @@ export function BackupExportPage() {
         setSelected={setSelected}
         onStatusChanged={() => setStatusRefresh((n) => n + 1)}
       />
-      <ManifestSection selected={selected} />
+      <ManifestSection key={selected?.directory ?? "none"} selected={selected} />
       <RestoreSection selected={selected} />
       <ExportSection />
     </div>
@@ -429,6 +430,8 @@ function ManifestSection({ selected }: { selected: BackupHistoryEntry | null }) 
     <ManageSection
       title={t("backupManifestHeading")}
       lead={t("backupManifestLead")}
+      collapsible
+      defaultOpen={selected !== null}
       actions={
         selected ? (
           <StatusBadge state={selected.valid ? "green" : "red"}>
@@ -479,31 +482,37 @@ function RestoreSection({ selected }: { selected: BackupHistoryEntry | null }) {
     <ManageSection title={t("backupRestoreHeading")} lead={t("backupRestoreLead")}>
       <div id="restore" className="space-y-4" tabIndex={-1}>
         <StagedRestorePanel selected={selected} />
-        <div className="space-y-3">
-          <h3 className="text-sm font-semibold">{t("stagedRestoreOfflineHeading")}</h3>
-          <ol className="list-decimal space-y-2 pl-5 text-sm text-muted-foreground">
-            <li>{t("backupRestoreStepStop")}</li>
-            <li>{t("backupRestoreStepChoose")}</li>
-            <li>{t("backupRestoreStepRun")}</li>
-            <li>{t("backupRestoreStepStart")}</li>
-          </ol>
-          <p className="manage-cell-num break-all rounded-md border bg-muted/40 px-3 py-2 text-sm">
-            beamfall restore --manifest /path/to/backup/manifest.json --data-dir /var/lib/beamfall
-          </p>
-          <p className="text-sm text-muted-foreground">{t("backupRestoreSafety")}</p>
-          <p className="text-sm text-muted-foreground">
-            {t("backupRestoreNote")}
-            <a
-              href={t("backupRestoreNoteDocHref")}
-              target="_blank"
-              rel="noreferrer"
-              className="underline"
-            >
-              {t("backupRestoreNoteDocLabel")}
-            </a>
-            {t("backupRestoreNoteAfterDoc")}
-          </p>
-        </div>
+        <CollapsibleCard
+          flush
+          level={3}
+          className="is-row"
+          title={t("stagedRestoreOfflineHeading")}
+        >
+          <div className="space-y-3">
+            <ol className="list-decimal space-y-2 pl-5 text-sm text-muted-foreground">
+              <li>{t("backupRestoreStepStop")}</li>
+              <li>{t("backupRestoreStepChoose")}</li>
+              <li>{t("backupRestoreStepRun")}</li>
+              <li>{t("backupRestoreStepStart")}</li>
+            </ol>
+            <p className="manage-cell-num break-all rounded-md border bg-muted/40 px-3 py-2 text-sm">
+              beamfall restore --manifest /path/to/backup/manifest.json --data-dir /var/lib/beamfall
+            </p>
+            <p className="text-sm text-muted-foreground">{t("backupRestoreSafety")}</p>
+            <p className="text-sm text-muted-foreground">
+              {t("backupRestoreNote")}
+              <a
+                href={t("backupRestoreNoteDocHref")}
+                target="_blank"
+                rel="noreferrer"
+                className="underline"
+              >
+                {t("backupRestoreNoteDocLabel")}
+              </a>
+              {t("backupRestoreNoteAfterDoc")}
+            </p>
+          </div>
+        </CollapsibleCard>
       </div>
     </ManageSection>
   );
@@ -809,6 +818,8 @@ function ExportSection() {
     <ManageSection
       title={t("exportHeading")}
       lead={t("exportLead")}
+      collapsible
+      defaultOpen={error !== "" || exportData !== null}
       actions={
         exportData ? (
           <StatusBadge state="neutral">

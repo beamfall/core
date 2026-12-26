@@ -14,10 +14,14 @@ import {
   Lock,
   type LucideProps,
   Network,
+  PanelsTopLeft,
   Plug,
+  RadioTower,
   Rocket,
+  Rss,
   ScrollText,
   ServerCog,
+  ShieldAlert,
   ShieldCheck,
   Stethoscope,
   Store,
@@ -35,6 +39,7 @@ import { EmptyState, StatusChip } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { SectionMenu } from "@/components/chrome/SectionMenu";
 import { RevealSetting, SettingsMenuIntro } from "@/components/chrome/SettingsMenuIntro";
+import { WorkspaceHeading } from "@/components/layout/WorkspaceHeading";
 import { Button } from "@/components/ui/button";
 import { AdvancedSettingsSwitch, useAdvancedSettings } from "@/lib/advancedSettings";
 import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
@@ -56,7 +61,7 @@ import { healthAttention, libraryFoldersLink } from "./lib/overviewAttention";
 import { PairingRequestsProvider } from "./lib/pairingRequests";
 import { OwnerTasks } from "./OwnerTasks";
 import { PairingPrompt } from "./PairingPrompt";
-import { Section } from "./Section";
+import { ConsolePageTitle, Section } from "./Section";
 import { HostGraphs, LiveSessionCount } from "./sections/Dashboard";
 import { RemoteAccess } from "./sections/RemoteAccess";
 import {
@@ -97,11 +102,6 @@ const ApiCredentials = lazyRoute(() =>
     default: m.ApiCredentials as ComponentType<never>,
   })),
 );
-const AudiobookHealth = lazyRoute(() =>
-  import("./sections/AudiobookHealth").then((m) => ({
-    default: m.AudiobookHealth as ComponentType<never>,
-  })),
-);
 const Capabilities = lazyRoute(() =>
   import("./sections/Capabilities").then((m) => ({
     default: m.Capabilities as ComponentType<never>,
@@ -115,6 +115,11 @@ const Config = lazyRoute(() =>
 const LiveSessions = lazyRoute(() =>
   import("./sections/Dashboard").then((m) => ({
     default: m.LiveSessions as ComponentType<never>,
+  })),
+);
+const FeedDefaults = lazyRoute(() =>
+  import("./sections/FeedDefaults").then((m) => ({
+    default: m.FeedDefaults as ComponentType<never>,
   })),
 );
 const Health = lazyRoute(() =>
@@ -135,6 +140,16 @@ const JellyfinCompat = lazyRoute(() =>
 const Libraries = lazyRoute(() =>
   import("./sections/Libraries").then((m) => ({
     default: m.Libraries as ComponentType<never>,
+  })),
+);
+const Sources = lazyRoute(() =>
+  import("./sections/Libraries").then((m) => ({
+    default: m.Sources as ComponentType<never>,
+  })),
+);
+const NavOverridePage = lazyRoute(() =>
+  import("./sections/NavOverridePage").then((m) => ({
+    default: m.NavOverridePage as ComponentType<never>,
   })),
 );
 const UpdateAwareness = lazyRoute(() =>
@@ -170,6 +185,11 @@ const Plugins = lazyRoute(() =>
 const MigrationWizard = lazyRoute(() =>
   import("./sections/RemoteAccess").then((m) => ({
     default: m.MigrationWizard as ComponentType<never>,
+  })),
+);
+const Restrictions = lazyRoute(() =>
+  import("./sections/Restrictions").then((m) => ({
+    default: m.Restrictions as ComponentType<never>,
   })),
 );
 const Retention = lazyRoute(() =>
@@ -212,7 +232,8 @@ export const CONSOLE_IA_PLACEMENTS = [
   "0064:Library/Libraries",
   "0069:Library/Identification",
   "0070:Library/Plugins",
-  "0071:Library/Layout & Navigation",
+  "0071:Library/Navigation",
+  "0030:Library/Feed defaults",
   "0074:Monitor/Live Sessions",
   "0007:Monitor/Play History",
   "0075:Monitor/Operations",
@@ -228,6 +249,7 @@ export const CONSOLE_IA_PLACEMENTS = [
   "0025:Access/Remote Access",
   "0013:Access/API Keys",
   "0040:Access/API Keys",
+  "0004:Access/Restrictions",
   "0077:Maintain/Backup & Export",
   "0078:Maintain/Trash & Retention",
   "0051:Maintain/Trash & Retention",
@@ -277,7 +299,9 @@ function Overview() {
   const attentionCount = queue.length + rootProblems.length + failedJobs.length + healthRows.length;
 
   const libraryState =
-    needsLibrary || rootProblems.length > 0 ? "setupChecklistNext" : "consoleOverviewReady";
+    needsLibrary || rootProblems.length > 0 || healthRows.length > 0
+      ? "consoleAttentionReview"
+      : "consoleOverviewReady";
 
   return (
     <div className="space-y-10">
@@ -287,7 +311,7 @@ function Overview() {
           {(
             [
               ["consoleOverviewServer", t("consoleOverviewReady"), false],
-              ["libraries", t(libraryState), libraryState === "setupChecklistNext"],
+              ["libraries", t(libraryState), libraryState === "consoleAttentionReview"],
               [
                 "jobs",
                 failedJobs.length > 0
@@ -365,13 +389,13 @@ function Overview() {
                 <span>
                   {t("consoleAttentionHealthCount", { label: t(row.label), count: row.count })}
                 </span>
-                <StatusChip tone="amber">{t("setupChecklistNext")}</StatusChip>
+                <StatusChip tone="amber">{t("consoleAttentionReview")}</StatusChip>
               </Link>
             ))}
             {queue.map((row) => (
               <Link className="console-triage-row" key={row.label} to={row.to}>
                 <span>{t(row.label)}</span>
-                <StatusChip tone="amber">{t("setupChecklistNext")}</StatusChip>
+                <StatusChip tone="amber">{t("consoleAttentionReview")}</StatusChip>
               </Link>
             ))}
           </div>
@@ -456,13 +480,6 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         placement: "Monitor/Library Health",
       },
       {
-        path: "audiobook-health",
-        label: "bookHealthHeading",
-        icon: Stethoscope,
-        element: <AudiobookHealth />,
-        placement: "Monitor/Library Health",
-      },
-      {
         path: "activity",
         advanced: true,
         label: "activityLogHeading",
@@ -490,6 +507,13 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         placement: "Library/Libraries",
       },
       {
+        path: "sources",
+        label: "librarySources",
+        icon: RadioTower,
+        element: <Sources />,
+        placement: "Library/Sources",
+      },
+      {
         path: "plugins",
         label: "consoleConfigPlugins",
         icon: Plug,
@@ -502,6 +526,21 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         icon: Store,
         element: <PluginStore />,
         placement: "Library/Plugins",
+      },
+      {
+        path: "navigation",
+        advanced: true,
+        label: "navOverrideHeading",
+        icon: PanelsTopLeft,
+        element: <NavOverridePage />,
+        placement: "Library/Navigation",
+      },
+      {
+        path: "feeds",
+        label: "feedDefaultsNav",
+        icon: Rss,
+        element: <FeedDefaults />,
+        placement: "Library/Feed defaults",
       },
     ],
   },
@@ -553,6 +592,13 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         element: <JellyfinCompat />,
         placement: "Access/Jellyfin Compatibility",
       },
+      {
+        path: "restrictions",
+        label: "navUnlockRestricted",
+        icon: ShieldAlert,
+        element: <Restrictions />,
+        placement: "Access/Restrictions",
+      },
     ],
   },
   {
@@ -597,7 +643,7 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
       },
       {
         path: "config",
-        label: "navPlaybackSignIn",
+        label: "consolePlaybackHeading",
         icon: ServerCog,
         element: <Config />,
         placement: "Maintain/Server Config",
@@ -610,10 +656,12 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
 // same purpose, never on another feature's page (CORE-0059).
 export const ROUTE_ALIASES = [
   { path: "capabilities", to: "/console/identification" },
-  // Layout & Navigation was a second rail entry for the same page (CORE-2445).
-  { path: "layout", to: "/console/identification" },
+  // Layout & Navigation became the Navigation page (CORE-5036).
+  { path: "layout", to: "/console/navigation" },
   { path: "operations-controls", to: "/console/operations" },
   { path: "playback-cache", to: "/console/operations" },
+  // Audiobook checks are part of Library health (CORE-5036).
+  { path: "audiobook-health", to: "/console/health" },
 ];
 
 function groupsForHost(appStoreHost: boolean): NavGroup[] {
@@ -655,9 +703,16 @@ function SessionBar({ onLock }: { onLock: () => void }) {
         <span className="console-session-dot" aria-hidden />
         {t("consoleActiveLead")}
       </span>
-      <Button variant="ghost" size="sm" onClick={onLock} className="console-session-lock -ml-2">
+      {/* The short word keeps the phone row on one line (CORE-4060). */}
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onLock}
+        aria-label={t("adminLock")}
+        className="console-session-lock -ml-2"
+      >
         <Lock className="console-nav-icon" aria-hidden />
-        {t("adminLock")}
+        {t("relock")}
       </Button>
     </div>
   );
@@ -768,7 +823,7 @@ export function ConsoleArea() {
     >
       <div className="console-area">
         {/* The route's one h1 (also while the AdminGate is locked); each Section title is an h2. */}
-        <h1 className="sr-only">{t(routeTitle ?? "consoleHeading")}</h1>
+        {!adminSession && <h1 className="sr-only">{t(routeTitle ?? "consoleHeading")}</h1>}
         <AdminGate onSessionChange={setAdminSession}>
           {(lock) => (
             <PairingRequestsProvider>
@@ -787,24 +842,31 @@ export function ConsoleArea() {
                   <ConsoleNav groups={groups} />
                 </SectionMenu>
                 <div className="console-content">
-                  <RevealSetting />
-                  <Suspense
-                    fallback={<p className="text-sm text-muted-foreground">{t("loading")}</p>}
-                  >
-                    <Routes>
-                      {allItems.map((item) => (
-                        <Route key={item.path} path={item.path} element={item.element} />
-                      ))}
-                      {ROUTE_ALIASES.map((route) => (
-                        <Route
-                          key={route.path}
-                          path={route.path}
-                          element={<Navigate to={route.to} replace />}
-                        />
-                      ))}
-                      <Route path="*" element={<Navigate to="/console" replace />} />
-                    </Routes>
-                  </Suspense>
+                  <ConsolePageTitle.Provider value={t(routeTitle ?? "consoleHeading")}>
+                    {adminSession && (
+                      <div className="sr-only md:not-sr-only md:mb-5">
+                        <WorkspaceHeading title={t(routeTitle ?? "consoleHeading")} />
+                      </div>
+                    )}
+                    <RevealSetting />
+                    <Suspense
+                      fallback={<p className="text-sm text-muted-foreground">{t("loading")}</p>}
+                    >
+                      <Routes>
+                        {allItems.map((item) => (
+                          <Route key={item.path} path={item.path} element={item.element} />
+                        ))}
+                        {ROUTE_ALIASES.map((route) => (
+                          <Route
+                            key={route.path}
+                            path={route.path}
+                            element={<Navigate to={route.to} replace />}
+                          />
+                        ))}
+                        <Route path="*" element={<Navigate to="/console" replace />} />
+                      </Routes>
+                    </Suspense>
+                  </ConsolePageTitle.Provider>
                 </div>
                 <PairingPrompt />
               </div>

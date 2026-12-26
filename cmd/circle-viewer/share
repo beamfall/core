@@ -1,0 +1,17 @@
+#!/bin/bash
+# Run on the owner only. Each peer has a separate policy directory.
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+case "$#" in
+0) jq -r '.libraries | to_entries[] | [.key,.value.mode] | @tsv' libraries.json; exit ;;
+2) ;;
+*) echo "usage: $0 [library-id private|browse|direct|fallback]" >&2; exit 2;;
+esac
+case "$2" in private|browse|direct|fallback) ;; *) exit 2;; esac
+exec 9>.policy-lock
+flock 9
+jq -e --arg id "$1" '.libraries | has($id)' libraries.json >/dev/null
+jq --arg id "$1" --arg mode "$2" '.libraries[$id].mode=$mode' libraries.json >policy.next
+chown 99:100 policy.next
+mv policy.next libraries.json

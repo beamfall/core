@@ -358,7 +358,7 @@ export function UpdateAwareness() {
         <ErrorState message="updateAwarenessUnavailable" />
       ) : (
         <form onSubmit={onSave} className="space-y-3">
-          <Fieldset title="updateAwarenessHeading" help="updateAwarenessHelp">
+          <Fieldset title="updateAwarenessHeading" hideTitle>
             <ControlRow
               label="updateCheckEnabled"
               help="updateCheckEnabledHelp"

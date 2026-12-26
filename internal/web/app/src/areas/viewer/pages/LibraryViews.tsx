@@ -1,10 +1,10 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
 import { displayString } from "@/lib/display";
 import type { DisplayString } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { useSession } from "@/lib/session";
 import {
   HideWatchedToggle,
   hiddenKeyMoved,
@@ -20,6 +20,7 @@ import { PosterSizeControl } from "../components/PosterSizeControl";
 import { LETTER_RAIL_MIN_ITEMS, useLetterJump } from "../components/useLetterJump";
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
 import { ViewerActions } from "../components/ViewerActions";
+import { trimPages } from "../lib/browseWindow";
 import {
   browseFollowsEngagement,
   browseStateParams,
@@ -32,6 +33,7 @@ import {
   parseBrowseState,
 } from "../lib/libraryBrowse";
 import { FOLDER_VIEW } from "../lib/libraryFolders";
+import { libraryPresentation } from "../lib/libraryPresentation";
 import {
   cachedLibraryEntities,
   entityCardLine,
@@ -49,6 +51,7 @@ import {
   viewSearchParams,
 } from "../lib/libraryViews";
 import { useTimelineField } from "../lib/timeline";
+import { useRequestedSearchParams } from "../lib/useRequestedSearchParams";
 import { LibraryFolders } from "./LibraryFolders";
 
 // A wide viewport shows more cards than the See All cap allows for.
@@ -77,6 +80,35 @@ const NO_FACETS: LibraryFacets = {
   audioOnly: null,
 };
 
+// Local reads and circle indexes supply different page data. Both use the
+// same plugin labels, default view, URL selection and switcher.
+export function useLibraryViewPlan(
+  kinds: Parameters<typeof libraryViews>[0] | null,
+  allLabel: DisplayString | undefined,
+  requested: string | null,
+  choose: (id: string) => void,
+  timeline = false,
+) {
+  const t = useT();
+  const locale = useDisplayLocale();
+  const views =
+    kinds === null
+      ? []
+      : libraryViews(
+          kinds,
+          allLabel,
+          locale,
+          t("libraryViewAll"),
+          t("libraryBrowseViewFolders"),
+          timeline ? t("libraryBrowseSortTimeline") : undefined,
+        );
+  const view = selectedView(views, requested);
+  const switcher = view ? (
+    <LibraryViewSwitcher views={views} selected={view.id} onSelect={choose} />
+  ) : null;
+  return { view, switcher };
+}
+
 // The Library page's views (CORE-2362). It reads which Entity kinds the
 // Library is browsed by, then shows the view the URL names: an Entity kind's
 // paged card grid, the Media view (`media`, the flat Library browse) or the
@@ -98,7 +130,7 @@ export function LibraryViews({
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { searchParams, requestedParams, requestParams } = useRequestedSearchParams();
   const requested = searchParams.get(LIBRARY_VIEW_PARAM);
   // A Library with a Timeline opens on the Media view, which is that Timeline.
   const timeline = !!useTimelineField(libraryID);
@@ -162,25 +194,23 @@ export function LibraryViews({
   }, [libraryID, first]);
 
   const read = plan && plan !== "failed" ? plan.page : null;
-  const views =
-    plan === null
-      ? []
-      : libraryViews(
-          read?.kinds ?? [],
-          read?.allLabel,
-          displayLocale,
-          t("libraryViewAll"),
-          t("libraryBrowseViewFolders"),
-          timeline ? t("libraryBrowseSortTimeline") : undefined,
-        );
-  const view = selectedView(views, requested);
+  const { manifest } = useSession();
+  const plugin = manifest?.libraries?.find((l) => l.id === libraryID)?.pluginID;
+  const layoutID = manifest?.navigation?.find(
+    (n) => n.libraryID === libraryID && n.view === "layout",
+  )?.layoutID;
+  const mediaLabel =
+    displayString(read?.allLabel, displayLocale) || !read?.kinds.length
+      ? read?.allLabel
+      : libraryPresentation(manifest, plugin, layoutID, t).allLabel;
+  const { view, switcher } = useLibraryViewPlan(
+    plan === null ? null : (read?.kinds ?? []),
+    mediaLabel,
+    requested,
+    (id) => requestParams(viewSearchParams(requestedParams, id)),
+    timeline,
+  );
   const facets = useLibraryFacets(libraryID, !!view?.kind && plan !== null && plan !== "failed");
-  const choose = (id: string) =>
-    setSearchParams(viewSearchParams(searchParams, id), { replace: true });
-  const switcher =
-    views.length > 0 && view ? (
-      <LibraryViewSwitcher views={views} selected={view.id} onSelect={choose} />
-    ) : null;
 
   if (requested === FOLDER_VIEW) {
     return (
@@ -346,8 +376,9 @@ function LibraryEntityGrid({
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { searchParams, requestedParams, requestParams } = useRequestedSearchParams();
   const state = useMemo(() => parseBrowseState(searchParams), [searchParams]);
+  const requested = useMemo(() => parseBrowseState(requestedParams), [requestedParams]);
   const stateKey = browseStateParams(state).toString();
   const takeSeedRef = useRef(takeSeed);
   const [total, setTotal] = useState<number | null>(null);
@@ -363,8 +394,12 @@ function LibraryEntityGrid({
   const generationRef = useRef(0);
   const refreshSeqRef = useRef(0);
 
+  const visiblePages = useRef({ first: 0, last: 0 });
   const applyPage = useCallback((pageIndex: number, page: LibraryEntitiesPage) => {
+    const { first, last } = visiblePages.current;
+    if (pageIndex !== 0 && (pageIndex < first - 1 || pageIndex > last + 1)) return;
     pagesRef.current.set(pageIndex, page.items);
+    if (pageIndex !== 0) trimPages(pagesRef.current, first, last, stalePagesRef.current);
     setTotal(page.total);
     if (pageIndex === 0) {
       setLetters(page.letters);
@@ -521,6 +556,8 @@ function LibraryEntityGrid({
     if (end <= start) return;
     const first = Math.floor(start / LIBRARY_ENTITY_PAGE);
     const last = Math.floor((end - 1) / LIBRARY_ENTITY_PAGE);
+    visiblePages.current = { first, last };
+    trimPages(pagesRef.current, first, last, stalePagesRef.current);
     for (let pageIndex = first; pageIndex <= last; pageIndex += 1) loadPage(pageIndex);
   }, [start, end, loadPage]);
 
@@ -538,10 +575,10 @@ function LibraryEntityGrid({
   });
 
   function update(patch: Partial<LibraryBrowseState>) {
-    const params = browseStateParams({ ...state, ...patch });
-    const view = searchParams.get(LIBRARY_VIEW_PARAM);
+    const params = browseStateParams({ ...requested, ...patch });
+    const view = requestedParams.get(LIBRARY_VIEW_PARAM);
     if (view) params.set(LIBRARY_VIEW_PARAM, view);
-    setSearchParams(params, { replace: true });
+    requestParams(params);
   }
 
   const count = (mediaCount: number) => t("libraryBrowseCount", { count: mediaCount });
@@ -567,7 +604,7 @@ function LibraryEntityGrid({
   return (
     <EntityPageFrame nodeID={nodeID} libraryID={libraryID} heading={heading} status={status}>
       <LibraryBrowseToolbar
-        state={state}
+        state={requested}
         facets={facets.facets}
         audioOnly={facets.audioOnly}
         onUpdate={update}

@@ -522,3 +522,35 @@ func readHKDF(salt, ikm, info []byte, n int) []byte {
 	_, _ = io.ReadFull(r, out)
 	return out
 }
+
+func TestPushBackendsUseHardenedDefaultClients(t *testing.T) {
+	apns := NewAPNsBackend(APNsConfig{}, nil)
+	fcm := NewFCMBackend(FCMConfig{}, nil)
+	webpush := NewWebPushBackend(WebPushConfig{}, nil)
+
+	for name, doer := range map[string]Doer{
+		"apns":    apns.client,
+		"fcm":     fcm.client,
+		"webpush": webpush.client,
+	} {
+		c, ok := doer.(*http.Client)
+		if !ok || c == http.DefaultClient {
+			t.Fatalf("%s default client must not be http.DefaultClient", name)
+		}
+		if c.Timeout != defaultPushHTTPTimeout || c.CheckRedirect == nil {
+			t.Fatalf("%s client timeout=%v checkRedirect=%v", name, c.Timeout, c.CheckRedirect != nil)
+		}
+		tr, ok := c.Transport.(*http.Transport)
+		if !ok || tr.Proxy != nil || tr.DialContext == nil {
+			t.Fatalf("%s transport must be *http.Transport with Proxy=nil and DialContext", name)
+		}
+	}
+
+	wpClient := webpush.client.(*http.Client)
+	wpTr := wpClient.Transport.(*http.Transport)
+	for _, blocked := range []string{"127.0.0.1:443", "169.254.169.254:443", "192.168.1.1:443", "[fd00:ec2::254]:443"} {
+		if _, err := wpTr.DialContext(context.Background(), "tcp", blocked); err == nil {
+			t.Errorf("webpush DialContext(%q) succeeded, want non-public refusal", blocked)
+		}
+	}
+}

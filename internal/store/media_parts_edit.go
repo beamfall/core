@@ -885,7 +885,8 @@ func partTitle(fingerprint string, ctx context.Context, tx *sql.Tx) string {
 // and watchlist entries onto target without overwriting target's own, and
 // carries each Profile's resume point to target at offset when mapped. The
 // newer of the two resume points wins; the combined Media counts as watched
-// only when both were.
+// only when both were. Without a mapping there is no resume point to carry, so
+// only a finished target is changed: it reads unwatched from the start again.
 func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target MediaID, offset, sourceDuration, total int, mapped bool) error {
 	for _, stmt := range []string{
 		`INSERT OR IGNORE INTO media_favorite(profile_id, media_id, favorited_at_ms)
@@ -901,13 +902,15 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 			return err
 		}
 	}
-	if !mapped {
-		return nil
-	}
 	events, err := versionMergeProgressEventsTx(ctx, tx, source, target, true)
 	if err != nil {
 		return err
 	}
+	unseen, err := watchedWithoutSourceTx(ctx, tx, source, target)
+	if err != nil {
+		return err
+	}
+	events = append(events, unseen...)
 	for _, event := range events {
 		event.Operation = playbackProjectionOperationCombineParts
 		event.MergedFromMediaID = string(source)
@@ -928,11 +931,17 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 		`, event.ProfileID, target).Scan(&current.position, &current.playCount, &current.watched,
 			&current.hidden, &current.updated, &current.lastPlayed)
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
-		case err != nil:
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return err
+		case !mapped && (err != nil || !current.watched || event.Watched):
+			continue
+		case err != nil:
 		default:
 			watched = current.watched && event.Watched
+			if current.watched {
+				// A finished target stands at its end, where source begins.
+				current.position = offset
+			}
 			playCount = max(current.playCount, playCount)
 			if current.updated >= event.UpdatedAtMS {
 				position, event.UpdatedAtMS, event.ContinueHidden = current.position, current.updated, current.hidden
@@ -940,6 +949,9 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 			if current.lastPlayed.Valid && (event.LastPlayedAtMS == nil || current.lastPlayed.Int64 > *event.LastPlayedAtMS) {
 				event.LastPlayedAtMS = &current.lastPlayed.Int64
 			}
+		}
+		if !mapped {
+			position = 0
 		}
 		event.PositionSeconds, event.Watched, event.PlayCount, event.ExplicitCount = position, watched, playCount, playCount
 		// The source's own runtime would sit behind the mapped position; the
@@ -950,6 +962,22 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 		}
 	}
 	return nil
+}
+
+// watchedWithoutSourceTx returns, for each Profile that finished target and
+// never played source, an event standing at the start of source: the combined
+// Media then resumes where the finished Parts end instead of reading watched.
+func watchedWithoutSourceTx(ctx context.Context, tx *sql.Tx, source, target MediaID) ([]playbackProjectionEvent, error) {
+	events, err := versionMergeProgressEventsTx(ctx, tx, target, source, false)
+	if err != nil {
+		return nil, err
+	}
+	events = slices.DeleteFunc(events, func(event playbackProjectionEvent) bool { return !event.Watched })
+	for i := range events {
+		events[i].MediaID = string(target)
+		events[i].PositionSeconds, events[i].Watched = 0, false
+	}
+	return events, nil
 }
 
 // mapCombinedResumeToSplitTx carries progress a Profile made on the combined

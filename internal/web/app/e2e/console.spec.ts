@@ -138,7 +138,7 @@ test.describe("console", () => {
     await page.goto(`/web/console${route ? `/${route}` : ""}`);
     // The Console section nav is only present once the AdminGate is unlocked;
     // its presence proves the Admin Session resolved.
-    await expect(page.getByRole("navigation", { name: "Console" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Server" })).toBeVisible();
   }
 
   test("the library folder browser opens, shows where it is and closes on Escape", async ({
@@ -166,7 +166,7 @@ test.describe("console", () => {
     const errors = collectFatalErrors(page);
     await gotoConsole(page, "");
     // The unlock form must NOT be present (we are past the gate).
-    await expect(page.getByRole("button", { name: "Unlock Console" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Unlock server settings" })).toHaveCount(0);
     // The index route titles itself Overview (its sr-only h1).
     await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
@@ -181,7 +181,10 @@ test.describe("console", () => {
     for (const route of ["libraries", "health", "activity"]) {
       await gotoConsole(page, route);
       await expect(page.getByRole("switch", { name: "Show advanced settings" })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Lock Console" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Lock server settings" })).toBeVisible();
+      // Keep the workspace title available to heading navigation without a second visible banner.
+      const heading = page.locator(".console-content").getByRole("heading", { level: 1 });
+      await expect(heading).toHaveAccessibleName(/\S/);
       const title = page.locator(".console-content").getByRole("heading", { level: 2 }).first();
       await expect(title).toBeVisible();
       const box = await title.boundingBox();
@@ -207,7 +210,7 @@ test.describe("console", () => {
     await expect(page.getByRole("alert")).toContainText("Could not reach the server.");
     await expect(page.getByLabel("Admin password")).toHaveCount(0);
     await page.getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByRole("navigation", { name: "Console" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Server" })).toBeVisible();
   });
 
   test("accessibility variant: Console supports high contrast", async ({ page }) => {
@@ -224,7 +227,7 @@ test.describe("console", () => {
   test("Beamfall Console exposes local Core management sections", async ({ page }) => {
     const errors = collectFatalErrors(page);
     await gotoConsole(page, "");
-    const nav = page.getByRole("navigation", { name: "Console" });
+    const nav = page.getByRole("navigation", { name: "Server" });
     // The Normal rail (CORE-1117): every first-run and recovery destination, no expert ones.
     const normal = [
       "Overview",
@@ -232,13 +235,14 @@ test.describe("console", () => {
       "Live sessions",
       "Library health",
       "Libraries",
+      "Sources",
       "Plugins",
       "Profiles & access",
       "Parental controls",
       "Remote access",
       "Backups",
       "Update notifications",
-      "Playback & sign-in",
+      "Playback",
     ];
     const advanced = [
       "Activity",
@@ -297,8 +301,8 @@ test.describe("console", () => {
     // (Role queries can't find it here: the open alert dialog marks the app
     // root aria-hidden, so match by element + text instead.)
     const devicesSection = page
-      .locator("section.console-section")
-      .filter({ has: page.locator("h2", { hasText: "Devices" }) });
+      .locator(".console-section")
+      .filter({ has: page.locator("h2", { hasText: /^Devices$/ }) });
     await expect(devicesSection).toHaveCount(1);
     const deviceRows = devicesSection.locator('[data-slot="table-body"] > [data-slot="table-row"]');
     await expect.poll(() => deviceRows.count()).toBeGreaterThanOrEqual(3);
@@ -347,7 +351,7 @@ test.describe("console", () => {
     } else {
       await expect(managerActions).toHaveText(["Use as a player display", "Demote", "Revoke"]);
     }
-    await expect(alertDialog).toContainText("This can’t be undone from the web Console yet.");
+    await expect(alertDialog).toContainText("This can’t be undone from the web app yet.");
     await expect(page.locator("h2", { hasText: "Profiles" })).toBeVisible();
     await expect(devicesSection).toContainText("Devices");
     await expectVisualParity(page, testInfo, "console-alert-dialog-open-focused", {
@@ -366,14 +370,15 @@ test.describe("console", () => {
 
   // Each Console section: route → expected <h2> heading text.
   const SECTIONS: { route: string; heading: string }[] = [
-    { route: "libraries", heading: "Libraries" },
+    { route: "libraries", heading: "File libraries" },
+    { route: "sources", heading: "Playlists and feeds" },
     { route: "plugins", heading: "Plugins" },
-    { route: "config", heading: "Playback & sign-in" },
+    { route: "config", heading: "Playback" },
     { route: "access", heading: "Profiles" },
-    { route: "schedules", heading: "Enforced filters" },
+    { route: "schedules", heading: "Rating limits" },
     { route: "operations", heading: "Job queue" },
     { route: "sessions", heading: "Live sessions" },
-    { route: "updates", heading: "Update awareness" },
+    { route: "updates", heading: "New versions" },
     { route: "migrate", heading: "Migration wizard" },
     { route: "health", heading: "Library health" },
     { route: "remote", heading: "Remote access" },
@@ -403,7 +408,7 @@ test.describe("console", () => {
     await expect(badge).toContainText("Admin session");
 
     await gotoConsole(page, "updates");
-    await expect(h2("Update awareness")).toBeVisible();
+    await expect(h2("New versions")).toBeVisible();
     await gotoConsole(page, "migrate");
     await expect(h2("Migration wizard")).toBeVisible();
 
@@ -411,13 +416,13 @@ test.describe("console", () => {
     await expect(h2("Migration wizard")).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/\/console\/updates$/);
-    await expect(h2("Update awareness")).toBeVisible();
+    await expect(h2("New versions")).toBeVisible();
     await expect(h2("Live sessions")).toHaveCount(0);
     await page.goBack();
     await expect(page).toHaveURL(/\/console\/sessions$/);
     await expect(h2("Live sessions")).toBeVisible();
     await page.goForward();
-    await expect(h2("Update awareness")).toBeVisible();
+    await expect(h2("New versions")).toBeVisible();
     await expect(badge).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
   });
@@ -426,7 +431,7 @@ test.describe("console", () => {
     const errors = collectFatalErrors(page);
     await gotoConsole(page, "config");
 
-    await expect(page.getByRole("heading", { level: 2, name: "Playback & sign-in" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Playback" })).toBeVisible();
     // The on/off switch is the Normal control; codec, quality and device are Advanced unless the
     // server already has a value for them (CORE-1117).
     await expect(page.getByText("Hardware transcoding").first()).toBeVisible();
@@ -449,7 +454,7 @@ test.describe("console", () => {
 
     await expect(page.getByRole("heading", { level: 2, name: "Live sessions" })).toBeVisible();
     await expect(page.getByText(/No active sessions|Terminate|Restricted/i).first()).toBeVisible();
-    await expect(page.getByRole("heading", { level: 2, name: "Update awareness" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 2, name: "New versions" })).toHaveCount(0);
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -457,8 +462,8 @@ test.describe("console", () => {
     const errors = collectFatalErrors(page);
     await gotoConsole(page, "updates");
 
-    await expect(page.getByRole("heading", { level: 2, name: "Update awareness" })).toBeVisible();
-    await expect(page.getByText("plain GET").first()).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "New versions" })).toBeVisible();
+    await expect(page.getByText(/only downloads a public list of versions/)).toBeVisible();
     await expect(page.getByText(/backup and review migration notes/i)).toHaveCount(0);
     await expect(page.getByRole("switch", { name: "Check for updates" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Save update settings" })).toBeVisible();
@@ -478,6 +483,8 @@ test.describe("console", () => {
     await expect(compact).toHaveCount(0);
     await page.getByRole("switch", { name: "Show advanced settings" }).click();
     await expect(governor).toBeVisible();
+    // The control sits in the folded background work card (CORE-5036).
+    await page.getByRole("heading", { level: 2, name: "Background work" }).click();
     await expect(compact).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
   });
@@ -601,12 +608,12 @@ test.describe("console locale", () => {
   test("non-English browser locale renders Console catalog strings", async ({ page }, testInfo) => {
     const errors = collectFatalErrors(page);
     await page.goto("/web/console");
-    const nav = page.getByRole("navigation", { name: "Console" });
+    const nav = page.getByRole("navigation", { name: "Serveur" });
     await expect(nav).toBeVisible();
     await expect(nav.getByRole("link", { name: "Bibliothèques", exact: true })).toBeVisible();
     await nav.getByRole("link", { name: "Bibliothèques", exact: true }).click();
     await expect(
-      page.getByRole("heading", { level: 2, name: "Bibliothèques", exact: true }),
+      page.getByRole("heading", { level: 2, name: "Bibliothèques de fichiers", exact: true }),
     ).toBeVisible();
 
     await page.goto("/web/console/api");

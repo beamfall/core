@@ -309,6 +309,19 @@ func TestCueChaptersForPart(t *testing.T) {
 			t.Fatal("expected error for cue sheet larger than 1 MiB")
 		}
 	})
+
+	t.Run("symlinked cue sheet is rejected", func(t *testing.T) {
+		dir := t.TempDir()
+		outside := t.TempDir()
+		audioPath := writeScanFile(t, dir, "Novel.m4b", []byte("audio"))
+		outsideCue := writeScanFile(t, outside, "Outside.cue", []byte("FILE \"Novel.m4b\" MP3\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n"))
+		if err := os.Symlink(outsideCue, filepath.Join(dir, "Novel.cue")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cueChaptersForPart(audioPath, 600_000); err == nil {
+			t.Fatal("expected error for symlinked cue sheet")
+		}
+	})
 }
 
 func TestScanImportsCueSheetChaptersAsMarkers(t *testing.T) {
@@ -514,5 +527,53 @@ func TestScanMalformedCueSheetFallsBackToPartBoundaryMarker(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "scan: cue sheet refused") {
 		t.Fatalf("logs = %q, want warning %q", logs.String(), "scan: cue sheet refused")
+	}
+}
+
+// A cue sheet put beside audio that is already catalogued supplies its chapters
+// on the next scan, without the audio changing.
+func TestRescanImportsACueSheetAddedLater(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	audioPath := writeScanFile(t, root, "Novel/Novel.m4b", []byte("audiobook bytes"))
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Audiobooks", false, audiobook.PluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prober := fakeProber{probe: ffmpeg.Probe{Container: "m4b", AudioCodec: "aac", DurationSeconds: 600}}
+	parsers := map[string]FilenameParser{audiobook.PluginID: stubParser{ok: true, parsed: ParsedMedia{
+		Title: "Novel", Class: audiobook.ClassAudiobook, Index: 1, PartGroup: filepath.Dir(audioPath),
+	}}}
+	scanned := func() []store.Marker {
+		t.Helper()
+		result, err := Scan(ctx, st, prober, nil, parsers, nil, nil, Request{LibraryID: library.ID, Root: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		markers, err := st.MarkersForMedia(ctx, result.Files[0].MediaID, store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return markers
+	}
+	if before := scanned(); len(before) != 1 || before[0].Method != partBoundaryMarkerMethod {
+		t.Fatalf("markers without a cue sheet = %+v", before)
+	}
+	writeScanFile(t, root, "Novel/Novel.cue", []byte(strings.Join([]string{
+		`FILE "Novel.m4b" MP3`,
+		`  TRACK 01 AUDIO`,
+		`    TITLE "Prologue"`,
+		`    INDEX 01 00:00:00`,
+		`  TRACK 02 AUDIO`,
+		`    TITLE "The Journey"`,
+		`    INDEX 01 02:00:00`,
+	}, "\n")))
+	for range 2 {
+		after := scanned()
+		if len(after) != 2 || after[0].Title != "Prologue" || after[1].Title != "The Journey" ||
+			after[1].StartSeconds != 120 || after[1].EndSeconds == nil || *after[1].EndSeconds != 600 {
+			t.Fatalf("markers after the cue sheet arrived = %+v", after)
+		}
 	}
 }

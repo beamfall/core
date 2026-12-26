@@ -1,6 +1,7 @@
 package libencrypt
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -158,10 +159,48 @@ func (m *Manager) sealDBFileLocked(libraryID, workingPath, ciphertextPath string
 	if err := m.encryptFileLocked(libraryID, workingPath, ciphertextPath, obj); err != nil {
 		return err
 	}
-	return wipeFile(workingPath)
+	return retireSealedWorkingFile(context.Background(), workingPath, ciphertextPath)
+}
+
+// sealedWorkingSuffix marks a working copy whose ciphertext is already durable.
+// The store finishes an interrupted wipe of this name at startup, so keep it in
+// step with sealedWorkingSuffix in internal/store.
+const sealedWorkingSuffix = ".sealed"
+
+// retireSealedWorkingFile wipes a working copy after its ciphertext commits.
+// Overwriting in place under the working name would let a kill mid-wipe leave
+// a damaged file that looks like unsealed changes. Rename it durably first.
+func retireSealedWorkingFile(ctx context.Context, workingPath, ciphertextPath string) error {
+	if err := syncPublishedFile(ciphertextPath); err != nil {
+		return err
+	}
+	sealed := workingPath + sealedWorkingSuffix
+	if err := publishStagedFile(workingPath, sealed); err != nil {
+		return err
+	}
+	if err := syncPublishedFile(sealed); err != nil {
+		return err
+	}
+	return wipeFileContext(ctx, sealed)
 }
 
 func encryptFileWithDEK(plaintextPath, ciphertextPath string, dek []byte, format int, obj ObjectContext) error {
+	return encryptFileWithDEKContext(context.Background(), plaintextPath, ciphertextPath, dek, format, obj)
+}
+
+type sealReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r sealReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(p)
+}
+
+func encryptFileWithDEKContext(ctx context.Context, plaintextPath, ciphertextPath string, dek []byte, format int, obj ObjectContext) error {
 	if err := assertDEKLen(dek); err != nil {
 		return err
 	}
@@ -170,11 +209,12 @@ func encryptFileWithDEK(plaintextPath, ciphertextPath string, dek []byte, format
 		return err
 	}
 	defer src.Close()
-	return atomicWrite(ciphertextPath, func(w io.Writer) error {
+	reader := sealReader{ctx, src}
+	return atomicWriteContext(ctx, ciphertextPath, func(w io.Writer) error {
 		if format == atRestFormatV2 {
-			return EncryptStreamV2(w, src, dek, obj)
+			return EncryptStreamV2(w, reader, dek, obj)
 		}
-		return EncryptStream(w, src, dek)
+		return EncryptStream(w, reader, dek)
 	})
 }
 
@@ -277,11 +317,19 @@ func checkRewrapStagingSpace(ciphertextPath string) error {
 // reader never sees a partial file and a crash never corrupts an existing dst. On
 // any write error the temp file is removed.
 func atomicWrite(dst string, write func(io.Writer) error) error {
+	return atomicWriteContext(context.Background(), dst, write)
+}
+
+func atomicWriteContext(ctx context.Context, dst string, write func(io.Writer) error) error {
 	tmpName, err := stagedAtomicWrite(dst, write)
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, dst); err != nil { // #nosec G703 -- path is derived from the library layout by the manager, never request input
+	if err := ctx.Err(); err != nil {
+		_ = os.Remove(tmpName) // #nosec G703 -- exclusively owned temporary file created by stagedAtomicWrite
+		return err
+	}
+	if err := publishStagedFile(tmpName, dst); err != nil {
 		_ = os.Remove(tmpName) // #nosec G703 -- path is derived from the library layout by the manager, never request input
 		return err
 	}
@@ -367,7 +415,7 @@ func syncDirs(dirs []string) error {
 		if synced[dir] {
 			continue
 		}
-		d, err := os.Open(dir) // #nosec G304 -- path is derived from the library layout by the manager, never request input
+		d, err := os.Open(dir) // #nosec G304 G703 -- path is derived from the library layout by the manager, never request input
 		if err != nil {
 			return err
 		}
@@ -390,10 +438,11 @@ func rollbackStagedRewrapFiles(swapped []stagedRewrapFile) {
 	}
 }
 
-// wipeFile overwrites a file's bytes with zeroes then removes it. Best-effort
-// hygiene (see SealDBFile). A missing file is not an error — the working copy may
-// already be gone.
-func wipeFile(path string) error {
+// wipeFileContext overwrites a file's bytes with zeroes then removes it.
+// Best-effort hygiene (see SealDBFile). A missing file is not an error — the
+// working copy may already be gone. The ciphertext is already committed. On deadline stop the best-effort
+// overwrite, truncate and unlink the plaintext, and report incomplete wiping.
+func wipeFileContext(ctx context.Context, path string) error {
 	info, err := os.Stat(path) // #nosec G703 -- path is derived from the library layout by the manager, never request input
 	if os.IsNotExist(err) {
 		return nil
@@ -405,9 +454,15 @@ func wipeFile(path string) error {
 	if err != nil {
 		return err
 	}
+	retire := func(cause error) error {
+		return errors.Join(cause, f.Truncate(0), f.Close(), os.Remove(path)) // #nosec G703 -- server-owned catalog working path
+	}
 	zeros := make([]byte, 32*1024)
 	remaining := info.Size()
 	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return retire(err)
+		}
 		n := int64(len(zeros))
 		if n > remaining {
 			n = remaining
@@ -417,6 +472,9 @@ func wipeFile(path string) error {
 			return err
 		}
 		remaining -= n
+	}
+	if err := ctx.Err(); err != nil {
+		return retire(err)
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()

@@ -606,3 +606,36 @@ func TestApplyArtworkCandidateRefusesSlotChangedDuringNormalization(t *testing.T
 		})
 	}
 }
+
+func TestWithMediaArtworkSourceAcceptsMediaFileCopy(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	now := time.Unix(100, 0).UTC()
+	copyPath := "/media/local/alpha-copy.jpg"
+	fp := HashMediaFilePath("/media/local/alpha.jpg")
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO media_file(id, content_fingerprint, media_id, path, size_bytes, mtime_ms, last_seen_at_ms)
+		VALUES (?, ?, 'media-alpha', '/media/local/alpha.jpg', 123, 1000, ?)
+	`, fp, fp, timeToMillis(now)); err != nil {
+		t.Fatalf("insert media_file: %v", err)
+	}
+
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO media_file_copy(path, content_fingerprint, size_bytes, mtime_ms, last_seen_at_ms)
+		VALUES (?, ?, 123, 1000, ?)
+	`, copyPath, fp, timeToMillis(now)); err != nil {
+		t.Fatalf("insert media_file_copy: %v", err)
+	}
+
+	called := false
+	err := st.WithMediaArtworkSource(ctx, "media-alpha", "library-local", copyPath, fp, func() error {
+		called = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WithMediaArtworkSource(copyPath) = %v, want nil", err)
+	}
+	if !called {
+		t.Fatal("WithMediaArtworkSource did not invoke callback for media_file_copy path")
+	}
+}

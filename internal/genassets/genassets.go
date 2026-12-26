@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 )
@@ -697,6 +698,13 @@ func (s *Service) removeOrphanTrickplaySheets(fingerprint string, expected []str
 // stageSheets has FFmpeg write a public Library's sprite sheets into the stage
 // directory and returns their names and the tile height.
 func (s *Service) stageSheets(ctx context.Context, publication *assetPublication, src string, interval, frames int) ([]string, int, error) {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("trickplay source %s is not a regular file", src)
+	}
 	stagePath := filepath.Join(publication.root.Name(), publication.stageDir)
 	if err := s.gen.SpriteSheets(ctx, src, interval, TileWidth, SheetColumns, SheetRows, frames, filepath.Join(stagePath, sheetPattern)); err != nil {
 		return nil, 0, err
@@ -757,6 +765,10 @@ func tileHeightFromSheet(sheet io.Reader) (int, error) {
 	return cfg.Height / SheetRows, nil
 }
 
+// previewClipTimeout bounds a single preview clip encode so one pathological
+// file cannot hold the background CPU slot indefinitely.
+var previewClipTimeout = 2 * time.Minute
+
 // GeneratePreviewClip produces the silent sampled preview clip for one Media
 // item, honoring the per-Library toggle (default ON; audio-class Media never
 // gets clips). An existing clip for the same fingerprint means nothing to do.
@@ -778,6 +790,11 @@ func (s *Service) GeneratePreviewClip(ctx context.Context, id store.MediaID) err
 	dst := s.PreviewClipPath(file.ContentFingerprint)
 	if regularFileExists(dst) {
 		return nil
+	}
+	if previewClipTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, previewClipTimeout)
+		defer cancel()
 	}
 	offsets, segmentSeconds := previewOffsets(media.DurationSeconds)
 	contract := fmt.Sprintf("preview:v1:width=%d:fps=%d:segments=%d", previewWidth, previewMaxFPS, previewSegments)

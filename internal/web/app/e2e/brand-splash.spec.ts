@@ -10,6 +10,9 @@ import { expect, test } from "./lib/test";
 
 const SLOW_PLAYBACK = 0.1;
 
+// The app's service worker would serve a second load's bundle from its cache, past the hold.
+test.use({ serviceWorkers: "block" });
+
 type SplashState = {
   visible: string[];
   animations: Record<string, number>;
@@ -42,14 +45,26 @@ function splashState(page: Page): Promise<SplashState> {
   });
 }
 
-const held = new WeakSet<Page>();
+type Hold = { released: Promise<void>; release: () => void };
 
-// Hold the bundle back so the splash can be inspected before the handoff, and wait until the
-// ready sentinel has released both intros and every animation has a start time.
+const holds = new WeakMap<Page, Hold>();
+
+// Hold the bundle back until expectHandOff releases it, so the splash cannot leave before it is
+// inspected however slow the machine is. Only scripts are held: the stylesheet blocks the first
+// paint, and no animation starts before that. Then wait until the ready sentinel has released
+// both intros and every animation has a start time.
 async function openHeld(page: Page): Promise<void> {
-  if (!held.has(page)) {
-    held.add(page);
-    await page.route("**/web/assets/**", (route) => setTimeout(() => void route.continue(), 1_500));
+  const routed = holds.has(page);
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  holds.set(page, { released, release });
+  if (!routed) {
+    await page.route("**/web/assets/**/*.js", async (route) => {
+      await holds.get(page)?.released;
+      await route.continue();
+    });
   }
   await page.goto("/web/", { waitUntil: "commit" });
   await page.locator("#bf-splash .bf-splash__ready").waitFor({ state: "attached" });
@@ -61,6 +76,7 @@ async function openHeld(page: Page): Promise<void> {
 }
 
 async function expectHandOff(page: Page): Promise<void> {
+  holds.get(page)?.release();
   await expect(page.locator("#bf-splash")).toHaveCount(0, { timeout: 10_000 });
   await expect(page.locator("#root")).not.toBeEmpty();
 }

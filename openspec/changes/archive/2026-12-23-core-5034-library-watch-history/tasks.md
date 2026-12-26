@@ -1,0 +1,6 @@
+- [x] Migration 0198, Library field and setter
+- [x] Skip the write in online reports, offline replay and Player attribution, with tests
+- [x] `LibraryInfo.watchHistory`, `setLibraryWatchHistory`, activity record, tests
+- [x] Console switch, settings search, activity wording and My Data lead in five languages
+- [x] Regenerate wire goldens and publish the next wire contract version at landing
+- [x] Try it on the preview with two Libraries

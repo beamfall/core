@@ -93,6 +93,11 @@ export function DevicePlayerBinding({
   }
 
   const title = t("consoleDevicePlayerBindTitle", { device: device.name });
+  const action = t(
+    device.playerProfileID ? "consoleDevicePlayerHeading" : "consoleDevicePlayerBind",
+  );
+  // WCAG 2.5.3: the name starts with the visible text, then says which device.
+  const buttonLabel = t("consoleDevicePlayerButtonLabel", { action, device: device.name });
   return (
     <>
       <Dialog
@@ -108,8 +113,8 @@ export function DevicePlayerBinding({
         }}
       >
         <DialogTrigger asChild>
-          <Button type="button" size="sm" variant="outline" aria-label={title}>
-            {t(device.playerProfileID ? "consoleDevicePlayerHeading" : "consoleDevicePlayerBind")}
+          <Button type="button" size="sm" variant="outline" aria-label={buttonLabel}>
+            {action}
           </Button>
         </DialogTrigger>
         <DialogContent>

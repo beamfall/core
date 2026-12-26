@@ -442,3 +442,32 @@ func TestTimeshiftWindowReachesTheEncoder(t *testing.T) {
 		t.Fatalf("encoder windows = %v, want [45m]", h.encoder.windows)
 	}
 }
+
+func TestRenditionAudio(t *testing.T) {
+	cases := []struct {
+		rendition Rendition
+		copyVideo bool
+		codec     string
+		channels  int
+	}{
+		{RenditionRemux, true, "aac", 2},
+		{RenditionH264, false, "aac", 2},
+		{RenditionRemuxSurround, true, "eac3", 6},
+		{RenditionH264Surround, false, "eac3", 6},
+	}
+	for _, tc := range cases {
+		if !tc.rendition.Valid() {
+			t.Fatalf("%q is not valid", tc.rendition)
+		}
+		got := tc.rendition.ffmpeg()
+		if got.CopyVideo != tc.copyVideo || got.AudioCodec != tc.codec || got.AudioChannels != tc.channels {
+			t.Errorf("%q = copyVideo %v %s/%d, want %v %s/%d", tc.rendition, got.CopyVideo, got.AudioCodec, got.AudioChannels, tc.copyVideo, tc.codec, tc.channels)
+		}
+		if back := tc.rendition.WithSurround(!tc.rendition.Surround()).WithSurround(tc.rendition.Surround()); back != tc.rendition {
+			t.Errorf("%q round-trips through WithSurround as %q", tc.rendition, back)
+		}
+	}
+	if Rendition("surround").Valid() || Rendition("").Valid() {
+		t.Fatal("unknown rendition accepted")
+	}
+}

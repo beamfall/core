@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -468,5 +469,165 @@ func TestExtractDirectoryTarRejectsSymlinkEscape(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "catalog.db")); !os.IsNotExist(err) {
 		t.Fatalf("escaping archive wrote outside restore root: %v", err)
+	}
+}
+
+func TestExtractDirectoryTarEnforcesEntryAndByteCaps(t *testing.T) {
+	t.Run("entry count cap", func(t *testing.T) {
+		prev := maxExtractTarEntries
+		maxExtractTarEntries = 2
+		t.Cleanup(func() { maxExtractTarEntries = prev })
+
+		var archive bytes.Buffer
+		tw := tar.NewWriter(&archive)
+		for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+			if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o600, Size: 1}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write([]byte("x")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := extractDirectoryTar(context.Background(), &archive, t.TempDir()); err == nil {
+			t.Fatal("extractDirectoryTar exceeded entry cap without error")
+		}
+	})
+
+	t.Run("total byte cap", func(t *testing.T) {
+		prev := maxExtractTarBytes
+		maxExtractTarBytes = 10
+		t.Cleanup(func() { maxExtractTarBytes = prev })
+
+		var archive bytes.Buffer
+		tw := tar.NewWriter(&archive)
+		payload := []byte("0123456789a") // 11 bytes > 10
+		if err := tw.WriteHeader(&tar.Header{Name: "big.bin", Typeflag: tar.TypeReg, Mode: 0o600, Size: int64(len(payload))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := extractDirectoryTar(context.Background(), &archive, t.TempDir()); err == nil {
+			t.Fatal("extractDirectoryTar exceeded byte cap without error")
+		}
+	})
+
+	t.Run("seal refuses oversized backup and trusted restore can override", func(t *testing.T) {
+		prev := maxExtractTarBytes
+		maxExtractTarBytes = 10
+		t.Cleanup(func() { maxExtractTarBytes = prev })
+
+		key, err := MintBackupKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub, err := key.PublicWrapKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := t.TempDir()
+		if err := os.WriteFile(filepath.Join(source, "big.bin"), []byte("0123456789a"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		envelope := filepath.Join(t.TempDir(), "set.bbk")
+		if err := SealDirectory(context.Background(), pub, source, envelope); err == nil {
+			t.Fatal("SealDirectory published a backup exceeding the default restore byte limit")
+		}
+		if _, err := os.Stat(envelope); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("rejected SealDirectory left envelope on disk: %v", err)
+		}
+
+		// Simulate an existing backup created under a larger limit and verify
+		// default OpenDirectory rejects it while AllowOversized restores it.
+		maxExtractTarBytes = 1024
+		if err := SealDirectory(context.Background(), pub, source, envelope); err != nil {
+			t.Fatalf("SealDirectory with larger limit: %v", err)
+		}
+		maxExtractTarBytes = 10
+		if _, err := OpenDirectory(context.Background(), key, envelope, filepath.Join(t.TempDir(), "denied")); err == nil {
+			t.Fatal("OpenDirectory unexpectedly accepted backup over default byte limit")
+		}
+		restored := filepath.Join(t.TempDir(), "allowed")
+		if _, err := OpenDirectoryWithOptions(context.Background(), key, envelope, restored, RestoreOptions{AllowOversized: true}); err != nil {
+			t.Fatalf("OpenDirectoryWithOptions(AllowOversized=true): %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(restored, "big.bin")) //nolint:gosec // G304: reading test output from t.TempDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "0123456789a" {
+			t.Fatalf("restored bytes = %q, want %q", got, "0123456789a")
+		}
+	})
+}
+
+func TestExtractDirectoryTarCountsImplicitParentDirs(t *testing.T) {
+	prevEntries, prevBytes := maxExtractTarEntries, maxExtractTarBytes
+	maxExtractTarEntries, maxExtractTarBytes = 3, 1024
+	t.Cleanup(func() {
+		maxExtractTarEntries, maxExtractTarBytes = prevEntries, prevBytes
+	})
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	// 1 file header + 3 implicit parents (a, a/b, a/b/c) = 4 entries > limit 3.
+	if err := tw.WriteHeader(&tar.Header{Name: "a/b/c/file.txt", Typeflag: tar.TypeReg, Mode: 0o600, Size: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	if err := extractDirectoryTar(context.Background(), bytes.NewReader(buf.Bytes()), dest); err == nil || !strings.Contains(err.Error(), "entry limit") {
+		t.Fatalf("extractDirectoryTar error = %v, want entry limit error counting implicit parent dirs", err)
+	}
+
+	// 1 file header + 2 implicit parents (a, a/b) = 3 entries <= limit 3.
+	var okBuf bytes.Buffer
+	twOK := tar.NewWriter(&okBuf)
+	if err := twOK.WriteHeader(&tar.Header{Name: "a/b/file.txt", Typeflag: tar.TypeReg, Mode: 0o600, Size: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := twOK.Close(); err != nil {
+		t.Fatal(err)
+	}
+	destOK := t.TempDir()
+	if err := extractDirectoryTar(context.Background(), bytes.NewReader(okBuf.Bytes()), destOK); err != nil {
+		t.Fatalf("extractDirectoryTar within entry limit failed: %v", err)
+	}
+}
+
+func TestWriteDirectoryTarRejectsOversizedFileBeforePrepareEntry(t *testing.T) {
+	prevEntries, prevBytes := maxExtractTarEntries, maxExtractTarBytes
+	maxExtractTarEntries, maxExtractTarBytes = 10, 8
+	t.Cleanup(func() {
+		maxExtractTarEntries, maxExtractTarBytes = prevEntries, prevBytes
+	})
+
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "big.bin"), []byte("0123456789abcdef"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hashed := false
+	hooks := &directoryArchiveHooks{
+		reachStage: func(stage archiveStage, name string) {
+			if stage == archiveStageHashed && name == "big.bin" {
+				hashed = true
+			}
+		},
+	}
+	var buf bytes.Buffer
+	err := writeDirectoryTarWithHooks(context.Background(), &buf, src, hooks)
+	if err == nil || !strings.Contains(err.Error(), "byte backup limit") {
+		t.Fatalf("writeDirectoryTarWithHooks error = %v, want byte backup limit error", err)
+	}
+	if hashed {
+		t.Fatal("oversized file was read/hashed before byte budget check rejected it")
 	}
 }

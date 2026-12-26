@@ -140,6 +140,7 @@ describe("groupProviderKeys", () => {
     expect(keys).toHaveLength(3);
     expect(keys[1]).toMatchObject({
       authRef: "example-personal",
+      personal: true,
       label: "Example",
       hosts: ["api.example.org", "tv.example.org"],
       required: false,

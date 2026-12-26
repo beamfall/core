@@ -97,8 +97,42 @@
   line-height: inherit;
 }
 
-/* Compact album hero: inline metadata, tight action rhythm, subtle ambient artwork wash. */
-[data-register="viewer"] .bf-entity-detail .bf-detail-stage[data-album-hero="true"]::before {
+/* Cover the content column, keeping navigation and the player outside the wash. */
+[data-register="viewer"] .bf-content:has(.bf-album-background) {
+  position: relative;
+  isolation: isolate;
+}
+
+[data-register="viewer"] .bf-album-background {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: clip;
+  pointer-events: none;
+}
+
+/* Limit the blur surface to one viewport even for very long track lists. */
+[data-register="viewer"] .bf-album-background img {
+  position: sticky;
+  top: 0;
+  display: block;
+  width: 100%;
+  height: 100dvh;
+  object-fit: cover;
+  filter: blur(68px) saturate(240%);
+  opacity: 0.25;
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  [data-register="viewer"] .bf-album-background {
+    display: none;
+  }
+}
+
+/* Only use the header wash when there is no full-page album artwork. */
+[data-register="viewer"]
+  .bf-entity-detail:not(:has(> .bf-album-background))
+  .bf-detail-stage[data-album-hero="true"]::before {
   content: "";
   position: absolute;
   inset: -12px 0 -8px;
@@ -1001,7 +1035,8 @@
 
 @media (min-width: 1600px) {
   [data-register="viewer"] .bf-master-detail-layout[data-split="true"] {
-    grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+    /* Give the inspector one more poster column, including the wide grid gap. */
+    grid-template-columns: minmax(0, 1fr) minmax(320px, calc(400px + var(--bf-grid-min) + 22px));
     gap: 28px;
   }
 }

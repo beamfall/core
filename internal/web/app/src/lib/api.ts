@@ -722,8 +722,12 @@ export async function fetchOIDCStatus(): Promise<OIDCStatus> {
 }
 
 /** Begin an OIDC authorization code + PKCE sign-in flow. */
-export async function startOIDCSignIn(deviceName?: string): Promise<OIDCStartResponse> {
+export async function startOIDCSignIn(
+  deviceName?: string,
+  next?: string,
+): Promise<OIDCStartResponse> {
   return postJSON<OIDCStartResponse>("/api/web/oidc/start", {
+    ...(next ? { next } : {}),
     ...(deviceName ? { deviceName } : {}),
   });
 }
