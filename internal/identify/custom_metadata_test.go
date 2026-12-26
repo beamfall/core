@@ -197,7 +197,7 @@ func TestCustomMetadataSearchRoutingAndYearFallback(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SearchYear(%q): %v", scraperID, err)
 		}
-		if len(got) != 1 || got[0].ID != "ext-42" || got[0].Year != 2021 || got[0].Sequence != 2 || got[0].Index != 5 || got[0].Popularity != 9.5 {
+		if len(got) != 1 || got[0].ID != "bfscheme:customid:ext-42" || got[0].Year != 2021 || got[0].Sequence != 2 || got[0].Index != 5 || got[0].Popularity != 9.5 {
 			t.Fatalf("SearchYear(%q) got = %+v", scraperID, got)
 		}
 		if got[0].Artwork[artwork.SlotPoster] != "https://img.example/poster.jpg" {
@@ -468,26 +468,31 @@ func TestCustomMetadataSchemeSurvivesSearchApplyRefreshAndAtomicExternalIDs(t *t
 	svc.SetCustomMetadataSource(custom)
 	svc.SetExternalIDStore(st)
 
-	// 1. Search populates scheme without relying on compiled candidateSchemes map.
+	// 1. Search encodes scheme directly into Candidate.ID (stateless).
 	cands, err := svc.Search(ctx, "wasm-scheme", identify.DefaultCustomMetadataScraperID, "Echo", media.ID)
-	if err != nil || len(cands) != 1 || cands[0].ID != "ext-42" {
-		t.Fatalf("Search = (%+v, %v)", cands, err)
+	if err != nil || len(cands) != 1 || cands[0].ID == "ext-42" {
+		t.Fatalf("Search = (%+v, %v), want scheme-encoded ID", cands, err)
 	}
+	chosenID := cands[0].ID
 
-	// 2. Apply forwards scheme "myprov" and commits external IDs atomically.
+	// 2. Apply on a brand-new Service (simulating restart) still forwards scheme "myprov" and raw ID "ext-42",
+	// and commits external IDs atomically.
+	applySvc := identify.NewService(&recordingEngine{}, nil, st)
+	applySvc.SetCustomMetadataSource(custom)
+	applySvc.SetExternalIDStore(st)
 	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
-	if _, err := svc.ApplyFixMatchRequestReceipt(ctx, identify.FixMatchRequest{
+	if _, err := applySvc.ApplyFixMatchRequestReceipt(ctx, identify.FixMatchRequest{
 		RequestID:   "req-scheme-1",
 		MediaID:     media.ID,
 		PluginID:    "wasm-scheme",
 		ScraperID:   identify.DefaultCustomMetadataScraperID,
-		CandidateID: "ext-42",
+		CandidateID: chosenID,
 		Filter:      filter,
 	}); err != nil {
 		t.Fatalf("ApplyFixMatchRequestReceipt: %v", err)
 	}
-	if got := custom.fetchCalls[len(custom.fetchCalls)-1].scheme; got != "myprov" {
-		t.Fatalf("FetchMetadata scheme on apply = %q, want %q", got, "myprov")
+	if got := custom.fetchCalls[len(custom.fetchCalls)-1]; got.scheme != "myprov" || got.externalID != "ext-42" {
+		t.Fatalf("FetchMetadata on apply = %+v, want scheme=myprov externalID=ext-42", got)
 	}
 	extIDs, err := st.MediaExternalIDs(ctx, media.ID)
 	if err != nil || len(extIDs) != 2 {
@@ -495,19 +500,19 @@ func TestCustomMetadataSchemeSurvivesSearchApplyRefreshAndAtomicExternalIDs(t *t
 	}
 
 	// 3. Replay returns Replayed=true with external IDs already durably committed.
-	receipt, err := svc.ApplyFixMatchRequestReceipt(ctx, identify.FixMatchRequest{
+	receipt, err := applySvc.ApplyFixMatchRequestReceipt(ctx, identify.FixMatchRequest{
 		RequestID:   "req-scheme-1",
 		MediaID:     media.ID,
 		PluginID:    "wasm-scheme",
 		ScraperID:   identify.DefaultCustomMetadataScraperID,
-		CandidateID: "ext-42",
+		CandidateID: chosenID,
 		Filter:      filter,
 	})
 	if err != nil || !receipt.Replayed {
 		t.Fatalf("replay = (%+v, %v), want replayed", receipt, err)
 	}
 
-	// 4. Refresh after restarting service (fresh empty in-memory scheme map) recovers scheme from stored external IDs.
+	// 4. Refresh on a third fresh Service still passes scheme "myprov" and raw ID "ext-42".
 	freshSvc := identify.NewService(&recordingEngine{}, nil, st)
 	freshSvc.SetCustomMetadataSource(custom)
 	freshSvc.SetExternalIDStore(st)
@@ -515,8 +520,98 @@ func TestCustomMetadataSchemeSurvivesSearchApplyRefreshAndAtomicExternalIDs(t *t
 	if err := freshSvc.Refresh(ctx, media.ID); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
-	if len(custom.fetchCalls) != prevCalls+1 || custom.fetchCalls[len(custom.fetchCalls)-1].scheme != "myprov" {
-		t.Fatalf("FetchMetadata scheme on refresh = %+v, want myprov", custom.fetchCalls[len(custom.fetchCalls)-1])
+	if got := custom.fetchCalls[len(custom.fetchCalls)-1]; len(custom.fetchCalls) != prevCalls+1 || got.scheme != "myprov" || got.externalID != "ext-42" {
+		t.Fatalf("FetchMetadata on refresh = %+v, want scheme=myprov externalID=ext-42", got)
+	}
+}
+
+func TestCustomMetadataEncodedCandidateIDDisambiguatesSchemesAndColons(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Multi Scheme Lib", false, "wasm-multi", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: lib.ID, Class: store.MediaClassVideo, Path: "/lib/dual.mkv", Title: "Dual",
+		ContentFingerprint: "fp-dual-wasm", SizeBytes: 256, Container: "mkv", Codec: "h264",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := &fakeCustomMetadataSource{
+		providers: map[string]bool{"wasm-multi": true},
+		searchFn: func(int) ([]identify.ExternalMetadataCandidate, error) {
+			return []identify.ExternalMetadataCandidate{
+				{ExternalID: "42", Scheme: "tmdb", Title: "Dual TMDB", Year: 2024},
+				{ExternalID: "42", Scheme: "tvdb", Title: "Dual TVDB", Year: 2024},
+				{ExternalID: "plain-99", Scheme: "", Title: "Schemeless", Year: 2024},
+				{ExternalID: "urn:foo:123", Scheme: "custom:ns", Title: "Colon ID", Year: 2024},
+			}, nil
+		},
+		fetchDoc: identify.ExternalMetadataDocument{Title: "Resolved", Year: 2024},
+	}
+
+	// Search on Service #1.
+	searchSvc := identify.NewService(&recordingEngine{}, nil, st)
+	searchSvc.SetCustomMetadataSource(custom)
+	cands, err := searchSvc.Search(ctx, "wasm-multi", identify.DefaultCustomMetadataScraperID, "Dual", media.ID)
+	if err != nil || len(cands) != 4 {
+		t.Fatalf("Search = (%+v, %v)", cands, err)
+	}
+	if cands[0].ID == cands[1].ID {
+		t.Fatalf("same raw ID under tmdb and tvdb must produce distinct Candidate.IDs: %+v", cands[:2])
+	}
+	if cands[2].ID != "plain-99" {
+		t.Fatalf("schemeless candidate ID mutated: got %q, want %q", cands[2].ID, "plain-99")
+	}
+
+	// Lookup on fresh Service #2 (simulating restart) resolves every scheme and raw ID exactly.
+	lookupSvc := identify.NewService(&recordingEngine{}, nil, st)
+	lookupSvc.SetCustomMetadataSource(custom)
+	wants := []struct{ scheme, extID string }{
+		{"tmdb", "42"},
+		{"tvdb", "42"},
+		{"", "plain-99"},
+		{"custom:ns", "urn:foo:123"},
+	}
+	for i, want := range wants {
+		before := len(custom.fetchCalls)
+		if _, err := lookupSvc.Lookup(ctx, "wasm-multi", identify.DefaultCustomMetadataScraperID, cands[i].ID, media.ID); err != nil {
+			t.Fatalf("Lookup(%q): %v", cands[i].ID, err)
+		}
+		got := custom.fetchCalls[before]
+		if got.scheme != want.scheme || got.externalID != want.extID {
+			t.Fatalf("Lookup[%d] fetched (%q, %q), want (%q, %q)", i, got.scheme, got.externalID, want.scheme, want.extID)
+		}
+	}
+
+	// Apply tvdb:42 on Service #2, then Refresh on fresh Service #3 -> preserves tvdb + 42 and writes raw external ID.
+	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
+	if _, err := lookupSvc.ApplyFixMatchRequestReceipt(ctx, identify.FixMatchRequest{
+		RequestID:   "req-tvdb-42",
+		MediaID:     media.ID,
+		PluginID:    "wasm-multi",
+		ScraperID:   identify.DefaultCustomMetadataScraperID,
+		CandidateID: cands[1].ID,
+		Filter:      filter,
+	}); err != nil {
+		t.Fatalf("Apply(tvdb:42): %v", err)
+	}
+	extIDs, err := st.MediaExternalIDs(ctx, media.ID)
+	if err != nil || len(extIDs) != 1 || extIDs[0].Scheme != "tvdb" || extIDs[0].Value != "42" {
+		t.Fatalf("expected raw external ID {tvdb, 42} committed, got (%+v, %v)", extIDs, err)
+	}
+
+	refreshSvc := identify.NewService(&recordingEngine{}, nil, st)
+	refreshSvc.SetCustomMetadataSource(custom)
+	before := len(custom.fetchCalls)
+	if err := refreshSvc.Refresh(ctx, media.ID); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if got := custom.fetchCalls[before]; got.scheme != "tvdb" || got.externalID != "42" {
+		t.Fatalf("Refresh fetched (%q, %q), want (tvdb, 42)", got.scheme, got.externalID)
 	}
 }
 

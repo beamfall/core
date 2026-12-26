@@ -225,9 +225,8 @@ type Service struct {
 	scorers             map[string]scorerBinding
 	dynamicScorerLookup func(pluginID string) (MatchScorer, float64, bool)
 	// customMeta serves dynamic metadata provider plugins (e.g. WASM plugins).
-	customMetaMu           sync.RWMutex
-	customMeta             CustomMetadataSource
-	customCandidateSchemes map[customSchemeKey]string
+	customMetaMu sync.RWMutex
+	customMeta   CustomMetadataSource
 	// queue parks below-threshold scan-time matches; pins
 	// reads the FREEZE-3 import match-pin so rescans respect an operator fix. Both
 	// nil until SetAutoStores wires them — the manual flow never touches them.
