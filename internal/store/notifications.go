@@ -319,7 +319,7 @@ func (s *Store) MarkNotificationRead(ctx context.Context, id string, recipient P
 	defer release()
 	var owner, libraryID string
 	err = tx.QueryRowContext(ctx,
-		`SELECT recipient_profile_id, library_id FROM notification WHERE id = ?`, id,
+		`SELECT recipient_profile_id, library_id FROM notification WHERE id = ? AND `+inboxAudience, id, filter.InboxDeviceID, filter.InboxDeviceID, time.Now().UnixMilli(),
 	).Scan(&owner, &libraryID)
 	if err != nil {
 		return false, nil // unknown id — not found, idempotent no-op
@@ -349,6 +349,10 @@ func (s *Store) MarkNotificationRead(ctx context.Context, id string, recipient P
 	return true, nil
 }
 
+// Newly sent profile messages require an enrolled device too. Existing system
+// notifications have no sender and preserve their established scope.
+const inboxAudience = `(sender='' OR (?<>'' AND (target_device_id='' OR target_device_id=?))) AND (expires_at_ms IS NULL OR expires_at_ms > ?)`
+
 // notificationVisibilityClause builds the shared WHERE fragment that scopes a
 // notification read to one recipient AND the caller's visible Libraries. It
 // mirrors ActivityEntries' clause: the recipient gate is an equality, the reveal
@@ -361,7 +365,7 @@ func (s *Store) notificationVisibilityClause(ctx context.Context, recipient Prof
 		return "", nil, err
 	}
 	clauses := []string{"library_id = ''"}
-	args := []any{string(recipient)}
+	args := []any{string(recipient), filter.InboxDeviceID, filter.InboxDeviceID, time.Now().UnixMilli()}
 	for _, library := range libraries {
 		if libraryVisible(library, filter) {
 			clauses = append(clauses, "library_id = ?")
@@ -369,7 +373,7 @@ func (s *Store) notificationVisibilityClause(ctx context.Context, recipient Prof
 		}
 	}
 	certification, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
-	where := "recipient_profile_id = ? AND (" + strings.Join(clauses, " OR ") + ")" + `
+	where := "recipient_profile_id = ? AND " + inboxAudience + " AND (" + strings.Join(clauses, " OR ") + ")" + `
 		AND (kind NOT IN ('subscription-new', 'watchlist-arrival') OR EXISTS (
 			SELECT 1 FROM media m WHERE m.id = notification.ref AND m.library_id = notification.library_id
 			  AND m.trashed_at_ms IS NULL` + certification + `

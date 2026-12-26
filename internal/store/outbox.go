@@ -1136,15 +1136,21 @@ const NotificationEventKind = "notification.created"
 // NotificationEventPayload is the JSON body of a notification.created event.
 // ProfileID is the recipient and the SSE delivery gate, store-written.
 type NotificationEventPayload struct {
-	ProfileID ProfileID `json:"profileID"`
+	DeviceID    DeviceID  `json:"deviceID,omitempty"`
+	ExpiresAtMS int64     `json:"expiresAtMS,omitempty"`
+	ProfileID   ProfileID `json:"profileID"`
 }
 
 // appendNotificationEventLocked requires s.mu and a successful guardLocked.
 func (s *Store) appendNotificationEventLocked(ctx context.Context, profileID ProfileID, now time.Time) error {
+	return s.appendInboxHintLocked(ctx, NotificationEventPayload{ProfileID: profileID}, now)
+}
+func (s *Store) appendInboxHintLocked(ctx context.Context, payload NotificationEventPayload, now time.Time) error {
+	profileID := payload.ProfileID
 	if profileID == "" {
 		return ValidationError("notification event is missing its Profile")
 	}
-	raw, err := json.Marshal(NotificationEventPayload{ProfileID: profileID})
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
