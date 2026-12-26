@@ -263,6 +263,11 @@ func (h *Handler) homeFilterSchema(ctx context.Context, scope auth.Scope, req re
 		seenField[f.Key] = true
 	}
 
+	libraryIDs := make([]store.LibraryID, len(libs))
+	for i, lib := range libs {
+		libraryIDs[i] = lib.ID
+	}
+	pinnables := h.store.HomePinnables(ctx, scope.ProfileID, libraryIDs)
 	for _, lib := range libs {
 		mediaClasses, presentation, capabilities, accent := h.libraryBundleMetadata(lib.PluginID)
 		icon := lib.Icon
@@ -280,35 +285,15 @@ func (h *Handler) homeFilterSchema(ctx context.Context, scope auth.Scope, req re
 			Capabilities: capabilities,
 		})
 
-		// Collections, Smart Collections, Saved Filters per accessible Library.
-		if cols, err := h.store.Collections(ctx, lib.ID, false); err == nil {
-			for _, c := range cols {
-				out.Pinnables.Collections = append(out.Pinnables.Collections, HomePinnableCollection{
-					ID:        string(c.ID),
-					Name:      c.Name,
-					LibraryID: string(lib.ID),
-				})
-			}
+		pins := pinnables[lib.ID]
+		for _, c := range pins.Collections {
+			out.Pinnables.Collections = append(out.Pinnables.Collections, HomePinnableCollection{ID: c.ID, Name: c.Name, LibraryID: string(lib.ID)})
 		}
-		if smarts, err := h.store.SmartCollections(ctx, lib.ID, false); err == nil {
-			for _, sc := range smarts {
-				out.Pinnables.SmartCollections = append(out.Pinnables.SmartCollections, HomePinnableSmart{
-					ID:        string(sc.ID),
-					Name:      sc.Name,
-					LibraryID: string(lib.ID),
-				})
-			}
+		for _, c := range pins.SmartCollections {
+			out.Pinnables.SmartCollections = append(out.Pinnables.SmartCollections, HomePinnableSmart{ID: c.ID, Name: c.Name, LibraryID: string(lib.ID)})
 		}
-		if scope.ProfileID != "" {
-			if filters, err := h.store.SavedFilters(ctx, scope.ProfileID, lib.ID); err == nil {
-				for _, sf := range filters {
-					out.Pinnables.SavedFilters = append(out.Pinnables.SavedFilters, HomePinnableSavedFilter{
-						ID:        string(sf.ID),
-						Name:      sf.Name,
-						LibraryID: string(lib.ID),
-					})
-				}
-			}
+		for _, f := range pins.SavedFilters {
+			out.Pinnables.SavedFilters = append(out.Pinnables.SavedFilters, HomePinnableSavedFilter{ID: f.ID, Name: f.Name, LibraryID: string(lib.ID)})
 		}
 
 		// Filter vocabulary: scope to selectedSet if provided, else all accessible.

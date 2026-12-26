@@ -231,6 +231,18 @@ func (s *Store) ClientPref(ctx context.Context, profileID ProfileID, key string)
 
 // ClientPrefs returns every preference stored for the Profile, ordered by key.
 func (s *Store) ClientPrefs(ctx context.Context, profileID ProfileID) ([]ClientPref, error) {
+	return s.clientPrefs(ctx, profileID, nil)
+}
+
+// ClientPrefsForKeys returns only the requested preferences for this Profile.
+func (s *Store) ClientPrefsForKeys(ctx context.Context, profileID ProfileID, keys ...string) ([]ClientPref, error) {
+	if len(keys) == 0 {
+		return []ClientPref{}, nil
+	}
+	return s.clientPrefs(ctx, profileID, keys)
+}
+
+func (s *Store) clientPrefs(ctx context.Context, profileID ProfileID, keys []string) ([]ClientPref, error) {
 	if profileID == "" {
 		return nil, ValidationError("profile ID is required")
 	}
@@ -239,12 +251,15 @@ func (s *Store) ClientPrefs(ctx context.Context, profileID ProfileID) ([]ClientP
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT key, value, updated_at_ms
-		FROM profile_client_prefs
-		WHERE profile_id = ?
-		ORDER BY key
-	`, profileID)
+	query := "SELECT key, value, updated_at_ms FROM profile_client_prefs WHERE profile_id = ?"
+	args := []any{profileID}
+	if len(keys) > 0 {
+		query += " AND key IN (" + sqlPlaceholders(len(keys)) + ")"
+		for _, key := range keys {
+			args = append(args, key)
+		}
+	}
+	rows, err := s.catalogR.QueryContext(ctx, query+" ORDER BY key", args...)
 	if err != nil {
 		return nil, err
 	}

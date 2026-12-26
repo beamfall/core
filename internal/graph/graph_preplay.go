@@ -78,7 +78,7 @@ func (h *Handler) prePlaySettings(ctx context.Context, profileID store.ProfileID
 	if profileID == "" {
 		return false, 0
 	}
-	stored, err := h.store.ClientPrefs(ctx, profileID)
+	stored, err := h.store.ClientPrefsForKeys(ctx, profileID, prePlayEnabledKey, prePlayExtrasKey)
 	if err != nil {
 		return false, 0
 	}

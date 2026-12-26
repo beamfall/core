@@ -296,3 +296,23 @@ func TestSaveCircleBindingsConcurrent(t *testing.T) {
 		t.Fatalf("unexpected preferences after removal %v, %v", prefs, err)
 	}
 }
+
+func TestClientPrefsForKeys(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	now := time.Now()
+	for _, p := range []ProfileID{"profile-default", "profile-managed"} {
+		for _, k := range []string{"preplay.enabled", "preplay.extras", "other.setting"} {
+			if err := st.SetClientPref(ctx, p, k, string(p), now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got, err := st.ClientPrefsForKeys(ctx, "profile-default", "preplay.extras", "preplay.enabled", "preplay.enabled", "absent")
+	if err != nil || len(got) != 2 || got[0].Key != "preplay.enabled" || got[1].Key != "preplay.extras" || got[0].Value != "profile-default" || got[1].Value != "profile-default" {
+		t.Fatalf("filtered prefs=%+v, %v", got, err)
+	}
+	if got, err := st.ClientPrefsForKeys(ctx, "profile-default"); err != nil || len(got) != 0 {
+		t.Fatalf("empty request=%+v, %v", got, err)
+	}
+}

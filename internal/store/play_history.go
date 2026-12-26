@@ -595,6 +595,11 @@ func (s *Store) playHistoryLocked(ctx context.Context, filter LibraryFilter, q P
 	if resolveErr != nil {
 		return nil, resolveErr
 	}
+	// Only a full page can be returned from a speculative window. Do not
+	// resolve display metadata for rows the wider read will replace.
+	if q.Since.IsZero() && !since.IsZero() && len(raw) < limit {
+		return nil, nil
+	}
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {
 		return nil, err
