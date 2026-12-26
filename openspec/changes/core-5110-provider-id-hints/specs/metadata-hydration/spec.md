@@ -2,12 +2,11 @@
 
 ### Requirement: A carried provider ID identifies through any scraper that resolves it
 
-When an item carries a provider ID, automatic identification SHALL resolve it, before any search,
-through a scraper of the item's class that declares that provider, and SHALL apply the match through
-that scraper under the scraper's own record ID. IDs from a sidecar SHALL be tried before IDs from
-embedded tags, and those before IDs from the file name. An ID that does not resolve SHALL leave
-identification to the next ID, then to search. When the scraper the search would use looks up detail
-for each item, a scraper that does not SHALL NOT be used in its place.
+Before search, automatic identification SHALL try provider IDs from sidecars, embedded tags and file
+names in that order. For each ID it SHALL use a scraper of the item's class declaring that provider
+and apply a match through that scraper under its own record ID. An unresolved ID SHALL lead to the
+next ID, then search. If the search scraper looks up individual items, a scraper without per-item
+lookup SHALL NOT replace it.
 
 #### Scenario: An external ID names another scraper's record
 

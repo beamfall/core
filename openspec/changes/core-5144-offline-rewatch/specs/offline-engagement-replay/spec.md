@@ -2,25 +2,26 @@
 
 ### Requirement: Offline position and completion merge rules
 
-The server SHALL apply an offline position only when its played-at time is at or after the stored
-playback event time, clamping a future played-at time to the server clock; SHALL mark Media watched
-for a completed event whatever its timestamp; and SHALL never un-complete watched Media from an
-offline event. Each offline finish SHALL count one play, except one the server already has. The server
-SHALL treat an offline finish as already held when any of these exists for the Profile and Media:
+The server SHALL apply offline positions only at or after the stored event time, clamping future times to
+its clock. Offline completion SHALL mark Media watched regardless of age. An unfinished offline rewatch
+SHALL follow the same position rule and retain watched status and play count. A new position on watched
+Media SHALL clear its import provenance. Each offline finish SHALL count once unless already held for
+the Profile and Media.
 
-- a manual watched mark, or an online finish whose report names no Device or no event time, at or after
-  the played-at time;
-- an online finish by the same Device at or after the played-at time;
-- another finish, online or offline, played at the same instant;
-- a finish by the same Device within a quarter of the Media's duration of the played-at time, which is
-  one play that passed the watched threshold and then reached the end.
+#### Scenario: A finish the server already holds
 
-The server SHALL date an online finish by the event time its report carries, no later than the report's
-arrival, and by its arrival when it carries none. Imported history SHALL NOT make a finish already held.
-A finish already held SHALL change nothing, even when the Media is unwatched again since. An unfinished offline play of watched Media SHALL set the resume position
-under the same latest-time rule and SHALL leave the Media watched and its play count unchanged. An
-offline play of watched Media that sets the resume position SHALL clear the import provenance of the
-position it replaces.
+- **WHEN** an offline finish matches any of the following for that Profile and Media
+  - a manual watched mark at or after the played-at time
+  - a counted online finish at or after that time from the same Device or missing a Device or event time
+  - another online or offline finish played at the same instant
+  - a finish from the same Device within a quarter of the Media's duration, using Device times
+- **THEN** the server SHALL leave the state unchanged even if the Media has since been marked unwatched
+
+#### Scenario: Dating an online finish
+
+- **WHEN** the server compares a replay with an online finish
+- **THEN** it SHALL use the report's event time capped at arrival, or arrival if the report has no time
+- **AND** neither imported history nor an online report that added no play SHALL suppress the replay
 
 #### Scenario: An older offline position
 
