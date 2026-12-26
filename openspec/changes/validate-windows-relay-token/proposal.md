@@ -11,3 +11,7 @@ CORE-5188. Windows synthesizes POSIX permissions. A private NTFS relay token can
 ## Impact
 
 Windows carrier dialing, connection staging and saved relay token reads share the same policy. Core does not repair existing file permissions.
+
+The same Windows mode mismatch prevents restart with a Core-generated
+stream-token.key. Apply the same private file policy to its creation and reads
+while keeping the existing exclusive, atomic first-boot publication.
