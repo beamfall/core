@@ -323,16 +323,22 @@ func (s *Store) appendMediaEventLocked(ctx context.Context, kind string, mediaID
 // order the rows are listed within each multi-row INSERT, so the emitted
 // order matches mediaIDs. mediaIDs empty is a no-op (no statement at all).
 func (s *Store) appendMediaEventsLocked(ctx context.Context, kind string, mediaIDs []MediaID, payload []byte, now time.Time) error {
+	_, err := s.appendMediaEventsWithSeqsLocked(ctx, kind, mediaIDs, payload, now)
+	return err
+}
+
+func (s *Store) appendMediaEventsWithSeqsLocked(ctx context.Context, kind string, mediaIDs []MediaID, payload []byte, now time.Time) (map[int64]MediaID, error) {
 	if len(mediaIDs) == 0 {
-		return nil
+		return nil, nil
 	}
 	validated, err := validatedJSON(payload, "media event payload")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	now = normalizeTime(now)
 	occurred := timeToMillis(now)
 	payloadJSON := string(validated)
+	seqs := make(map[int64]MediaID, len(mediaIDs))
 	for start := 0; start < len(mediaIDs); start += bulkWriteChunkSize {
 		chunk := mediaIDs[start:min(start+bulkWriteChunkSize, len(mediaIDs))]
 		rowPlaceholders := make([]string, len(chunk))
@@ -342,14 +348,29 @@ func (s *Store) appendMediaEventsLocked(ctx context.Context, kind string, mediaI
 			args = append(args, occurred, kind, OutboxAggregateMedia, id, payloadJSON)
 		}
 		//nolint:gosec // G202: values is joined literal "(?, ?, ?, ?, ?)" placeholder groups; all values bound via args.
-		if _, err := s.eventsW.ExecContext(ctx, `
-			INSERT INTO event_outbox(occurred_at_ms, kind, aggregate_type, aggregate_id, payload_json) VALUES `+strings.Join(rowPlaceholders, ", "),
-			args...); err != nil {
-			return err
+		rows, err := s.eventsW.QueryContext(ctx, `
+			INSERT INTO event_outbox(occurred_at_ms, kind, aggregate_type, aggregate_id, payload_json) VALUES `+strings.Join(rowPlaceholders, ", ")+` RETURNING seq, aggregate_id`,
+			args...)
+		if err != nil {
+			return seqs, err
 		}
+		for rows.Next() {
+			var seq int64
+			var aggID string
+			if scanErr := rows.Scan(&seq, &aggID); scanErr != nil {
+				_ = rows.Close()
+				return seqs, scanErr
+			}
+			seqs[seq] = MediaID(aggID)
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			_ = rows.Close()
+			return seqs, rowsErr
+		}
+		_ = rows.Close()
 		s.outbox.notify()
 	}
-	return nil
+	return seqs, nil
 }
 
 // Session-control transport command vocabulary. The set is

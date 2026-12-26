@@ -947,7 +947,9 @@ func TestCustomMetadataFixMatchReplayRetriesPruneAndTags(t *testing.T) {
 	if _, err := svc.ApplyFixMatchRequestReceipt(ctx, req); err == nil {
 		t.Fatal("expected first ApplyFixMatchRequestReceipt to fail on prune")
 	}
-	// Mutate/fail provider output before replay: replay must use persisted audit.CustomTags.
+	// Unload/disable provider before replay: replay must still prune links and apply persisted audit.CustomTags.
+	delete(custom.providers, "wasm-tags")
+	svc.SetCustomMetadataSource(nil)
 	custom.fetchDoc.Tags = nil
 	custom.fetchErr = errors.New("provider unavailable during replay")
 	receipt, err := svc.ApplyFixMatchRequestReceipt(ctx, req)

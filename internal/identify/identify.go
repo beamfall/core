@@ -967,7 +967,7 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 		if err := json.Unmarshal([]byte(rev.DetailJSON), &audit); err != nil {
 			return store.IdentificationReceipt{}, "", store.ErrIdentificationRequestConflict
 		}
-		isCustom := s.usesCustomMetadata(req.PluginID, req.ScraperID)
+		isCustom := audit.CustomMetadata || len(audit.CustomTags) > 0 || s.usesCustomMetadata(req.PluginID, req.ScraperID)
 		expectedScraperID := req.ScraperID
 		if isCustom {
 			expectedScraperID = effectiveCustomScraperID(req.ScraperID)
@@ -1175,6 +1175,7 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 			IntentDigest:      fixMatchIntentDigest(*fix),
 			ClearRelations:    fix.resolvedClearRelations,
 			ClearArtworkSlots: fix.resolvedClearArtworkSlots,
+			CustomMetadata:    isCustom,
 			CustomTags:        customTags,
 		}
 		receipt, err = s.commitFixMatchWithArtworkRevert(ctx, committer, mediaID, commit, fix)

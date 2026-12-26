@@ -888,10 +888,6 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 		return "", errors.New("wasm catalog: event-triggered metadata write loop limit reached")
 	}
 	guard := a.deps.eventLoopGuard()
-	var beforeSeq int64
-	if guard != nil {
-		beforeSeq, _ = a.st.LatestEventSeq(ctx)
-	}
 	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, auditProfile, libraryID); err != nil {
 		return "", err
 	}
@@ -902,23 +898,8 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 	if writes != nil {
 		writes.Add(1)
 	}
-	if guard != nil {
-		idSet := make(map[store.MediaID]struct{}, len(ids))
-		for _, id := range ids {
-			idSet[id] = struct{}{}
-		}
-		if events, oErr := a.st.ReadEventOutbox(ctx, beforeSeq, len(ids)+64); oErr == nil && len(events) > 0 {
-			seqs := make(map[int64]store.MediaID, len(events))
-			for _, ev := range events {
-				if ev.Kind == store.MediaEventUpdated {
-					mid := store.MediaID(ev.AggregateID)
-					if _, ok := idSet[mid]; ok {
-						seqs[ev.Seq] = mid
-					}
-				}
-			}
-			guard.recordWrittenSeqs(pluginID, chainDepth+1, seqs, now)
-		}
+	if guard != nil && len(batch.EventSeqs) > 0 {
+		guard.recordWrittenSeqs(pluginID, chainDepth+1, batch.EventSeqs, now)
 	}
 	return batch.ID, nil
 }
