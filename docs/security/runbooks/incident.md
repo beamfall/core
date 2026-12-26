@@ -18,5 +18,5 @@ First-response for a suspected security or availability incident.
 - Severity bands: CVSS v3.1 critical >= 9.0, high 7.0-8.9, medium 4.0-6.9, low < 4.0; high and
   critical issues are release-blocking until fixed or mitigated.
 - Acknowledgement SLA: high/critical within 1 business day; medium/low within 3 business days.
-- Disclosure timeline + comms owner: maintainers route through `security@beamfall.app`; publish only
+- Disclosure timeline + comms owner: maintainers route through `security@beamfall.com`; publish only
   after a fix or accepted mitigation is available.
