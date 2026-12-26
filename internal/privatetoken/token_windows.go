@@ -7,10 +7,46 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// Match internal/store's extended-length drive and UNC handling. CreateFile
+// lacks the automatic long-path conversion provided by os.OpenFile.
+func tokenPath(path string) (*uint16, error) {
+	absolute := path
+	if filepath.IsAbs(path) {
+		absolute = filepath.Clean(path)
+	} else {
+		var err error
+		absolute, err = filepath.Abs(path)
+		if err != nil {
+			return nil, ErrPrivateToken
+		}
+	}
+	switch {
+	case len(absolute) >= len(`\\?\UNC\`) && strings.EqualFold(absolute[:len(`\\?\UNC\`)], `\\?\UNC\`):
+		return windows.UTF16PtrFromString(`\\?\UNC\` + absolute[len(`\\?\UNC\`):])
+	case strings.HasPrefix(absolute, `\\?\`):
+		tail := absolute[len(`\\?\`):]
+		if len(tail) < 3 || tail[1] != ':' || (tail[2] != '\\' && tail[2] != '/') {
+			return nil, ErrPrivateToken
+		}
+		return windows.UTF16PtrFromString(`\\?\` + tail)
+	case strings.HasPrefix(absolute, `\\.\`), strings.HasPrefix(absolute, `\??\`):
+		return nil, ErrPrivateToken
+	case strings.HasPrefix(absolute, `\\`):
+		return windows.UTF16PtrFromString(`\\?\UNC\` + strings.TrimPrefix(absolute, `\\`))
+	default:
+		volume := filepath.VolumeName(absolute)
+		if len(volume) != 2 || volume[1] != ':' {
+			return nil, ErrPrivateToken
+		}
+		return windows.UTF16PtrFromString(`\\?\` + absolute)
+	}
+}
 
 func ReadForDial(path string) ([]byte, error) {
 	data, err := ReadSaved(path)
@@ -28,7 +64,7 @@ func ReadForDial(path string) ([]byte, error) {
 }
 
 func ReadSaved(path string) ([]byte, error) {
-	name, err := windows.UTF16PtrFromString(path)
+	name, err := tokenPath(path)
 	if err != nil {
 		return nil, ErrPrivateToken
 	}
@@ -120,7 +156,7 @@ func privateDescriptor(sd *windows.SECURITY_DESCRIPTOR) bool {
 // Set permissions at creation, then verify the resulting handle before
 // writing any credential bytes. Never repair ACLs on pre-existing files.
 func createToken(path string) (*os.File, error) {
-	name, err := windows.UTF16PtrFromString(path)
+	name, err := tokenPath(path)
 	if err != nil {
 		return nil, ErrPrivateToken
 	}
