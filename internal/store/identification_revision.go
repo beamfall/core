@@ -94,6 +94,7 @@ type FixMatchCommit struct {
 	IntentDigest          string
 	ClearRelations        []MediaRelationLink
 	ClearArtworkSlots     []string
+	CustomTags            []string
 	ArtworkRevertJournals map[string]func() (string, error)
 }
 
@@ -103,6 +104,7 @@ type FixMatchAudit struct {
 	ClearedLocalLocks   []string            `json:"clearedLocalLocks,omitempty"`
 	ClearedRelations    []MediaRelationLink `json:"clearedRelations,omitempty"`
 	ClearedArtworkSlots []string            `json:"clearedArtworkSlots,omitempty"`
+	CustomTags          []string            `json:"customTags,omitempty"`
 	Ordinal             string              `json:"ordinal"`
 	OperatorOrdinal     *MediaOrdinal       `json:"operatorOrdinal,omitempty"`
 	IntentDigest        string              `json:"intentDigest,omitempty"`
@@ -147,6 +149,7 @@ func (s *Store) CommitFixMatch(ctx context.Context, id MediaID, commit FixMatchC
 				ClearedLocalLocks:   append([]string{}, commit.ClearLocalLocks...),
 				ClearedRelations:    clearedRels,
 				ClearedArtworkSlots: clearedSlots,
+				CustomTags:          append([]string(nil), commit.CustomTags...),
 				Ordinal:             "kept",
 				IntentDigest:        commit.IntentDigest,
 			}

@@ -705,28 +705,84 @@ func TestWASMEventLoopGuardSuppressesSelfUpdateAndCapsChain(t *testing.T) {
 	f.grant(t, integrationhost.PermWriteMetadata, true, "", true)
 	deps := newWASMBridgeDeps(nil)
 	adapter := &wasmCatalogAdapter{st: f.st, deps: deps}
-
-	eventCtx := withWASMEventOrigin(ctx, wasmTestPluginID, "media.updated")
-	fields := []wasmrt.CatalogMetadataField{{Name: "tagline", Type: "text", Text: "v1"}}
-	if _, err := adapter.WriteMetadata(eventCtx, wasmTestPluginID, "", []string{string(f.media.ID)}, fields); err != nil {
-		t.Fatalf("first event write: %v", err)
-	}
 	guard := deps.eventLoopGuard()
-	if got := guard.claimUpdateWriter(f.media.ID, time.Now().UTC()); got != wasmTestPluginID {
-		t.Fatalf("first claimUpdateWriter = %q, want %q", got, wasmTestPluginID)
+
+	// Seed a queued user edit outbox seq before the plugin writes.
+	beforeUserSeq, err := f.st.LatestEventSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Unrelated user edit within 30s must not be suppressed and resets the chain counter.
-	if got := guard.claimUpdateWriter(f.media.ID, time.Now().UTC()); got != "" {
-		t.Fatalf("second claimUpdateWriter (external edit) = %q, want empty", got)
+	if err := f.st.SetMediaFields(ctx, f.media.ID, []store.MediaField{{Name: "tagline", Type: store.EntityFieldText, Text: "user-edit"}}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := adapter.WriteMetadata(eventCtx, wasmTestPluginID, "", []string{string(f.media.ID)}, fields); err != nil {
-		t.Fatalf("write after external edit reset: %v", err)
+	userEvents, err := f.st.ReadEventOutbox(ctx, beforeUserSeq, 10)
+	if err != nil || len(userEvents) == 0 {
+		t.Fatalf("ReadEventOutbox user edit: len=%d err=%v", len(userEvents), err)
 	}
-	if _, err := adapter.WriteMetadata(eventCtx, wasmTestPluginID, "", []string{string(f.media.ID)}, fields); err != nil {
-		t.Fatalf("second event write within chain limit: %v", err)
+	userSeq := userEvents[len(userEvents)-1].Seq
+
+	// Plugin handles an event (depth 0) and writes metadata, emitting its own outbox seq.
+	beforePluginSeq, err := f.st.LatestEventSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := adapter.WriteMetadata(eventCtx, wasmTestPluginID, "", []string{string(f.media.ID)}, fields); err == nil {
-		t.Fatal("expected third chained event write to be refused by loop guard")
+	eventCtx0 := withWASMEventOrigin(ctx, wasmTestPluginID, "media.updated", 0)
+	if _, err := adapter.WriteMetadata(eventCtx0, wasmTestPluginID, "", []string{string(f.media.ID)}, []wasmrt.CatalogMetadataField{{Name: "tagline", Type: "text", Text: "plugin-v1"}}); err != nil {
+		t.Fatalf("depth-0 event write: %v", err)
+	}
+	pluginEvents, err := f.st.ReadEventOutbox(ctx, beforePluginSeq, 10)
+	if err != nil || len(pluginEvents) == 0 {
+		t.Fatalf("ReadEventOutbox plugin edit: len=%d err=%v", len(pluginEvents), err)
+	}
+	pluginSeq1 := pluginEvents[len(pluginEvents)-1].Seq
+
+	// The queued user edit seq must NOT be suppressed even after the plugin wrote.
+	if writer, depth, ok := guard.claimSeqOrigin(userSeq, f.media.ID, time.Now().UTC()); ok || writer != "" || depth != 0 {
+		t.Fatalf("queued user seq %d should not be suppressed, got writer=%q depth=%d ok=%v", userSeq, writer, depth, ok)
+	}
+
+	// The plugin's own seq suppresses only the writer and advances chainDepth to 1.
+	writer, depth, ok := guard.claimSeqOrigin(pluginSeq1, f.media.ID, time.Now().UTC())
+	if !ok || writer != wasmTestPluginID || depth != 1 {
+		t.Fatalf("claimSeqOrigin(pluginSeq1) = (%q, %d, %v), want (%q, 1, true)", writer, depth, ok, wasmTestPluginID)
+	}
+
+	// Another plugin reacts at chainDepth=1 -> succeeds and advances chainDepth to 2.
+	eventCtx1 := withWASMEventOrigin(ctx, "other-plugin", "media.updated", depth)
+	beforePluginSeq2, err := f.st.LatestEventSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantPlugin := func(id sdk.ID) {
+		if err := f.st.SetPluginGrant(ctx, store.PluginGrantRow{
+			PluginID: string(id), Kind: integrationhost.PermWriteMetadata, Approved: true, AllLibraries: true,
+		}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grantPlugin("other-plugin")
+	if _, err := adapter.WriteMetadata(eventCtx1, "other-plugin", "", []string{string(f.media.ID)}, []wasmrt.CatalogMetadataField{{Name: "tagline", Type: "text", Text: "plugin-v2"}}); err != nil {
+		t.Fatalf("depth-1 event write: %v", err)
+	}
+	pluginEvents2, err := f.st.ReadEventOutbox(ctx, beforePluginSeq2, 10)
+	if err != nil || len(pluginEvents2) == 0 {
+		t.Fatalf("ReadEventOutbox plugin edit 2: len=%d err=%v", len(pluginEvents2), err)
+	}
+	_, depth2, ok2 := guard.claimSeqOrigin(pluginEvents2[len(pluginEvents2)-1].Seq, f.media.ID, time.Now().UTC())
+	if !ok2 || depth2 != 2 {
+		t.Fatalf("claimSeqOrigin(pluginSeq2) = (depth=%d, ok=%v), want (2, true)", depth2, ok2)
+	}
+
+	// At chainDepth == 2 (wasmEventWriteChainLimit), further chained event writes are refused.
+	eventCtx2 := withWASMEventOrigin(ctx, wasmTestPluginID, "media.updated", depth2)
+	if _, err := adapter.WriteMetadata(eventCtx2, wasmTestPluginID, "", []string{string(f.media.ID)}, []wasmrt.CatalogMetadataField{{Name: "tagline", Type: "text", Text: "plugin-v3"}}); err == nil {
+		t.Fatal("expected depth-2 chained event write to be refused by loop guard")
+	}
+
+	// A fresh user edit arrives with a new seq (depth=0) and is allowed to write again.
+	_, freshDepth, freshOK := guard.claimSeqOrigin(pluginEvents2[len(pluginEvents2)-1].Seq+100, f.media.ID, time.Now().UTC())
+	if freshOK || freshDepth != 0 {
+		t.Fatalf("fresh external seq should start at depth 0, got (%d, %v)", freshDepth, freshOK)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/beamfall/core/internal/graph"
@@ -882,12 +883,14 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 		storeFields = append(storeFields, mf)
 	}
 	now := time.Now().UTC()
-	if _, _, fromEvent := wasmEventOriginFromContext(ctx); fromEvent {
-		if guard := a.deps.eventLoopGuard(); guard != nil {
-			if err := guard.allowAndRecordWrite(pluginID, ids, now); err != nil {
-				return "", err
-			}
-		}
+	_, _, chainDepth, writes, fromEvent := wasmEventOriginFromContext(ctx)
+	if fromEvent && (chainDepth >= wasmEventWriteChainLimit || (writes != nil && int(writes.Load()) >= wasmEventWriteChainLimit)) {
+		return "", errors.New("wasm catalog: event-triggered metadata write loop limit reached")
+	}
+	guard := a.deps.eventLoopGuard()
+	var beforeSeq int64
+	if guard != nil {
+		beforeSeq, _ = a.st.LatestEventSeq(ctx)
 	}
 	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, auditProfile, libraryID); err != nil {
 		return "", err
@@ -895,6 +898,27 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 	batch, err := a.st.BulkEditApplyAll(ctx, ids, storeFields, snapped, now)
 	if err != nil {
 		return "", err
+	}
+	if writes != nil {
+		writes.Add(1)
+	}
+	if guard != nil {
+		idSet := make(map[store.MediaID]struct{}, len(ids))
+		for _, id := range ids {
+			idSet[id] = struct{}{}
+		}
+		if events, oErr := a.st.ReadEventOutbox(ctx, beforeSeq, len(ids)+64); oErr == nil && len(events) > 0 {
+			seqs := make(map[int64]store.MediaID, len(events))
+			for _, ev := range events {
+				if ev.Kind == store.MediaEventUpdated {
+					mid := store.MediaID(ev.AggregateID)
+					if _, ok := idSet[mid]; ok {
+						seqs[ev.Seq] = mid
+					}
+				}
+			}
+			guard.recordWrittenSeqs(pluginID, chainDepth+1, seqs, now)
+		}
 	}
 	return batch.ID, nil
 }
@@ -1433,20 +1457,27 @@ func (r *wasmScheduleReconciler) Reconcile(ctx context.Context, now time.Time) e
 type wasmEventOriginKey struct{}
 
 type wasmEventOrigin struct {
-	pluginID sdk.ID
-	event    string
+	pluginID   sdk.ID
+	event      string
+	chainDepth int
+	writes     *atomic.Int32
 }
 
-func withWASMEventOrigin(ctx context.Context, pluginID sdk.ID, event string) context.Context {
-	return context.WithValue(ctx, wasmEventOriginKey{}, wasmEventOrigin{pluginID: pluginID, event: event})
+func withWASMEventOrigin(ctx context.Context, pluginID sdk.ID, event string, chainDepth int) context.Context {
+	return context.WithValue(ctx, wasmEventOriginKey{}, wasmEventOrigin{
+		pluginID:   pluginID,
+		event:      event,
+		chainDepth: chainDepth,
+		writes:     &atomic.Int32{},
+	})
 }
 
-func wasmEventOriginFromContext(ctx context.Context) (sdk.ID, string, bool) {
+func wasmEventOriginFromContext(ctx context.Context) (sdk.ID, string, int, *atomic.Int32, bool) {
 	if ctx == nil {
-		return "", "", false
+		return "", "", 0, nil, false
 	}
 	origin, ok := ctx.Value(wasmEventOriginKey{}).(wasmEventOrigin)
-	return origin.pluginID, origin.event, ok && origin.pluginID != ""
+	return origin.pluginID, origin.event, origin.chainDepth, origin.writes, ok && origin.pluginID != ""
 }
 
 const (
@@ -1454,77 +1485,88 @@ const (
 	wasmEventWriteLoopCooldown = 30 * time.Second
 )
 
-type wasmEventWriteState struct {
-	pendingWriters []sdk.ID
-	chainCount     int
-	lastAt         time.Time
+type wasmEventSeqOrigin struct {
+	writer     sdk.ID
+	mediaID    store.MediaID
+	chainDepth int
+	recordedAt time.Time
 }
 
 type wasmEventLoopGuard struct {
-	mu      sync.Mutex
-	records map[store.MediaID]wasmEventWriteState
+	mu    sync.Mutex
+	bySeq map[int64]wasmEventSeqOrigin
 }
 
 func newWASMEventLoopGuard() *wasmEventLoopGuard {
-	return &wasmEventLoopGuard{records: map[store.MediaID]wasmEventWriteState{}}
+	return &wasmEventLoopGuard{bySeq: map[int64]wasmEventSeqOrigin{}}
 }
 
 func (g *wasmEventLoopGuard) pruneLocked(now time.Time) {
-	for id, st := range g.records {
-		if now.Sub(st.lastAt) >= wasmEventWriteLoopCooldown {
-			delete(g.records, id)
+	for seq, rec := range g.bySeq {
+		if now.Sub(rec.recordedAt) >= wasmEventWriteLoopCooldown {
+			delete(g.bySeq, seq)
 		}
 	}
 }
 
-func (g *wasmEventLoopGuard) allowAndRecordWrite(pluginID sdk.ID, mediaIDs []store.MediaID, now time.Time) error {
-	if g == nil {
-		return nil
+func (g *wasmEventLoopGuard) recordWrittenSeqs(writer sdk.ID, chainDepth int, seqs map[int64]store.MediaID, now time.Time) {
+	if g == nil || len(seqs) == 0 {
+		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.records == nil {
-		g.records = map[store.MediaID]wasmEventWriteState{}
+	if g.bySeq == nil {
+		g.bySeq = map[int64]wasmEventSeqOrigin{}
 	}
 	g.pruneLocked(now)
-	for _, id := range mediaIDs {
-		if st, ok := g.records[id]; ok && st.chainCount >= wasmEventWriteChainLimit {
-			return errors.New("wasm catalog: event-triggered metadata write loop limit reached")
+	for seq, mediaID := range seqs {
+		g.bySeq[seq] = wasmEventSeqOrigin{
+			writer:     writer,
+			mediaID:    mediaID,
+			chainDepth: chainDepth,
+			recordedAt: now,
 		}
 	}
-	for _, id := range mediaIDs {
-		st := g.records[id]
-		if len(st.pendingWriters) < wasmEventWriteChainLimit {
-			st.pendingWriters = append(st.pendingWriters, pluginID)
-		}
-		st.chainCount++
-		st.lastAt = now
-		g.records[id] = st
-	}
-	return nil
 }
 
-// claimUpdateWriter pops the next pending self-write origin for mediaID.
-// When no pending self-write remains, the event represents an external edit
-// and clears the chain counter so future edits are not suppressed or capped.
-func (g *wasmEventLoopGuard) claimUpdateWriter(mediaID store.MediaID, now time.Time) sdk.ID {
-	if g == nil || mediaID == "" {
-		return ""
+func (g *wasmEventLoopGuard) claimSeqOrigin(seq int64, mediaID store.MediaID, now time.Time) (sdk.ID, int, bool) {
+	if g == nil || seq <= 0 || mediaID == "" {
+		return "", 0, false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	st, ok := g.records[mediaID]
+	rec, ok := g.bySeq[seq]
 	if !ok {
-		return ""
+		return "", 0, false
 	}
-	if now.Sub(st.lastAt) >= wasmEventWriteLoopCooldown || len(st.pendingWriters) == 0 {
-		delete(g.records, mediaID)
-		return ""
+	delete(g.bySeq, seq)
+	if now.Sub(rec.recordedAt) >= wasmEventWriteLoopCooldown || rec.mediaID != mediaID {
+		return "", 0, false
 	}
-	writer := st.pendingWriters[0]
-	st.pendingWriters = st.pendingWriters[1:]
-	g.records[mediaID] = st
-	return writer
+	return rec.writer, rec.chainDepth, true
+}
+
+func wasmEventPayloadSeq(payload map[string]any) (int64, bool) {
+	if len(payload) == 0 {
+		return 0, false
+	}
+	raw, ok := payload["seq"]
+	if !ok || raw == nil {
+		return 0, false
+	}
+	switch v := raw.(type) {
+	case int64:
+		return v, v > 0
+	case int:
+		return int64(v), v > 0
+	case float64:
+		return int64(v), v > 0
+	case json.Number:
+		n, err := v.Int64()
+		return n, err == nil && n > 0
+	default:
+		return 0, false
+	}
 }
 
 type wasmEventDispatcher struct {
@@ -1585,9 +1627,14 @@ func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string,
 		ProfileID:  profileID,
 		Payload:    payload,
 	}
-	var suppressedWriter sdk.ID
+	var (
+		suppressedWriter sdk.ID
+		chainDepth       int
+	)
 	if event == "media.updated" && mediaID != "" && d.loopGuard != nil {
-		suppressedWriter = d.loopGuard.claimUpdateWriter(store.MediaID(mediaID), time.Now().UTC())
+		if evSeq, hasSeq := wasmEventPayloadSeq(payload); hasSeq {
+			suppressedWriter, chainDepth, _ = d.loopGuard.claimSeqOrigin(evSeq, store.MediaID(mediaID), time.Now().UTC())
+		}
 	}
 	for _, id := range subscribers {
 		// Re-check seal/visibility between subscribers in case the owner sealed
@@ -1622,7 +1669,7 @@ func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string,
 		if timeout <= 0 {
 			timeout = defaultWASMEventCallTimeout
 		}
-		callCtx, cancel := context.WithTimeout(withWASMEventOrigin(wasmrt.WithProfileID(ctx, profileID), id, event), timeout)
+		callCtx, cancel := context.WithTimeout(withWASMEventOrigin(wasmrt.WithProfileID(ctx, profileID), id, event, chainDepth), timeout)
 		if _, err := d.host.DispatchEvent(callCtx, id, req); err != nil && d.logger != nil {
 			d.logger.WarnContext(ctx, "WASM event subscriber failed",
 				"plugin", id,

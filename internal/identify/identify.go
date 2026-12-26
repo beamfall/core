@@ -1006,17 +1006,11 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 				}
 			}
 		} else if rev.Revision == latestRev && isCustom {
-			if customSrc, ok := s.customMetadataFor(req.PluginID, req.ScraperID); ok {
-				result, _, _, customTags, lookupErr := s.lookupCustomMetadata(ctx, customSrc, req.PluginID, req.ScraperID, req.CandidateID, req.MediaID)
-				if lookupErr != nil {
-					return store.IdentificationReceipt{}, "", lookupErr
-				}
-				if err := s.pruneEarlierMatchLinks(ctx, req.MediaID, plugin.ScraperSpec{ID: expectedScraperID}, result, nil); err != nil {
-					return store.IdentificationReceipt{}, "", err
-				}
-				if err := s.applyCustomTags(ctx, req.MediaID, customTags); err != nil {
-					return store.IdentificationReceipt{}, "", err
-				}
+			if err := s.pruneEarlierMatchLinks(ctx, req.MediaID, plugin.ScraperSpec{ID: expectedScraperID}, scrape.Result{}, nil); err != nil {
+				return store.IdentificationReceipt{}, "", err
+			}
+			if err := s.applyCustomTags(ctx, req.MediaID, audit.CustomTags); err != nil {
+				return store.IdentificationReceipt{}, "", err
 			}
 		}
 		if actions, ok := s.artworkActions(); ok {
@@ -1181,6 +1175,7 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 			IntentDigest:      fixMatchIntentDigest(*fix),
 			ClearRelations:    fix.resolvedClearRelations,
 			ClearArtworkSlots: fix.resolvedClearArtworkSlots,
+			CustomTags:        customTags,
 		}
 		receipt, err = s.commitFixMatchWithArtworkRevert(ctx, committer, mediaID, commit, fix)
 		if err != nil {
