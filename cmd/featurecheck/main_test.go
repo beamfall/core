@@ -1601,3 +1601,35 @@ func TestMissingSiblingRootsSkipsReplacedLegacyRoot(t *testing.T) {
 		t.Fatalf("with the replacement absent, tvos missing roots = %v", got["tvos"])
 	}
 }
+
+func TestMalformedRegistryDeclarations(t *testing.T) {
+	withScanJobs(t, decisionScanJobs)
+	for _, bad := range []string{"fullParity: [web,,androidtv]", "fullParity: [androidtv]junk", "fullParity : [web]", "targets: [web]", "  - id: bad id"} {
+		registry := strings.Replace(decisionRegistry, "fullParity: [androidtv]", bad, 1)
+		if _, _, err := parseRegistry(writeRegistry(t, registry)); err == nil {
+			t.Errorf("incorrectly accepted %q", bad)
+		}
+	}
+}
+
+func TestRegistryEscapedOwnerAndMetadata(t *testing.T) {
+	withScanJobs(t, decisionScanJobs)
+	for quoted, want := range map[string]string{
+		`"Use \"desk\" #2 (owner 2026-11-18)"`: `Use "desk" #2 (owner 2026-11-18)`,
+		`'Use ''desk'' #2 (owner 2026-11-18)'`: `Use 'desk' #2 (owner 2026-11-18)`,
+	} {
+		registry := strings.Replace(decisionRegistry, "Remote-only input: joins by phone handoff. (owner 2026-11-18)", quoted+" # note", 1)
+		_, features, err := parseRegistry(writeRegistry(t, registry))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := features[0].unsupported["androidtv"]; got != want {
+			t.Errorf("lost owner: %q", got)
+		}
+	}
+	registry := strings.NewReplacer("ipad, androidtv]", "ipad, androidtv] # targets", "id: watch-party", "id: watch-party # id").Replace(decisionRegistry)
+	_, features, err := parseRegistry(writeRegistry(t, registry))
+	if err != nil || features[0].id != "watch-party" {
+		t.Fatalf("metadata: %+v, %v", features, err)
+	}
+}

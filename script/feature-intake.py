@@ -19,7 +19,6 @@ Shared conventions:
   script/feature-intake.py --id offline-downloads --area playback --summary "..." --release 1.0 --add-to-release --apply
 """
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -27,8 +26,12 @@ import pathlib
 import re
 import subprocess
 import sys
-import tempfile
 import time
+
+try:
+    from feature_registry import FEATURE_ID, parse_registry_meta, replace_registry
+except ModuleNotFoundError:  # Tests loaded by module name from the repository root.
+    from script.feature_registry import FEATURE_ID, parse_registry_meta, replace_registry
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "testing" / "features.yaml"
@@ -76,23 +79,6 @@ SURFACE_NAMES = {
 }
 
 YAML_SPECIAL_START = set("[]{}'\"#*&!|>%@`?,:-")
-
-
-def parse_registry_meta(registry_text):
-    """Read targets, fullParity, and existing feature IDs from features.yaml."""
-    targets_m = re.search(r"^targets:\s*\[([^\]]+)\]\s*$", registry_text, re.M)
-    if not targets_m:
-        raise ValueError("testing/features.yaml is missing top-level targets: [...]")
-    targets = [t.strip() for t in targets_m.group(1).split(",") if t.strip()]
-
-    parity_m = re.search(r"^fullParity:\s*\[([^\]]*)\]\s*$", registry_text, re.M)
-    if parity_m:
-        full_parity = [t.strip() for t in parity_m.group(1).split(",") if t.strip()]
-    else:
-        full_parity = []
-
-    existing_ids = set(re.findall(r"^  - id:\s*(\S+)\s*$", registry_text, re.M))
-    return targets, full_parity, existing_ids
 
 
 def compare_versions(a, b):
@@ -511,7 +497,7 @@ def record_tickets(registry_text, assignments, targets):
     out, i = [], 0
     order = {t: n for n, t in enumerate(targets)}
     while i < len(lines):
-        m = re.match(r"^  - id: (\S+)$", lines[i])
+        m = FEATURE_ID.fullmatch(lines[i])
         if not m or m.group(1) not in assignments:
             out.append(lines[i])
             i += 1
@@ -753,6 +739,13 @@ class Tasks:
                 found[ticket_id] = (ticket_id, item.get("status"), item.get("title"))
         return list(found.values())
 
+    def ticket_dependencies(self, ticket_id):
+        res = self.run(["ticket", "show", ticket_id])
+        items = res.get("items") or []
+        if res.get("outcome") != "OK" or len(items) != 1 or items[0].get("ticketId") != ticket_id:
+            return None
+        return (items[0].get("record") or {}).get("dependencies")
+
     def is_intake_ticket(self, ticket_id):
         res = self.run(["ticket", "show", ticket_id])
         items = res.get("items") or [{}]
@@ -781,6 +774,18 @@ class Tasks:
 
 
 def ensure_one_ticket(tasks, key, payload, log):
+    """Check the persisted dependency, including replays and races with ensure."""
+    result = _resolve_ticket(tasks, key, payload, log)
+    required = payload.get("dependencies")
+    if result and required:
+        stored = tasks.ticket_dependencies(result["fullTicketId"])
+        if not isinstance(stored, list) or any(dep not in stored for dep in required):
+            log(f"HOLD {key}: cannot verify the requested server dependency")
+            return None
+    return result
+
+
+def _resolve_ticket(tasks, key, payload, log):
     """Ensure one ticket, preferring `ticket ensure` with idempotent create fallback.
 
     Returns dict `{fullTicketId, shortId, method, reused}` or `None` if held.
@@ -943,30 +948,16 @@ def sync_feature_matrix(tasks_dir, registry_root, tasks_binary="corvint-tasks"):
 
 def publish_entry(path, expected, entry):
     """Publish a complete entry atomically after every ticket is accounted for."""
-    updated = append_feature_entry(expected, entry)
-    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
-        staged = pathlib.Path(directory) / path.name
-        staged.write_text(updated)
-        staged.chmod(path.stat().st_mode)
-        # Renaming changes the file inode. Cooperating writers lock its stable parent.
-        directory_fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            fcntl.flock(directory_fd, fcntl.LOCK_EX)
-            if path.read_text() != expected:
-                raise RuntimeError("feature registry changed during intake; rerun with the same arguments")
-            staged.replace(path)
-        finally:
-            os.close(directory_fd)
+    replace_registry(path, expected, append_feature_entry(expected, entry))
 
 
-def apply_plan(plan, registry_path, tasks, log, tasks_dir=None, registry_root=None):
+def apply_plan(plan, registry_path, tasks, log, *, registry_text, tasks_dir=None, registry_root=None):
     """Ensure tickets before publishing so an interrupted run can retry by key."""
     feature = plan["feature"]
     fid = feature["id"]
     targets = plan["targets"]
-    registry_text = registry_path.read_text()
-    if fid in parse_registry_meta(registry_text)[2]:
-        raise ValueError(f"duplicate feature id {fid!r}: already in testing/features.yaml")
+    if registry_path.read_text() != registry_text:
+        raise RuntimeError("feature registry changed after planning; retry intake")
     server_full_id = None
     surface_assignments = {}
     held = []
@@ -1154,7 +1145,8 @@ def main(argv=None, tasks=None):
 
     log = (lambda msg: print(msg, file=sys.stderr)) if args.json_out else print
     client = tasks if tasks is not None else Tasks(args.tasks_dir)
-    result = apply_plan(plan, registry_path, client, log, tasks_dir=args.tasks_dir, registry_root=ROOT)
+    result = apply_plan(plan, registry_path, client, log, registry_text=registry_text,
+                        tasks_dir=args.tasks_dir, registry_root=ROOT)
     if args.json_out:
         print(json.dumps(result, indent=2))
     else:

@@ -81,9 +81,13 @@ var distributionChannels = map[string]bool{
 }
 
 var (
-	ticketRE        = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
-	releaseRE       = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
-	ownerDecisionRE = regexp.MustCompile(`\(owner [0-9]{4}-[0-9]{2}-[0-9]{2}\)`)
+	registryListKeyRE = regexp.MustCompile(`^(targets|fullParity)[ \t]*:`)
+	registryListRE    = regexp.MustCompile(`^(targets|fullParity):[ \t]+(\[[ \t]*(?:[a-z0-9]+(?:[ \t]*,[ \t]*[a-z0-9]+)*)?[ \t]*\])(?:[ \t]+#.*)?$`)
+	registryIDKeyRE   = regexp.MustCompile(`^-[ \t]+id[ \t]*:`)
+	registryIDRE      = regexp.MustCompile(`^  - id:[ \t]+([a-z0-9]+(?:-[a-z0-9]+)*)(?:[ \t]+#.*)?$`)
+	ticketRE          = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
+	releaseRE         = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
+	ownerDecisionRE   = regexp.MustCompile(`\(owner [0-9]{4}-[0-9]{2}-[0-9]{2}\)`)
 )
 
 type feature struct {
@@ -1210,17 +1214,19 @@ func parseRegistryWithMeta(path string) (targets, fullParity []string, features 
 				continue
 			}
 		}
-		if indent == 0 && strings.HasPrefix(trimmed, "fullParity:") {
-			if fullParity != nil {
-				return nil, nil, nil, fmt.Errorf("registry has more than one fullParity list")
+		if key := registryListKeyRE.FindStringSubmatch(trimmed); key != nil {
+			fields := registryListRE.FindStringSubmatch(line)
+			if fields == nil {
+				return nil, nil, nil, fmt.Errorf("registry %s must be a one-line flow list [surface, ...], got %q", key[1], line)
 			}
-			value := stripComment(trimmed[len("fullParity:"):])
-			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
-				return nil, nil, nil, fmt.Errorf("registry fullParity must be a one-line flow list `[surface, ...]`, got %q", value)
+			list := &targets
+			if key[1] == "fullParity" {
+				list = &fullParity
 			}
-			if fullParity = parseFlowList(value); fullParity == nil {
-				fullParity = []string{}
+			if *list != nil {
+				return nil, nil, nil, fmt.Errorf("registry has more than one %s list", key[1])
 			}
+			*list = append([]string{}, parseFlowList(fields[2])...)
 			continue
 		}
 		if strings.HasPrefix(trimmed, "schemaVersion:") {
@@ -1232,15 +1238,15 @@ func parseRegistryWithMeta(path string) (targets, fullParity []string, features 
 			schemaVersion = parsed
 			continue
 		}
-		if targets == nil && strings.HasPrefix(trimmed, "targets:") {
-			targets = parseFlowList(trimmed[len("targets:"):])
-			continue
-		}
-		if strings.HasPrefix(trimmed, "- id:") {
+		if registryIDKeyRE.MatchString(trimmed) {
 			if ferr := flush(); ferr != nil {
 				return nil, nil, nil, ferr
 			}
-			cur = &feature{id: strings.TrimSpace(trimmed[len("- id:"):])}
+			match := registryIDRE.FindStringSubmatch(line)
+			if match == nil {
+				return nil, nil, nil, fmt.Errorf("missing required field(s): id or invalid id declaration %q", line)
+			}
+			cur = &feature{id: match[1]}
 			continue
 		}
 		if cur != nil && strings.HasPrefix(trimmed, "area:") {
@@ -1421,13 +1427,25 @@ func sortedKeys(m map[string]string) []string {
 // start or after whitespace, outside a leading quoted scalar.
 func stripComment(value string) string {
 	value = strings.TrimSpace(value)
-	start := 0
+	var quote byte
 	if len(value) > 0 && (value[0] == '"' || value[0] == '\'') {
-		if end := strings.IndexByte(value[1:], value[0]); end >= 0 {
-			start = end + 2
-		}
+		quote = value[0]
 	}
-	for i := start; i < len(value); i++ {
+	for i := 0; i < len(value); i++ {
+		if quote != 0 {
+			if i == 0 {
+				continue
+			}
+			switch {
+			case quote == '"' && value[i] == '\\':
+				i++
+			case quote == '\'' && value[i] == '\'' && i+1 < len(value) && value[i+1] == '\'':
+				i++
+			case value[i] == quote:
+				quote = 0
+			}
+			continue
+		}
 		if value[i] == '#' && (i == 0 || value[i-1] == ' ' || value[i-1] == '\t') {
 			return strings.TrimSpace(value[:i])
 		}
@@ -1435,9 +1453,15 @@ func stripComment(value string) string {
 	return value
 }
 
-// unquote strips one pair of matching surrounding quotes.
+// unquote decodes the JSON-style strings emitted by intake and YAML doubled apostrophes.
 func unquote(value string) string {
-	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+	if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
+		return strings.ReplaceAll(value[1:len(value)-1], "''", "'")
+	}
+	if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+		if decoded, err := strconv.Unquote(value); err == nil {
+			return decoded
+		}
 		return value[1 : len(value)-1]
 	}
 	return value

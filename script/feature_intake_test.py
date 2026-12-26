@@ -62,6 +62,7 @@ class FakeTasks:
         self.release_shows = []
         self.release_adds = []
         self._by_key = {}
+        self.dependencies = {}
         self._seq = 9000
 
     def _next_id(self):
@@ -79,10 +80,14 @@ class FakeTasks:
         reused = key in self._by_key
         if not reused:
             self._by_key[key] = self._next_id()
+            self.dependencies[self._by_key[key]] = payload["dependencies"]
         return {
             "outcome": "OK",
             "items": [{"ticketId": self._by_key[key], "status": "EXISTING" if reused else "CREATED"}],
         }
+
+    def ticket_dependencies(self, ticket_id):
+        return self.dependencies.get(ticket_id, [])
 
     def tickets_with_key(self, key):
         if key in self.existing:
@@ -105,6 +110,7 @@ class FakeTasks:
             if line.startswith("Ledger key: "):
                 key = line.split("Ledger key: ", 1)[1].strip()
                 self._by_key[key] = tid
+                self.dependencies[tid] = payload["dependencies"]
                 self.existing[key] = [(tid, "OPEN", payload["title"])]
                 break
         return {"outcome": "OK", "items": [{"ticketId": tid}]}
@@ -313,6 +319,45 @@ class YamlAndCliTest(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err):
             code = fi.main(argv, tasks=tasks)
         return code, out.getvalue(), err.getvalue()
+
+    def test_comment_cannot_hide_parity_or_duplicate_id(self):
+        args = ["--id", "example", "--area", "manage", "--summary", "Demo.", "--apply"]
+        for comment in ("", " # policy", " # only parity"):
+            text = REGISTRY.replace("windows]", "windows]" + comment).replace(
+                "existing-feature", "existing-feature" + comment)
+            if comment == " # only parity":
+                text = text.replace("windows]" + comment, "windows]", 1)
+            self.reg.write_text(text)
+            tasks = FakeTasks()
+            code, _, err = self.run_cli(args + ["--exclude", "macos=Deferred"], tasks)
+            self.assertEqual(code, 2)
+            self.assertIn("owner decision", err)
+            code, _, err = self.run_cli(["--id", "existing-feature", *args[2:]], tasks)
+            self.assertEqual(code, 2)
+            self.assertIn("duplicate feature id", err)
+            self.assertEqual(self.reg.read_text(), text)
+            self.assertFalse(tasks.ensures)
+
+    def test_malformed_registry_metadata_rejected(self):
+        base = REGISTRY.replace("fullParity: [web, macos, windows]", "")
+        for bad in ("fullParity: web", "fullParity: [web,,windows]", "fullParity: [web]junk",
+                    "fullParity: [bogus]", "fullParity: [web, web]", "fullParity: [server]",
+                    "targets: [web]", "  - id: existing-feature extra"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                fi.parse_registry_meta(base + bad)
+
+    def test_partial_retry_with_new_server_dependency_held(self):
+        args = ["--id", "demo", "--area", "photo-backup", "--summary", "Demo.", "--apply", "--json"]
+        for supports in (True, False):
+            tasks = FakeTasks(supports_ensure=supports)
+            with mock.patch.object(fi, "publish_entry", side_effect=InterruptedError):
+                with self.assertRaises(InterruptedError):
+                    self.run_cli(args, tasks)
+            code, out, err = self.run_cli(args + ["--include", "server"], tasks)
+            self.assertEqual(code, 1, err)
+            self.assertTrue(json.loads(out)["held"])
+            self.assertEqual(self.reg.read_text(), REGISTRY)
+            self.mock_sync.assert_not_called()
 
     def test_dry_run_does_not_modify_registry_or_call_tasks(self):
         tasks = FakeTasks()
