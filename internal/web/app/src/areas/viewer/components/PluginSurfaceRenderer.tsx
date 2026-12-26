@@ -34,16 +34,25 @@ function badgeClassForTone(tone?: string): string {
 interface PluginSurfaceProps {
   surface: PluginSurfaceDescriptor;
   query?: string;
+  mediaID?: string;
+  entityID?: string;
   showWorkflowLink?: boolean;
   pageHeading?: string;
 }
 export function PluginSurfaceRenderer(props: PluginSurfaceProps) {
   const { pluginID, surfaceID } = props.surface;
-  return <SurfaceContent key={JSON.stringify([pluginID, surfaceID])} {...props} />;
+  return (
+    <SurfaceContent
+      key={JSON.stringify([pluginID, surfaceID, props.mediaID ?? "", props.entityID ?? ""])}
+      {...props}
+    />
+  );
 }
 function SurfaceContent({
   surface,
   query = "",
+  mediaID,
+  entityID,
   showWorkflowLink = false,
   pageHeading,
 }: PluginSurfaceProps) {
@@ -113,6 +122,8 @@ function SurfaceContent({
         surfaceID: surface.surfaceID,
         query: query || undefined,
         filter: activeFilter || undefined,
+        mediaID: mediaID || undefined,
+        entityID: entityID || undefined,
         locale,
       });
       if (request === revision.current) setData(resp);
@@ -124,7 +135,7 @@ function SurfaceContent({
     } finally {
       if (request === revision.current) setLoading(false);
     }
-  }, [surface.pluginID, surface.surfaceID, query, activeFilter, locale]);
+  }, [surface.pluginID, surface.surfaceID, query, activeFilter, mediaID, entityID, locale]);
 
   const refreshCurrent = useRef<typeof runQuery | null>(null);
   const region = useRef<HTMLElement>(null);
@@ -169,6 +180,8 @@ function SurfaceContent({
         pluginID: surface.pluginID,
         surfaceID: surface.surfaceID,
         actionID,
+        mediaID: mediaID || undefined,
+        entityID: entityID || undefined,
         payload,
         note: note?.trim() || undefined,
         locale,

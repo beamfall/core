@@ -113,6 +113,71 @@ func (r *FormatterRegistry) Register(f Formatter) error {
 	return nil
 }
 
+// ReplacePrefix atomically replaces every custom formatter whose slug starts
+// with prefix with formatters. An empty formatters slice removes all custom
+// formatters under prefix. Validation runs before any mutation so a rejected
+// reload leaves the registry untouched.
+func (r *FormatterRegistry) ReplacePrefix(prefix string, formatters []Formatter) error {
+	if r == nil {
+		return errors.New("webhook formatter registry must be non-nil")
+	}
+	normPrefix := strings.ToLower(strings.TrimSpace(prefix))
+	if normPrefix == "" {
+		return errors.New("webhook formatter prefix is required")
+	}
+	validated := make([]struct {
+		id Format
+		f  Formatter
+	}, 0, len(formatters))
+	seen := make(map[Format]struct{}, len(formatters))
+	for _, f := range formatters {
+		if f == nil {
+			return errors.New("webhook formatter must be non-nil")
+		}
+		raw := strings.TrimSpace(string(f.Format()))
+		if !validCustomFormatSlug(raw) {
+			return fmt.Errorf("invalid webhook format slug %q", f.Format())
+		}
+		if !strings.HasPrefix(raw, normPrefix) {
+			return fmt.Errorf("webhook format %q does not match prefix %q", raw, normPrefix)
+		}
+		id := Format(raw)
+		if _, builtin := ParseFormat(raw); builtin {
+			return fmt.Errorf("cannot override built-in webhook format %q", id)
+		}
+		if _, dup := seen[id]; dup {
+			return fmt.Errorf("duplicate webhook format %q", id)
+		}
+		seen[id] = struct{}{}
+		validated = append(validated, struct {
+			id Format
+			f  Formatter
+		}{id: id, f: f})
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.formatters == nil {
+		r.formatters = map[Format]Formatter{}
+	}
+	for id := range r.formatters {
+		if strings.HasPrefix(string(id), normPrefix) {
+			delete(r.formatters, id)
+		}
+	}
+	kept := r.order[:0]
+	for _, id := range r.order {
+		if !strings.HasPrefix(string(id), normPrefix) {
+			kept = append(kept, id)
+		}
+	}
+	r.order = kept
+	for _, entry := range validated {
+		r.formatters[entry.id] = entry.f
+		r.order = append(r.order, entry.id)
+	}
+	return nil
+}
+
 // Lookup finds a custom formatter by Format. A nil registry answers false.
 func (r *FormatterRegistry) Lookup(f Format) (Formatter, bool) {
 	if r == nil {

@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -241,5 +242,71 @@ func TestResolvedThemeAppliesPresetAndAccent(t *testing.T) {
 	alone := resolvedThemeWire(t, handler, authorizeViewer)
 	if len(alone.Layers) != 1 || alone.Layers[0] != authored {
 		t.Fatalf("selected resolved = %+v", alone)
+	}
+}
+
+func TestPluginSkinsInThemesResolutionAndReadOnly(t *testing.T) {
+	handler := newTestHandlerWithStore(storetest.Open(t))
+	skinDoc := `{"schema_version":3,"name":"Sunset","color_overrides":{"dark":{"bg-root":"#101018","accent":"#ff8c42"}}}`
+	handler.SetPluginSkinSource(func(_ context.Context) ([]PluginSkinEntry, error) {
+		return []PluginSkinEntry{
+			{ID: "bfp:demo.pack:sunset", Document: skinDoc},
+			{ID: "bfp:demo.pack:broken", Document: `{"schema_version":3,"color_overrides":{"dark":{"bogus":"#ff0000"}}}`},
+		}, nil
+	})
+
+	// List includes valid plugin skin and skips broken skin gracefully.
+	data, errs := post(t, handler, `{"query":"query { themes { themeID document selected repairs { role } } }"}`, authorizeViewer)
+	if len(errs) != 0 {
+		t.Fatalf("themes errors = %#v", errs)
+	}
+	var list []ThemeInfo
+	mustUnmarshal(t, data["themes"], &list)
+	if len(list) != 1 || list[0].ThemeID != "bfp:demo.pack:sunset" || list[0].Selected {
+		t.Fatalf("themes = %+v, want unselected valid bfp skin only", list)
+	}
+
+	// Selecting the plugin skin via theme.preset applies it in resolvedTheme and marks it selected in themes.
+	setClientPrefWire(t, handler, authorizeViewer, "theme.preset", "bfp:demo.pack:sunset")
+	resolved := resolvedThemeWire(t, handler, authorizeViewer)
+	if resolved.ThemeID != "" || len(resolved.Layers) != 1 || resolved.Layers[0] != skinDoc {
+		t.Fatalf("resolved with bfp skin = %+v", resolved)
+	}
+	if got := resolvedRoles(t, resolved, "dark")["accent"]; got != "#ff8c42" {
+		t.Fatalf("dark accent = %q, want #ff8c42", got)
+	}
+	data, errs = post(t, handler, `{"query":"query { themes { themeID selected } }"}`, authorizeViewer)
+	if len(errs) != 0 {
+		t.Fatalf("themes errors = %#v", errs)
+	}
+	mustUnmarshal(t, data["themes"], &list)
+	if len(list) != 1 || !list[0].Selected {
+		t.Fatalf("expected bfp skin selected=true, got %+v", list)
+	}
+
+	// A custom theme replaces the plugin skin selection.
+	created, errs := saveThemeWire(t, handler, authorizeViewer, "", `{"schema_version":3,"seeds":{"accent":"#4f8cff"}}`)
+	if len(errs) != 0 {
+		t.Fatalf("saveTheme errors = %#v", errs)
+	}
+	setClientPrefWire(t, handler, authorizeViewer, store.ThemeSelectedPrefKey, created.ThemeID)
+	data, errs = post(t, handler, `{"query":"query { themes { themeID selected } }"}`, authorizeViewer)
+	if len(errs) != 0 {
+		t.Fatalf("themes errors = %#v", errs)
+	}
+	mustUnmarshal(t, data["themes"], &list)
+	for _, item := range list {
+		if item.ThemeID == "bfp:demo.pack:sunset" && item.Selected {
+			t.Fatalf("plugin skin should not be selected when custom theme is active: %+v", list)
+		}
+	}
+
+	// Plugin skins are strictly read-only.
+	if _, errs := saveThemeWire(t, handler, authorizeViewer, "bfp:demo.pack:sunset", skinDoc); len(errs) == 0 || errs[0].Message != "plugin skins are read-only" {
+		t.Fatalf("saveTheme on bfp skin errors = %#v", errs)
+	}
+	deleteBody := themeGraphBody(t, `mutation D($themeID: String!) { deleteTheme(themeID: $themeID) }`, map[string]any{"themeID": "bfp:demo.pack:sunset"})
+	if _, errs := post(t, handler, deleteBody, authorizeViewer); len(errs) == 0 || errs[0].Message != "plugin skins are read-only" {
+		t.Fatalf("deleteTheme on bfp skin errors = %#v", errs)
 	}
 }

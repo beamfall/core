@@ -46,6 +46,7 @@ import { useRegister } from "@/lib/register";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import {
   isAccent,
+  isPluginSkinId,
   type SavedTheme,
   SCHEME_PREFERENCES,
   type SchemePreference,
@@ -200,18 +201,33 @@ export function ProfileSettingsPage() {
     [load],
   );
 
-  // The theme is a preset (theme.preset) or one of the Profile's saved themes (theme.selected,
-  // which wins over the preset while set); the choice is the preset id or SAVED_PREFIX + its ID.
-  const themeChoice = savedTheme ? SAVED_PREFIX + savedTheme.id : preset;
+  // The theme is a preset or bfp: plugin skin (theme.preset), or one of the Profile's saved themes
+  // (theme.selected, which wins over the preset while set). Only user-saved themes carry
+  // SAVED_PREFIX; plugin skins are always preset-backed choices.
+  const themeChoice =
+    savedTheme && !isPluginSkinId(savedTheme.id) ? SAVED_PREFIX + savedTheme.id : preset;
   const showTheme = (choice: string) => {
     const theme = savedThemeFor(choice, savedThemes, savedTheme);
-    if (theme) setSavedTheme(theme);
-    else setPreset(choice);
+    if (theme) {
+      setSavedTheme(theme);
+      return;
+    }
+    const skin = pluginSkinFor(choice, savedThemes, savedTheme);
+    if (skin) {
+      setPreset(skin.id);
+      setSavedTheme(skin);
+      return;
+    }
+    setPreset(choice);
   };
   // A preset clears theme.selected only when it replaces a saved theme, so it stays one write.
   const writeTheme = async (choice: string, previous: string): Promise<boolean> => {
     if (choice.startsWith(SAVED_PREFIX)) {
       return persist(PREF_KEYS.themeSelected, choice.slice(SAVED_PREFIX.length), {});
+    }
+    if (isPluginSkinId(choice)) {
+      if (!(await persist(PREF_KEYS.themePreset, choice, {}))) return false;
+      return previous.startsWith(SAVED_PREFIX) ? persist(PREF_KEYS.themeSelected, "", {}) : true;
     }
     if (!(await persist(PREF_KEYS.themePreset, choice, {}))) return false;
     return previous.startsWith(SAVED_PREFIX) ? persist(PREF_KEYS.themeSelected, "", {}) : true;
@@ -327,6 +343,11 @@ export function ProfileSettingsPage() {
                     {THEME_PRESETS.map((p) => (
                       <SelectItem key={p.id} value={p.id}>
                         {t(p.nameKey as StringKey)}
+                      </SelectItem>
+                    ))}
+                    {pluginSkinChoices(savedThemes, savedTheme).map((choice) => (
+                      <SelectItem key={choice} value={choice}>
+                        {themeLabel(choice, savedThemes, savedTheme, t)}
                       </SelectItem>
                     ))}
                     {savedThemeChoices(savedThemes, savedTheme).map((choice) => (
@@ -949,22 +970,45 @@ function savedThemeFor(choice: string, list: ProfileTheme[], shown: SavedTheme |
   return shown?.id === id ? shown : null;
 }
 
-/** The saved-theme choices: the Profile's list, plus the one on screen if the list lacks it. */
+/** The bfp: plugin skin a theme choice names: from the server list, else the one on screen. */
+function pluginSkinFor(choice: string, list: ProfileTheme[], shown: SavedTheme | null) {
+  if (!isPluginSkinId(choice)) return null;
+  const listed = list.find((theme) => theme.themeID === choice);
+  if (listed) return { id: choice, document: listed.document };
+  return shown?.id === choice ? shown : null;
+}
+
+/** The bfp: plugin-skin choices: preset-backed IDs, never prefixed with SAVED_PREFIX. */
+function pluginSkinChoices(list: ProfileTheme[], shown: SavedTheme | null): string[] {
+  const choices = list
+    .filter((theme) => isPluginSkinId(theme.themeID))
+    .map((theme) => theme.themeID);
+  if (shown && isPluginSkinId(shown.id) && !choices.includes(shown.id)) {
+    choices.push(shown.id);
+  }
+  return choices;
+}
+
+/** The saved-theme choices: the Profile's own saved list (excluding bfp: plugin skins). */
 function savedThemeChoices(list: ProfileTheme[], shown: SavedTheme | null): string[] {
-  const choices = list.map((theme) => SAVED_PREFIX + theme.themeID);
-  if (shown && !list.some((theme) => theme.themeID === shown.id)) {
+  const choices = list
+    .filter((theme) => !isPluginSkinId(theme.themeID))
+    .map((theme) => SAVED_PREFIX + theme.themeID);
+  if (shown && !isPluginSkinId(shown.id) && !list.some((theme) => theme.themeID === shown.id)) {
     choices.push(SAVED_PREFIX + shown.id);
   }
   return choices;
 }
 
-/** A theme choice's name: the preset's, or the saved theme's own name, else its place in line. */
+/** A theme choice's name: plugin skin, preset, or saved theme's own name. */
 function themeLabel(
   choice: string,
   list: ProfileTheme[],
   shown: SavedTheme | null,
   t: ReturnType<typeof useT>,
 ): string {
+  const skin = pluginSkinFor(choice, list, shown);
+  if (skin) return savedThemeName(skin.document) || skin.id;
   const theme = savedThemeFor(choice, list, shown);
   if (!theme) return t(presetLabel(choice));
   const position = savedThemeChoices(list, shown).indexOf(choice) + 1;

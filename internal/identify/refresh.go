@@ -45,8 +45,10 @@ func (s *Service) Refresh(ctx context.Context, mediaID store.MediaID) error {
 	if !found || record.CandidateID == "" {
 		return ErrNothingToRefresh
 	}
-	if _, _, err := s.spec(record.PluginID, record.ScraperID); err != nil {
-		return fmt.Errorf("%w: %w", ErrScraperUnavailable, err)
+	if !s.usesCustomMetadata(record.PluginID, record.ScraperID) {
+		if _, _, err := s.spec(record.PluginID, record.ScraperID); err != nil {
+			return fmt.Errorf("%w: %w", ErrScraperUnavailable, err)
+		}
 	}
 	return s.apply(ctx, mediaID, record.PluginID, record.ScraperID, record.CandidateID, store.MediaMetadata{})
 }

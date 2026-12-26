@@ -7,6 +7,7 @@ import (
 
 	"github.com/beamfall/core/internal/pluginsurface"
 	sdk "github.com/beamfall/plugin-sdk"
+	"github.com/beamfall/plugin-sdk/wasmguest/abiv1"
 )
 
 const (
@@ -15,40 +16,58 @@ const (
 
 	// MaxSubtitleDownloadBytes bounds downloaded subtitle text returned by a WASM addon.
 	MaxSubtitleDownloadBytes = 2 << 20
+	// MaxSidecarBytes bounds sidecar input/output payloads exchanged via OpWriteSidecar.
+	MaxSidecarBytes = 2 << 20
 
-	OpParseFilename       = "parse_filename"
-	OpParseFilenameBatch  = "parse_filename_batch"
-	OpScoreCandidate      = "score_candidate"
-	OpScoreCandidateBatch = "score_candidate_batch"
-	OpRunAction           = "run_action"
-	OpFormatWebhook       = "format_webhook"
-	OpSurfaceQuery        = "surface_query"
-	OpSurfaceAction       = "surface_action"
-	OpHandleExtension     = "handle_extension"
-	OpSubtitleSearch      = "subtitle_search"
-	OpSubtitleDownload    = "subtitle_download"
-	OpRunScheduledTask    = "run_scheduled_task"
-	OpOnEvent             = "on_event"
-	OpMetadataSearch      = "metadata_search"
-	OpMetadataFetch       = "metadata_fetch"
+	OpParseFilename        = "parse_filename"
+	OpParseFilenameBatch   = "parse_filename_batch"
+	OpScoreCandidate       = "score_candidate"
+	OpScoreCandidateBatch  = "score_candidate_batch"
+	OpRunAction            = "run_action"
+	OpFormatWebhook        = "format_webhook"
+	OpSurfaceQuery         = "surface_query"
+	OpSurfaceAction        = "surface_action"
+	OpHandleExtension      = "handle_extension"
+	OpSubtitleSearch       = "subtitle_search"
+	OpSubtitleDownload     = "subtitle_download"
+	OpRunScheduledTask     = "run_scheduled_task"
+	OpOnEvent              = "on_event"
+	OpMetadataSearch       = "metadata_search"
+	OpMetadataFetch        = "metadata_fetch"
+	OpWriteSidecar         = "write_sidecar"
+	OpValidateLibrarySetup = "validate_library_setup"
+	OpApplyLibrarySetup    = "apply_library_setup"
+	OpLiveLineup           = "live_lineup"
+	OpLiveSchedule         = "live_schedule"
+	OpLiveResolve          = "live_resolve"
+	OpScrobbleSubmit       = "scrobble_submit"
+	OpImportItems          = "import_items"
 )
 
 var operationCapabilities = map[string]string{
-	OpParseFilename:       "parser",
-	OpParseFilenameBatch:  "parser",
-	OpScoreCandidate:      "scorer",
-	OpScoreCandidateBatch: "scorer",
-	OpRunAction:           "action",
-	OpFormatWebhook:       "webhook",
-	OpSurfaceQuery:        "surface",
-	OpSurfaceAction:       "surface",
-	OpHandleExtension:     "extension",
-	OpSubtitleSearch:      "subtitle",
-	OpSubtitleDownload:    "subtitle",
-	OpRunScheduledTask:    "schedule",
-	OpOnEvent:             "event",
-	OpMetadataSearch:      "metadata",
-	OpMetadataFetch:       "metadata",
+	OpParseFilename:        "parser",
+	OpParseFilenameBatch:   "parser",
+	OpScoreCandidate:       "scorer",
+	OpScoreCandidateBatch:  "scorer",
+	OpRunAction:            "action",
+	OpFormatWebhook:        "webhook",
+	OpSurfaceQuery:         "surface",
+	OpSurfaceAction:        "surface",
+	OpHandleExtension:      "extension",
+	OpSubtitleSearch:       "subtitle",
+	OpSubtitleDownload:     "subtitle",
+	OpRunScheduledTask:     "schedule",
+	OpOnEvent:              "event",
+	OpMetadataSearch:       "metadata",
+	OpMetadataFetch:        "metadata",
+	OpWriteSidecar:         "write-metadata",
+	OpValidateLibrarySetup: "library-setup",
+	OpApplyLibrarySetup:    "library-setup",
+	OpLiveLineup:           "live-source",
+	OpLiveSchedule:         "live-source",
+	OpLiveResolve:          "live-source",
+	OpScrobbleSubmit:       "scrobble",
+	OpImportItems:          "importer",
 }
 
 // CapabilityForOperation returns the .bfp manifest capability required to
@@ -292,3 +311,40 @@ type MetadataFetchResponse struct {
 	Fields      []CatalogMetadataField `json:"fields,omitempty"`
 	Tags        []string               `json:"tags,omitempty"`
 }
+
+// The eight ABI v1 operations added in plugin-sdk v0.7.14 alias the canonical
+// wasmguest/abiv1 wire types directly so host and guest cannot drift.
+
+type WriteSidecarRequest = abiv1.WriteSidecarRequest
+type WriteSidecarResponse = abiv1.WriteSidecarResponse
+
+type LibrarySetupHeader = abiv1.LibrarySetupHeader
+type LibrarySetupValue = abiv1.LibrarySetupValue
+type LibrarySetupInput = abiv1.LibrarySetupInput
+type LibrarySetupRefusal = abiv1.LibrarySetupRefusal
+type ValidateLibrarySetupRequest = abiv1.ValidateLibrarySetupRequest
+type ValidateLibrarySetupResponse = abiv1.ValidateLibrarySetupResponse
+type ApplyLibrarySetupRequest = abiv1.ApplyLibrarySetupRequest
+type ApplyLibrarySetupResponse = abiv1.ApplyLibrarySetupResponse
+
+type LiveSource = abiv1.LiveSource
+type LiveLineupRequest = abiv1.LiveLineupRequest
+type LiveLineupResponse = abiv1.LiveLineupResponse
+type ScheduleWindow = abiv1.ScheduleWindow
+type ScheduleSlot = abiv1.ScheduleSlot
+type LiveScheduleRequest = abiv1.LiveScheduleRequest
+type LiveScheduleResponse = abiv1.LiveScheduleResponse
+type OriginHeader = abiv1.OriginHeader
+type LiveOrigin = abiv1.LiveOrigin
+type LiveResolveRequest = abiv1.LiveResolveRequest
+type LiveResolveResponse = abiv1.LiveResolveResponse
+
+type ScrobbleExternalID = abiv1.ScrobbleExternalID
+type ScrobbleMusicMetadata = abiv1.ScrobbleMusicMetadata
+type ScrobbleWatchedEvent = abiv1.ScrobbleWatchedEvent
+type ScrobbleSubmitRequest = abiv1.ScrobbleSubmitRequest
+type ScrobbleSubmitResponse = abiv1.ScrobbleSubmitResponse
+
+type ImportItemsRequest = abiv1.ImportItemsRequest
+type ImportedItem = abiv1.ImportedItem
+type ImportItemsResponse = abiv1.ImportItemsResponse

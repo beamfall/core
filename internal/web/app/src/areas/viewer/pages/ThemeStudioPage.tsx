@@ -30,15 +30,18 @@ import {
   fetchThemes,
   type ServerThemeInfo,
   saveTheme,
+  setClientPref,
   type ThemeInfo,
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import { useRegister } from "@/lib/register";
 import {
   isThemeRejection,
   type ResolvedTheme,
   THEME_SCHEMES,
   type ThemeRepair,
 } from "@/lib/theme/resolver";
+import { isPluginSkinId, THEME_PREF_KEYS } from "@/lib/theme/runtime";
 import {
   clampName,
   isEditable,
@@ -100,6 +103,10 @@ const MOOD_LABELS: Record<Mood, StringKey> = {
 
 const NO_SERVER_LAYER: ServerThemeInfo = { document: "", accentColor: "" };
 
+function isPluginSkin(themeID?: string): boolean {
+  return isPluginSkinId(themeID);
+}
+
 /** The draft being edited: a stored theme (`themeID`) or a new one not yet saved. */
 interface Draft {
   themeID?: string;
@@ -123,6 +130,7 @@ function errorText(err: unknown): string {
 
 export function ThemeStudioPage() {
   const t = useT();
+  const { setPreset, setSavedTheme } = useRegister();
   const [themes, setThemes] = useState<ThemeInfo[] | null>(null);
   const [server, setServer] = useState<ServerThemeInfo>(NO_SERVER_LAYER);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -153,9 +161,12 @@ export function ThemeStudioPage() {
 
   const layers = useMemo(() => serverLayers(server), [server]);
   const resolved = useMemo(() => (draft ? resolveDraft(layers, draft.doc) : null), [layers, draft]);
-  const editable = draft !== null && isEditable(draft.doc);
-  const dirty = draft !== null && serializeThemeDocument(draft.doc) !== draft.saved;
+  const pluginSkin = isPluginSkin(draft?.themeID);
+  const editable = draft !== null && !pluginSkin && isEditable(draft.doc);
+  const dirty = draft !== null && !pluginSkin && serializeThemeDocument(draft.doc) !== draft.saved;
   const rejection = resolved && isThemeRejection(resolved) ? resolved.error : null;
+  const selectedPluginSkin =
+    pluginSkin && Boolean(themes?.find((theme) => theme.themeID === draft?.themeID)?.selected);
 
   const edit = (next: ThemeDocument) => {
     setDraft((current) => (current ? { ...current, doc: next } : current));
@@ -186,8 +197,35 @@ export function ThemeStudioPage() {
     setError("");
   };
 
+  const applyPluginSkin = async () => {
+    const themeID = draft?.themeID;
+    if (!themeID || !isPluginSkin(themeID)) return;
+    const skin = themes?.find((theme) => theme.themeID === themeID);
+    setBusy(true);
+    setError("");
+    try {
+      await setClientPref(THEME_PREF_KEYS.preset, themeID);
+      await setClientPref(THEME_PREF_KEYS.selected, "");
+      if (skin) {
+        setPreset(themeID);
+        setSavedTheme({ id: themeID, document: skin.document });
+      }
+      setThemes((list) =>
+        (list ?? []).map((theme) => ({
+          ...theme,
+          selected: theme.themeID === themeID,
+        })),
+      );
+      setStatus(t("themeStudioApplied"));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const save = async () => {
-    if (!draft || rejection) return;
+    if (!draft || pluginSkin || rejection) return;
     setBusy(true);
     setError("");
     try {
@@ -209,7 +247,7 @@ export function ThemeStudioPage() {
 
   const remove = async () => {
     const themeID = draft?.themeID;
-    if (!themeID) return;
+    if (!themeID || isPluginSkin(themeID)) return;
     setBusy(true);
     setError("");
     try {
@@ -263,37 +301,54 @@ export function ThemeStudioPage() {
                 aria-label={t("themeStudioEditorHeading")}
                 className="flex flex-wrap items-center gap-2"
               >
-                <Button
-                  onClick={() => void save()}
-                  disabled={busy || !editable || !dirty || !!rejection}
-                >
-                  {busy ? t("themeStudioSaving") : t("themeStudioSave")}
-                </Button>
-                {dirty && draft.themeID && (
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      const stored = themes?.find((theme) => theme.themeID === draft.themeID);
-                      if (stored) open(stored);
-                    }}
-                    disabled={busy}
-                  >
-                    {t("themeStudioDiscard")}
-                  </Button>
+                {pluginSkin ? (
+                  <>
+                    <Button
+                      onClick={() => void applyPluginSkin()}
+                      disabled={busy || selectedPluginSkin || !!rejection}
+                    >
+                      {busy ? t("themeStudioApplying") : t("themeStudioApplySkin")}
+                    </Button>
+                    <StatusChip dot={false}>{t("themeStudioPluginBadge")}</StatusChip>
+                    {selectedPluginSkin && (
+                      <StatusChip dot={false}>{t("themeStudioInUse")}</StatusChip>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      onClick={() => void save()}
+                      disabled={busy || !editable || !dirty || !!rejection}
+                    >
+                      {busy ? t("themeStudioSaving") : t("themeStudioSave")}
+                    </Button>
+                    {dirty && draft.themeID && (
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          const stored = themes?.find((theme) => theme.themeID === draft.themeID);
+                          if (stored) open(stored);
+                        }}
+                        disabled={busy}
+                      >
+                        {t("themeStudioDiscard")}
+                      </Button>
+                    )}
+                    <Button variant="outline" onClick={duplicate} disabled={busy || !editable}>
+                      {t("themeStudioDuplicate")}
+                    </Button>
+                    {draft.themeID && (
+                      <ConfirmButton
+                        label={t("themeStudioDelete")}
+                        confirm="themeStudioDeleteConfirm"
+                        onConfirm={remove}
+                        variant="outline"
+                        disabled={busy}
+                      />
+                    )}
+                    {dirty && <StatusChip tone="amber">{t("themeStudioUnsaved")}</StatusChip>}
+                  </>
                 )}
-                <Button variant="outline" onClick={duplicate} disabled={busy || !editable}>
-                  {t("themeStudioDuplicate")}
-                </Button>
-                {draft.themeID && (
-                  <ConfirmButton
-                    label={t("themeStudioDelete")}
-                    confirm="themeStudioDeleteConfirm"
-                    onConfirm={remove}
-                    variant="outline"
-                    disabled={busy}
-                  />
-                )}
-                {dirty && <StatusChip tone="amber">{t("themeStudioUnsaved")}</StatusChip>}
               </section>
               {error && <ErrorLine message={t("themeStudioRejected", { reason: error })} />}
               {rejection && (
@@ -305,7 +360,9 @@ export function ThemeStudioPage() {
               )}
 
               <div className="grid gap-4 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-                {editable ? (
+                {pluginSkin ? (
+                  <p className="text-sm text-muted-foreground">{t("themeStudioPluginReadOnly")}</p>
+                ) : editable ? (
                   <ThemeEditor doc={draft.doc} onChange={edit} />
                 ) : (
                   <p className="text-sm text-muted-foreground">{t("themeStudioLegacy")}</p>
@@ -352,12 +409,13 @@ function ThemeList({
       <ul className="flex flex-col gap-1">
         {themes?.map((theme) => {
           const active = current?.themeID === theme.themeID;
+          const readOnlyPlugin = isPluginSkin(theme.themeID);
           return (
             <li key={theme.themeID}>
               <Button
                 variant={active ? "secondary" : "ghost"}
                 size="sm"
-                className="w-full justify-between"
+                className="w-full justify-between gap-2"
                 aria-current={active ? "true" : undefined}
                 onClick={() => onOpen(theme)}
                 disabled={disabled}
@@ -365,7 +423,12 @@ function ThemeList({
                 <span className="truncate">
                   {themeName(parseThemeDocument(theme.document), t("themeStudioUntitled"))}
                 </span>
-                {theme.selected && <StatusChip dot={false}>{t("themeStudioInUse")}</StatusChip>}
+                <span className="flex shrink-0 items-center gap-1">
+                  {readOnlyPlugin && (
+                    <StatusChip dot={false}>{t("themeStudioPluginBadge")}</StatusChip>
+                  )}
+                  {theme.selected && <StatusChip dot={false}>{t("themeStudioInUse")}</StatusChip>}
+                </span>
               </Button>
             </li>
           );

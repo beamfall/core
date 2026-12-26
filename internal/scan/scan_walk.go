@@ -95,7 +95,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	state.containerResolver, _ = identifier.(ContainerEntityResolver)
 	state.ownerResolver, _ = identifier.(FolderOwnerResolver)
 
-	if len(parsers) > 0 || identifier != nil || len(localExtractors) > 0 || len(metadataHydrators) > 0 {
+	if len(parsers) > 0 || currentDynamicParserLookup() != nil || identifier != nil || len(localExtractors) > 0 || len(metadataHydrators) > 0 {
 		pluginID, err := st.LibraryPluginID(ctx, req.LibraryID)
 		if err != nil {
 			return Result{}, err
@@ -128,7 +128,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 				return Result{}, err
 			}
 			state.familyScope = familyScope
-			state.parser = parsers[pluginID]
+			state.parser = resolveScanParser(parsers, pluginID, req.LibraryID)
 			_, state.folderPosters = state.parser.(folderPosterParser)
 			_, state.parserReadsTags = state.parser.(embeddedTagParser)
 			if tagged, ok := state.parser.(interface{ TagHydrationMarker() string }); ok {

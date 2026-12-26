@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -632,8 +633,19 @@ func resolveWASMGrantScope(ctx context.Context, st *store.Store, pluginID sdk.ID
 	if matched == nil {
 		return store.LibraryFilter{}, "", fmt.Errorf("%w: grant %q not approved for %s", integrationhost.ErrPermissionDenied, strings.Join(kinds, "/"), pid)
 	}
+	return narrowWASMGrantFilter(ctx, st, *matched)
+}
+
+func narrowWASMGrantFilter(ctx context.Context, st *store.Store, matched store.PluginGrantRow) (store.LibraryFilter, store.ProfileID, error) {
 	if matched.AllLibraries {
-		return store.LibraryFilter{AllLibraries: true, Revealed: false}, matched.BoundProfileID, nil
+		if strings.TrimSpace(string(matched.BoundProfileID)) == "" {
+			return store.LibraryFilter{AllLibraries: true, Revealed: false}, "", nil
+		}
+		profileFilter, err := profileUnrevealedFilter(ctx, st, string(matched.BoundProfileID))
+		if err != nil {
+			return store.LibraryFilter{}, "", err
+		}
+		return profileFilter, matched.BoundProfileID, nil
 	}
 	if matched.BoundProfileID == "" {
 		return store.LibraryFilter{}, "", fmt.Errorf("%w: grant %q has no scope binding", integrationhost.ErrPermissionDenied, matched.Kind)
@@ -649,6 +661,27 @@ func resolveWASMGrantScope(ctx context.Context, st *store.Store, pluginID sdk.ID
 	}, matched.BoundProfileID, nil
 }
 
+func resolveWASMCatalogFilter(ctx context.Context, st *store.Store, pluginID sdk.ID, callerProfileID string, kinds ...string) (store.LibraryFilter, store.ProfileID, error) {
+	grantFilter, boundProfile, err := resolveWASMGrantScope(ctx, st, pluginID, kinds...)
+	if err != nil {
+		return store.LibraryFilter{}, "", err
+	}
+	trimmed := store.ProfileID(strings.TrimSpace(callerProfileID))
+	if trimmed == "" {
+		return grantFilter, boundProfile, nil
+	}
+	if boundProfile != "" && boundProfile != trimmed {
+		return store.LibraryFilter{}, "", fmt.Errorf("%w: %s grant is bound to a different profile", integrationhost.ErrPermissionDenied, strings.Join(kinds, "/"))
+	}
+	profileFilter, err := profileUnrevealedFilter(ctx, st, string(trimmed))
+	if err != nil {
+		return store.LibraryFilter{}, "", err
+	}
+	effective := intersectLibraryFilters(grantFilter, profileFilter)
+	effective.ViewerProfileID = trimmed
+	return effective, trimmed, nil
+}
+
 func auditWASMOp(ctx context.Context, st *store.Store, action string, pluginID sdk.ID, profileID store.ProfileID, libraryID store.LibraryID) error {
 	return st.AppendActivity(ctx, store.ActivityEntry{
 		Action:     action,
@@ -660,12 +693,12 @@ func auditWASMOp(ctx context.Context, st *store.Store, action string, pluginID s
 	})
 }
 
-func (a *wasmCatalogAdapter) SearchMedia(ctx context.Context, pluginID sdk.ID, _ string, query string, limit int) ([]wasmrt.CatalogMediaItem, error) {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermReadCatalog)
+func (a *wasmCatalogAdapter) SearchMedia(ctx context.Context, pluginID sdk.ID, callerProfileID string, query string, limit int) ([]wasmrt.CatalogMediaItem, error) {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermReadCatalog)
 	if err != nil {
 		return nil, err
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCatalogRead, pluginID, boundProfile, ""); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCatalogRead, pluginID, auditProfile, ""); err != nil {
 		return nil, err
 	}
 	rows, err := a.st.SearchMedia(ctx, filter, query, limit)
@@ -689,8 +722,8 @@ func (a *wasmCatalogAdapter) SearchMedia(ctx context.Context, pluginID sdk.ID, _
 	return out, nil
 }
 
-func (a *wasmCatalogAdapter) GetMedia(ctx context.Context, pluginID sdk.ID, _ string, mediaID string) (wasmrt.CatalogMediaItem, bool, error) {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermReadCatalog)
+func (a *wasmCatalogAdapter) GetMedia(ctx context.Context, pluginID sdk.ID, callerProfileID string, mediaID string) (wasmrt.CatalogMediaItem, bool, error) {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermReadCatalog)
 	if err != nil {
 		return wasmrt.CatalogMediaItem{}, false, err
 	}
@@ -701,7 +734,7 @@ func (a *wasmCatalogAdapter) GetMedia(ctx context.Context, pluginID sdk.ID, _ st
 		}
 		return wasmrt.CatalogMediaItem{}, false, err
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCatalogRead, pluginID, boundProfile, m.LibraryID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCatalogRead, pluginID, auditProfile, m.LibraryID); err != nil {
 		return wasmrt.CatalogMediaItem{}, false, err
 	}
 	item := wasmrt.CatalogMediaItem{
@@ -737,12 +770,12 @@ func (a *wasmCatalogAdapter) GetMedia(ctx context.Context, pluginID sdk.ID, _ st
 	return item, true, nil
 }
 
-func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID, _ string, mediaIDs []string, fields []wasmrt.CatalogMetadataField) (string, error) {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteMetadata)
+func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID, callerProfileID string, mediaIDs []string, fields []wasmrt.CatalogMetadataField) (string, error) {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermWriteMetadata)
 	if err != nil {
 		return "", err
 	}
-	snapped, err := a.st.SnapshotLibraryWriteFilter(ctx, filter.WithWriteScope(boundProfile, "", 0))
+	snapped, err := a.st.SnapshotLibraryWriteFilter(ctx, filter.WithWriteScope(auditProfile, "", 0))
 	if err != nil {
 		return "", err
 	}
@@ -777,7 +810,7 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 		}
 		storeFields = append(storeFields, mf)
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, boundProfile, libraryID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, auditProfile, libraryID); err != nil {
 		return "", err
 	}
 	batch, err := a.st.BulkEditApplyAll(ctx, ids, storeFields, snapped, time.Now().UTC())
@@ -787,8 +820,8 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 	return batch.ID, nil
 }
 
-func (a *wasmCatalogAdapter) CreateCollection(ctx context.Context, pluginID sdk.ID, _ string, libraryID, name string) (wasmrt.CatalogCollection, error) {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteCollections)
+func (a *wasmCatalogAdapter) CreateCollection(ctx context.Context, pluginID sdk.ID, callerProfileID string, libraryID, name string) (wasmrt.CatalogCollection, error) {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermWriteCollections)
 	if err != nil {
 		return wasmrt.CatalogCollection{}, err
 	}
@@ -797,7 +830,7 @@ func (a *wasmCatalogAdapter) CreateCollection(ctx context.Context, pluginID sdk.
 	if err != nil || !visible {
 		return wasmrt.CatalogCollection{}, integrationhost.ErrTargetNotFound
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCollectionWrite, pluginID, boundProfile, libID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCollectionWrite, pluginID, auditProfile, libID); err != nil {
 		return wasmrt.CatalogCollection{}, err
 	}
 	created, err := a.st.CreateCollection(ctx, store.Collection{LibraryID: libID, Name: name}, time.Now().UTC())
@@ -812,8 +845,8 @@ func (a *wasmCatalogAdapter) CreateCollection(ctx context.Context, pluginID sdk.
 	}, nil
 }
 
-func (a *wasmCatalogAdapter) AddCollectionMedia(ctx context.Context, pluginID sdk.ID, _ string, collectionID string, mediaIDs []string) (wasmrt.CatalogCollection, error) {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteCollections)
+func (a *wasmCatalogAdapter) AddCollectionMedia(ctx context.Context, pluginID sdk.ID, callerProfileID string, collectionID string, mediaIDs []string) (wasmrt.CatalogCollection, error) {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermWriteCollections)
 	if err != nil {
 		return wasmrt.CatalogCollection{}, err
 	}
@@ -837,7 +870,7 @@ func (a *wasmCatalogAdapter) AddCollectionMedia(ctx context.Context, pluginID sd
 		}
 		ids[i] = id
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCollectionWrite, pluginID, boundProfile, col.LibraryID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCollectionWrite, pluginID, auditProfile, col.LibraryID); err != nil {
 		return wasmrt.CatalogCollection{}, err
 	}
 	updated, err := a.st.AddCollectionMedia(ctx, col.ID, ids, filter, time.Now().UTC())
@@ -852,12 +885,12 @@ func (a *wasmCatalogAdapter) AddCollectionMedia(ctx context.Context, pluginID sd
 	}, nil
 }
 
-func (a *wasmCatalogAdapter) SetArtwork(ctx context.Context, pluginID sdk.ID, _ string, mediaID, slot string, image []byte) error {
+func (a *wasmCatalogAdapter) SetArtwork(ctx context.Context, pluginID sdk.ID, callerProfileID string, mediaID, slot string, image []byte) error {
 	artworkWriter := a.deps.getArtwork()
 	if artworkWriter == nil {
 		return fmt.Errorf("%w: artwork writer unavailable", integrationhost.ErrPermissionDenied)
 	}
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteArtwork)
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, integrationhost.PermWriteArtwork)
 	if err != nil {
 		return err
 	}
@@ -865,14 +898,14 @@ func (a *wasmCatalogAdapter) SetArtwork(ctx context.Context, pluginID sdk.ID, _ 
 	if err != nil {
 		return integrationhost.ErrTargetNotFound
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginArtworkWrite, pluginID, boundProfile, m.LibraryID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginArtworkWrite, pluginID, auditProfile, m.LibraryID); err != nil {
 		return err
 	}
 	return artworkWriter.ImportArtwork(store.WithArtworkOwner(ctx, m.LibraryID), m.ID, slot, image)
 }
 
-func (a *wasmCatalogAdapter) WriteMarkers(ctx context.Context, pluginID sdk.ID, _ string, mediaID, method string, markers []wasmrt.CatalogMarker) error {
-	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, "write-markers", integrationhost.PermWriteMetadata)
+func (a *wasmCatalogAdapter) WriteMarkers(ctx context.Context, pluginID sdk.ID, callerProfileID string, mediaID, method string, markers []wasmrt.CatalogMarker) error {
+	filter, auditProfile, err := resolveWASMCatalogFilter(ctx, a.st, pluginID, callerProfileID, "write-markers", integrationhost.PermWriteMetadata)
 	if err != nil {
 		return err
 	}
@@ -896,7 +929,7 @@ func (a *wasmCatalogAdapter) WriteMarkers(ctx context.Context, pluginID sdk.ID, 
 			Method:       method,
 		})
 	}
-	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, boundProfile, m.LibraryID); err != nil {
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, auditProfile, m.LibraryID); err != nil {
 		return err
 	}
 	return a.st.ReplaceDetectedMarkers(ctx, m.ID, method, storeMarkers, filter, time.Now().UTC())
@@ -1059,13 +1092,47 @@ func (c *compositePluginSurfaceService) InvokePluginSurfaceAction(ctx context.Co
 
 // --- Subtitle search provider bridge ---
 
+const (
+	wasmSubtitlePrefix    = "wasm-"
+	wasmWebhookPrefix     = "wasm-"
+	wasmSubtitleMaxSlug   = 64
+	wasmWebhookMaxSlug    = 32
+	wasmSlugHashHexLength = 8
+)
+
+func wasmPrefixedSlug(prefix string, id sdk.ID, maxLen int) string {
+	norm := strings.ToLower(strings.TrimSpace(string(id)))
+	sum := sha256.Sum256([]byte(norm))
+	suffix := "-" + hex.EncodeToString(sum[:])[:wasmSlugHashHexLength]
+	bodyMax := maxLen - len(prefix) - len(suffix)
+	var b strings.Builder
+	b.WriteString(prefix)
+	written := 0
+	for i := 0; i < len(norm) && written < bodyMax; i++ {
+		c := norm[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && written > 0) {
+			b.WriteByte(c)
+			written++
+		}
+	}
+	base := strings.TrimRight(b.String(), "-")
+	if base == "" || base == strings.TrimRight(prefix, "-") {
+		base = prefix + "addon"
+	}
+	return base + suffix
+}
+
+func wasmSubtitleProviderID(id sdk.ID) string {
+	return wasmPrefixedSlug(wasmSubtitlePrefix, id, wasmSubtitleMaxSlug)
+}
+
 type wasmSubtitleProvider struct {
 	host     *wasmrt.Host
 	pluginID sdk.ID
 }
 
 func (p *wasmSubtitleProvider) ID() string {
-	return strings.ToLower(string(p.pluginID))
+	return wasmSubtitleProviderID(p.pluginID)
 }
 
 func (p *wasmSubtitleProvider) Ready(_ context.Context) bool {
@@ -1122,7 +1189,7 @@ func wasmSubtitleProviders(host *wasmrt.Host) []subtitlesearch.ProviderRegistrat
 			origins = []string{"wasm://" + strings.ToLower(string(pluginID))}
 		}
 		out = append(out, subtitlesearch.ProviderRegistration{
-			ID:      strings.ToLower(string(pluginID)),
+			ID:      wasmSubtitleProviderID(pluginID),
 			Origins: origins,
 			New: func(_ subtitlesearch.Egress, _ func(string) (string, error), _ string) subtitlesearch.Provider {
 				return &wasmSubtitleProvider{host: host, pluginID: pluginID}
@@ -1139,7 +1206,7 @@ func wasmSubtitleProviderIDs(host *wasmrt.Host) []string {
 	ids := host.SubtitleProviderIDs()
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, strings.ToLower(string(id)))
+		out = append(out, wasmSubtitleProviderID(id))
 	}
 	return out
 }
@@ -1285,14 +1352,39 @@ func (r *wasmScheduleReconciler) Reconcile(ctx context.Context, now time.Time) e
 // --- Reveal-filtered WASM Event Dispatcher ---
 
 type wasmEventDispatcher struct {
-	host   *wasmrt.Host
-	store  *store.Store
-	logger *slog.Logger
+	host           *wasmrt.Host
+	store          *store.Store
+	sealed         func(store.LibraryID) bool
+	logger         *slog.Logger
+	perCallTimeout time.Duration
 }
 
-// DispatchEvent fans out one Reveal-filtered lifecycle event to every active
-// WASM addon that declared "event" and subscribed to event.
+func (d *wasmEventDispatcher) isLibraryPermitted(ctx context.Context, libraryID store.LibraryID) bool {
+	if libraryID == "" {
+		return true
+	}
+	if d.sealed != nil && d.sealed(libraryID) {
+		return false
+	}
+	if d.store != nil {
+		visible, err := d.store.LibraryVisible(ctx, libraryID, store.LibraryFilter{AllLibraries: true, Revealed: false})
+		if err != nil || !visible {
+			// Never dispatch restricted/unrevealed Library events to WASM addons.
+			return false
+		}
+	}
+	return true
+}
+
+// DispatchEvent fans out one Reveal- and seal-filtered lifecycle event to every
+// active WASM addon that declared "event" and subscribed to event.
 func (d *wasmEventDispatcher) DispatchEvent(ctx context.Context, event string, mediaID string, libraryID store.LibraryID, profileID string, payload map[string]any) {
+	d.DispatchEventAt(ctx, event, time.Time{}, mediaID, libraryID, profileID, payload)
+}
+
+// DispatchEventAt is DispatchEvent preserving the event's original OccurredAt
+// timestamp (falling back to time.Now().UTC() only when occurredAt is zero).
+func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string, occurredAt time.Time, mediaID string, libraryID store.LibraryID, profileID string, payload map[string]any) {
 	if d == nil || d.host == nil {
 		return
 	}
@@ -1300,29 +1392,39 @@ func (d *wasmEventDispatcher) DispatchEvent(ctx context.Context, event string, m
 	if len(subscribers) == 0 {
 		return
 	}
-	if libraryID != "" && d.store != nil {
-		visible, err := d.store.LibraryVisible(ctx, libraryID, store.LibraryFilter{AllLibraries: true, Revealed: false})
-		if err != nil || !visible {
-			// Never dispatch restricted/unrevealed Library events to WASM addons.
-			return
-		}
+	if !d.isLibraryPermitted(ctx, libraryID) {
+		return
+	}
+	if occurredAt.IsZero() {
+		occurredAt = time.Now().UTC()
+	} else {
+		occurredAt = occurredAt.UTC()
 	}
 	req := wasmrt.EventRequest{
 		Event:      event,
-		OccurredAt: time.Now().UTC(),
+		OccurredAt: occurredAt,
 		MediaID:    mediaID,
 		LibraryID:  string(libraryID),
 		ProfileID:  profileID,
 		Payload:    payload,
 	}
 	for _, id := range subscribers {
+		// Re-check seal/visibility between subscribers in case the owner sealed
+		// the Library while an earlier subscriber was running.
+		if !d.isLibraryPermitted(ctx, libraryID) {
+			return
+		}
 		if d.store != nil {
 			active, err := d.store.PluginActivation(ctx, string(id))
 			if err != nil || !active {
 				continue
 			}
 		}
-		callCtx, cancel := context.WithTimeout(wasmrt.WithProfileID(ctx, profileID), 10*time.Second)
+		timeout := d.perCallTimeout
+		if timeout <= 0 {
+			timeout = defaultWASMEventCallTimeout
+		}
+		callCtx, cancel := context.WithTimeout(wasmrt.WithProfileID(ctx, profileID), timeout)
 		if _, err := d.host.DispatchEvent(callCtx, id, req); err != nil && d.logger != nil {
 			d.logger.WarnContext(ctx, "WASM event subscriber failed",
 				"plugin", id,
@@ -1373,6 +1475,8 @@ type wasmHotReloader struct {
 	store     *store.Store
 	deps      *wasmBridgeDeps
 	schedules *wasmScheduleReconciler
+	subtitles *subtitlesearch.Service
+	webhooks  *webhook.Manager
 	logger    *slog.Logger
 }
 
@@ -1433,6 +1537,16 @@ func (r *wasmHotReloader) ApplyStagedPlugins(ctx context.Context) (graph.PluginH
 	if r.schedules != nil {
 		if err := r.schedules.Reconcile(ctx, time.Now().UTC()); err != nil && r.logger != nil {
 			r.logger.WarnContext(ctx, "WASM schedule reconciliation failed after hot reload", "error", err)
+		}
+	}
+	if r.subtitles != nil {
+		if err := r.subtitles.SetDynamicProviders(wasmSubtitlePrefix, wasmSubtitleProviders(r.host)); err != nil && r.logger != nil {
+			r.logger.WarnContext(ctx, "WASM subtitle provider reload failed", "error", err)
+		}
+	}
+	if r.webhooks != nil {
+		if err := r.webhooks.SetDynamicFormatters(wasmWebhookPrefix, wasmWebhookFormatters(r.host)); err != nil && r.logger != nil {
+			r.logger.WarnContext(ctx, "WASM webhook formatter reload failed", "error", err)
 		}
 	}
 
@@ -1572,23 +1686,207 @@ func (p *wasmDiagnosticsProvider) PluginDiagnostics(_ context.Context, pluginID 
 	return out, nil
 }
 
-// --- Existing scan parser, match scorer, webhook formatter, and action runner adapters ---
+// --- Custom metadata provider, scan parser, match scorer, webhook formatter, and action runner adapters ---
+
+type wasmCustomMetadataSource struct {
+	host   *wasmrt.Host
+	logger *slog.Logger
+}
+
+func (s *wasmCustomMetadataSource) HasMetadataProvider(pluginID string) bool {
+	return s != nil && s.host != nil && pluginID != "" && s.host.HasCapability(sdk.ID(pluginID), "metadata")
+}
+
+func (s *wasmCustomMetadataSource) SearchMetadata(ctx context.Context, libraryID store.LibraryID, pluginID, query string, year int, mediaClass string, externalIDs map[string]string) ([]identify.ExternalMetadataCandidate, error) {
+	if s == nil || s.host == nil {
+		return nil, errors.New("WASM metadata source unavailable")
+	}
+	callCtx := wasmrt.WithLibraryID(ctx, string(libraryID))
+	resp, err := s.host.MetadataSearch(callCtx, sdk.ID(pluginID), wasmrt.MetadataSearchRequest{
+		Query:       query,
+		Year:        year,
+		MediaClass:  mediaClass,
+		ExternalIDs: externalIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]identify.ExternalMetadataCandidate, len(resp.Candidates))
+	for i, c := range resp.Candidates {
+		out[i] = identify.ExternalMetadataCandidate{
+			ExternalID: c.ExternalID,
+			Scheme:     c.Scheme,
+			Title:      c.Title,
+			Summary:    c.Summary,
+			ImageURL:   c.ImageURL,
+			Year:       c.Year,
+			Score:      c.Score,
+			Fields:     c.Fields,
+		}
+	}
+	return out, nil
+}
+
+func (s *wasmCustomMetadataSource) FetchMetadata(ctx context.Context, libraryID store.LibraryID, pluginID, externalID, scheme string, mediaID store.MediaID, locale string) (identify.ExternalMetadataDocument, error) {
+	if s == nil || s.host == nil {
+		return identify.ExternalMetadataDocument{}, errors.New("WASM metadata source unavailable")
+	}
+	callCtx := wasmrt.WithLibraryID(ctx, string(libraryID))
+	resp, err := s.host.MetadataFetch(callCtx, sdk.ID(pluginID), wasmrt.MetadataFetchRequest{
+		ExternalID: externalID,
+		Scheme:     scheme,
+		MediaID:    string(mediaID),
+		Locale:     locale,
+	})
+	if err != nil {
+		return identify.ExternalMetadataDocument{}, err
+	}
+	return identify.ExternalMetadataDocument{
+		ExternalID:  resp.ExternalID,
+		Title:       resp.Title,
+		Summary:     resp.Summary,
+		ImageURL:    resp.ImageURL,
+		Year:        resp.Year,
+		ExternalIDs: resp.ExternalIDs,
+		Fields:      convertWASMMetadataFields(resp.Fields, s.logger, pluginID),
+		Tags:        resp.Tags,
+	}, nil
+}
+
+func convertWASMMetadataFields(in []wasmrt.CatalogMetadataField, logger *slog.Logger, pluginID string) []store.MediaField {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]store.MediaField, 0, len(in))
+	for _, f := range in {
+		name := strings.TrimSpace(f.Name)
+		if name == "" {
+			continue
+		}
+		typ := store.EntityFieldType(strings.ToLower(strings.TrimSpace(f.Type)))
+		if typ == "" {
+			typ = store.EntityFieldText
+		}
+		switch typ {
+		case store.EntityFieldText, store.EntityFieldURL:
+			out = append(out, store.MediaField{Name: name, Type: typ, Text: f.Text})
+		case store.EntityFieldNumber:
+			out = append(out, store.MediaField{Name: name, Type: typ, Number: f.Number})
+		case store.EntityFieldFlag:
+			out = append(out, store.MediaField{Name: name, Type: typ, Flag: f.Flag})
+		case store.EntityFieldDate:
+			parsed, ok := parseWASMMetadataDate(f)
+			if !ok {
+				if logger != nil {
+					logger.Debug("skipping WASM metadata date field without valid timestamp", "plugin", pluginID, "field", name)
+				}
+				continue
+			}
+			out = append(out, store.MediaField{Name: name, Type: typ, Date: parsed})
+		default:
+			if logger != nil {
+				logger.Debug("skipping WASM metadata field with unsupported type", "plugin", pluginID, "field", name, "type", string(typ))
+			}
+		}
+	}
+	return out
+}
+
+func parseWASMMetadataDate(f wasmrt.CatalogMetadataField) (time.Time, bool) {
+	if f.Date != nil && !f.Date.IsZero() {
+		return f.Date.UTC(), true
+	}
+	raw := strings.TrimSpace(f.Text)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02"} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+const (
+	defaultWASMParserTimeout      = 10 * time.Second
+	defaultWASMBatchParserTimeout = 30 * time.Second
+	defaultWASMScorerThreshold    = 0.8
+)
 
 type wasmScanParser struct {
-	host     *wasmrt.Host
-	pluginID sdk.ID
-	logger   *slog.Logger
+	host      *wasmrt.Host
+	pluginID  sdk.ID
+	libraryID store.LibraryID
+	logger    *slog.Logger
 }
 
 func (p *wasmScanParser) Parse(path string, probe scanpkg.ParseProbe) (sdk.ParsedMedia, bool) {
-	parsed, matched, err := p.host.ParseFilename(context.Background(), p.pluginID, "", path, probe)
+	if p == nil || p.host == nil {
+		return sdk.ParsedMedia{}, false
+	}
+	ctx, cancel := context.WithTimeout(wasmrt.WithLibraryID(context.Background(), string(p.libraryID)), defaultWASMParserTimeout)
+	defer cancel()
+	parsed, matched, err := p.host.ParseFilename(ctx, p.pluginID, string(p.libraryID), path, probe)
 	if err != nil {
 		if p.logger != nil {
-			p.logger.Warn("WASM parser invocation failed", "plugin", p.pluginID, "error", err)
+			p.logger.Warn("WASM parser invocation failed", "plugin", p.pluginID, "library", p.libraryID, "error", err)
 		}
 		return sdk.ParsedMedia{}, false
 	}
 	return parsed, matched
+}
+
+func (p *wasmScanParser) ParseDirectory(_ string, probes map[string]scanpkg.ParseProbe, hasMediaSubdirs bool) (map[string]scanpkg.ParsedMedia, string, bool) {
+	if p == nil || p.host == nil || hasMediaSubdirs || len(probes) == 0 {
+		return nil, "", false
+	}
+	paths := make([]string, 0, len(probes))
+	for path := range probes {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	items := make([]wasmrt.ParseFilenameRequest, len(paths))
+	for i, path := range paths {
+		items[i] = wasmrt.ParseFilenameRequest{
+			Path:  path,
+			Probe: probes[path],
+		}
+	}
+	ctx, cancel := context.WithTimeout(wasmrt.WithLibraryID(context.Background(), string(p.libraryID)), defaultWASMBatchParserTimeout)
+	defer cancel()
+	results, err := p.host.ParseFilenameBatch(ctx, p.pluginID, string(p.libraryID), items)
+	if err != nil {
+		if p.logger != nil {
+			p.logger.Warn("WASM batch parser invocation failed", "plugin", p.pluginID, "library", p.libraryID, "error", err)
+		}
+		return nil, "", false
+	}
+	parsed := make(map[string]scanpkg.ParsedMedia, len(results))
+	for i, res := range results {
+		if res.Matched {
+			parsed[paths[i]] = res.Parsed
+		}
+	}
+	return parsed, "", true
+}
+
+func wasmDynamicParserLookup(host *wasmrt.Host, logger *slog.Logger) func(string, store.LibraryID) (scanpkg.FilenameParser, bool) {
+	if host == nil {
+		return nil
+	}
+	return func(pluginID string, libraryID store.LibraryID) (scanpkg.FilenameParser, bool) {
+		id := sdk.ID(pluginID)
+		if !host.HasCapability(id, "parser") {
+			return nil, false
+		}
+		return &wasmScanParser{
+			host:      host,
+			pluginID:  id,
+			libraryID: libraryID,
+			logger:    logger,
+		}, true
+	}
 }
 
 func mergeWASMScanParsers(
@@ -1622,34 +1920,64 @@ type wasmMatchScorer struct {
 }
 
 func (s *wasmMatchScorer) Score(candidate plugin.Candidate, parsed plugin.ParsedMedia) float64 {
-	score, err := s.host.ScoreCandidate(context.Background(), s.pluginID, "", candidate, parsed)
+	return s.ScoreWithLibrary(context.Background(), "", candidate, parsed)
+}
+
+func (s *wasmMatchScorer) ScoreWithLibrary(ctx context.Context, libraryID store.LibraryID, candidate plugin.Candidate, parsed plugin.ParsedMedia) float64 {
+	if s == nil || s.host == nil {
+		return 0
+	}
+	callCtx := wasmrt.WithLibraryID(ctx, string(libraryID))
+	score, err := s.host.ScoreCandidate(callCtx, s.pluginID, string(libraryID), candidate, parsed)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("WASM match scorer failed", "plugin", s.pluginID, "error", err)
+			s.logger.Warn("WASM match scorer failed", "plugin", s.pluginID, "library", libraryID, "error", err)
 		}
 		return 0
 	}
 	return score
 }
 
-func registerWASMIdentifyScorers(service *identify.Service, host *wasmrt.Host, logger *slog.Logger) {
-	if service == nil || host == nil {
-		return
+func (s *wasmMatchScorer) ScoreBatch(ctx context.Context, libraryID store.LibraryID, candidates []plugin.Candidate, parsed plugin.ParsedMedia) []float64 {
+	if s == nil || s.host == nil || len(candidates) == 0 {
+		return nil
 	}
-	const defaultWASMThreshold = 0.8
-	for _, id := range host.LoadedIDs() {
-		if !host.HasCapability(id, "scorer") {
-			continue
+	items := make([]wasmrt.ScoreCandidateRequest, len(candidates))
+	for i, candidate := range candidates {
+		items[i] = wasmrt.ScoreCandidateRequest{
+			Candidate: candidate,
+			Parsed:    parsed,
 		}
-		threshold := defaultWASMThreshold
+	}
+	callCtx := wasmrt.WithLibraryID(ctx, string(libraryID))
+	scores, err := s.host.ScoreCandidateBatch(callCtx, s.pluginID, string(libraryID), items)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("WASM batch match scorer failed", "plugin", s.pluginID, "library", libraryID, "error", err)
+		}
+		return nil
+	}
+	return scores
+}
+
+func wasmDynamicScorerLookup(host *wasmrt.Host, logger *slog.Logger) func(string) (identify.MatchScorer, float64, bool) {
+	if host == nil {
+		return nil
+	}
+	return func(pluginID string) (identify.MatchScorer, float64, bool) {
+		id := sdk.ID(pluginID)
+		if !host.HasCapability(id, "scorer") {
+			return nil, 0, false
+		}
+		threshold := defaultWASMScorerThreshold
 		if manifest, ok := host.ManifestFor(id); ok && manifest.ScorerThreshold > 0 {
 			threshold = manifest.ScorerThreshold
 		}
-		service.RegisterScorer(string(id), &wasmMatchScorer{
+		return &wasmMatchScorer{
 			host:     host,
 			pluginID: id,
 			logger:   logger,
-		}, threshold)
+		}, threshold, true
 	}
 }
 
@@ -1659,20 +1987,24 @@ type wasmWebhookFormatter struct {
 	format   webhook.Format
 }
 
-func wasmWebhookFormatSlug(id sdk.ID) webhook.Format {
-	raw := "wasm-" + strings.ToLower(string(id))
+func wasmLegacyWebhookFormatSlug(id sdk.ID) webhook.Format {
+	raw := wasmWebhookPrefix + strings.ToLower(strings.TrimSpace(string(id)))
 	var b strings.Builder
-	for i := 0; i < len(raw) && b.Len() < 32; i++ {
+	for i := 0; i < len(raw) && b.Len() < wasmWebhookMaxSlug; i++ {
 		c := raw[i]
 		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && b.Len() > 0) {
 			b.WriteByte(c)
 		}
 	}
 	slug := strings.TrimRight(b.String(), "-")
-	if slug == "" {
+	if slug == "" || slug == strings.TrimRight(wasmWebhookPrefix, "-") {
 		return webhook.Format("wasm-addon")
 	}
 	return webhook.Format(slug)
+}
+
+func wasmWebhookFormatSlug(id sdk.ID) webhook.Format {
+	return webhook.Format(wasmPrefixedSlug(wasmWebhookPrefix, id, wasmWebhookMaxSlug))
 }
 
 func (w *wasmWebhookFormatter) Format() webhook.Format {
@@ -1722,16 +2054,36 @@ func wasmWebhookFormatters(host *wasmrt.Host) []webhook.Formatter {
 	if host == nil {
 		return nil
 	}
-	var out []webhook.Formatter
+	var ids []sdk.ID
+	reserved := map[webhook.Format]bool{}
+	legacyCount := map[webhook.Format]int{}
 	for _, id := range host.LoadedIDs() {
 		if !host.HasCapability(id, "webhook") {
 			continue
 		}
+		ids = append(ids, id)
+		reserved[wasmWebhookFormatSlug(id)] = true
+		legacyCount[wasmLegacyWebhookFormatSlug(id)]++
+	}
+	out := make([]webhook.Formatter, 0, len(ids)*2)
+	for _, id := range ids {
+		hashed := wasmWebhookFormatSlug(id)
 		out = append(out, &wasmWebhookFormatter{
 			host:     host,
 			pluginID: id,
-			format:   wasmWebhookFormatSlug(id),
+			format:   hashed,
 		})
+		// Preserve unambiguous unsuffixed legacy slugs so existing saved
+		// endpoints keep running across upgrades without colliding with either
+		// another legacy alias or any plugin's primary hash-suffixed slug.
+		legacy := wasmLegacyWebhookFormatSlug(id)
+		if legacy != hashed && !reserved[legacy] && legacyCount[legacy] == 1 {
+			out = append(out, &wasmWebhookFormatter{
+				host:     host,
+				pluginID: id,
+				format:   legacy,
+			})
+		}
 	}
 	return out
 }

@@ -92,6 +92,9 @@ func (a subtitleSearchAdapter) Search(ctx context.Context, q mediahttp.SubtitleS
 func (a subtitleSearchAdapter) Download(ctx context.Context, provider, fileID string) ([]byte, error) {
 	body, err := a.service.Download(ctx, provider, fileID)
 	if errors.Is(err, subtitlesearch.ErrDisabled) {
+		if !a.service.Enabled() {
+			return nil, mediahttp.ErrSubtitleSearchDisabled
+		}
 		return nil, mediahttp.ErrSubtitleSearchUnknownProvider
 	}
 	if err != nil {
@@ -102,6 +105,8 @@ func (a subtitleSearchAdapter) Download(ctx context.Context, provider, fileID st
 
 func subtitleSearchError(err error) error {
 	switch {
+	case errors.Is(err, subtitlesearch.ErrDisabled):
+		return mediahttp.ErrSubtitleSearchDisabled
 	case errors.Is(err, subtitlesearch.ErrNoKey):
 		return mediahttp.ErrSubtitleSearchNoKey
 	case errors.Is(err, subtitlesearch.ErrNotSubtitle):
@@ -170,4 +175,56 @@ func wireSubtitleSearch(handler *mediahttp.Handler, providers []string, secrets 
 	if searcher := newSubtitleSearcherWithProviders(providers, secrets, extra); searcher != nil {
 		handler.SetSubtitleSearch(searcher)
 	}
+}
+
+// wireLiveSubtitleSearch mounts a registry-backed subtitlesearch.Service so
+// hot-reloaded dynamic providers (such as "wasm-*" addons) can be added,
+// updated, or removed at runtime without restarting the server or rebuilding
+// static/configured providers.
+func wireLiveSubtitleSearch(
+	handler *mediahttp.Handler,
+	staticIDs []string,
+	secrets interface{ Secret(string) (string, error) },
+	staticExtra []subtitlesearch.ProviderRegistration,
+	dynamicPrefix string,
+	dynamicRegs []subtitlesearch.ProviderRegistration,
+) *subtitlesearch.Service {
+	staticReg := subtitlesearch.DefaultProviderRegistry()
+	for _, item := range staticExtra {
+		_ = staticReg.Register(item)
+	}
+	policy := subtitleSearchPolicy{origins: map[string][]string{}}
+	proxy := integrationhost.NewHardenedOutboundProxy(policy)
+	egress := subtitleSearchEgress{proxy: proxy}
+	secretLookup := func(string) (string, error) {
+		return "", subtitlesearch.ErrNoKey
+	}
+	if secrets != nil {
+		secretLookup = secrets.Secret
+	}
+	userAgent := subtitleSearchUserAgent()
+
+	var staticBuilt []subtitlesearch.Provider
+	seen := map[string]bool{}
+	for _, rawID := range staticIDs {
+		entry, ok := staticReg.Lookup(rawID)
+		if !ok || seen[entry.ID] {
+			continue
+		}
+		seen[entry.ID] = true
+		policy.origins[entry.ID] = append([]string(nil), entry.Origins...)
+		if p := entry.New(egress, secretLookup, userAgent); p != nil {
+			staticBuilt = append(staticBuilt, p)
+		}
+	}
+
+	dynamicReg := subtitlesearch.NewProviderRegistry()
+	svc := subtitlesearch.NewServiceWithRegistry(dynamicReg, egress, secretLookup, userAgent, staticBuilt...)
+	if dynamicPrefix != "" && len(dynamicRegs) > 0 {
+		_ = dynamicReg.ReplacePrefix(dynamicPrefix, dynamicRegs)
+	}
+	if handler != nil {
+		handler.SetSubtitleSearch(subtitleSearchAdapter{service: svc})
+	}
+	return svc
 }

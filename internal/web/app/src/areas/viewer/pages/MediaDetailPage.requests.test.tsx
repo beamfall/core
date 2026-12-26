@@ -172,6 +172,7 @@ describe("MediaDetailPage requests (CORE-2509)", () => {
       "mediaRelations",
       "mediaRelations",
       "mediaTracks",
+      "pluginSurfaces",
       "relatedMedia",
       "sourceItems",
     ]);

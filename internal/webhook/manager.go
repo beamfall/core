@@ -257,6 +257,22 @@ func (m *Manager) Formats() []Format {
 	return m.formatters.Formats()
 }
 
+// SetDynamicFormatters atomically replaces all custom webhook formatters whose
+// slug starts with prefix and re-resolves running endpoints so hot-reloaded
+// formatters take effect immediately without restart.
+func (m *Manager) SetDynamicFormatters(prefix string, formatters []Formatter) error {
+	if m == nil {
+		return ErrConfigDiagnostic
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.formatters.ReplacePrefix(prefix, formatters); err != nil {
+		return err
+	}
+	running := m.resolveAll()
+	return m.emitter.SetEndpoints(running)
+}
+
 func (m *Manager) publicBaseURL() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -1111,7 +1112,7 @@ func (h *Host) MetadataFetch(ctx context.Context, pluginID sdk.ID, req MetadataF
 	}
 	resp.Title = pluginsurface.StripUnsafeMarkup(resp.Title, pluginsurface.MaxTitleRunes)
 	resp.Summary = pluginsurface.StripUnsafeMarkup(resp.Summary, pluginsurface.MaxBodyRunes)
-	resp.ImageURL = pluginsurface.SanitizeImageURL(resp.ImageURL)
+	resp.ImageURL = h.sanitizeMetadataArtworkURL(ctx, pluginID, resp.ImageURL)
 	if len(resp.Tags) > 64 {
 		resp.Tags = resp.Tags[:64]
 	}
@@ -1119,6 +1120,326 @@ func (h *Host) MetadataFetch(ctx context.Context, pluginID sdk.ID, req MetadataF
 		resp.Tags[i] = pluginsurface.StripUnsafeMarkup(resp.Tags[i], 64)
 	}
 	return resp, nil
+}
+
+// sanitizeMetadataArtworkURL validates a server-fetched artwork URL returned
+// by OpMetadataFetch. Unlike viewer-facing SanitizeImageURL (which permits
+// only same-origin relative paths), metadata artwork is downloaded by Core's
+// SSRF-hardened FetchResource client, so absolute https:// URLs are allowed
+// ONLY when the plugin declares "outbound" and CheckOutbound approves the origin.
+func (h *Host) sanitizeMetadataArtworkURL(ctx context.Context, pluginID sdk.ID, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return ""
+	}
+	if !h.HasCapability(pluginID, "outbound") || h.opts.OutboundHTTP == nil {
+		return ""
+	}
+	checker, ok := h.opts.OutboundHTTP.(interface {
+		CheckOutbound(ctx context.Context, pluginID, rawURL string) error
+	})
+	if !ok {
+		return ""
+	}
+	if err := checker.CheckOutbound(ctx, string(pluginID), parsed.String()); err != nil {
+		return ""
+	}
+	return parsed.String()
+}
+
+// WriteSidecar invokes OpWriteSidecar on a write-metadata-capable WASM addon,
+// bounding both existing input and returned sidecar payloads at MaxSidecarBytes.
+func (h *Host) WriteSidecar(ctx context.Context, pluginID sdk.ID, req WriteSidecarRequest) (WriteSidecarResponse, error) {
+	if len(req.ExistingContent) > MaxSidecarBytes {
+		return WriteSidecarResponse{}, fmt.Errorf("WASM sidecar input size %d exceeds %d bytes", len(req.ExistingContent), MaxSidecarBytes)
+	}
+	req.MediaID = pluginsurface.SanitizeMediaID(req.MediaID)
+	req.Format = strings.ToLower(strings.TrimSpace(req.Format))
+	var resp WriteSidecarResponse
+	// Allow up to 3 MiB JSON stdout envelope so a 2 MiB base64 payload fits,
+	// then strictly enforce MaxSidecarBytes on decoded bytes and UTF-8 body.
+	const maxSidecarEnvelopeBytes = 3 << 20
+	if err := h.invokeWithOutputLimit(ctx, pluginID, OpWriteSidecar, LibraryIDFromContext(ctx), req, &resp, maxSidecarEnvelopeBytes); err != nil {
+		return WriteSidecarResponse{}, err
+	}
+	if len(resp.Data) > MaxSidecarBytes {
+		return WriteSidecarResponse{}, fmt.Errorf("WASM sidecar %s data size %d exceeds %d bytes", pluginID, len(resp.Data), MaxSidecarBytes)
+	}
+	if len(resp.Body) > MaxSidecarBytes {
+		return WriteSidecarResponse{}, fmt.Errorf("WASM sidecar %s body size %d exceeds %d bytes", pluginID, len(resp.Body), MaxSidecarBytes)
+	}
+	filename := strings.TrimSpace(resp.Filename)
+	if filename != "" {
+		if len(filename) > 255 || filename == "." || filename == ".." || strings.ContainsAny(filename, "/\\\x00\r\n") {
+			return WriteSidecarResponse{}, fmt.Errorf("WASM sidecar %s returned unsafe filename", pluginID)
+		}
+	}
+	resp.Filename = filename
+	resp.ContentType = sanitizeBoundedHeaderScalar(resp.ContentType, 128)
+	resp.Format = sanitizeBoundedHeaderScalar(strings.ToLower(resp.Format), 32)
+	return resp, nil
+}
+
+// ValidateLibrarySetup invokes OpValidateLibrarySetup on a library-setup-capable WASM addon.
+func (h *Host) ValidateLibrarySetup(ctx context.Context, pluginID sdk.ID, req ValidateLibrarySetupRequest) (ValidateLibrarySetupResponse, error) {
+	req.TypeID = strings.TrimSpace(req.TypeID)
+	if req.TypeID == "" {
+		return ValidateLibrarySetupResponse{}, errors.New("library setup validation requires typeID")
+	}
+	var resp ValidateLibrarySetupResponse
+	if err := h.Invoke(ctx, pluginID, OpValidateLibrarySetup, LibraryIDFromContext(ctx), req, &resp); err != nil {
+		return ValidateLibrarySetupResponse{}, err
+	}
+	resp.Refusals = sanitizeLibrarySetupRefusals(resp.Refusals)
+	return resp, nil
+}
+
+// ApplyLibrarySetup invokes OpApplyLibrarySetup on a library-setup-capable WASM addon.
+func (h *Host) ApplyLibrarySetup(ctx context.Context, pluginID sdk.ID, req ApplyLibrarySetupRequest) (ApplyLibrarySetupResponse, error) {
+	req.LibraryID = pluginsurface.SanitizeID(req.LibraryID)
+	req.TypeID = strings.TrimSpace(req.TypeID)
+	if req.LibraryID == "" || req.TypeID == "" {
+		return ApplyLibrarySetupResponse{}, errors.New("library setup apply requires libraryID and typeID")
+	}
+	var resp ApplyLibrarySetupResponse
+	if err := h.Invoke(ctx, pluginID, OpApplyLibrarySetup, req.LibraryID, req, &resp); err != nil {
+		return ApplyLibrarySetupResponse{}, err
+	}
+	resp.Refused = sanitizeLibrarySetupRefusals(resp.Refused)
+	return resp, nil
+}
+
+// LiveLineup invokes OpLiveLineup on a live-source-capable WASM addon.
+func (h *Host) LiveLineup(ctx context.Context, pluginID sdk.ID, req LiveLineupRequest) (LiveLineupResponse, error) {
+	req.LibraryID = pluginsurface.SanitizeID(req.LibraryID)
+	libraryID := req.LibraryID
+	if libraryID == "" {
+		libraryID = LibraryIDFromContext(ctx)
+	}
+	var resp LiveLineupResponse
+	if err := h.Invoke(ctx, pluginID, OpLiveLineup, libraryID, req, &resp); err != nil {
+		return LiveLineupResponse{}, err
+	}
+	const maxSources = 5000
+	out := make([]LiveSource, 0, min(len(resp.Sources), maxSources))
+	for _, src := range resp.Sources {
+		if len(out) >= maxSources {
+			break
+		}
+		key := strings.TrimSpace(src.Key)
+		locator := strings.TrimSpace(src.Locator)
+		if key == "" || locator == "" || strings.ContainsAny(key, "\x00\r\n") || strings.ContainsAny(locator, "\x00\r\n") {
+			continue
+		}
+		out = append(out, LiveSource{
+			Key:        key,
+			Number:     pluginsurface.StripUnsafeMarkup(src.Number, 32),
+			Title:      pluginsurface.StripUnsafeMarkup(src.Title, pluginsurface.MaxTitleRunes),
+			ArtworkRef: strings.TrimSpace(src.ArtworkRef),
+			Locator:    locator,
+			MaxTunes:   max(0, src.MaxTunes),
+		})
+	}
+	return LiveLineupResponse{Sources: out}, nil
+}
+
+// LiveSchedule invokes OpLiveSchedule on a live-source-capable WASM addon.
+func (h *Host) LiveSchedule(ctx context.Context, pluginID sdk.ID, req LiveScheduleRequest) (LiveScheduleResponse, error) {
+	req.LibraryID = pluginsurface.SanitizeID(req.LibraryID)
+	if req.Window.From.IsZero() || req.Window.To.IsZero() || req.Window.To.Before(req.Window.From) {
+		return LiveScheduleResponse{}, errors.New("live schedule requires a valid window (from <= to)")
+	}
+	libraryID := req.LibraryID
+	if libraryID == "" {
+		libraryID = LibraryIDFromContext(ctx)
+	}
+	var resp LiveScheduleResponse
+	if err := h.Invoke(ctx, pluginID, OpLiveSchedule, libraryID, req, &resp); err != nil {
+		return LiveScheduleResponse{}, err
+	}
+	const maxSlots = 10000
+	const maxTags = 16
+	out := make([]ScheduleSlot, 0, min(len(resp.Slots), maxSlots))
+	for _, slot := range resp.Slots {
+		if len(out) >= maxSlots {
+			break
+		}
+		srcKey := strings.TrimSpace(slot.SourceKey)
+		title := pluginsurface.StripUnsafeMarkup(slot.Title, pluginsurface.MaxTitleRunes)
+		if srcKey == "" || title == "" || slot.Start.IsZero() || slot.End.Before(slot.Start) {
+			continue
+		}
+		var tags []string
+		if len(slot.Tags) > 0 {
+			tags = make([]string, 0, min(len(slot.Tags), maxTags))
+			for _, tag := range slot.Tags[:min(len(slot.Tags), maxTags)] {
+				if clean := pluginsurface.StripUnsafeMarkup(tag, 64); clean != "" {
+					tags = append(tags, clean)
+				}
+			}
+		}
+		out = append(out, ScheduleSlot{
+			SourceKey:  srcKey,
+			Start:      slot.Start.UTC(),
+			End:        slot.End.UTC(),
+			Title:      title,
+			Subtitle:   pluginsurface.StripUnsafeMarkup(slot.Subtitle, pluginsurface.MaxTitleRunes),
+			Summary:    pluginsurface.StripUnsafeMarkup(slot.Summary, pluginsurface.MaxBodyRunes),
+			Tags:       tags,
+			ArtworkRef: strings.TrimSpace(slot.ArtworkRef),
+			Rating:     pluginsurface.StripUnsafeMarkup(slot.Rating, 32),
+		})
+	}
+	return LiveScheduleResponse{Slots: out}, nil
+}
+
+// LiveResolve invokes OpLiveResolve on a live-source-capable WASM addon.
+func (h *Host) LiveResolve(ctx context.Context, pluginID sdk.ID, req LiveResolveRequest) (LiveResolveResponse, error) {
+	req.LibraryID = pluginsurface.SanitizeID(req.LibraryID)
+	req.Locator = strings.TrimSpace(req.Locator)
+	if req.Locator == "" || strings.ContainsAny(req.Locator, "\x00\r\n") {
+		return LiveResolveResponse{}, errors.New("live resolve requires a valid locator")
+	}
+	libraryID := req.LibraryID
+	if libraryID == "" {
+		libraryID = LibraryIDFromContext(ctx)
+	}
+	var resp LiveResolveResponse
+	if err := h.Invoke(ctx, pluginID, OpLiveResolve, libraryID, req, &resp); err != nil {
+		return LiveResolveResponse{}, err
+	}
+	origin := LiveOrigin{
+		URL:           sanitizeBoundedHeaderScalar(resp.Origin.URL, 2048),
+		PeerBindingID: sanitizeBoundedHeaderScalar(resp.Origin.PeerBindingID, 256),
+		RequestTarget: sanitizeBoundedHeaderScalar(resp.Origin.RequestTarget, 2048),
+	}
+	const maxHeaders = 32
+	if len(resp.Origin.Headers) > 0 {
+		headers := make([]OriginHeader, 0, min(len(resp.Origin.Headers), maxHeaders))
+		for _, hdr := range resp.Origin.Headers {
+			if len(headers) >= maxHeaders {
+				break
+			}
+			name := strings.TrimSpace(hdr.Name)
+			if name == "" || len(name) > 128 || strings.ContainsAny(name, ":\x00\r\n \t") {
+				continue
+			}
+			if strings.ContainsAny(hdr.Value, "\x00\r\n") || len(hdr.Value) > 4096 {
+				continue
+			}
+			headers = append(headers, OriginHeader{Name: name, Value: hdr.Value})
+		}
+		if len(headers) > 0 {
+			origin.Headers = headers
+		}
+	}
+	return LiveResolveResponse{Origin: origin}, nil
+}
+
+// ScrobbleSubmit invokes OpScrobbleSubmit on a scrobble-capable WASM addon.
+func (h *Host) ScrobbleSubmit(ctx context.Context, pluginID sdk.ID, req ScrobbleSubmitRequest) (ScrobbleSubmitResponse, error) {
+	req.Service = strings.TrimSpace(req.Service)
+	req.Event.ProfileID = pluginsurface.SanitizeID(req.Event.ProfileID)
+	req.Event.MediaID = pluginsurface.SanitizeMediaID(req.Event.MediaID)
+	req.Event.LibraryID = pluginsurface.SanitizeID(req.Event.LibraryID)
+	if ProfileIDFromContext(ctx) == "" && req.Event.ProfileID != "" {
+		ctx = WithProfileID(ctx, req.Event.ProfileID)
+	}
+	libraryID := req.Event.LibraryID
+	if libraryID == "" {
+		libraryID = LibraryIDFromContext(ctx)
+	}
+	var resp ScrobbleSubmitResponse
+	if err := h.Invoke(ctx, pluginID, OpScrobbleSubmit, libraryID, req, &resp); err != nil {
+		return ScrobbleSubmitResponse{}, err
+	}
+	resp.Message = pluginsurface.StripUnsafeMarkup(resp.Message, pluginsurface.MaxBodyRunes)
+	return resp, nil
+}
+
+// ImportItems invokes OpImportItems on an importer-capable WASM addon.
+func (h *Host) ImportItems(ctx context.Context, pluginID sdk.ID, req ImportItemsRequest) (ImportItemsResponse, error) {
+	req.ImporterID = strings.TrimSpace(req.ImporterID)
+	if req.ImporterID == "" {
+		return ImportItemsResponse{}, errors.New("import items requires importerID")
+	}
+	var resp ImportItemsResponse
+	if err := h.Invoke(ctx, pluginID, OpImportItems, LibraryIDFromContext(ctx), req, &resp); err != nil {
+		return ImportItemsResponse{}, err
+	}
+	const maxItems = 1000
+	const maxWarnings = 100
+	items := make([]ImportedItem, 0, min(len(resp.Items), maxItems))
+	for _, item := range resp.Items {
+		if len(items) >= maxItems {
+			break
+		}
+		category := strings.TrimSpace(item.Category)
+		if category == "" {
+			continue
+		}
+		item.Category = category
+		item.Title = pluginsurface.StripUnsafeMarkup(item.Title, pluginsurface.MaxTitleRunes)
+		item.CollectionName = pluginsurface.StripUnsafeMarkup(item.CollectionName, pluginsurface.MaxTitleRunes)
+		items = append(items, item)
+	}
+	var warnings []string
+	if len(resp.Warnings) > 0 {
+		warnings = make([]string, 0, min(len(resp.Warnings), maxWarnings))
+		for _, w := range resp.Warnings[:min(len(resp.Warnings), maxWarnings)] {
+			if clean := pluginsurface.StripUnsafeMarkup(w, pluginsurface.MaxBodyRunes); clean != "" {
+				warnings = append(warnings, clean)
+			}
+		}
+	}
+	nextCursor := sanitizeBoundedHeaderScalar(resp.NextCursor, 1024)
+	return ImportItemsResponse{
+		Items:      items,
+		NextCursor: nextCursor,
+		Warnings:   warnings,
+	}, nil
+}
+
+func sanitizeLibrarySetupRefusals(in []LibrarySetupRefusal) []LibrarySetupRefusal {
+	if len(in) == 0 {
+		return nil
+	}
+	const maxRefusals = 100
+	out := make([]LibrarySetupRefusal, 0, min(len(in), maxRefusals))
+	for _, r := range in {
+		if len(out) >= maxRefusals {
+			break
+		}
+		field := sanitizeBoundedHeaderScalar(r.Field, 128)
+		code := sanitizeBoundedHeaderScalar(r.Code, 64)
+		if field == "" || code == "" {
+			continue
+		}
+		idx := r.Index
+		if idx < -1 {
+			idx = -1
+		}
+		out = append(out, LibrarySetupRefusal{Field: field, Index: idx, Code: code})
+	}
+	return out
+}
+
+func sanitizeBoundedHeaderScalar(raw string, maxLen int) string {
+	if strings.ContainsAny(raw, "\x00\r\n") {
+		return ""
+	}
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if len(s) > maxLen {
+		return s[:maxLen]
+	}
+	return s
 }
 
 // ListWASMExtensionBindings enumerates active loaded WASM child bindings targeting parentPluginID.
