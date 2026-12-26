@@ -10,4 +10,4 @@ CORE-5188. Windows synthesizes POSIX permissions. A private NTFS relay token can
 
 ## Impact
 
-Only Windows carrier secret loading and its test fixtures change. Operators provision the private file. Core does not repair permissions.
+Windows carrier dialing, connection staging and saved relay token reads share the same policy. Core does not repair existing file permissions.
