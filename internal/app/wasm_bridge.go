@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -44,6 +45,19 @@ type wasmBridgeDeps struct {
 	artwork   integrationhost.ArtworkWriter
 	extBroker integrationhost.ExtensionBroker
 	bundles   map[sdk.ID]plugin.Bundle
+	loopGuard *wasmEventLoopGuard
+}
+
+func (d *wasmBridgeDeps) eventLoopGuard() *wasmEventLoopGuard {
+	if d == nil {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.loopGuard == nil {
+		d.loopGuard = newWASMEventLoopGuard()
+	}
+	return d.loopGuard
 }
 
 func newWASMBridgeDeps(activePlugins *plugin.Registry) *wasmBridgeDeps {
@@ -449,19 +463,66 @@ func (a wasmExternalIDLookupAdapter) LookupExternalIDs(ctx context.Context, plug
 	return integrationExternalIDLookup(a).LookupExternalIDs(ctx, effectiveFilter, queries)
 }
 
+func mergeCertificationConstraints(a, b []store.CertificationConstraint) []store.CertificationConstraint {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	out := make([]store.CertificationConstraint, 0, len(a)+len(b))
+	out = append(out, a...)
+	out = append(out, b...)
+	return out
+}
+
+func intersectGrantedMediaIDs(a, b store.LibraryFilter) []store.MediaID {
+	if len(a.GrantedMediaIDs) > 0 && len(b.GrantedMediaIDs) > 0 {
+		haveA := make(map[store.MediaID]bool, len(a.GrantedMediaIDs))
+		for _, id := range a.GrantedMediaIDs {
+			haveA[id] = true
+		}
+		var out []store.MediaID
+		for _, id := range b.GrantedMediaIDs {
+			if haveA[id] {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	if b.ViewerProfileID != "" {
+		return slices.Clone(b.GrantedMediaIDs)
+	}
+	return slices.Clone(a.GrantedMediaIDs)
+}
+
 func intersectLibraryFilters(a, b store.LibraryFilter) store.LibraryFilter {
+	certs := mergeCertificationConstraints(a.Certification, b.Certification)
+	grants := intersectGrantedMediaIDs(a, b)
 	if a.AllLibraries && b.AllLibraries {
-		return store.LibraryFilter{AllLibraries: true, Revealed: false}
+		return store.LibraryFilter{
+			AllLibraries:    true,
+			Revealed:        false,
+			Certification:   certs,
+			GrantedMediaIDs: grants,
+		}
 	}
 	if a.AllLibraries {
 		out := append([]store.LibraryID(nil), b.AllowedIDs...)
 		sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-		return store.LibraryFilter{AllowedIDs: out, Revealed: false}
+		return store.LibraryFilter{
+			AllowedIDs:      out,
+			Revealed:        false,
+			Certification:   certs,
+			GrantedMediaIDs: grants,
+		}
 	}
 	if b.AllLibraries {
 		out := append([]store.LibraryID(nil), a.AllowedIDs...)
 		sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-		return store.LibraryFilter{AllowedIDs: out, Revealed: false}
+		return store.LibraryFilter{
+			AllowedIDs:      out,
+			Revealed:        false,
+			Certification:   certs,
+			GrantedMediaIDs: grants,
+		}
 	}
 	allowedA := make(map[store.LibraryID]bool, len(a.AllowedIDs))
 	for _, id := range a.AllowedIDs {
@@ -476,7 +537,12 @@ func intersectLibraryFilters(a, b store.LibraryFilter) store.LibraryFilter {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return store.LibraryFilter{AllowedIDs: out, Revealed: false}
+	return store.LibraryFilter{
+		AllowedIDs:      out,
+		Revealed:        false,
+		Certification:   certs,
+		GrantedMediaIDs: grants,
+	}
 }
 
 func profileUnrevealedFilter(ctx context.Context, st *store.Store, profileID string) (store.LibraryFilter, error) {
@@ -491,9 +557,18 @@ func profileUnrevealedFilter(ctx context.Context, st *store.Store, profileID str
 	if err != nil {
 		return store.LibraryFilter{}, err
 	}
+	if profile.Disabled {
+		return store.LibraryFilter{}, store.ErrProfileDisabled
+	}
+	var grantedIDs []store.MediaID
+	if profile.Kind == store.ProfileManaged {
+		grantedIDs, _ = st.GrantedMediaIDsForProfile(ctx, profile.ID)
+	}
 	return store.LibraryFilter{
 		AllowedIDs:      profile.Library,
 		Revealed:        false,
+		Certification:   st.CertificationConstraints(profile.CertificationCeilings),
+		GrantedMediaIDs: grantedIDs,
 		ViewerProfileID: profile.ID,
 	}, nil
 }
@@ -650,15 +725,11 @@ func narrowWASMGrantFilter(ctx context.Context, st *store.Store, matched store.P
 	if matched.BoundProfileID == "" {
 		return store.LibraryFilter{}, "", fmt.Errorf("%w: grant %q has no scope binding", integrationhost.ErrPermissionDenied, matched.Kind)
 	}
-	profile, err := st.Profile(ctx, matched.BoundProfileID)
+	profileFilter, err := profileUnrevealedFilter(ctx, st, string(matched.BoundProfileID))
 	if err != nil {
 		return store.LibraryFilter{}, "", err
 	}
-	return store.LibraryFilter{
-		AllowedIDs:      profile.Library,
-		Revealed:        false,
-		ViewerProfileID: profile.ID,
-	}, matched.BoundProfileID, nil
+	return profileFilter, matched.BoundProfileID, nil
 }
 
 func resolveWASMCatalogFilter(ctx context.Context, st *store.Store, pluginID sdk.ID, callerProfileID string, kinds ...string) (store.LibraryFilter, store.ProfileID, error) {
@@ -810,10 +881,18 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 		}
 		storeFields = append(storeFields, mf)
 	}
+	now := time.Now().UTC()
+	if _, _, fromEvent := wasmEventOriginFromContext(ctx); fromEvent {
+		if guard := a.deps.eventLoopGuard(); guard != nil {
+			if err := guard.allowAndRecordWrite(pluginID, ids, now); err != nil {
+				return "", err
+			}
+		}
+	}
 	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, auditProfile, libraryID); err != nil {
 		return "", err
 	}
-	batch, err := a.st.BulkEditApplyAll(ctx, ids, storeFields, snapped, time.Now().UTC())
+	batch, err := a.st.BulkEditApplyAll(ctx, ids, storeFields, snapped, now)
 	if err != nil {
 		return "", err
 	}
@@ -1351,12 +1430,102 @@ func (r *wasmScheduleReconciler) Reconcile(ctx context.Context, now time.Time) e
 
 // --- Reveal-filtered WASM Event Dispatcher ---
 
+type wasmEventOriginKey struct{}
+
+type wasmEventOrigin struct {
+	pluginID sdk.ID
+	event    string
+}
+
+func withWASMEventOrigin(ctx context.Context, pluginID sdk.ID, event string) context.Context {
+	return context.WithValue(ctx, wasmEventOriginKey{}, wasmEventOrigin{pluginID: pluginID, event: event})
+}
+
+func wasmEventOriginFromContext(ctx context.Context) (sdk.ID, string, bool) {
+	if ctx == nil {
+		return "", "", false
+	}
+	origin, ok := ctx.Value(wasmEventOriginKey{}).(wasmEventOrigin)
+	return origin.pluginID, origin.event, ok && origin.pluginID != ""
+}
+
+const (
+	wasmEventWriteChainLimit   = 2
+	wasmEventWriteLoopCooldown = 30 * time.Second
+)
+
+type wasmEventWriteState struct {
+	lastWriter sdk.ID
+	chainCount int
+	lastAt     time.Time
+}
+
+type wasmEventLoopGuard struct {
+	mu      sync.Mutex
+	records map[store.MediaID]wasmEventWriteState
+}
+
+func newWASMEventLoopGuard() *wasmEventLoopGuard {
+	return &wasmEventLoopGuard{records: map[store.MediaID]wasmEventWriteState{}}
+}
+
+func (g *wasmEventLoopGuard) pruneLocked(now time.Time) {
+	for id, st := range g.records {
+		if now.Sub(st.lastAt) >= wasmEventWriteLoopCooldown {
+			delete(g.records, id)
+		}
+	}
+}
+
+func (g *wasmEventLoopGuard) allowAndRecordWrite(pluginID sdk.ID, mediaIDs []store.MediaID, now time.Time) error {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.records == nil {
+		g.records = map[store.MediaID]wasmEventWriteState{}
+	}
+	g.pruneLocked(now)
+	for _, id := range mediaIDs {
+		if st, ok := g.records[id]; ok && st.chainCount >= wasmEventWriteChainLimit {
+			return errors.New("wasm catalog: event-triggered metadata write loop limit reached")
+		}
+	}
+	for _, id := range mediaIDs {
+		st := g.records[id]
+		st.lastWriter = pluginID
+		st.chainCount++
+		st.lastAt = now
+		g.records[id] = st
+	}
+	return nil
+}
+
+func (g *wasmEventLoopGuard) shouldSuppressSelfUpdate(pluginID sdk.ID, mediaID store.MediaID, now time.Time) bool {
+	if g == nil || mediaID == "" {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st, ok := g.records[mediaID]
+	if !ok {
+		return false
+	}
+	if now.Sub(st.lastAt) >= wasmEventWriteLoopCooldown {
+		delete(g.records, mediaID)
+		return false
+	}
+	return st.lastWriter == pluginID
+}
+
 type wasmEventDispatcher struct {
 	host           *wasmrt.Host
 	store          *store.Store
 	sealed         func(store.LibraryID) bool
 	logger         *slog.Logger
 	perCallTimeout time.Duration
+	loopGuard      *wasmEventLoopGuard
 }
 
 func (d *wasmEventDispatcher) isLibraryPermitted(ctx context.Context, libraryID store.LibraryID) bool {
@@ -1415,16 +1584,33 @@ func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string,
 			return
 		}
 		if d.store != nil {
-			active, err := d.store.PluginActivation(ctx, string(id))
-			if err != nil || !active {
+			grantFilter, boundProfile, gErr := resolveWASMGrantScope(ctx, d.store, id, integrationhost.PermEventSubscribe)
+			if gErr != nil {
 				continue
 			}
+			if boundProfile != "" && profileID != "" && store.ProfileID(profileID) != boundProfile {
+				continue
+			}
+			if libraryID != "" {
+				visible, vErr := d.store.LibraryVisible(ctx, libraryID, grantFilter)
+				if vErr != nil || !visible {
+					continue
+				}
+			}
+			if mediaID != "" && event != "media.removed" {
+				if _, mErr := d.store.Media(ctx, store.MediaID(mediaID), grantFilter); mErr != nil {
+					continue
+				}
+			}
+		}
+		if event == "media.updated" && mediaID != "" && d.loopGuard != nil && d.loopGuard.shouldSuppressSelfUpdate(id, store.MediaID(mediaID), time.Now().UTC()) {
+			continue
 		}
 		timeout := d.perCallTimeout
 		if timeout <= 0 {
 			timeout = defaultWASMEventCallTimeout
 		}
-		callCtx, cancel := context.WithTimeout(wasmrt.WithProfileID(ctx, profileID), timeout)
+		callCtx, cancel := context.WithTimeout(withWASMEventOrigin(wasmrt.WithProfileID(ctx, profileID), id, event), timeout)
 		if _, err := d.host.DispatchEvent(callCtx, id, req); err != nil && d.logger != nil {
 			d.logger.WarnContext(ctx, "WASM event subscriber failed",
 				"plugin", id,
@@ -1477,6 +1663,7 @@ type wasmHotReloader struct {
 	schedules *wasmScheduleReconciler
 	subtitles *subtitlesearch.Service
 	webhooks  *webhook.Manager
+	skins     *bfpSkinCatalog
 	logger    *slog.Logger
 }
 
@@ -1507,6 +1694,9 @@ func (r *wasmHotReloader) ApplyStagedPlugins(ctx context.Context) (graph.PluginH
 	_, applied, err := r.inventory.Apply()
 	if err != nil {
 		return graph.PluginHotReloadResultInfo{}, err
+	}
+	if r.skins != nil {
+		r.skins.Refresh(r.inventory)
 	}
 	afterMods, err := r.inventory.ActiveWASMModules()
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/identify"
@@ -789,5 +790,97 @@ func TestCustomMetadataCorrectionReplacesExternalIDForSubsequentSearch(t *testin
 	last := custom.searchCalls[len(custom.searchCalls)-1]
 	if last.externalIDs["tmdb"] != "20" || last.externalIDs["tvdb"] != "" || last.externalIDs["imdb"] != "tt1111111" {
 		t.Fatalf("subsequent SearchYear externalIDs = %+v, want tmdb=20 no tvdb imdb=tt1111111", last.externalIDs)
+	}
+}
+
+func TestCustomMetadataPrunesScraperLinksAndAppliesTagsPreservingUserTags(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Tags & Links Lib", false, "wasm-tags", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: lib.ID, Class: store.MediaClassVideo, Path: "/lib/tags.mkv", Title: "Tags Film",
+		ContentFingerprint: "fp-tags-links", SizeBytes: 256, Container: "mkv", Codec: "h264",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed one scraper-owned entity link (should be pruned) and one operator-owned link (must stay).
+	now := time.Now().UTC()
+	if err := st.UpsertEntity(ctx, store.Entity{ID: "dir-old", LibraryID: lib.ID, Kind: "person", Title: "Old Scraper Director"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertEntity(ctx, store.Entity{ID: "dir-user", LibraryID: lib.ID, Kind: "person", Title: "User Director"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertHydratedEntityRelation(ctx, store.EntityRelation{
+		FromEntityID: "dir-old", ToMediaID: media.ID, Name: "directed-by", Writer: "scraper:demo/lookup",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertHydratedEntityRelation(ctx, store.EntityRelation{
+		FromEntityID: "dir-user", ToMediaID: media.ID, Name: "directed-by", Writer: store.LocalRelationWriter,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed a user-added tag (must be preserved).
+	userTag, err := st.CreateTag(ctx, "favorite-keep", "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
+	if _, err := st.AssignTag(ctx, userTag.ID, store.TagTargetMedia, string(media.ID), filter); err != nil {
+		t.Fatal(err)
+	}
+
+	custom := &fakeCustomMetadataSource{
+		providers: map[string]bool{"wasm-tags": true},
+		fetchDoc: identify.ExternalMetadataDocument{
+			ExternalID: "tag-1",
+			Title:      "Tags Film Resolved",
+			Tags:       []string{"Sci-Fi", "Indie"},
+		},
+	}
+	svc := identify.NewService(&recordingEngine{}, nil, st)
+	svc.SetCustomMetadataSource(custom)
+	svc.SetExternalIDStore(st)
+	svc.SetEntities(st)
+
+	if _, err := svc.ApplyFixMatchRequestReceipt(ctx, identify.FixMatchRequest{
+		RequestID:   "req-tags-links-1",
+		MediaID:     media.ID,
+		PluginID:    "wasm-tags",
+		ScraperID:   identify.DefaultCustomMetadataScraperID,
+		CandidateID: "bfscheme:tmdb:tag-1",
+		Filter:      filter,
+	}); err != nil {
+		t.Fatalf("ApplyFixMatchRequestReceipt: %v", err)
+	}
+
+	rels, err := st.EntitiesForMedia(ctx, media.ID, "", filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rels) != 1 || rels[0].Entity.ID != "dir-user" {
+		t.Fatalf("EntitiesForMedia = %+v, want only dir-user (dir-old pruned)", rels)
+	}
+
+	assigned, err := st.TagAssignments(ctx, store.TagTargetMedia, string(media.ID), filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotTags := make([]string, len(assigned.Tags))
+	for i, tg := range assigned.Tags {
+		gotTags[i] = tg.Name
+	}
+	for _, want := range []string{"favorite-keep", "Sci-Fi", "Indie"} {
+		if !slices.Contains(gotTags, want) {
+			t.Fatalf("TagAssignments = %v, missing %q", gotTags, want)
+		}
 	}
 }

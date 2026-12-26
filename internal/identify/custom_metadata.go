@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/scrape"
@@ -255,13 +256,13 @@ func candidateFromExternal(ec ExternalMetadataCandidate) Candidate {
 	return c
 }
 
-func (s *Service) lookupCustomMetadata(ctx context.Context, src CustomMetadataSource, pluginID, scraperID, candidateID string, mediaID store.MediaID) (result scrape.Result, fields []store.MediaField, externalIDs map[string]string, err error) {
+func (s *Service) lookupCustomMetadata(ctx context.Context, src CustomMetadataSource, pluginID, scraperID, candidateID string, mediaID store.MediaID) (result scrape.Result, fields []store.MediaField, externalIDs map[string]string, tags []string, err error) {
 	if strings.TrimSpace(candidateID) == "" {
-		return scrape.Result{}, nil, nil, errors.New("identify: candidate ID is required")
+		return scrape.Result{}, nil, nil, nil, errors.New("identify: candidate ID is required")
 	}
 	libraryID, err := s.mediaLibraryForID(ctx, mediaID)
 	if err != nil {
-		return scrape.Result{}, nil, nil, err
+		return scrape.Result{}, nil, nil, nil, err
 	}
 	decodedScheme, rawID, hasEncoded := decodeCustomCandidateID(candidateID)
 	effectiveID := effectiveCustomScraperID(scraperID)
@@ -287,7 +288,7 @@ func (s *Service) lookupCustomMetadata(ctx context.Context, src CustomMetadataSo
 	}
 	doc, err := src.FetchMetadata(ctx, libraryID, pluginID, rawID, scheme, mediaID, "")
 	if err != nil {
-		return scrape.Result{}, nil, nil, err
+		return scrape.Result{}, nil, nil, nil, err
 	}
 	result = resultFromExternalDocument(rawID, doc)
 	if hasEncoded && decodedScheme != "" {
@@ -307,7 +308,8 @@ func (s *Service) lookupCustomMetadata(ctx context.Context, src CustomMetadataSo
 			externalIDs[decodedScheme] = rawID
 		}
 	}
-	return result, fields, externalIDs, nil
+	tags = normalizeCustomTags(doc.Tags)
+	return result, fields, externalIDs, tags, nil
 }
 
 func resultFromExternalDocument(fallbackID string, doc ExternalMetadataDocument) scrape.Result {
@@ -362,6 +364,79 @@ func normalizeCustomMediaFields(in []store.MediaField) []store.MediaField {
 		out[i] = byName[name]
 	}
 	return out
+}
+
+type mediaTagAssigner interface {
+	Tags(ctx context.Context, includeTrashed bool) ([]store.Tag, error)
+	CreateTag(ctx context.Context, name string, parentID store.TagID, now time.Time) (store.Tag, error)
+	AssignTag(ctx context.Context, tagID store.TagID, kind store.TagTargetKind, targetID string, filter store.LibraryFilter) (store.TagAssignment, error)
+}
+
+func normalizeCustomTags(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		key := strings.ToLower(trimmed)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func (s *Service) applyCustomTags(ctx context.Context, mediaID store.MediaID, tags []string) {
+	if len(tags) == 0 {
+		return
+	}
+	assigner, ok := s.store.(mediaTagAssigner)
+	if !ok {
+		return
+	}
+	existing, err := assigner.Tags(ctx, false)
+	if err != nil {
+		slog.Debug("identify: custom metadata tag list failed", "media", string(mediaID), "error", err.Error())
+		return
+	}
+	byName := make(map[string]store.TagID, len(existing))
+	for _, t := range existing {
+		byName[strings.ToLower(strings.TrimSpace(t.Name))] = t.ID
+	}
+	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
+	now := time.Now().UTC()
+	for _, name := range tags {
+		key := strings.ToLower(name)
+		tagID, ok := byName[key]
+		if !ok {
+			created, cErr := assigner.CreateTag(ctx, name, "", now)
+			if cErr != nil {
+				if refreshed, rErr := assigner.Tags(ctx, false); rErr == nil {
+					for _, rt := range refreshed {
+						byName[strings.ToLower(strings.TrimSpace(rt.Name))] = rt.ID
+					}
+					tagID, ok = byName[key]
+				}
+				if !ok {
+					slog.Debug("identify: custom metadata tag create failed", "media", string(mediaID), "tag", name, "error", cErr.Error())
+					continue
+				}
+			} else {
+				tagID = created.ID
+				byName[key] = tagID
+			}
+		}
+		if _, aErr := assigner.AssignTag(ctx, tagID, store.TagTargetMedia, string(mediaID), filter); aErr != nil {
+			slog.Debug("identify: custom metadata tag assign failed", "media", string(mediaID), "tag", name, "error", aErr.Error())
+		}
+	}
 }
 
 func (s *Service) persistCustomExternalIDs(ctx context.Context, mediaID store.MediaID, externalIDs map[string]string) {

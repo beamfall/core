@@ -486,6 +486,19 @@ func (h *Host) invokeWithOutputLimit(
 	out any,
 	maxOutputBytes int,
 ) (invokeErr error) {
+	return h.invokeWithLimits(ctx, pluginID, operation, libraryID, payload, out, 0, maxOutputBytes)
+}
+
+func (h *Host) invokeWithLimits(
+	ctx context.Context,
+	pluginID sdk.ID,
+	operation string,
+	libraryID string,
+	payload any,
+	out any,
+	maxInputBytes int,
+	maxOutputBytes int,
+) (invokeErr error) {
 	if h == nil {
 		return ErrModuleNotLoaded
 	}
@@ -552,7 +565,11 @@ func (h *Host) invokeWithOutputLimit(
 	if err != nil {
 		return fmt.Errorf("encode WASM request: %w", err)
 	}
-	if len(reqBytes) > h.opts.MaxInputBytes {
+	inLimit := h.opts.MaxInputBytes
+	if maxInputBytes > inLimit {
+		inLimit = maxInputBytes
+	}
+	if len(reqBytes) > inLimit {
 		return fmt.Errorf("%w: %d bytes", ErrInputLimitExceeded, len(reqBytes))
 	}
 
@@ -1160,10 +1177,14 @@ func (h *Host) WriteSidecar(ctx context.Context, pluginID sdk.ID, req WriteSidec
 	req.MediaID = pluginsurface.SanitizeMediaID(req.MediaID)
 	req.Format = strings.ToLower(strings.TrimSpace(req.Format))
 	var resp WriteSidecarResponse
-	// Allow up to 3 MiB JSON stdout envelope so a 2 MiB base64 payload fits,
-	// then strictly enforce MaxSidecarBytes on decoded bytes and UTF-8 body.
-	const maxSidecarEnvelopeBytes = 3 << 20
-	if err := h.invokeWithOutputLimit(ctx, pluginID, OpWriteSidecar, LibraryIDFromContext(ctx), req, &resp, maxSidecarEnvelopeBytes); err != nil {
+	// Allow up to 4 MiB JSON stdin envelope and 3 MiB stdout envelope so any
+	// valid 2 MiB ExistingContent/Data payload fits with JSON escaping/base64,
+	// while strictly enforcing MaxSidecarBytes on the content itself.
+	const (
+		maxSidecarInputEnvelopeBytes = 4 << 20
+		maxSidecarEnvelopeBytes      = 3 << 20
+	)
+	if err := h.invokeWithLimits(ctx, pluginID, OpWriteSidecar, LibraryIDFromContext(ctx), req, &resp, maxSidecarInputEnvelopeBytes, maxSidecarEnvelopeBytes); err != nil {
 		return WriteSidecarResponse{}, err
 	}
 	if len(resp.Data) > MaxSidecarBytes {

@@ -137,36 +137,47 @@ func TestServiceSetDynamicProvidersWithoutRegistry(t *testing.T) {
 func TestServiceRegistryVersionGuardIsMonotonic(t *testing.T) {
 	reg := NewProviderRegistry()
 	svc := NewServiceWithRegistry(reg, nil, nil, "Beamfall test")
+
+	started := make(chan struct{})
+	release := make(chan struct{})
 	if err := reg.ReplacePrefix("wasm-", []ProviderRegistration{{
-		ID:      "wasm-newer",
-		Origins: []string{"https://newer.example"},
+		ID:      "wasm-v1",
+		Origins: []string{"https://v1.example"},
 		New: func(Egress, func(string) (string, error), string) Provider {
-			return registryStubProvider{id: "wasm-newer"}
+			close(started)
+			<-release
+			return registryStubProvider{id: "wasm-v1"}
 		},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	_ = svc.Status(context.Background())
 
-	svc.mu.Lock()
-	newerVer := svc.regVersion
-	svc.mu.Unlock()
-	if newerVer == 0 {
-		t.Fatal("expected non-zero regVersion after rebuild")
+	done := make(chan []ProviderStatus, 1)
+	go func() {
+		done <- svc.Status(context.Background())
+	}()
+
+	<-started
+	if err := reg.ReplacePrefix("wasm-", []ProviderRegistration{{
+		ID:      "wasm-v2",
+		Origins: []string{"https://v2.example"},
+		New: func(Egress, func(string) (string, error), string) Provider {
+			return registryStubProvider{id: "wasm-v2"}
+		},
+	}}); err != nil {
+		t.Fatal(err)
 	}
 
-	// Simulate a stale older rebuild attempting to commit under the mutex check.
-	olderVer := newerVer - 1
-	svc.mu.Lock()
-	if svc.registry == reg && olderVer > svc.regVersion {
-		svc.regOrder = []string{"wasm-stale"}
-		svc.regVersion = olderVer
+	mid := svc.Status(context.Background())
+	if len(mid) != 1 || mid[0].ID != "wasm-v2" {
+		t.Fatalf("newer Status = %+v, want [wasm-v2]", mid)
 	}
-	gotVer := svc.regVersion
-	gotOrder := slices.Clone(svc.regOrder)
-	svc.mu.Unlock()
 
-	if gotVer != newerVer || !slices.Equal(gotOrder, []string{"wasm-newer"}) {
-		t.Fatalf("stale version overwrote newer state: ver=%d (want %d) order=%v", gotVer, newerVer, gotOrder)
+	close(release)
+	<-done
+
+	final := svc.Status(context.Background())
+	if len(final) != 1 || final[0].ID != "wasm-v2" {
+		t.Fatalf("stale v1 rebuild overwrote newer v2 state: %+v", final)
 	}
 }

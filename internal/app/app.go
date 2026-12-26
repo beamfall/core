@@ -1425,7 +1425,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return libEncryptManager.SealedEncrypted(string(libraryID))
 	}
 	if wasmHost != nil {
-		wasmDispatcher := &wasmEventDispatcher{host: wasmHost, store: st, sealed: sealedPredicate, logger: logger}
+		wasmDispatcher := &wasmEventDispatcher{host: wasmHost, store: st, sealed: sealedPredicate, logger: logger, loopGuard: wasmDeps.eventLoopGuard()}
 		wasmQueue = newWASMEventQueue(wasmDispatcher, logger)
 		wasmEvents = newWASMOutboxEventSource(st, wasmHost, wasmQueue, sealedPredicate, logger)
 	}
@@ -1798,9 +1798,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return edges
 	})
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
+	skinCatalog := newBFPSkinCatalog(inventory)
 	graphHandler.SetConfigChangeBus(configBus)
 	graphHandler.SetPluginSkinSource(func(ctx context.Context) ([]graph.PluginSkinEntry, error) {
-		return activeBFPSkinEntries(ctx, inventory, st)
+		return skinCatalog.ActiveEntries(ctx, st)
 	})
 	if cfg.DataDir != "" {
 		// A feed Library created without folders keeps what it saves here
@@ -2110,6 +2111,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 			schedules: wasmSchedules,
 			subtitles: subtitleSvc,
 			webhooks:  webhookManager,
+			skins:     skinCatalog,
 			logger:    logger,
 		})
 		graphHandler.SetPluginDiagnosticsProvider(&wasmDiagnosticsProvider{

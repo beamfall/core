@@ -1709,3 +1709,60 @@ func (m *memWebhookSecrets) SetSecret(ref, value string) error {
 	m.values[ref] = value
 	return nil
 }
+
+func TestWASMCatalogAdapterEnforcesProfileRatingLimitsAndAccessGrants(t *testing.T) {
+	f := newWASMCatalogFixture(t)
+	ctx := t.Context()
+	f.st.SetCertificationScales(map[string][]string{
+		"fixture.plugin": {"G", "PG", "PG-13", "R", "NC-17"},
+	})
+	managed, err := f.st.CreateProfile(ctx, "Managed Kid", store.ProfileManaged, store.LibraryFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed, err = f.st.SetProfileLibraries(ctx, managed.ID, []store.LibraryID{f.lib.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.SetProfileCertificationCeiling(ctx, managed.ID, store.ProfileCertificationCeiling{
+		PluginID: "fixture.plugin",
+		Ceiling:  "PG",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SetMediaFields(ctx, f.media.ID, []store.MediaField{
+		{Name: "certification", Type: store.EntityFieldText, Text: "R"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.grant(t, integrationhost.PermReadCatalog, true, "", true)
+	a := &wasmCatalogAdapter{st: f.st, deps: newWASMBridgeDeps(nil)}
+
+	if _, found, err := a.GetMedia(ctx, wasmTestPluginID, string(managed.ID), string(f.media.ID)); err != nil || found {
+		t.Fatalf("GetMedia above rating ceiling = (found=%v, err=%v), want hidden", found, err)
+	}
+	items, err := a.SearchMedia(ctx, wasmTestPluginID, string(managed.ID), "Zephyr", 10)
+	if err != nil {
+		t.Fatalf("SearchMedia: %v", err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("SearchMedia returned %+v above rating ceiling, want 0", items)
+	}
+
+	// Access grant on media unblocks it for that managed profile.
+	now := time.Now().UTC()
+	req, err := f.st.CreateAccessRequest(ctx, store.AccessRequestInput{
+		ProfileID: managed.ID,
+		MediaID:   f.media.ID,
+		Now:       now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.ResolveAccessRequest(ctx, req.ID, f.profile.ID, store.AccessVerdictGranted, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := a.GetMedia(ctx, wasmTestPluginID, string(managed.ID), string(f.media.ID)); err != nil || !found {
+		t.Fatalf("GetMedia with explicit access grant = (found=%v, err=%v), want found=true", found, err)
+	}
+}

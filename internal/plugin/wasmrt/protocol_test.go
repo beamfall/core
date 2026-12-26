@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -307,5 +308,44 @@ func TestSanitizeMetadataArtworkURL(t *testing.T) {
 	}
 	if got := h.sanitizeMetadataArtworkURL(ctx, "meta-no-net", "https://cdn.example.test/poster.jpg"); got != "" {
 		t.Fatalf("expected plugin without outbound cap rejected, got %q", got)
+	}
+}
+
+func TestWriteSidecarAcceptsInputBetween1MiBAnd2MiB(t *testing.T) {
+	ctx := context.Background()
+	wasmBytes := compileSamplePluginWASM(t)
+	h, err := NewHost(ctx, HostOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Close(context.Background()) })
+
+	manifest := plugin.BFPManifest{
+		PluginID:     "sidecar-test",
+		Runtime:      plugin.BFPRuntimeWasmWASIV1,
+		ABIVersion:   plugin.BFPABIVersion,
+		Capabilities: []string{"write-metadata"},
+	}
+	if err := h.LoadModule(ctx, "sidecar-test", manifest, wasmBytes); err != nil {
+		t.Fatal(err)
+	}
+
+	payload15MiB := strings.Repeat("a", (3 << 19)) // 1.5 MiB (> default 1 MiB MaxInputBytes, < 2 MiB MaxSidecarBytes)
+	_, err = h.WriteSidecar(ctx, "sidecar-test", WriteSidecarRequest{
+		MediaID:         "m-1",
+		Format:          "nfo",
+		ExistingContent: payload15MiB,
+	})
+	if err != nil && (!strings.Contains(err.Error(), "unsupported operation") || strings.Contains(err.Error(), ErrInputLimitExceeded.Error())) {
+		t.Fatalf("WriteSidecar 1.5 MiB failed host input limit instead of reaching guest: %v", err)
+	}
+
+	tooLarge := strings.Repeat("a", MaxSidecarBytes+1)
+	if _, err := h.WriteSidecar(ctx, "sidecar-test", WriteSidecarRequest{
+		MediaID:         "m-1",
+		Format:          "nfo",
+		ExistingContent: tooLarge,
+	}); err == nil {
+		t.Fatal("expected WriteSidecar > MaxSidecarBytes to fail")
 	}
 }

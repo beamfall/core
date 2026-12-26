@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/graph"
+	"github.com/beamfall/core/internal/integrationhost"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/plugin/wasmrt"
 	"github.com/beamfall/core/internal/store"
@@ -461,6 +462,11 @@ func TestWASMEventDispatcherSealGateAndOccurredAt(t *testing.T) {
 	if err := host.LoadModule(ctx, "ev-sub", manifest, wasmBytes); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SetPluginGrant(ctx, store.PluginGrantRow{
+		PluginID: "ev-sub", Kind: integrationhost.PermEventSubscribe, Approved: true, AllLibraries: true,
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 
 	var sealed atomic.Bool
 	dispatcher := &wasmEventDispatcher{
@@ -486,7 +492,8 @@ func TestWASMEventDispatcherSealGateAndOccurredAt(t *testing.T) {
 
 	// Unseal and dispatch directly with preserved OccurredAt -> 1 invocation.
 	sealed.Store(false)
-	dispatcher.DispatchEventAt(ctx, "media.added", occurred, "m2", lib.ID, "", map[string]any{"k": "v"})
+	m2 := wasmImportMedia(t, st, lib.ID, "Seal Test", "seal.mkv")
+	dispatcher.DispatchEventAt(ctx, "media.added", occurred, string(m2.ID), lib.ID, "", map[string]any{"k": "v"})
 	if diag, ok := host.Diagnostics("ev-sub"); !ok || diag.TotalCalls != 1 {
 		t.Fatalf("expected 1 invocation after unsealing, got %+v (ok=%v)", diag, ok)
 	}
@@ -592,6 +599,11 @@ func TestWASMEventQueuePerSubscriberTimeout(t *testing.T) {
 		if err := host.LoadModule(ctx, id, m, wasmBytes); err != nil {
 			t.Fatal(err)
 		}
+		if err := st.SetPluginGrant(ctx, store.PluginGrantRow{
+			PluginID: string(id), Kind: integrationhost.PermEventSubscribe, Approved: true, AllLibraries: true,
+		}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	dispatcher := &wasmEventDispatcher{
@@ -600,8 +612,9 @@ func TestWASMEventQueuePerSubscriberTimeout(t *testing.T) {
 		perCallTimeout: 120 * time.Millisecond,
 	}
 	q := newWASMEventQueue(dispatcher, slog.Default())
+	m1 := wasmImportMedia(t, st, lib.ID, "Timeout Test", "timeout.mkv")
 	q.Start(ctx)
-	if !q.Enqueue(wasmEventItem{Event: "media.added", MediaID: "m1", LibraryID: lib.ID, OccurredAt: time.Now().UTC()}) {
+	if !q.Enqueue(wasmEventItem{Event: "media.added", MediaID: string(m1.ID), LibraryID: lib.ID, OccurredAt: time.Now().UTC()}) {
 		t.Fatal("expected enqueue to succeed")
 	}
 	stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -620,4 +633,126 @@ func TestWASMEventQueuePerSubscriberTimeout(t *testing.T) {
 	if !okB || diagB.TotalCalls != 1 || diagB.ErrorCalls != 0 {
 		t.Fatalf("addon-b should succeed with its own timeout budget, got %+v (ok=%v)", diagB, okB)
 	}
+}
+
+func TestWASMEventDispatcherEnforcesApprovedEventGrantScope(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	libA, err := st.CreateLibrary(ctx, "Lib A", false, "demo", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	libB, err := st.CreateLibrary(ctx, "Lib B", false, "demo", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profA, err := st.CreateProfile(ctx, "Profile A", store.ProfileAdult, store.LibraryFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profA, err = st.SetProfileLibraries(ctx, profA.ID, []store.LibraryID{libA.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profB, err := st.CreateProfile(ctx, "Profile B", store.ProfileAdult, store.LibraryFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profB, err = st.SetProfileLibraries(ctx, profB.ID, []store.LibraryID{libB.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wasmBytes := compileBridgeGuestWASM(t)
+	host := newEmptyWASMHost(t)
+	for _, id := range []sdk.ID{"ev-no-grant", "ev-bound-a"} {
+		if err := host.LoadModule(ctx, id, plugin.BFPManifest{
+			PluginID:           string(id),
+			Runtime:            plugin.BFPRuntimeWasmWASIV1,
+			ABIVersion:         plugin.BFPABIVersion,
+			Capabilities:       []string{"event"},
+			EventSubscriptions: []string{"library.scanned", "playback.started"},
+		}, wasmBytes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only ev-bound-a holds an approved event-subscribe grant, bound to profA (Lib A only).
+	if err := st.SetPluginGrant(ctx, store.PluginGrantRow{
+		PluginID: "ev-bound-a", Kind: integrationhost.PermEventSubscribe, Approved: true, BoundProfileID: profA.ID,
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	dispatcher := &wasmEventDispatcher{host: host, store: st}
+	// Lib B must reach neither ev-no-grant nor ev-bound-a.
+	dispatcher.DispatchEvent(ctx, "library.scanned", "", libB.ID, "", map[string]any{"added": 1})
+	// Playback under profB in Lib A must not reach ev-bound-a.
+	dispatcher.DispatchEvent(ctx, "playback.started", "", libA.ID, string(profB.ID), map[string]any{"sessionID": "s1"})
+	// Lib A under profA reaches only ev-bound-a.
+	dispatcher.DispatchEvent(ctx, "library.scanned", "", libA.ID, string(profA.ID), map[string]any{"added": 2})
+
+	if dNo, ok := host.Diagnostics("ev-no-grant"); !ok || dNo.TotalCalls != 0 {
+		t.Fatalf("ev-no-grant should receive 0 events, got %+v", dNo)
+	}
+	if dBound, ok := host.Diagnostics("ev-bound-a"); !ok || dBound.TotalCalls != 1 {
+		t.Fatalf("ev-bound-a should receive exactly 1 scoped event, got %+v", dBound)
+	}
+}
+
+func TestWASMEventLoopGuardSuppressesSelfUpdateAndCapsChain(t *testing.T) {
+	f := newWASMCatalogFixture(t)
+	ctx := t.Context()
+	f.grant(t, integrationhost.PermWriteMetadata, true, "", true)
+	deps := newWASMBridgeDeps(nil)
+	adapter := &wasmCatalogAdapter{st: f.st, deps: deps}
+
+	eventCtx := withWASMEventOrigin(ctx, wasmTestPluginID, "media.updated")
+	fields := []wasmrt.CatalogMetadataField{{Name: "tagline", Type: "text", Text: "v1"}}
+	if _, err := adapter.WriteMetadata(eventCtx, wasmTestPluginID, "", []string{string(f.media.ID)}, fields); err != nil {
+		t.Fatalf("first event write: %v", err)
+	}
+	guard := deps.eventLoopGuard()
+	if !guard.shouldSuppressSelfUpdate(wasmTestPluginID, f.media.ID, time.Now().UTC()) {
+		t.Fatal("expected self media.updated delivery to be suppressed for writing plugin")
+	}
+	if guard.shouldSuppressSelfUpdate("other-plugin", f.media.ID, time.Now().UTC()) {
+		t.Fatal("did not expect non-writer plugin to be suppressed")
+	}
+	if _, err := adapter.WriteMetadata(eventCtx, wasmTestPluginID, "", []string{string(f.media.ID)}, fields); err != nil {
+		t.Fatalf("second event write within chain limit: %v", err)
+	}
+	if _, err := adapter.WriteMetadata(eventCtx, wasmTestPluginID, "", []string{string(f.media.ID)}, fields); err == nil {
+		t.Fatal("expected third chained event write to be refused by loop guard")
+	}
+}
+
+func TestBFPSkinCatalogConcurrentRefreshAndRead(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	inv, err := plugin.OpenInventory(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := newBFPSkinCatalog(inv)
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 25 {
+				catalog.Refresh(inv)
+			}
+		}()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 25 {
+				if _, err := catalog.ActiveEntries(ctx, st); err != nil {
+					t.Errorf("ActiveEntries: %v", err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

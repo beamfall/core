@@ -43,10 +43,8 @@ func (p *fallbackDirParser) ParseDirectory(dir string, probes map[string]ParsePr
 	i := 1
 	for path := range probes {
 		out[path] = ParsedMedia{
-			Title:     "dir:" + filepath.Base(dir),
-			Class:     "audio",
-			Index:     i,
-			PartGroup: filepath.Clean(dir),
+			Title: "dir:" + filepath.Base(dir),
+			Class: "audio",
 		}
 		i++
 	}
@@ -179,5 +177,81 @@ func TestDynamicDirectoryParserSkipsSingleFileParseOnBatchHit(t *testing.T) {
 	}
 	if dp.singleCalls != 0 {
 		t.Fatalf("single-file Parse calls = %d, want 0 when ParseDirectory handled the folder", dp.singleCalls)
+	}
+}
+
+type mediaAndImageDirParser struct {
+	batchCalls int
+	imageCalls int
+}
+
+func (p *mediaAndImageDirParser) Parse(path string, _ ParseProbe) (ParsedMedia, bool) {
+	if imageClassForPath(path) {
+		p.imageCalls++
+		return ParsedMedia{Title: "photo:" + filepath.Base(path), Class: "image"}, true
+	}
+	return ParsedMedia{Title: "fallback:" + filepath.Base(path), Class: "video"}, true
+}
+
+func (p *mediaAndImageDirParser) ParseDirectory(dir string, probes map[string]ParseProbe, _ bool) (map[string]ParsedMedia, string, bool) {
+	p.batchCalls++
+	out := make(map[string]ParsedMedia, len(probes))
+	i := 1
+	for path := range probes {
+		out[path] = ParsedMedia{
+			Title:     "batch:" + filepath.Base(dir),
+			Class:     "video",
+			Index:     i,
+			PartGroup: filepath.Clean(dir),
+		}
+		i++
+	}
+	return out, "", true
+}
+
+func TestDynamicDirectoryParserPreservesPerFileImageParsing(t *testing.T) {
+	t.Cleanup(func() { SetDynamicParserLookup(nil) })
+
+	ctx := context.Background()
+	st := storetest.Open(t)
+	root := t.TempDir()
+	writeScanFile(t, root, "mixed/clip1.mkv", []byte("v1-bytes"))
+	writeScanFile(t, root, "mixed/clip2.mkv", []byte("v2-bytes"))
+	writeScanFile(t, root, "mixed/photo1.jpg", []byte("img-bytes"))
+
+	pluginID := "wasm-mixed-dir"
+	lib, err := st.CreateLibrary(ctx, "Mixed Dir Lib", false, pluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dp := &mediaAndImageDirParser{}
+	SetDynamicParserLookup(func(pid string, _ store.LibraryID) (FilenameParser, bool) {
+		if pid == pluginID {
+			return dp, true
+		}
+		return nil, false
+	})
+
+	if _, err := Scan(ctx, st, nil, nil, nil, nil, nil, Request{LibraryID: lib.ID, Root: root}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if dp.batchCalls != 1 {
+		t.Fatalf("ParseDirectory calls = %d, want 1", dp.batchCalls)
+	}
+	if dp.imageCalls == 0 {
+		t.Fatal("expected image file in batch directory to still be parsed via Parse")
+	}
+	items, err := st.SourceItems(ctx, store.LibraryFilter{AllowedIDs: []store.LibraryID{lib.ID}}, store.SourceQuery{Kind: "recently-added"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundImageTitle := false
+	for _, it := range items {
+		if it.Title == "photo:photo1.jpg" {
+			foundImageTitle = true
+		}
+	}
+	if !foundImageTitle {
+		t.Fatalf("expected photo:photo1.jpg parsed title in %+v", items)
 	}
 }

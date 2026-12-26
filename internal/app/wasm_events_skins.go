@@ -811,21 +811,30 @@ func bfpSkinToThemeDocument(pluginID string, skin plugin.BFPManifestSkin) (strin
 	return string(raw), nil
 }
 
-// activeBFPSkinEntries enumerates all valid skins declared by active, enabled,
-// SDK-compatible .bfp packages in the plugin inventory.
-func activeBFPSkinEntries(ctx context.Context, inventory *plugin.Inventory, st *store.Store) ([]graph.PluginSkinEntry, error) {
+type cachedBFPSkin struct {
+	pluginID string
+	entry    graph.PluginSkinEntry
+}
+
+// bfpSkinCatalog caches an immutable, sorted snapshot of parsed .bfp skins
+// refreshed atomically on hot reload so request-time theme reads never race
+// Inventory.Apply or reparse plugin archives.
+type bfpSkinCatalog struct {
+	mu    sync.RWMutex
+	skins []cachedBFPSkin
+}
+
+func newBFPSkinCatalog(inventory *plugin.Inventory) *bfpSkinCatalog {
+	c := &bfpSkinCatalog{}
+	c.Refresh(inventory)
+	return c
+}
+
+func parseBFPSkinSnapshot(inventory *plugin.Inventory) []cachedBFPSkin {
 	if inventory == nil {
-		return nil, nil
+		return nil
 	}
-	overrides := map[string]bool{}
-	if st != nil {
-		ov, err := st.PluginActivations(ctx)
-		if err != nil {
-			return nil, err
-		}
-		overrides = ov
-	}
-	var out []graph.PluginSkinEntry
+	var parsed []cachedBFPSkin
 	seen := make(map[string]bool)
 	for _, entry := range inventory.ActiveEntries() {
 		if !plugin.IsBFP(entry.Artifact) {
@@ -839,9 +848,6 @@ func activeBFPSkinEntries(ctx context.Context, inventory *plugin.Inventory, st *
 			continue
 		}
 		pid := string(pkg.Bundle.ID)
-		if active, hasOverride := overrides[pid]; hasOverride && !active {
-			continue
-		}
 		for _, skin := range pkg.Manifest.Skins {
 			doc, err := bfpSkinToThemeDocument(pid, skin)
 			if err != nil {
@@ -852,12 +858,56 @@ func activeBFPSkinEntries(ctx context.Context, inventory *plugin.Inventory, st *
 				continue
 			}
 			seen[id] = true
-			out = append(out, graph.PluginSkinEntry{
-				ID:       id,
-				Document: doc,
+			parsed = append(parsed, cachedBFPSkin{
+				pluginID: pid,
+				entry: graph.PluginSkinEntry{
+					ID:       id,
+					Document: doc,
+				},
 			})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(parsed, func(i, j int) bool { return parsed[i].entry.ID < parsed[j].entry.ID })
+	return parsed
+}
+
+func (c *bfpSkinCatalog) Refresh(inventory *plugin.Inventory) {
+	if c == nil {
+		return
+	}
+	snap := parseBFPSkinSnapshot(inventory)
+	c.mu.Lock()
+	c.skins = snap
+	c.mu.Unlock()
+}
+
+func (c *bfpSkinCatalog) ActiveEntries(ctx context.Context, st *store.Store) ([]graph.PluginSkinEntry, error) {
+	if c == nil {
+		return nil, nil
+	}
+	overrides := map[string]bool{}
+	if st != nil {
+		ov, err := st.PluginActivations(ctx)
+		if err != nil {
+			return nil, err
+		}
+		overrides = ov
+	}
+	c.mu.RLock()
+	snap := c.skins
+	c.mu.RUnlock()
+	var out []graph.PluginSkinEntry
+	for _, item := range snap {
+		if active, hasOverride := overrides[item.pluginID]; hasOverride && !active {
+			continue
+		}
+		out = append(out, item.entry)
+	}
 	return out, nil
+}
+
+// activeBFPSkinEntries enumerates all valid skins declared by active, enabled,
+// SDK-compatible .bfp packages in the plugin inventory.
+func activeBFPSkinEntries(ctx context.Context, inventory *plugin.Inventory, st *store.Store) ([]graph.PluginSkinEntry, error) {
+	return newBFPSkinCatalog(inventory).ActiveEntries(ctx, st)
 }

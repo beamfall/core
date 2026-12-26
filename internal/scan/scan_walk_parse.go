@@ -284,7 +284,9 @@ func (s *scanWalkState) parseFilename(path string, probe ParseProbe) (ParsedMedi
 
 func (s *scanWalkState) parseFilenameOnly(path string, probe ParseProbe) (ParsedMedia, bool, bool) {
 	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil {
-		return decision.parsed[path], decision.accepted[path], false
+		if !decision.fromDirectory || !imageClassForPath(path) {
+			return decision.parsed[path], decision.accepted[path], false
+		}
 	}
 	legacy, legacyOK := s.parser.Parse(path, probe)
 	contextual, hasContext := s.parser.(ContextFilenameParser)

@@ -525,7 +525,7 @@ func (s *Service) PreviewLookup(ctx context.Context, pluginID, scraperID, candid
 // candidate's absolute order (CORE-0362), nil otherwise.
 func (s *Service) lookup(ctx context.Context, pluginID, scraperID, candidateID string, mediaID store.MediaID, ordinal *store.MediaOrdinal, clearOrdinal bool) (bundle plugin.Bundle, spec plugin.ScraperSpec, result scrape.Result, placed *store.MediaOrdinal, err error) {
 	if src, ok := s.customMetadataFor(pluginID, scraperID); ok {
-		result, _, _, err = s.lookupCustomMetadata(ctx, src, pluginID, scraperID, candidateID, mediaID)
+		result, _, _, _, err = s.lookupCustomMetadata(ctx, src, pluginID, scraperID, candidateID, mediaID)
 		if err != nil {
 			return plugin.Bundle{}, plugin.ScraperSpec{}, scrape.Result{}, nil, err
 		}
@@ -1086,12 +1086,13 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		placed            *store.MediaOrdinal
 		customFields      []store.MediaField
 		customExternalIDs map[string]string
+		customTags        []string
 		err               error
 	)
 	effectiveScraperID := scraperID
 	if isCustom {
 		effectiveScraperID = effectiveCustomScraperID(scraperID)
-		result, customFields, customExternalIDs, err = s.lookupCustomMetadata(ctx, customSrc, pluginID, scraperID, candidateID, mediaID)
+		result, customFields, customExternalIDs, customTags, err = s.lookupCustomMetadata(ctx, customSrc, pluginID, scraperID, candidateID, mediaID)
 		spec = plugin.ScraperSpec{ID: effectiveScraperID}
 	} else {
 		bundle, spec, result, placed, err = s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, edit.OperatorOrdinal, edit.ClearOrdinal)
@@ -1100,7 +1101,7 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		return store.IdentificationReceipt{}, hintLookupError{err}
 	}
 	metadata := metadataFromResult(result)
-	if metadata.Title == nil && metadata.Summary == nil && metadata.Year == nil && metadata.SortTitle == nil && len(customFields) == 0 && len(customExternalIDs) == 0 {
+	if metadata.Title == nil && metadata.Summary == nil && metadata.Year == nil && metadata.SortTitle == nil && len(customFields) == 0 && len(customExternalIDs) == 0 && len(customTags) == 0 {
 		return store.IdentificationReceipt{}, hintLookupError{fmt.Errorf("identify: scraper %q returned no usable fields", effectiveScraperID)}
 	}
 	if metadata.SortTitle == nil {
@@ -1196,6 +1197,11 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 				return store.IdentificationReceipt{}, err
 			}
 		}
+	} else {
+		if err := s.pruneEarlierMatchLinks(ctx, mediaID, spec, result, nil); err != nil {
+			return store.IdentificationReceipt{}, err
+		}
+		s.applyCustomTags(ctx, mediaID, customTags)
 	}
 	s.applyArtwork(ctx, mediaID, pluginID, effectiveScraperID, result)
 	return receipt, nil
