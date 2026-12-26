@@ -21,3 +21,10 @@ A service SHALL only publish informational notifications of its approved event t
 #### Scenario: Out of bounds
 - **WHEN** an applicant attempts to change its destination or event type, exceeds its send budget or presents an expired approval
 - **THEN** Core refuses the publish without writing an inbox item
+
+### Requirement: Console service decisions
+The Console API Keys page SHALL show the full request ID, unverified name, destination, event type, expiry and status. It SHALL require confirmation before any change and allow administrators to refresh, approve or deny pending requests and revoke approvals.
+
+#### Scenario: Verify the applicant
+- **WHEN** an administrator opens an approval prompt
+- **THEN** the full request ID remains visible with the requested Profile, device scope and event type for comparison through a trusted channel
