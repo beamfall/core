@@ -528,3 +528,36 @@ func TestFollowRootAssignsServerFolderToRootlessLibrary(t *testing.T) {
 		t.Fatalf("roots = %v, %v", roots, err)
 	}
 }
+
+func TestManagerSubscriptionListMatchesPerFeedReads(t *testing.T) {
+	ctx := t.Context()
+	fx := newFeedFixture(t)
+	now := time.Now().UTC()
+	sub, err := fx.st.AddSubscription(ctx, store.Subscription{LibraryID: "library-local", FeedURL: secretFeedURL, Root: "/media/Root/new"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.st.UpsertSubscriptionCatalog(ctx, sub.ID, []store.FeedCatalogEntry{
+		{GUID: "episode", Title: "Episode", EnclosureLength: 1234},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.st.SetFollow(ctx, "profile-default", sub.ID, true, now); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []SubscriptionInfo {
+		var result []SubscriptionInfo
+		execGraph(t, fx.handler, authorizeManager,
+			`query S($libraryID: String!) { subscriptions(libraryID: $libraryID) { id downloadPolicy downloadLatestN followers followed entryCount downloadedCount catalogBytes } }`,
+			map[string]any{"libraryID": "library-local"}, "subscriptions", &result)
+		return result
+	}
+	// An injected catalogue still uses the per-feed path, even when backed by the same Store.
+	fx.handler.feedCatalogue = fx.st
+	want := read()
+	fx.handler.feedCatalogue = nil
+	got := read()
+	if len(want) != 1 || want[0].Followers != 1 || want[0].CatalogBytes != 1234 || len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("manager summary differs from per-feed reads: entries=%d want %d", len(got), len(want))
+	}
+}

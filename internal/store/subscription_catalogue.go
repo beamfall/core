@@ -777,6 +777,60 @@ func scanSubscriptionEntryRow(scan func(...any) error) (SubscriptionEntry, error
 	return entry, nil
 }
 
+// SubscriptionSummary is the manager overview's download policy and catalogue totals.
+type SubscriptionSummary struct {
+	Policy          SubscriptionPolicy
+	EntryCount      int
+	DownloadedCount int
+	CatalogBytes    int64
+}
+
+// SubscriptionSummaries reads one authorized Library on its own catalogue plane.
+// As in SubscriptionEntries, trashed entries count, and only a live file counts as downloaded.
+func (s *Store) SubscriptionSummaries(ctx context.Context, libraryID LibraryID) (map[SubscriptionID]SubscriptionSummary, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	plane, err := s.subscriptionLibraryPlaneLocked(ctx, libraryID)
+	if err != nil {
+		return nil, err
+	}
+
+	// SQLite SUM errors on signed overflow. Sum high and low words separately and
+	// combine them in Go to retain the previous int64 addition semantics.
+	// #nosec G202 -- the plane filter is a closed store constant.
+	rows, err := plane.reader.QueryContext(ctx, `
+        SELECT s.id, s.download_policy, s.download_latest_n, COUNT(se.guid),
+          SUM(EXISTS (SELECT 1 FROM media_file mf WHERE mf.media_id = se.media_id
+            AND mf.missing_at_ms IS NULL AND mf.provisional = 0)),
+          SUM(CASE WHEN se.enclosure_length > 0 THEN se.enclosure_length >> 32 ELSE 0 END),
+          SUM(CASE WHEN se.enclosure_length > 0 THEN se.enclosure_length & 4294967295 ELSE 0 END)
+        FROM subscription s LEFT JOIN subscription_entry se ON se.subscription_id = s.id
+        WHERE s.library_id = ? AND `+plane.planeFilterSQL()+`
+        GROUP BY s.id`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	summaries := make(map[SubscriptionID]SubscriptionSummary)
+	for rows.Next() {
+		var id SubscriptionID
+		var summary SubscriptionSummary
+		var high, low int64
+		if err := rows.Scan(&id, &summary.Policy.Policy, &summary.Policy.LatestN, &summary.EntryCount, &summary.DownloadedCount, &high, &low); err != nil {
+			return nil, err
+		}
+		if summary.Policy.LatestN <= 0 {
+			summary.Policy.LatestN = DefaultDownloadLatestN
+		}
+		summary.CatalogBytes = high<<32 + low
+		summaries[id] = summary
+	}
+	return summaries, rows.Err()
+}
+
 // SubscriptionEntries lists a Subscription's catalogued entries in feed order.
 func (s *Store) SubscriptionEntries(ctx context.Context, id SubscriptionID) ([]SubscriptionEntry, error) {
 	return s.subscriptionEntries(ctx, id, true)

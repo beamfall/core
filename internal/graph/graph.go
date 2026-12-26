@@ -4769,11 +4769,34 @@ func (h *Handler) subscriptions(ctx context.Context, scope auth.Scope, req reque
 	if err != nil {
 		return nil, err
 	}
-	infos := make([]SubscriptionInfo, len(subscriptions))
-	for i, subscription := range subscriptions {
-		info, err := h.subscriptionInfo(ctx, scope, subscription)
+	var summaries map[store.SubscriptionID]store.SubscriptionSummary
+	if h.feedCatalogue == nil && len(subscriptions) != 0 {
+		summaries, err = h.store.SubscriptionSummaries(ctx, store.LibraryID(libraryID))
 		if err != nil {
 			return nil, err
+		}
+	}
+	infos := make([]SubscriptionInfo, len(subscriptions))
+	for i, subscription := range subscriptions {
+		info, err := h.subscriptionBaseInfo(ctx, scope, subscription)
+		if err != nil {
+			return nil, err
+		}
+		if summaries == nil {
+			info, err = h.withSubscriptionCatalogue(ctx, info, subscription)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			summary, ok := summaries[subscription.ID]
+			if !ok {
+				return nil, store.ErrSubscriptionNotFound
+			}
+			info.DownloadPolicy = string(summary.Policy.Policy)
+			info.DownloadLatestN = summary.Policy.LatestN
+			info.EntryCount = summary.EntryCount
+			info.DownloadedCount = summary.DownloadedCount
+			info.CatalogBytes = summary.CatalogBytes
 		}
 		info.Followers = followers[subscription.ID]
 		infos[i] = info

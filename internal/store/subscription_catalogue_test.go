@@ -711,3 +711,91 @@ func TestOpaqueFeedGUIDLookupUsesIndexAndFindsLegacyURLs(t *testing.T) {
 		}
 	}
 }
+
+func TestSubscriptionSummariesRespectFileStateAndLibrary(t *testing.T) {
+	ctx := t.Context()
+	st, sub, now := catalogueFixture(t)
+	empty, err := st.AddSubscription(ctx, Subscription{
+		LibraryID: sub.LibraryID, FeedURL: "https://feeds.example.com/empty", Root: "/media/empty",
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateLibrary(ctx, "Other feeds", false, "example-feeds", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddSubscription(ctx, Subscription{
+		LibraryID: other.ID, FeedURL: "https://feeds.example.com/other", Root: "/media/other",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	created, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, catalogueEntries(4), now)
+	if err != nil || len(created) != 4 {
+		t.Fatalf("seed entries: %d, %v", len(created), err)
+	}
+	// Two live versions of one item count once. Missing and provisional files do not count.
+	for i, row := range []struct {
+		entry       int
+		missing     any
+		provisional bool
+	}{
+		{0, nil, false}, {0, nil, false}, {1, now.UnixMilli(), false}, {2, nil, true},
+	} {
+		id := fmt.Sprintf("summary-file-%d", i)
+		if _, err := st.catalogW.ExecContext(ctx, `
+			INSERT INTO media_file(id,content_fingerprint,media_id,path,version_label,missing_at_ms,provisional)
+			VALUES(?,?,?,?,?,?,?)`, id, id, created[row.entry].MediaID, "/media/"+id, id, row.missing, row.provisional); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE subscription SET download_policy = 'latest', download_latest_n = 0 WHERE id = ?`, empty.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media SET trashed_at_ms = ? WHERE id = ?`, now.UnixMilli(), created[3].MediaID); err != nil {
+		t.Fatal(err)
+	}
+	// Match the existing int64 accumulation, including a carry across the sign bit.
+	var wantBytes int64
+	for i, length := range []int64{1<<63 - 1, 0, -11, 42} {
+		if _, err := st.catalogW.ExecContext(ctx, `UPDATE subscription_entry SET enclosure_length = ? WHERE media_id = ?`, length, created[i].MediaID); err != nil {
+			t.Fatal(err)
+		}
+		if length > 0 {
+			wantBytes += length
+		}
+	}
+	got, err := st.SubscriptionSummaries(ctx, sub.LibraryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := SubscriptionSummary{Policy: SubscriptionPolicy{Policy: DownloadPolicyNewOnly, LatestN: DefaultDownloadLatestN}, EntryCount: 4, DownloadedCount: 1, CatalogBytes: wantBytes}
+	wantEmpty := SubscriptionSummary{Policy: SubscriptionPolicy{Policy: DownloadPolicyLatest, LatestN: DefaultDownloadLatestN}}
+	if len(got) != 2 || got[sub.ID] != want || got[empty.ID] != wantEmpty {
+		t.Fatalf("summaries = %+v, want %+v and %+v", got, want, wantEmpty)
+	}
+}
+
+func TestSubscriptionSummariesUseEncryptedPlane(t *testing.T) {
+	ctx := t.Context()
+	st, media := seededEncryptedMedia(t, "subscription-summaries")
+	defer func() { _ = st.Close() }()
+	now := time.Now().UTC()
+	sub, err := st.AddSubscription(ctx, Subscription{LibraryID: media.LibraryID, FeedURL: planeFeedURL}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, catalogueEntries(2), now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.SubscriptionSummaries(ctx, media.LibraryID)
+	if err != nil || len(got) != 1 || got[sub.ID].EntryCount != 2 || got[sub.ID].CatalogBytes != 2000 {
+		t.Fatalf("protected counts = %+v, %v", got, err)
+	}
+	if err := st.SealEncryptedLibraryDB(ctx, media.LibraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.SubscriptionSummaries(ctx, media.LibraryID); !errors.Is(err, ErrEncryptedLibraryDBDisabled) || len(got) != 0 {
+		t.Fatalf("sealed summaries = %+v, %v", got, err)
+	}
+}
