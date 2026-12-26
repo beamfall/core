@@ -967,8 +967,13 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 		if err := json.Unmarshal([]byte(rev.DetailJSON), &audit); err != nil {
 			return store.IdentificationReceipt{}, "", store.ErrIdentificationRequestConflict
 		}
+		isCustom := s.usesCustomMetadata(req.PluginID, req.ScraperID)
+		expectedScraperID := req.ScraperID
+		if isCustom {
+			expectedScraperID = effectiveCustomScraperID(req.ScraperID)
+		}
 		if rev.Kind != store.IdentificationKindFixMatch ||
-			rev.PluginID != req.PluginID || rev.ScraperID != req.ScraperID ||
+			rev.PluginID != req.PluginID || rev.ScraperID != expectedScraperID ||
 			rev.CandidateID != req.CandidateID || rev.ActorID != req.Actor {
 			return store.IdentificationReceipt{}, "", store.ErrIdentificationRequestConflict
 		}
@@ -982,7 +987,7 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 				return store.IdentificationReceipt{}, "", store.ErrIdentificationRequestConflict
 			}
 		}
-		if s.entities != nil && rev.Revision == latestRev && !s.usesCustomMetadata(req.PluginID, req.ScraperID) {
+		if s.entities != nil && rev.Revision == latestRev && !isCustom {
 			if _, spec, specErr := s.spec(req.PluginID, req.ScraperID); specErr == nil && len(spec.EntityMaps) > 0 {
 				bundle, spec, result, _, lookupErr := s.lookup(ctx, req.PluginID, req.ScraperID, req.CandidateID, req.MediaID, audit.OperatorOrdinal, audit.Ordinal == "cleared")
 				if lookupErr != nil {
@@ -997,6 +1002,19 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 					return store.IdentificationReceipt{}, "", err
 				}
 				if err := s.lockAssignedRelations(ctx, req, audit.OperatorOrdinal, links); err != nil {
+					return store.IdentificationReceipt{}, "", err
+				}
+			}
+		} else if rev.Revision == latestRev && isCustom {
+			if customSrc, ok := s.customMetadataFor(req.PluginID, req.ScraperID); ok {
+				result, _, _, customTags, lookupErr := s.lookupCustomMetadata(ctx, customSrc, req.PluginID, req.ScraperID, req.CandidateID, req.MediaID)
+				if lookupErr != nil {
+					return store.IdentificationReceipt{}, "", lookupErr
+				}
+				if err := s.pruneEarlierMatchLinks(ctx, req.MediaID, plugin.ScraperSpec{ID: expectedScraperID}, result, nil); err != nil {
+					return store.IdentificationReceipt{}, "", err
+				}
+				if err := s.applyCustomTags(ctx, req.MediaID, customTags); err != nil {
 					return store.IdentificationReceipt{}, "", err
 				}
 			}
@@ -1201,7 +1219,9 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		if err := s.pruneEarlierMatchLinks(ctx, mediaID, spec, result, nil); err != nil {
 			return store.IdentificationReceipt{}, err
 		}
-		s.applyCustomTags(ctx, mediaID, customTags)
+		if err := s.applyCustomTags(ctx, mediaID, customTags); err != nil {
+			return store.IdentificationReceipt{}, err
+		}
 	}
 	s.applyArtwork(ctx, mediaID, pluginID, effectiveScraperID, result)
 	return receipt, nil

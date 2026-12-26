@@ -176,6 +176,23 @@ func TestServiceRegistryVersionGuardIsMonotonic(t *testing.T) {
 	close(release)
 	<-done
 
+	// Assert internal state directly before calling Status again, since Status
+	// would otherwise repair a stale overwrite on a subsequent registry check.
+	reg.mu.RLock()
+	wantVersion := reg.version
+	reg.mu.RUnlock()
+	svc.mu.Lock()
+	gotVersion := svc.regVersion
+	hasV2 := svc.regProviders["wasm-v2"].provider != nil
+	gotLen := len(svc.regProviders)
+	svc.mu.Unlock()
+	if gotVersion != wantVersion {
+		t.Fatalf("svc.regVersion = %d, want %d (stale rebuild overwrote newer version)", gotVersion, wantVersion)
+	}
+	if gotLen != 1 || !hasV2 {
+		t.Fatalf("svc.regProviders len=%d hasV2=%v, want 1 and true", gotLen, hasV2)
+	}
+
 	final := svc.Status(context.Background())
 	if len(final) != 1 || final[0].ID != "wasm-v2" {
 		t.Fatalf("stale v1 rebuild overwrote newer v2 state: %+v", final)

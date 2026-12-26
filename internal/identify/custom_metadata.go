@@ -393,18 +393,17 @@ func normalizeCustomTags(raw []string) []string {
 	return out
 }
 
-func (s *Service) applyCustomTags(ctx context.Context, mediaID store.MediaID, tags []string) {
+func (s *Service) applyCustomTags(ctx context.Context, mediaID store.MediaID, tags []string) error {
 	if len(tags) == 0 {
-		return
+		return nil
 	}
 	assigner, ok := s.store.(mediaTagAssigner)
 	if !ok {
-		return
+		return nil
 	}
 	existing, err := assigner.Tags(ctx, false)
 	if err != nil {
-		slog.Debug("identify: custom metadata tag list failed", "media", string(mediaID), "error", err.Error())
-		return
+		return err
 	}
 	byName := make(map[string]store.TagID, len(existing))
 	for _, t := range existing {
@@ -425,8 +424,7 @@ func (s *Service) applyCustomTags(ctx context.Context, mediaID store.MediaID, ta
 					tagID, ok = byName[key]
 				}
 				if !ok {
-					slog.Debug("identify: custom metadata tag create failed", "media", string(mediaID), "tag", name, "error", cErr.Error())
-					continue
+					return cErr
 				}
 			} else {
 				tagID = created.ID
@@ -434,9 +432,10 @@ func (s *Service) applyCustomTags(ctx context.Context, mediaID store.MediaID, ta
 			}
 		}
 		if _, aErr := assigner.AssignTag(ctx, tagID, store.TagTargetMedia, string(mediaID), filter); aErr != nil {
-			slog.Debug("identify: custom metadata tag assign failed", "media", string(mediaID), "tag", name, "error", aErr.Error())
+			return aErr
 		}
 	}
+	return nil
 }
 
 func (s *Service) persistCustomExternalIDs(ctx context.Context, mediaID store.MediaID, externalIDs map[string]string) {

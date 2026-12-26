@@ -349,3 +349,37 @@ func TestWriteSidecarAcceptsInputBetween1MiBAnd2MiB(t *testing.T) {
 		t.Fatal("expected WriteSidecar > MaxSidecarBytes to fail")
 	}
 }
+
+func TestWriteSidecarAcceptsWorstCaseEscapedXMLWithinMaxSidecarBytes(t *testing.T) {
+	ctx := context.Background()
+	wasmBytes := compileSamplePluginWASM(t)
+	h, err := NewHost(ctx, HostOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Close(context.Background()) })
+
+	manifest := plugin.BFPManifest{
+		PluginID:     "sidecar-xml-plugin",
+		Runtime:      plugin.BFPRuntimeWasmWASIV1,
+		ABIVersion:   plugin.BFPABIVersion,
+		Capabilities: []string{"write-metadata"},
+	}
+	if err := h.LoadModule(ctx, "sidecar-xml-plugin", manifest, wasmBytes); err != nil {
+		t.Fatal(err)
+	}
+
+	// 400,000 "<a/>" elements = 1.6 MB raw (< MaxSidecarBytes), >5 MB JSON-escaped.
+	xmlBody := strings.Repeat("<a/>", 400_000)
+	if len(xmlBody) >= MaxSidecarBytes {
+		t.Fatalf("test fixture size %d >= MaxSidecarBytes %d", len(xmlBody), MaxSidecarBytes)
+	}
+	_, err = h.WriteSidecar(ctx, "sidecar-xml-plugin", WriteSidecarRequest{
+		MediaID:         "m-xml",
+		Format:          "nfo",
+		ExistingContent: xmlBody,
+	})
+	if err != nil && (!strings.Contains(err.Error(), "unsupported operation") || strings.Contains(err.Error(), ErrInputLimitExceeded.Error())) {
+		t.Fatalf("WriteSidecar escaped XML failed host input limit instead of reaching guest: %v", err)
+	}
+}

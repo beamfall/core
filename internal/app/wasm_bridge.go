@@ -1455,9 +1455,9 @@ const (
 )
 
 type wasmEventWriteState struct {
-	lastWriter sdk.ID
-	chainCount int
-	lastAt     time.Time
+	pendingWriters []sdk.ID
+	chainCount     int
+	lastAt         time.Time
 }
 
 type wasmEventLoopGuard struct {
@@ -1494,7 +1494,9 @@ func (g *wasmEventLoopGuard) allowAndRecordWrite(pluginID sdk.ID, mediaIDs []sto
 	}
 	for _, id := range mediaIDs {
 		st := g.records[id]
-		st.lastWriter = pluginID
+		if len(st.pendingWriters) < wasmEventWriteChainLimit {
+			st.pendingWriters = append(st.pendingWriters, pluginID)
+		}
 		st.chainCount++
 		st.lastAt = now
 		g.records[id] = st
@@ -1502,21 +1504,27 @@ func (g *wasmEventLoopGuard) allowAndRecordWrite(pluginID sdk.ID, mediaIDs []sto
 	return nil
 }
 
-func (g *wasmEventLoopGuard) shouldSuppressSelfUpdate(pluginID sdk.ID, mediaID store.MediaID, now time.Time) bool {
+// claimUpdateWriter pops the next pending self-write origin for mediaID.
+// When no pending self-write remains, the event represents an external edit
+// and clears the chain counter so future edits are not suppressed or capped.
+func (g *wasmEventLoopGuard) claimUpdateWriter(mediaID store.MediaID, now time.Time) sdk.ID {
 	if g == nil || mediaID == "" {
-		return false
+		return ""
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	st, ok := g.records[mediaID]
 	if !ok {
-		return false
+		return ""
 	}
-	if now.Sub(st.lastAt) >= wasmEventWriteLoopCooldown {
+	if now.Sub(st.lastAt) >= wasmEventWriteLoopCooldown || len(st.pendingWriters) == 0 {
 		delete(g.records, mediaID)
-		return false
+		return ""
 	}
-	return st.lastWriter == pluginID
+	writer := st.pendingWriters[0]
+	st.pendingWriters = st.pendingWriters[1:]
+	g.records[mediaID] = st
+	return writer
 }
 
 type wasmEventDispatcher struct {
@@ -1577,6 +1585,10 @@ func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string,
 		ProfileID:  profileID,
 		Payload:    payload,
 	}
+	var suppressedWriter sdk.ID
+	if event == "media.updated" && mediaID != "" && d.loopGuard != nil {
+		suppressedWriter = d.loopGuard.claimUpdateWriter(store.MediaID(mediaID), time.Now().UTC())
+	}
 	for _, id := range subscribers {
 		// Re-check seal/visibility between subscribers in case the owner sealed
 		// the Library while an earlier subscriber was running.
@@ -1603,7 +1615,7 @@ func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string,
 				}
 			}
 		}
-		if event == "media.updated" && mediaID != "" && d.loopGuard != nil && d.loopGuard.shouldSuppressSelfUpdate(id, store.MediaID(mediaID), time.Now().UTC()) {
+		if suppressedWriter != "" && id == suppressedWriter {
 			continue
 		}
 		timeout := d.perCallTimeout

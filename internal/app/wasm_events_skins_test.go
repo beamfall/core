@@ -712,11 +712,15 @@ func TestWASMEventLoopGuardSuppressesSelfUpdateAndCapsChain(t *testing.T) {
 		t.Fatalf("first event write: %v", err)
 	}
 	guard := deps.eventLoopGuard()
-	if !guard.shouldSuppressSelfUpdate(wasmTestPluginID, f.media.ID, time.Now().UTC()) {
-		t.Fatal("expected self media.updated delivery to be suppressed for writing plugin")
+	if got := guard.claimUpdateWriter(f.media.ID, time.Now().UTC()); got != wasmTestPluginID {
+		t.Fatalf("first claimUpdateWriter = %q, want %q", got, wasmTestPluginID)
 	}
-	if guard.shouldSuppressSelfUpdate("other-plugin", f.media.ID, time.Now().UTC()) {
-		t.Fatal("did not expect non-writer plugin to be suppressed")
+	// Unrelated user edit within 30s must not be suppressed and resets the chain counter.
+	if got := guard.claimUpdateWriter(f.media.ID, time.Now().UTC()); got != "" {
+		t.Fatalf("second claimUpdateWriter (external edit) = %q, want empty", got)
+	}
+	if _, err := adapter.WriteMetadata(eventCtx, wasmTestPluginID, "", []string{string(f.media.ID)}, fields); err != nil {
+		t.Fatalf("write after external edit reset: %v", err)
 	}
 	if _, err := adapter.WriteMetadata(eventCtx, wasmTestPluginID, "", []string{string(f.media.ID)}, fields); err != nil {
 		t.Fatalf("second event write within chain limit: %v", err)

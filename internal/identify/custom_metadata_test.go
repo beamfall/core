@@ -2,6 +2,7 @@ package identify_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -882,5 +883,89 @@ func TestCustomMetadataPrunesScraperLinksAndAppliesTagsPreservingUserTags(t *tes
 		if !slices.Contains(gotTags, want) {
 			t.Fatalf("TagAssignments = %v, missing %q", gotTags, want)
 		}
+	}
+}
+
+type failingPruneEntityStore struct {
+	*store.Store
+	failsRemaining int
+}
+
+func (f *failingPruneEntityStore) PruneWrittenMediaRelations(ctx context.Context, mediaID store.MediaID, writerPrefix string, keep []store.MediaRelationLink, preserve []store.WrittenRelation) error {
+	if f.failsRemaining > 0 {
+		f.failsRemaining--
+		return errors.New("injected prune failure")
+	}
+	return f.Store.PruneWrittenMediaRelations(ctx, mediaID, writerPrefix, keep, preserve)
+}
+
+func TestCustomMetadataFixMatchReplayRetriesPruneAndTags(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Replay Lib", false, "wasm-tags", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: lib.ID, Class: store.MediaClassVideo, Path: "/lib/replay.mkv", Title: "Replay Film",
+		ContentFingerprint: "fp-replay-tags", SizeBytes: 256, Container: "mkv", Codec: "h264",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertEntity(ctx, store.Entity{ID: "dir-stale", LibraryID: lib.ID, Kind: "person", Title: "Stale Director"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertHydratedEntityRelation(ctx, store.EntityRelation{
+		FromEntityID: "dir-stale", ToMediaID: media.ID, Name: "directed-by", Writer: "scraper:demo/lookup",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	custom := &fakeCustomMetadataSource{
+		providers: map[string]bool{"wasm-tags": true},
+		fetchDoc: identify.ExternalMetadataDocument{
+			ExternalID: "replay-1",
+			Title:      "Replay Film Resolved",
+			Tags:       []string{"Neo-Noir"},
+		},
+	}
+	svc := identify.NewService(&recordingEngine{}, nil, st)
+	svc.SetCustomMetadataSource(custom)
+	svc.SetExternalIDStore(st)
+	svc.SetEntities(&failingPruneEntityStore{Store: st, failsRemaining: 1})
+
+	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
+	req := identify.FixMatchRequest{
+		RequestID:   "req-custom-replay-1",
+		MediaID:     media.ID,
+		PluginID:    "wasm-tags",
+		ScraperID:   identify.DefaultCustomMetadataScraperID,
+		CandidateID: "bfscheme:tmdb:replay-1",
+		Filter:      filter,
+	}
+	if _, err := svc.ApplyFixMatchRequestReceipt(ctx, req); err == nil {
+		t.Fatal("expected first ApplyFixMatchRequestReceipt to fail on prune")
+	}
+	receipt, err := svc.ApplyFixMatchRequestReceipt(ctx, req)
+	if err != nil {
+		t.Fatalf("replay ApplyFixMatchRequestReceipt: %v", err)
+	}
+	if !receipt.Replayed {
+		t.Fatal("expected second ApplyFixMatchRequestReceipt to report Replayed=true")
+	}
+	rels, err := st.EntitiesForMedia(ctx, media.ID, "", filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rels) != 0 {
+		t.Fatalf("EntitiesForMedia = %+v, want dir-stale pruned on replay", rels)
+	}
+	assigned, err := st.TagAssignments(ctx, store.TagTargetMedia, string(media.ID), filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assigned.Tags) != 1 || assigned.Tags[0].Name != "Neo-Noir" {
+		t.Fatalf("TagAssignments = %+v, want [Neo-Noir] applied on replay", assigned.Tags)
 	}
 }

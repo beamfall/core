@@ -1177,12 +1177,12 @@ func (h *Host) WriteSidecar(ctx context.Context, pluginID sdk.ID, req WriteSidec
 	req.MediaID = pluginsurface.SanitizeMediaID(req.MediaID)
 	req.Format = strings.ToLower(strings.TrimSpace(req.Format))
 	var resp WriteSidecarResponse
-	// Allow up to 4 MiB JSON stdin envelope and 3 MiB stdout envelope so any
-	// valid 2 MiB ExistingContent/Data payload fits with JSON escaping/base64,
+	// Allow 6*MaxSidecarBytes + 1 MiB JSON envelope so worst-case 6x \uXXXX
+	// JSON escaping of a 2 MiB XML/HTML ExistingContent or Body fits cleanly,
 	// while strictly enforcing MaxSidecarBytes on the content itself.
 	const (
-		maxSidecarInputEnvelopeBytes = 4 << 20
-		maxSidecarEnvelopeBytes      = 3 << 20
+		maxSidecarInputEnvelopeBytes = 6*MaxSidecarBytes + (1 << 20)
+		maxSidecarEnvelopeBytes      = 6*MaxSidecarBytes + (1 << 20)
 	)
 	if err := h.invokeWithLimits(ctx, pluginID, OpWriteSidecar, LibraryIDFromContext(ctx), req, &resp, maxSidecarInputEnvelopeBytes, maxSidecarEnvelopeBytes); err != nil {
 		return WriteSidecarResponse{}, err
