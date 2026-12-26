@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -14,6 +14,7 @@ vi.mock("@/lib/session", () => ({ useSession: () => session }));
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   session.isManager = true;
   setAdvancedSettings(false);
 });
@@ -156,7 +157,8 @@ describe("SettingsMenuIntro", () => {
   });
 
   it("waits for an unlock prompt to close before revealing the setting", async () => {
-    const user = userEvent.setup();
+    vi.useFakeTimers();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(
       <MemoryRouter
         initialEntries={[
@@ -172,12 +174,14 @@ describe("SettingsMenuIntro", () => {
     const cap = screen.getByRole("button", { name: "cap", hidden: true });
 
     // Several polls: an unlocked page would have revealed it on the first.
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await act(async () => vi.advanceTimersByTimeAsync(600));
     expect(cap).not.toHaveFocus();
     expect(cap.parentElement).not.toHaveClass("bf-setting-found");
 
-    await user.click(screen.getByRole("button", { name: "unlock" }));
-    await waitFor(() => expect(cap).toHaveFocus());
+    const unlock = user.click(screen.getByRole("button", { name: "unlock" }));
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    await unlock;
+    expect(cap).toHaveFocus();
     expect(cap.parentElement).toHaveClass("bf-setting-found");
   });
 
