@@ -354,4 +354,62 @@ describe("GuestLinkPage casting", () => {
     expect(cast.context.endCurrentSession).toHaveBeenCalledWith(true);
     expect(callsTo("/api/guest/heartbeat")[0].body).toMatchObject({ watching: false });
   });
+
+  it("leaves another tab's cast alone until this player loads its own item", async () => {
+    const cast = fakeCast("NOT_CONNECTED");
+    installCast(cast);
+    await cast.context.requestSession();
+    cast.remoteChange({ isMediaLoaded: true, currentTime: 900, duration: 1800 });
+    sessionStorage.setItem(STORAGE_KEY, CREDENTIAL);
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Play" }));
+    const castButton = await screen.findByRole("button", { name: /cast/i });
+    expect(document.querySelector("video")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Close player" }));
+    expect(cast.controller.stop).not.toHaveBeenCalled();
+    expect(cast.context.endCurrentSession).not.toHaveBeenCalled();
+    expect(castButton).not.toBeInTheDocument();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Play" }));
+    await userEvent.click(await screen.findByRole("button", { name: /cast/i }));
+    await waitFor(() => expect(document.querySelector("video")).not.toBeVisible());
+    expect(cast.loadMedia).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Close player" }));
+    expect(cast.context.endCurrentSession).toHaveBeenCalledWith(true);
+  });
+
+  it("stops a cast that is still loading when the player closes", async () => {
+    const cast = fakeCast("NOT_CONNECTED");
+    installCast(cast);
+    await cast.context.requestSession();
+    cast.loadMedia.mockReturnValue(new Promise(() => {}));
+    sessionStorage.setItem(STORAGE_KEY, CREDENTIAL);
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Play" }));
+    await userEvent.click(await screen.findByRole("button", { name: /cast/i }));
+    await waitFor(() => expect(cast.loadMedia).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole("button", { name: "Close player" }));
+    expect(cast.context.endCurrentSession).toHaveBeenCalledWith(true);
+  });
+
+  it("does not start a cast whose receiver is picked after the player closed", async () => {
+    const cast = fakeCast("NOT_CONNECTED");
+    installCast(cast);
+    const connect = cast.context.requestSession.getMockImplementation();
+    let pick = () => {};
+    cast.context.requestSession.mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        pick = resolve;
+      });
+      return connect?.();
+    });
+    sessionStorage.setItem(STORAGE_KEY, CREDENTIAL);
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Play" }));
+    await userEvent.click(await screen.findByRole("button", { name: /cast/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Close player" }));
+    pick();
+    await waitFor(() => expect(cast.context.endCurrentSession).toHaveBeenCalledWith(true));
+    expect(cast.loadMedia).not.toHaveBeenCalled();
+  });
 });

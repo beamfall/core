@@ -77,7 +77,13 @@ export function GuestPlayer({
     },
     [token],
   );
-  const cast = useCast({ videoRef, mediaID: item.mediaID, title: item.title, fetchInfo });
+  const cast = useCast({
+    videoRef,
+    mediaID: item.mediaID,
+    title: item.title,
+    fetchInfo,
+    ownCast: continuesCast ? "inherited" : "started",
+  });
   castingRef.current = cast.connected;
 
   const stream = useGuestStream({

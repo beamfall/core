@@ -129,10 +129,11 @@ func (s *Sessions) admitEncoderLocked(start *encoderStart, now time.Time) (*sess
 const guestYieldTries = 3
 
 // yieldGuestsLocked detaches the guest sessions a signed-in viewer's encode of
-// cost slots needs out of the way, longest-idle first. It returns nil when
-// the encode already fits or would not fit even without the guests.
-func (s *Sessions) yieldGuestsLocked(cost int) []*sessionTeardown {
-	victims := s.guestsInTheWayLocked(cost)
+// cost slots needs out of the way, longest-idle first. process says whether
+// the encode also counts against the process cap. It returns nil when the
+// encode already fits or would not fit even without the guests.
+func (s *Sessions) yieldGuestsLocked(cost int, process bool) []*sessionTeardown {
+	victims := s.guestsInTheWayLocked(cost, process)
 	teardowns := make([]*sessionTeardown, 0, len(victims))
 	for _, victim := range victims {
 		// Otherwise the encode would move to a follower and keep its slot.
@@ -142,26 +143,50 @@ func (s *Sessions) yieldGuestsLocked(cost int) []*sessionTeardown {
 	return teardowns
 }
 
-func (s *Sessions) guestsInTheWayLocked(cost int) []*hlsSession {
-	over := s.admittedCount() + cost - s.cap
-	if cost <= 0 || over <= 0 {
+func (s *Sessions) guestsInTheWayLocked(cost int, process bool) []*hlsSession {
+	slots, processes := 0, 0
+	if cost > 0 {
+		// Like slotsFitLocked, an encode larger than the cap may run alone.
+		live := s.admittedCount()
+		slots = min(live, live+cost-s.cap)
+	}
+	if process && s.processCap > 0 {
+		processes = len(s.charges) + 1 - s.processCap
+	}
+	if slots <= 0 && processes <= 0 {
 		return nil
 	}
 	var guests []*hlsSession
 	for _, session := range s.sessions {
 		// A pending start may still be stopping the process it replaces.
-		if session.priority == PriorityGuest && session.proc != nil && session.start == nil && s.charges[session] > 0 &&
-			!session.leadsHigherRankLocked(PriorityGuest) {
+		if _, charged := s.charges[session]; charged && session.priority == PriorityGuest && session.proc != nil &&
+			session.start == nil && !session.leadsHigherRankLocked(PriorityGuest) {
 			guests = append(guests, session)
 		}
 	}
 	slices.SortFunc(guests, func(a, b *hlsSession) int { return a.lastAccess.Compare(b.lastAccess) })
-	for i, guest := range guests {
-		if over -= s.charges[guest]; over <= 0 {
-			return guests[:i+1]
+	var victims, light []*hlsSession
+	for _, guest := range guests {
+		if slots > 0 && s.charges[guest] > 0 {
+			slots -= s.charges[guest]
+			processes--
+			victims = append(victims, guest)
+		} else {
+			light = append(light, guest)
 		}
 	}
-	return nil
+	// Audio-only and copied-video encodes cost no slot but still hold a process.
+	for _, guest := range light {
+		if processes <= 0 {
+			break
+		}
+		processes--
+		victims = append(victims, guest)
+	}
+	if slots > 0 || processes > 0 {
+		return nil
+	}
+	return victims
 }
 
 // YieldGuestSlot ends guest conversions until an encode outside these sessions
@@ -169,7 +194,7 @@ func (s *Sessions) guestsInTheWayLocked(cost int) []*hlsSession {
 // when guests hold nothing that would help.
 func (s *Sessions) YieldGuestSlot(ctx context.Context) bool {
 	s.mu.Lock()
-	teardowns := s.yieldGuestsLocked(1)
+	teardowns := s.yieldGuestsLocked(1, false)
 	s.mu.Unlock()
 	if len(teardowns) == 0 {
 		return false
@@ -431,7 +456,7 @@ reserve:
 				return nil, ErrTranscodeCapacity
 			}
 			if h.priority > PriorityGuest && guestYields < guestYieldTries {
-				if guests := s.yieldGuestsLocked(sessionSlotCost(h)); len(guests) > 0 {
+				if guests := s.yieldGuestsLocked(sessionSlotCost(h), !h.degraded); len(guests) > 0 {
 					guestYields++
 					s.mu.Unlock()
 					go s.runTeardowns(guests)

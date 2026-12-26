@@ -2893,7 +2893,7 @@ func TestGuestsYieldSlotsToViewersAndLiveTV(t *testing.T) {
 		t.Fatal("a guest can take another guest's slot")
 	}
 	sessions.mu.Lock()
-	need := len(sessions.guestsInTheWayLocked(2))
+	need := len(sessions.guestsInTheWayLocked(2, true))
 	sessions.mu.Unlock()
 	if need != 2 {
 		t.Fatalf("a two-slot start needs %d guests gone, want 2", need)

@@ -131,7 +131,7 @@ than two conversions, and leaving an item SHALL end its conversions. When the se
 few free conversion slots, a signed-in viewer SHALL take the slots guests hold, for live TV as well.
 
 #### Scenario: Signed-in viewer needs a slot
-- **WHEN** guests hold every conversion slot and a signed-in viewer starts a title that needs converting
+- **WHEN** guests hold every conversion slot, or every process the server allows, and a signed-in viewer starts a title that needs converting
 - **THEN** the viewer's conversion starts and a guest's ends
 
 #### Scenario: Limit reached
@@ -180,6 +180,10 @@ and no guest credential.
 #### Scenario: Cast
 - **WHEN** a guest casts the shared item
 - **THEN** the receiver plays it from signed media addresses under the same link rules
+
+#### Scenario: Another tab is casting
+- **WHEN** another tab of the same site already casts something else
+- **THEN** the guest player keeps playing locally and closing it leaves that cast running, unless the guest cast from it
 
 ### Requirement: Record guest link activity
 

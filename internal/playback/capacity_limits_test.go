@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -273,5 +274,67 @@ func TestExternalTranscodesShareTheCap(t *testing.T) {
 	}
 	if used, limit := sessions.TranscodeLoad(); used != 1 || limit != 1 {
 		t.Fatalf("TranscodeLoad = %d/%d, want 1/1", used, limit)
+	}
+}
+
+// Audio-only and copied-video encodes cost no weighted slot, but each holds a
+// process a signed-in viewer may need, shared ones included.
+func TestGuestsYieldProcessesToViewers(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_700_000_000, 0)
+	copied := []Rung{{ID: "copy", Height: 720, CopyVideo: true, Bandwidth: 4_000_000}}
+	converted := []Rung{{ID: "1080p", Height: 1080, VideoKbps: 8000, Bandwidth: 8_000_000}}
+	s := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), func() time.Time { return now })
+	s.SetTranscodeCap(4)
+	s.SetCapacityLimits(2, 0)
+
+	start := func(id string, age time.Duration, rungs []Rung) *hlsSession {
+		h := newSyntheticHLSSession(t, copyKey(id), PriorityGuest, now.Add(-age), rungs)
+		h.proc, h.run = &ffmpeg.HLSProcess{}, &encoderRun{session: h, exited: make(chan struct{}), reaped: make(chan struct{})}
+		return h
+	}
+	leader, other := start("leader", time.Second, copied), start("other", 0, converted)
+	follower := newSyntheticHLSSession(t, copyKey("follower"), PriorityGuest, now, copied)
+	cleanupSyntheticSessions(t, s, leader, other, follower)
+	group := &sharedGroup{leader: leader, leases: map[*hlsSession]struct{}{leader: {}, follower: {}}}
+	leader.sharedGroup, follower.sharedGroup = group, group
+
+	s.mu.Lock()
+	for _, h := range []*hlsSession{leader, other, follower} {
+		s.sessions[h.key] = h
+	}
+	s.reserveEncoderLocked(leader)
+	s.reserveEncoderLocked(other)
+	oldest := s.guestsInTheWayLocked(1, true)
+	external := s.guestsInTheWayLocked(1, false)
+	s.cap = 1
+	both := s.guestsInTheWayLocked(1, true)
+	alone := s.guestsInTheWayLocked(2, true)
+	s.cap = 4
+	follower.priority = PriorityNormal
+	spared := s.guestsInTheWayLocked(0, true)
+	follower.priority = PriorityGuest
+	s.mu.Unlock()
+
+	if len(oldest) != 1 || oldest[0] != leader {
+		t.Fatalf("victims at a full process cap = %v, want the shared copied-video guest", oldest)
+	}
+	if len(external) != 0 {
+		t.Fatalf("an encode outside the process cap ends %d guests, want none", len(external))
+	}
+	if len(both) != 1 || both[0] != other {
+		t.Fatalf("victims at both caps = %v, want only the guest that frees a slot and a process", both)
+	}
+	if len(alone) != 1 || alone[0] != other {
+		t.Fatalf("victims for an encode larger than the cap = %v, want the slots cleared", alone)
+	}
+	if len(spared) != 1 || spared[0] != other {
+		t.Fatalf("victims = %v, want the encode a signed-in viewer shares kept", spared)
+	}
+	if !s.CanAdmitPriority(copyKey("viewer"), PriorityNormal) {
+		t.Fatal("a viewer is refused while guests hold every process")
+	}
+	if s.CanAdmitPriority(copyKey("guest"), PriorityGuest) {
+		t.Fatal("a guest can take another guest's process")
 	}
 }

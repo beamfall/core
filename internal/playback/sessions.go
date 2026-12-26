@@ -1226,7 +1226,7 @@ func (s *Sessions) CanAdmitPriority(key SessionKey, priority Priority) bool {
 	if s.admittedCount() < s.cap && s.processFreeLocked() {
 		return true
 	}
-	if priority > PriorityGuest && len(s.guestsInTheWayLocked(1)) > 0 {
+	if priority > PriorityGuest && len(s.guestsInTheWayLocked(1, true)) > 0 {
 		return true
 	}
 	var fits func(*hlsSession) bool

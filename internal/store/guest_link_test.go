@@ -163,6 +163,9 @@ func TestGuestLinkNeedsAStoredFile(t *testing.T) {
 	if holds, err := st.GuestTargetHolds(ctx, target, "media-alpha", itemOpenFilter); err != nil || !holds {
 		t.Fatalf("stored Media: %v, %v", holds, err)
 	}
+	if items, err := st.GuestItems(ctx, target, itemOpenFilter); err != nil || len(items) != 1 {
+		t.Fatalf("stored Media items = %v, %v", items, err)
+	}
 	for _, statement := range []string{
 		`UPDATE media_file SET missing_at_ms = 1 WHERE media_id = 'media-alpha'`,
 		`UPDATE media_file SET missing_at_ms = NULL, content_fingerprint = 'provisional:' || content_fingerprint WHERE media_id = 'media-alpha'`,
@@ -177,6 +180,9 @@ func TestGuestLinkNeedsAStoredFile(t *testing.T) {
 		}
 		if holds, err := st.GuestTargetHolds(ctx, target, "media-alpha", itemOpenFilter); err != nil || holds {
 			t.Fatalf("holds after %q = %v, %v", statement, holds, err)
+		}
+		if items, err := st.GuestItems(ctx, target, itemOpenFilter); err != nil || len(items) != 0 {
+			t.Fatalf("items after %q = %v, %v", statement, items, err)
 		}
 	}
 }

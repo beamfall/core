@@ -703,6 +703,10 @@ func (s *Store) GuestItems(ctx context.Context, target ItemTarget, filter Librar
 		if err != nil {
 			return nil, err
 		}
+		stored, err := s.guestStoredMediaLocked(ctx, []MediaID{target.MediaID})
+		if err != nil || !stored[target.MediaID] {
+			return nil, err
+		}
 		return []GuestItem{{Media: media}}, nil
 	}
 	places, ids, err := s.guestPlacesLocked(ctx, target, filter)
