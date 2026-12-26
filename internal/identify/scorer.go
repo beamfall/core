@@ -8,9 +8,17 @@ import (
 	"strconv"
 
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
 	sdk "github.com/beamfall/plugin-sdk"
 )
+
+// ContextMatchScorer is optionally implemented by a MatchScorer that
+// honours cancellation and deadlines from the caller's context.
+type ContextMatchScorer interface {
+	MatchScorer
+	ScoreContext(ctx context.Context, candidate Candidate, parsed ParsedMedia) float64
+}
 
 // MatchScorer is a first-party compiled plugin hook:
 // it scores how confidently one identification Candidate matches a file's parsed
@@ -75,23 +83,41 @@ type documentLookup interface {
 	LookupDocument(ctx context.Context, spec plugin.ScraperSpec, id string) ([]byte, error)
 }
 
+type documentLookupWithVars interface {
+	LookupDocument(ctx context.Context, spec plugin.ScraperSpec, id string, vars ...scrape.Variables) ([]byte, error)
+}
+
+func scoreWithContext(ctx context.Context, scorer MatchScorer, candidate Candidate, parsed ParsedMedia) float64 {
+	if cs, ok := scorer.(ContextMatchScorer); ok {
+		return cs.ScoreContext(ctx, candidate, parsed)
+	}
+	return scorer.Score(candidate, parsed)
+}
+
 // scoreCandidate is ScoreMatch with the plugin's CandidateScorerSource, if
 // any, choosing the scorer for this candidate.
 func (s *Service) scoreCandidate(ctx context.Context, pluginID string, scraper plugin.ScraperSpec, candidate Candidate, parsed ParsedMedia) MatchDecision {
 	binding, ok := s.scorers[pluginID]
-	if !ok || binding.source == nil {
-		return s.ScoreMatch(pluginID, candidate, parsed)
+	if !ok {
+		return MatchDecision{}
 	}
-	scorer := binding.source.ScorerFor(ctx, s.candidateScoring(scraper, candidate, parsed))
+	if binding.source == nil {
+		return decide(clampScore(scoreWithContext(ctx, binding.scorer, candidate, parsed)), binding.threshold)
+	}
+	scorer := binding.source.ScorerFor(ctx, s.candidateScoring(pluginID, scraper, candidate, parsed))
 	if scorer == nil {
-		return s.ScoreMatch(pluginID, candidate, parsed)
+		return decide(clampScore(scoreWithContext(ctx, binding.scorer, candidate, parsed)), binding.threshold)
 	}
-	return decide(clampScore(scorer.Score(candidate, parsed)), binding.threshold)
+	return decide(clampScore(scoreWithContext(ctx, scorer, candidate, parsed)), binding.threshold)
 }
 
-func (s *Service) candidateScoring(scraper plugin.ScraperSpec, candidate Candidate, parsed ParsedMedia) CandidateScoring {
+func (s *Service) candidateScoring(pluginID string, scraper plugin.ScraperSpec, candidate Candidate, parsed ParsedMedia) CandidateScoring {
 	request := CandidateScoring{Scraper: scraper, Candidate: candidate, Parsed: parsed}
-	if lookup, ok := s.engine.(documentLookup); ok {
+	if lookup, ok := s.engine.(documentLookupWithVars); ok {
+		request.LookupDocument = func(ctx context.Context) ([]byte, error) {
+			return lookup.LookupDocument(ctx, scraper, candidate.ID, scrape.Variables{PluginID: pluginID})
+		}
+	} else if lookup, ok := s.engine.(documentLookup); ok {
 		request.LookupDocument = func(ctx context.Context) ([]byte, error) {
 			return lookup.LookupDocument(ctx, scraper, candidate.ID)
 		}
@@ -129,7 +155,7 @@ func (s *Service) placeAbsolute(ctx context.Context, mediaID store.MediaID, plug
 		}
 		return nil
 	}
-	sequence, index, ok := placer.PlaceAbsolute(ctx, s.candidateScoring(scraper, Candidate{ID: candidateID}, ParsedMedia{AbsoluteOrdinal: absolute}))
+	sequence, index, ok := placer.PlaceAbsolute(ctx, s.candidateScoring(pluginID, scraper, Candidate{ID: candidateID}, ParsedMedia{AbsoluteOrdinal: absolute}))
 	if !ok || sequence == "" || index < 1 {
 		return nil
 	}
@@ -156,6 +182,12 @@ func withPlacedOrdinal(fields []store.MediaField, placed *store.MediaOrdinal) []
 		}
 	}
 	return fields
+}
+
+// HasScorer reports whether pluginID already has a registered MatchScorer.
+func (s *Service) HasScorer(pluginID string) bool {
+	_, ok := s.scorers[pluginID]
+	return ok
 }
 
 // RegisterScorer binds a plugin's MatchScorer and its auto-apply threshold,

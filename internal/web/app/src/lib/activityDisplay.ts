@@ -110,6 +110,18 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
     "activityNounProfile",
     "profile",
   ),
+  "profile.entry_pin": label(
+    "access",
+    "activityEventProfileEntryPin",
+    "activityNounProfile",
+    "profile",
+  ),
+  "profile.reveal_pin": label(
+    "access",
+    "activityEventProfileRevealPin",
+    "activityNounProfile",
+    "profile",
+  ),
   "profile.access_schedule": label(
     "access",
     "activityEventProfileAccessSchedule",
@@ -207,6 +219,12 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
     "activityNounLibrary",
     "library",
   ),
+  "file.policy.update": label(
+    "library",
+    "activityEventLibraryFilePolicy",
+    "activityNounLibrary",
+    "library",
+  ),
   "library.follow_external_symlinks": label(
     "library",
     "activityEventLibraryFollowExternalSymlinks",
@@ -241,6 +259,7 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
   "subscription.entry_association": label("library", "activityEventSubscriptionEntryAssociation"),
   "subscription.seed": label("library", "activityEventSubscriptionSeed"),
   "media.bulk_edit": label("library", "activityEventMediaBulkEdit"),
+  "file.plan.apply": label("library", "activityEventFilePlanApply"),
   "media.organize": label("library", "activityEventMediaOrganize"),
   "media.merge": label("library", "activityEventMediaMerge"),
   "media.parts_edit": label("library", "activityEventMediaPartsEdit"),

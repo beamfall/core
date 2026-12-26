@@ -27,7 +27,7 @@ export interface RenamePattern {
   suffix?: string;
   /** Starting sequence number for `{n}` / prefix / suffix numbering. */
   startAt: number;
-  /** Zero-pad width for the sequence number (0 = no padding). */
+  /** Zero-pad width for the sequence number (0 = no padding), at most MAX_PAD. */
   pad: number;
   /** Treat `find` as a JavaScript regular expression when true. */
   useRegex?: boolean;
@@ -144,9 +144,12 @@ function splitExt(name: string): [string, string] {
   return [name.slice(0, dot), name.slice(dot)];
 }
 
+/** The widest padding that the server's filename templates accept ("|pad:4"). */
+export const MAX_PAD = 4;
+
 function padNumber(value: number, width: number): string {
   const text = String(value);
-  return width > 0 ? text.padStart(width, "0") : text;
+  return width > 0 ? text.padStart(Math.min(width, MAX_PAD), "0") : text;
 }
 
 function escapeRegExp(text: string): string {

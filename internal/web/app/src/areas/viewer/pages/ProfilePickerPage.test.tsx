@@ -94,6 +94,21 @@ describe("ProfilePickerPage", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["profile PIN attempts throttled", /Wait a moment, then try again/],
+    [
+      "profile PIN guess limit throttled",
+      /within a day at most, or ask the owner to set a new PIN/,
+    ],
+  ])("says how long to wait after %s", async (refusal, text) => {
+    switchProfile.mockRejectedValue(new Error(refusal));
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: /Sam/ }));
+    await userEvent.type(screen.getByLabelText("PIN"), "0000");
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
   it("returns to the tiles from the PIN prompt", async () => {
     renderPage();
     await userEvent.click(screen.getByRole("button", { name: /Sam/ }));

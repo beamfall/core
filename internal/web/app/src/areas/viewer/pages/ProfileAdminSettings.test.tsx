@@ -169,17 +169,17 @@ describe("Own profile PIN and subtitle languages", () => {
     expect(screen.getByLabelText("New PIN")).toHaveValue("");
     // Another Profile's PIN belongs to the server settings, so there is no picker.
     expect(screen.queryByLabelText("Profile")).not.toBeInTheDocument();
-    await enterPin(user, "1234");
+    await enterPin(user, "24680");
     expect(screen.getByRole("button", { name: "Change PIN" })).toBeDisabled();
     expect(screen.getByLabelText("New PIN")).toHaveAccessibleDescription(
       STRINGS.en.pinSetupPolicyHelp,
     );
     expect(writes).toEqual([]);
     await user.clear(screen.getByLabelText("New PIN"));
-    await user.type(screen.getByLabelText("New PIN"), "1357");
+    await user.type(screen.getByLabelText("New PIN"), "135790");
     const confirmation = screen.getByLabelText("Confirm PIN");
     await user.clear(confirmation);
-    await user.type(confirmation, "7531");
+    await user.type(confirmation, "753190");
     await user.click(screen.getByRole("button", { name: "Change PIN" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The two PINs don't match.");
     expect(writes).toEqual([]);
@@ -195,13 +195,13 @@ describe("Own profile PIN and subtitle languages", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
     expect(screen.getByLabelText("New PIN")).toHaveValue("");
     expect(screen.getByLabelText("Confirm PIN")).toHaveValue("");
-    await enterPin(user, "58k2");
+    await enterPin(user, "58k2x9");
     await user.click(screen.getByRole("button", { name: "Change PIN" }));
     expect(await screen.findByText("PIN saved.")).toBeInTheDocument();
     expect(refreshProfiles).toHaveBeenCalledTimes(2);
     expect(writes).toEqual([
       { profileID: "adult-a", entryPIN: "Ab42x7" },
-      { profileID: "adult-a", entryPIN: "58k2" },
+      { profileID: "adult-a", entryPIN: "58k2x9" },
     ]);
   });
 
@@ -211,11 +211,11 @@ describe("Own profile PIN and subtitle languages", () => {
     renderPage();
     await user.click(screen.getByRole("button", { name: "Open settings" }));
     await screen.findByRole("button", { name: "Change PIN" });
-    await enterPin(user, "1357");
+    await enterPin(user, "135790");
     await user.click(screen.getByRole("button", { name: "Change PIN" }));
     expect(await screen.findByText("PIN saved.")).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
-    await enterPin(user, "58k2");
+    await enterPin(user, "58k2x9");
     await user.click(screen.getByRole("button", { name: "Change PIN" }));
     expect(await screen.findByRole("alert")).toBeVisible();
     expect(screen.queryByText("PIN saved.")).not.toBeInTheDocument();
@@ -228,13 +228,13 @@ describe("Own profile PIN and subtitle languages", () => {
     renderPage("fr");
     await user.click(screen.getByRole("button", { name: copy.manageProfileSettingsOpen }));
     await screen.findByRole("button", { name: copy.restrictionsChangePin });
-    await enterPin(user, "1357", "fr");
+    await enterPin(user, "135790", "fr");
     await user.click(screen.getByRole("button", { name: copy.restrictionsChangePin }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(copy.consoleProfilesUnavailable);
     expect(screen.getByText(copy.restrictionsPinSaved)).toBeVisible();
     expect(screen.queryByText(copy.restrictionsPinNotSaved)).not.toBeInTheDocument();
-    expect(writes).toEqual([{ profileID: "adult-a", entryPIN: "1357" }]);
+    expect(writes).toEqual([{ profileID: "adult-a", entryPIN: "135790" }]);
   });
 
   it("keeps the PIN form available when the subtitle languages read fails", async () => {
@@ -327,14 +327,14 @@ describe("Own profile PIN and subtitle languages", () => {
       renderPage(locale);
       await user.click(screen.getByRole("button", { name: copy.manageProfileSettingsOpen }));
       await screen.findByRole("button", { name: copy.restrictionsChangePin });
-      await enterPin(user, "1357", locale);
+      await enterPin(user, "135790", locale);
       await user.click(screen.getByRole("button", { name: copy.restrictionsChangePin }));
       expect(await screen.findByText(copy.restrictionsPinNotSaved)).toHaveAttribute(
         "role",
         "alert",
       );
       // A failed save keeps what was typed, so trying again needs no retyping.
-      expect(screen.getByLabelText(copy.restrictionsNewPin)).toHaveValue("1357");
+      expect(screen.getByLabelText(copy.restrictionsNewPin)).toHaveValue("135790");
       expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
       const field = await screen.findByLabelText(copy.manageProfileSubtitleLanguages);

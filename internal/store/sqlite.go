@@ -352,6 +352,12 @@ func (s *Store) migrateAndSeed(ctx context.Context, opts Options, logger *slog.L
 	if catalogApplied+eventsApplied > 0 {
 		logger.InfoContext(ctx, "applied migrations", "catalog", catalogApplied, "events", eventsApplied)
 	}
+	if err := hashPlaintextPairingCodes(ctx, s.catalogW); err != nil {
+		return fmt.Errorf("hash stored pairing codes: %w", err)
+	}
+	if err := s.dropLegacyOIDCPartyScreens(ctx); err != nil {
+		return fmt.Errorf("drop revoked OIDC party screens: %w", err)
+	}
 	if err := migrateLegacyPluginIDs(ctx, s.catalogW, s.now().UTC()); err != nil {
 		return err
 	}
@@ -1752,6 +1758,11 @@ func (s *Store) sessionSQL(ctx context.Context, id SessionID) (Session, error) {
 }
 
 func readSession(ctx context.Context, q queryRower, id SessionID) (Session, error) {
+	var ignored []byte
+	return readSessionWithHash(ctx, q, id, &ignored)
+}
+
+func readSessionWithHash(ctx context.Context, q queryRower, id SessionID, hash *[]byte) (Session, error) {
 	var rowID SessionID
 	var profileID ProfileID
 	var revealed, profileFixed int
@@ -1760,8 +1771,8 @@ func readSession(ctx context.Context, q queryRower, id SessionID) (Session, erro
 	var adminUntil sql.NullInt64
 	var integrationScopes string
 	err := q.QueryRowContext(ctx,
-		"SELECT id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes, profile_fixed FROM auth_session WHERE id = ?", id,
-	).Scan(&rowID, &deviceID, &profileID, &revealed, &expires, &adminUntil, &kind, &integrationScopes, &profileFixed)
+		"SELECT id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes, profile_fixed, integration_token_hash FROM auth_session WHERE id = ?", id,
+	).Scan(&rowID, &deviceID, &profileID, &revealed, &expires, &adminUntil, &kind, &integrationScopes, &profileFixed, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrSessionNotFound
 	}
@@ -2508,7 +2519,7 @@ func (s *Store) mediaFilesForLibrarySQL(ctx context.Context, db *sql.DB, library
 
 func (s *Store) forEachMediaFileForLibrarySQL(ctx context.Context, db *sql.DB, libraryID LibraryID, yield func(MediaFile) error) error {
 	rows, err := db.QueryContext(ctx, `
-		SELECT f.media_id, f.path, f.content_fingerprint, f.version_label, f.part_ordinal, f.part_role, f.oshash, f.phash, f.last_seen_at_ms, f.size_bytes, f.mtime_ms
+		SELECT f.media_id, f.path, f.content_fingerprint, f.version_label, f.part_ordinal, f.part_role, f.oshash, f.phash, f.last_seen_at_ms, f.size_bytes, f.mtime_ms, COALESCE(f.stat_device, 0)
 		FROM media_file f
 		JOIN media m ON m.id = f.media_id
 		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL AND f.missing_at_ms IS NULL
@@ -2521,7 +2532,7 @@ func (s *Store) forEachMediaFileForLibrarySQL(ctx context.Context, db *sql.DB, l
 	for rows.Next() {
 		var file MediaFile
 		var lastSeen, mtimeMS int64
-		if err := rows.Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &lastSeen, &file.SizeBytes, &mtimeMS); err != nil {
+		if err := rows.Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &lastSeen, &file.SizeBytes, &mtimeMS, &file.Device); err != nil {
 			return err
 		}
 		file.LastSeenAt = millisToTime(lastSeen)
@@ -3127,8 +3138,8 @@ func insertDeviceSessionTx(ctx context.Context, tx *sql.Tx, device Device, sessi
 		playerProfileID = string(device.PlayerProfileID)
 	}
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked, player_profile_id, player_display_name, player_binding_generation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked), playerProfileID, device.PlayerDisplayName, device.PlayerBindingGeneration,
+		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked, player_profile_id, player_display_name, player_binding_generation, oidc_subject_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked), playerProfileID, device.PlayerDisplayName, device.PlayerBindingGeneration, device.OIDCSubjectKey,
 	); err != nil {
 		return err
 	}
@@ -3139,10 +3150,15 @@ func insertDeviceSessionTx(ctx context.Context, tx *sql.Tx, device Device, sessi
 	return err
 }
 
+func hashPairingCode(code string) string {
+	sum := sha256.Sum256([]byte("beamfall:pairing-code:v1:" + code))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *Store) insertPairingCode(ctx context.Context, code PairingCode) error {
 	_, err := s.catalogW.ExecContext(ctx,
 		"INSERT INTO pairing_code(code, profile_id, device_role, expires_at_ms, consumed_at_ms) VALUES (?, ?, ?, ?, ?)",
-		code.Code, code.ProfileID, code.DeviceRole, timeToMillis(code.ExpiresAt), nullableMillis(code.ConsumedAt),
+		hashPairingCode(code.Code), code.ProfileID, code.DeviceRole, timeToMillis(code.ExpiresAt), nullableMillis(code.ConsumedAt),
 	)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint") {
 		return ErrPairingCodeExists
@@ -3162,7 +3178,7 @@ func (s *Store) consumePairingCodeSQL(ctx context.Context, code string, consumed
 	}
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE pairing_code SET consumed_at_ms = ? WHERE code = ?",
-		timeToMillis(consumedAt), code,
+		timeToMillis(consumedAt), hashPairingCode(code),
 	); err != nil {
 		return PairingCode{}, err
 	}
@@ -3174,7 +3190,7 @@ func pendingPairingCode(ctx context.Context, q queryRower, code string, now time
 	var expires int64
 	err := q.QueryRowContext(ctx,
 		"SELECT code, profile_id, device_role, expires_at_ms FROM pairing_code WHERE code = ? AND consumed_at_ms IS NULL AND expires_at_ms > ?",
-		code, timeToMillis(now),
+		hashPairingCode(code), timeToMillis(now),
 	).Scan(&pending.Code, &pending.ProfileID, &pending.DeviceRole, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PairingCode{}, ErrPairingCodeInvalid
@@ -3182,6 +3198,7 @@ func pendingPairingCode(ctx context.Context, q queryRower, code string, now time
 	if err != nil {
 		return PairingCode{}, err
 	}
+	pending.Code = code
 	pending.ExpiresAt = millisToTime(expires)
 	return pending, nil
 }
@@ -3245,7 +3262,7 @@ func (s *Store) redeemPairingCode(ctx context.Context, code string, consumedAt t
 	}
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE pairing_code SET consumed_at_ms = ? WHERE code = ?",
-		timeToMillis(consumedAt), code,
+		timeToMillis(consumedAt), hashPairingCode(code),
 	); err != nil {
 		return PairingCode{}, err
 	}
@@ -3254,8 +3271,8 @@ func (s *Store) redeemPairingCode(ctx context.Context, code string, consumedAt t
 		playerProfileID = string(device.PlayerProfileID)
 	}
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked, player_profile_id, player_display_name, player_binding_generation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked), playerProfileID, device.PlayerDisplayName, device.PlayerBindingGeneration,
+		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked, player_profile_id, player_display_name, player_binding_generation, oidc_subject_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked), playerProfileID, device.PlayerDisplayName, device.PlayerBindingGeneration, device.OIDCSubjectKey,
 	); err != nil {
 		return PairingCode{}, err
 	}
@@ -3310,7 +3327,7 @@ func (s *Store) redeemPairingCodeForDevice(ctx context.Context, code string, con
 	}
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE pairing_code SET consumed_at_ms = ? WHERE code = ?",
-		timeToMillis(consumedAt), code,
+		timeToMillis(consumedAt), hashPairingCode(code),
 	); err != nil {
 		return PairingCode{}, err
 	}
@@ -3404,16 +3421,26 @@ func mediaFileCopyRecordedTx(ctx context.Context, tx *sql.Tx, fingerprint, path 
 	if err != nil || recorded == path {
 		return "", false, err
 	}
-	info, err := os.Stat(recorded)
-	if err != nil || !info.Mode().IsRegular() {
+	if FileGone(recorded) {
 		return "", false, nil
 	}
-	if !row.matches(info) {
+	if info, err := os.Stat(recorded); err == nil && !row.matches(info) {
 		if moved, err := os.Stat(path); err == nil && row.matches(moved) {
 			return "", false, nil
 		}
 	}
 	return recorded, true, nil
+}
+
+// FileGone reports whether no file is at path any more. One that cannot be
+// looked at, behind a folder without access or a failing share, is not gone: a
+// copy that took over its row would give its Media another title.
+func FileGone(path string) bool {
+	info, err := os.Stat(path) //nolint:gosec // G703: the recorded path of a cataloged file, only looked at
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return !info.Mode().IsRegular()
 }
 
 // recordedFileStat is the stat a media_file row keeps of its file.
@@ -4587,15 +4614,16 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	if allDurationKnown {
 		mediaPrimary.DurationSecondsHint = totalDuration
 	}
-	keepProbeFacts := false
-	if primary.KeepProbeFacts {
+	keepTitle, keepProbeFacts := false, false
+	if primary.KeepProbeFacts || primary.KeepParsedTitle {
 		first, err := firstVersionFingerprintSQL(ctx, tx, mediaID)
 		if err != nil {
 			return Media{}, nil, false, nil, err
 		}
-		keepProbeFacts = first == primary.ContentFingerprint || (first != "" && first == replacedPrimary)
+		keepTitle = primary.KeepParsedTitle && first == primary.ContentFingerprint
+		keepProbeFacts = primary.KeepProbeFacts && (first == primary.ContentFingerprint || (first != "" && first == replacedPrimary))
 	}
-	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, mediaPrimary, plane.encrypted, false, keepProbeFacts)
+	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, mediaPrimary, plane.encrypted, keepTitle, keepProbeFacts)
 	if err != nil {
 		return Media{}, nil, false, nil, err
 	}

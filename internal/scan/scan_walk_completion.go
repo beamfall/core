@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -17,6 +19,17 @@ type completedFile struct {
 	fingerprint string
 	done        chan struct{}
 	err         error
+}
+
+// recordTextReread records that an imported file's damaged tag text was read
+// again. Without the record a later scan reads the file once more.
+func (s *scanWalkState) recordTextReread(path string, mediaID store.MediaID, fingerprint string) {
+	if _, reread := s.rereadTextPaths[path]; !reread {
+		return
+	}
+	if err := s.st.MarkDamagedTextReread(s.ctx, mediaID, fingerprint); err != nil {
+		slog.Warn("scan: could not record a repeated tag read", "path", path, "error", err)
+	}
 }
 
 func (s *scanWalkState) completeFirst() error {
@@ -38,6 +51,7 @@ func (s *scanWalkState) completeFirst() error {
 		}
 		s.completedFingerprints[completed.fingerprint] = completed.mediaID
 	}
+	s.recordTextReread(completed.path, completed.mediaID, completed.fingerprint)
 	s.result.FilesSeen++
 	tally := s.applyTally(completed.path)
 	s.result.Files = append(s.result.Files, ImportedFile{
@@ -233,7 +247,9 @@ func (s *scanWalkState) noteFile(path string, note func(*fileTally)) {
 // (retryAutoIdentify).
 func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 	checkpoint := s.result.checkpoint("scanning")
+	checkpoint.flushSeen = s.flushTouchMediaFiles
 	checkpoint.SplitVersionDirs = pendingIDs(s.splitVersionDirs)
+	checkpoint.UnparsedDirs = pendingIDs(s.unparsedDirs)
 	recounted := s.recountedOnResume(checkpoint.LastPath)
 	carry := func(path string) {
 		if recounted[path] {
@@ -341,6 +357,15 @@ func (s *scanWalkState) recountedOnResume(lastPath string) map[string]bool {
 // resume point, so the next run still counts the files this one already put
 // in the catalog (CORE-2040).
 func (s *scanWalkState) stopped(err error) (Result, error) {
+	// A cancelled or yielded scan resumes past these files, so their last-seen
+	// times are stored first. A failure replaces the yield or cancellation,
+	// which would otherwise keep a checkpoint ahead of them. A scan that lost
+	// its lease writes nothing more.
+	if !errors.Is(err, jobs.ErrLeaseLost) && !errors.Is(context.Cause(s.ctx), jobs.ErrLeaseLost) {
+		if touchErr := s.flushTouchMediaFiles(); touchErr != nil {
+			err = fmt.Errorf("record last-seen files: %w", touchErr)
+		}
+	}
 	err = s.flushDeferredArtworkOnYield(err)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		// The resumed run skips the Media this one finished, so their

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -566,4 +567,62 @@ func TestPartySubtitlesPreferThePluginTemplate(t *testing.T) {
 	if !found {
 		t.Fatalf("search = %+v, want media-alpha with the rendered subtitle", results)
 	}
+}
+
+// Entry, participant and screen IDs are random, so rows written in the same
+// millisecond keep their insertion order, also after the compaction VACUUM.
+func TestPartySameMillisecondKeepsInsertionOrder(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	clock := time.UnixMilli(1_900_000_000_000)
+	st.now = func() time.Time { return clock }
+	sessionID := startTestParty(t, st, false).Session.ID
+	host := partyHostFilter()
+	check := func(wantNames, wantScreens []string) {
+		t.Helper()
+		view, ok, err := st.PartySessionForHost(ctx, "profile-default", host)
+		if err != nil || !ok {
+			t.Fatalf("PartySessionForHost = %v, %v", ok, err)
+		}
+		if got := waitingNames(view); !slices.Equal(got, wantNames) {
+			t.Fatalf("waiting = %v, want %v", got, wantNames)
+		}
+		var screens []string
+		for _, screen := range view.Screens {
+			screens = append(screens, screen.Name)
+		}
+		if !slices.Equal(screens, wantScreens) {
+			t.Fatalf("screens = %v, want %v", screens, wantScreens)
+		}
+	}
+
+	names := []string{"P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"}
+	for _, name := range names {
+		if err := st.AddPartyEntry(ctx, "profile-default", host, "media-alpha", "", name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.RegisterPartyScreen(ctx, sessionID, "profile-default", "session-default", name, "popout", "local", host, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(names, names)
+
+	// Free rowids in the middle and at the end: later rows still sort last.
+	for _, stmt := range []string{
+		`DELETE FROM party_entry WHERE participant_id IN (SELECT participant_id FROM party_participant WHERE name IN ('P3', 'P8'))`,
+		`DELETE FROM party_screen WHERE name IN ('P3', 'P8')`,
+		`VACUUM`,
+	} {
+		if _, err := st.eventsW.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names = []string{"P1", "P2", "P4", "P5", "P6", "P7", "P9"}
+	if err := st.AddPartyEntry(ctx, "profile-default", host, "media-alpha", "", "P9"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RegisterPartyScreen(ctx, sessionID, "profile-default", "session-default", "P9", "popout", "local", host, nil); err != nil {
+		t.Fatal(err)
+	}
+	check(names, names)
 }

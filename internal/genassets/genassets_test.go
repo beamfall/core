@@ -45,6 +45,7 @@ type fakeGen struct {
 
 	waveformCalls   int
 	waveformSamples []float64 // raw per-window amplitudes returned per call
+	waveformErr     error
 
 	silenceCalls int
 	silenceSpans [][2]float64 // [start,end] pairs returned per SilenceSpans call
@@ -87,6 +88,9 @@ func (f *fakeGen) FrameGrab(ctx context.Context, _ string, atSeconds float64, _ 
 
 func (f *fakeGen) WaveformAmplitudes(_ context.Context, _ string) ([]float64, error) {
 	f.waveformCalls++
+	if f.waveformErr != nil {
+		return nil, f.waveformErr
+	}
 	out := make([]float64, len(f.waveformSamples))
 	copy(out, f.waveformSamples)
 	return out, nil
@@ -893,6 +897,43 @@ func TestAuditCanceledMarkerGenerationPreservesLaterThumbnails(t *testing.T) {
 		if _, err := svc.AssetPath(fingerprint, name); err != nil {
 			t.Fatalf("live thumbnail %s removed by canceled pass: %v", name, err)
 		}
+	}
+}
+
+// cancelAfterGrab cancels the pass once its first grab has succeeded.
+type cancelAfterGrab struct {
+	fakeGen
+	cancel context.CancelFunc
+}
+
+func (g *cancelAfterGrab) FrameGrab(ctx context.Context, src string, atSeconds float64, width int, dst string) error {
+	defer g.cancel()
+	return g.fakeGen.FrameGrab(ctx, src, atSeconds, width, dst)
+}
+
+// A pass cancelled between Markers reports the cancellation, so a caller
+// waiting on the same flight runs its own pass instead of taking it as done.
+func TestGenerateMarkerThumbsReportsCancellationBetweenMarkers(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	gen := &cancelAfterGrab{cancel: cancel}
+	svc, st, fingerprint := newTestService(t, gen)
+	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}
+	for _, start := range []float64{12.5, 20} {
+		if _, err := st.CreateMarker(t.Context(), store.Marker{
+			MediaID: "media-alpha", Title: "Live", StartSeconds: start,
+		}, filter, time.Unix(100, 0).UTC()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.GenerateMarkerThumbs(ctx, "media-alpha"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted pass error = %v, want context.Canceled", err)
+	}
+	if _, err := svc.AssetPath(fingerprint, "marker-12500.jpg"); err != nil {
+		t.Fatalf("finished thumbnail missing: %v", err)
+	}
+	if _, err := svc.AssetPath(fingerprint, "marker-20000.jpg"); err == nil {
+		t.Fatal("second Marker was visited after the cancellation")
 	}
 }
 

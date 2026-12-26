@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 const (
@@ -183,7 +185,11 @@ func (s *Store) MediaManagerFolderTree(ctx context.Context, libraryID LibraryID,
 		return ManagedFolderNode{}, ValidationError("library has no roots")
 	}
 	depth = clampMediaManagerDepth(depth)
-	stats, err := s.folderMediaStatsLocked(ctx, library)
+	stats, err := s.folderMediaStatsLocked(ctx, library, filter)
+	if err != nil {
+		return ManagedFolderNode{}, err
+	}
+	hidden, err := s.hiddenTreeLocked(ctx, library, filter)
 	if err != nil {
 		return ManagedFolderNode{}, err
 	}
@@ -209,7 +215,7 @@ func (s *Store) MediaManagerFolderTree(ctx context.Context, libraryID LibraryID,
 		children := make([]ManagedFolderNode, 0, len(canonicalRoots))
 		totalItems, totalUnmatched, totalMissing := 0, 0, 0
 		for _, cr := range canonicalRoots {
-			node, buildErr := buildManagedFolderNode(cr, cr, aliasesByRoot[cr], max(0, depth-1), stats, metaMap)
+			node, buildErr := buildManagedFolderNode(cr, cr, aliasesByRoot[cr], max(0, depth-1), stats, metaMap, hidden)
 			if buildErr != nil {
 				if errors.Is(buildErr, os.ErrNotExist) {
 					continue
@@ -232,7 +238,7 @@ func (s *Store) MediaManagerFolderTree(ctx context.Context, libraryID LibraryID,
 		}, nil
 	}
 
-	selected, rootOK, err := containedFolderRoot(root, roots)
+	selected, rootOK, err := hidden.containedVisible(root, roots)
 	if err != nil {
 		return ManagedFolderNode{}, err
 	}
@@ -249,7 +255,10 @@ func (s *Store) MediaManagerFolderTree(ctx context.Context, libraryID LibraryID,
 	if matchingRoot == "" {
 		return ManagedFolderNode{}, ValidationError("folder is outside the library roots")
 	}
-	return buildManagedFolderNode(selected, matchingRoot, aliasesByRoot[matchingRoot], depth, stats, metaMap)
+	if hidden.limited() && !isFolder(selected) {
+		return ManagedFolderNode{}, os.ErrNotExist // It may belong to hidden Media.
+	}
+	return buildManagedFolderNode(selected, matchingRoot, aliasesByRoot[matchingRoot], depth, stats, metaMap, hidden)
 }
 
 func clampMediaManagerDepth(depth int) int {
@@ -268,7 +277,7 @@ type folderMediaStatRow struct {
 	missingArtwork bool
 }
 
-func (s *Store) folderMediaStatsLocked(ctx context.Context, library Library) ([]folderMediaStatRow, error) {
+func (s *Store) folderMediaStatsLocked(ctx context.Context, library Library, filter LibraryFilter) ([]folderMediaStatRow, error) {
 	plane, err := s.catalogPlaneForLibraryLocked(ctx, library.ID)
 	if err != nil {
 		return nil, err
@@ -282,8 +291,9 @@ func (s *Store) folderMediaStatsLocked(ctx context.Context, library Library) ([]
 		archetype = `COALESCE((SELECT t.value FROM media_field_text t WHERE t.media_id = m.id AND t.field = ?), m.media_class)`
 		args = append(args, profile.ClassField)
 	}
-	args = append(args, library.ID)
-	// #nosec G202 -- identifiedSQL and archetype are internal SQL fragments with bound args.
+	certClause, certArgs := libraryCertificationSQL(library, plane.encrypted, filter, true)
+	args = append(append(args, library.ID), certArgs...)
+	// #nosec G202 -- identifiedSQL, archetype and certClause are internal SQL fragments with bound args.
 	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT m.id, f.path,
 		       CASE WHEN (`+identifiedSQL+`) THEN 0 ELSE 1 END AS unmatched,
@@ -291,7 +301,7 @@ func (s *Store) folderMediaStatsLocked(ctx context.Context, library Library) ([]
 		       (SELECT group_concat(a.slot, ',') FROM artwork_candidate a WHERE a.media_id = m.id AND a.applied = 1)
 		FROM media m
 		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
-		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause, args...)
+		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+certClause, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -333,6 +343,7 @@ func buildManagedFolderNode(
 	depth int,
 	stats []folderMediaStatRow,
 	metaMap map[string]FolderMetadata,
+	hidden hiddenTree,
 ) (ManagedFolderNode, error) {
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -397,7 +408,11 @@ func buildManagedFolderNode(
 		if entry.Name() == managedFileTrashDir || !entry.IsDir() {
 			continue
 		}
-		child, childErr := buildManagedFolderNode(filepath.Join(dir, entry.Name()), canonicalRoot, aliases, depth-1, stats, metaMap)
+		path := filepath.Join(dir, entry.Name())
+		if hidden.folder(path) {
+			continue
+		}
+		child, childErr := buildManagedFolderNode(path, canonicalRoot, aliases, depth-1, stats, metaMap, hidden)
 		if childErr != nil {
 			if errors.Is(childErr, os.ErrNotExist) {
 				continue
@@ -434,7 +449,11 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 		if rootErr != nil {
 			return empty, rootErr
 		}
-		selected, ok, contErr := containedFolderRoot(folderFilter, roots)
+		hidden, hiddenErr := s.hiddenTreeLocked(ctx, library, filter)
+		if hiddenErr != nil {
+			return empty, hiddenErr
+		}
+		selected, ok, contErr := hidden.containedVisible(folderFilter, roots)
 		if contErr != nil {
 			if errors.Is(contErr, os.ErrNotExist) {
 				return empty, ValidationError("folder does not exist")
@@ -443,6 +462,9 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 		}
 		if !ok {
 			return empty, ValidationError("folder is outside the library roots")
+		}
+		if hidden.limited() && !isFolder(selected) {
+			return empty, ValidationError("folder does not exist") // It may belong to hidden Media.
 		}
 		for _, cr := range roots {
 			if pathWithinRoot(cr, selected) {
@@ -461,7 +483,7 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 		filterMode = "all"
 	}
 	switch filterMode {
-	case "all", "unmatched", "missing-artwork", "trash":
+	case "all", "unmatched", "missing-artwork", "tag-drift", "non-standard-paths", "duplicates", "trash":
 	default:
 		return empty, ValidationError("unknown media manager filter")
 	}
@@ -469,6 +491,27 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 	plane, err := s.catalogPlaneForLibraryLocked(ctx, query.LibraryID)
 	if err != nil {
 		return empty, err
+	}
+	var hygieneFilterIDs map[MediaID]bool
+	if !plane.encrypted && (filterMode == "tag-drift" || filterMode == "non-standard-paths" || filterMode == "duplicates") {
+		hygieneFilterIDs = map[MediaID]bool{}
+		report, hErr := s.auditLibraryDiskHygieneLocked(ctx, plane.reader, query.LibraryID, nil, filter)
+		if hErr == nil {
+			var wantCat DiskHygieneCategory
+			switch filterMode {
+			case "tag-drift":
+				wantCat = HygieneTagDrift
+			case "non-standard-paths":
+				wantCat = HygieneNamingDrift
+			case "duplicates":
+				wantCat = HygieneDuplicates
+			}
+			for _, f := range report.Findings {
+				if f.Category == wantCat && f.MediaID != "" {
+					hygieneFilterIDs[f.MediaID] = true
+				}
+			}
+		}
 	}
 	profile := s.healthProfileLocked(library)
 	identifiedSQL, idArgs := identifiedPredicate(profile)
@@ -483,7 +526,8 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 	if filterMode == "trash" {
 		trashClause = `m.trashed_at_ms IS NOT NULL`
 	}
-	args = append(args, query.LibraryID)
+	certClause, certArgs := libraryCertificationSQL(library, plane.encrypted, filter, true)
+	args = append(append(args, query.LibraryID), certArgs...)
 	// #nosec G202 -- SQL clauses are constant internal fragments with bound args.
 	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT m.id, m.library_id, m.title,
@@ -495,7 +539,7 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 		       `+archetype+`,
 		       (SELECT group_concat(a.slot, ',') FROM artwork_candidate a WHERE a.media_id = m.id AND a.applied = 1)
 		FROM media m
-		WHERE m.library_id = ? AND `+trashClause+mediaExcludeExtrasClause+`
+		WHERE m.library_id = ? AND `+trashClause+mediaExcludeExtrasClause+certClause+`
 		ORDER BY m.title COLLATE NOCASE, m.id
 	`, args...)
 	if err != nil {
@@ -542,6 +586,10 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 			}
 		case "missing-artwork":
 			if !item.MissingArtwork {
+				continue
+			}
+		case "tag-drift", "non-standard-paths", "duplicates":
+			if !hygieneFilterIDs[item.ID] {
 				continue
 			}
 		}
@@ -629,8 +677,9 @@ func (s *Store) mediaFieldLocksOnPlane(ctx context.Context, plane catalogPlane, 
 }
 
 // resolveFolderMetadataKeyLocked maps folderPath under a visible root of libraryID
-// to its canonical path and relative key.
-func (s *Store) resolveFolderMetadataKeyLocked(ctx context.Context, libraryID LibraryID, folderPath string, filter LibraryFilter) (canonicalPath, relKey string, err error) {
+// to its canonical path and relative key. A folder that holds only what policies
+// hide is unknown; one the caller sees part of is theirs to edit, as it is listed.
+func (s *Store) resolveFolderMetadataKeyLocked(ctx context.Context, libraryID LibraryID, folderPath string, filter LibraryFilter, policies ...LibraryFilter) (canonicalPath, relKey string, err error) {
 	library, visible, err := s.healthLibraryLocked(ctx, libraryID, filter)
 	if err != nil {
 		return "", "", err
@@ -641,12 +690,13 @@ func (s *Store) resolveFolderMetadataKeyLocked(ctx context.Context, libraryID Li
 	if library.Encrypted {
 		return "", "", ValidationError("folder metadata overrides are unavailable for encrypted libraries")
 	}
-	folder, root, err := s.managedExistingPathLocked(ctx, libraryID, folderPath, filter)
+	hidden, err := s.hiddenTreeLocked(ctx, library, append(policies, filter)...)
 	if err != nil {
 		return "", "", err
 	}
-	if folder.Kind != "folder" {
-		return "", "", ValidationError("path is not a folder")
+	folder, root, err := s.managedVisibleFolderLocked(ctx, hidden, libraryID, folderPath, filter, "path is not a folder")
+	if err != nil {
+		return "", "", err
 	}
 	rel, err := filepath.Rel(root, folder.Path)
 	if err != nil {
@@ -737,7 +787,7 @@ func (s *Store) SetFolderMetadata(ctx context.Context, libraryID LibraryID, fold
 		return FolderMetadata{}, err
 	}
 	defer release()
-	canonicalPath, relKey, err := s.resolveFolderMetadataKeyLocked(ctx, libraryID, folderPath, live)
+	canonicalPath, relKey, err := s.resolveFolderMetadataKeyLocked(ctx, libraryID, folderPath, live, writePolicies(filter, live)...)
 	if err != nil {
 		return FolderMetadata{}, err
 	}
@@ -828,7 +878,7 @@ func (s *Store) SetFolderCoverImage(ctx context.Context, libraryID LibraryID, fo
 		return FolderMetadata{}, err
 	}
 	defer release()
-	canonicalPath, relKey, err := s.resolveFolderMetadataKeyLocked(ctx, libraryID, folderPath, live)
+	canonicalPath, relKey, err := s.resolveFolderMetadataKeyLocked(ctx, libraryID, folderPath, live, writePolicies(filter, live)...)
 	if err != nil {
 		return FolderMetadata{}, err
 	}
@@ -1046,8 +1096,18 @@ func (s *Store) PreviewManagedMediaMove(
 	if err := s.guardLocked(); err != nil {
 		return ManagedMovePlan{}, err
 	}
-	plan, _, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, filter)
-	return plan, err
+	plan, _, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, filter, nil, filter)
+	if err != nil {
+		return ManagedMovePlan{}, err
+	}
+	sources := make([]string, len(plan.Items))
+	for i, item := range plan.Items {
+		sources[i] = item.SourcePath
+	}
+	if err := s.refuseHiddenMediaLocked(ctx, s.catalogR, sourceLibraryID, []LibraryFilter{filter}, sources...); err != nil {
+		return ManagedMovePlan{}, err
+	}
+	return plan, nil
 }
 
 // ExecuteManagedMediaMove atomically moves the planned media files, folders, and
@@ -1085,14 +1145,24 @@ func (s *Store) ExecuteManagedMediaMove(
 		}
 	}
 
-	plan, internal, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, live)
+	plan, internal, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, live, nil, writePolicies(filter, live)...)
 	if err != nil {
 		return ManagedMoveResult{}, err
+	}
+	if slices.ContainsFunc(plan.Items, func(item ManagedMovePlanItem) bool { return item.ConflictReason == string(errMoveSplitsMedia) }) {
+		return ManagedMoveResult{}, errMoveSplitsMedia
 	}
 	if plan.HasConflicts {
 		return ManagedMoveResult{}, ValidationError("destination already holds one or more conflicting paths")
 	}
 
+	sources := make([]string, len(plan.Items))
+	for i, item := range plan.Items {
+		sources[i] = item.SourcePath
+	}
+	if err := s.refuseHiddenMediaLocked(ctx, tx, sourceLibraryID, writePolicies(filter, live), sources...); err != nil {
+		return ManagedMoveResult{}, err
+	}
 	prepared := make([]managedMove, len(plan.Items))
 	for i, item := range plan.Items {
 		m, prepErr := s.prepareManagedMoveForItem(item.SourcePath, item.DestinationPath, item.Kind)
@@ -1142,7 +1212,7 @@ func (s *Store) ExecuteManagedMediaMove(
 		srcAliases := srcAliasesByRoot[internal.itemSrcRoot[i]]
 		foldCase := s.managedPathFoldsCase(item.SourcePath)
 		for _, oldPath := range srcAliases.spellings(item.SourcePath) {
-			rows, rowErr := managedMediaRows(ctx, tx, `missing_at_ms IS NULL`, nil, oldPath, item.Kind, foldCase)
+			rows, rowErr := managedMediaRows(ctx, tx, oldPath, item.Kind, foldCase, `missing_at_ms IS NULL`)
 			if rowErr != nil {
 				rollbackDisk()
 				return ManagedMoveResult{}, rowErr
@@ -1234,6 +1304,8 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 	destinationLibraryID LibraryID,
 	destinationFolderPath string,
 	filter LibraryFilter,
+	spec *sdk.FileManagementSpec,
+	policies ...LibraryFilter,
 ) (ManagedMovePlan, movePlanInternal, error) {
 	if len(paths) == 0 {
 		return ManagedMovePlan{}, movePlanInternal{}, ValidationError("at least one source path is required")
@@ -1263,16 +1335,30 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 	if err != nil {
 		return ManagedMovePlan{}, movePlanInternal{}, err
 	}
-	destFolder, destRoot, err := s.managedExistingPathLocked(ctx, destinationLibraryID, destinationFolderPath, filter)
+	sourceTree, err := s.hiddenTreeLocked(ctx, srcLib, policies...)
 	if err != nil {
 		return ManagedMovePlan{}, movePlanInternal{}, err
 	}
-	if destFolder.Kind != "folder" {
-		return ManagedMovePlan{}, movePlanInternal{}, ValidationError("destination path is not a folder")
+	destTree := sourceTree
+	if sourceLibraryID != destinationLibraryID {
+		if destTree, err = s.hiddenTreeLocked(ctx, dstLib, policies...); err != nil {
+			return ManagedMovePlan{}, movePlanInternal{}, err
+		}
 	}
-	if err := s.rejectNestedLibraryRootLocked(ctx, destinationLibraryID, destRoot, destFolder.Path); err != nil {
+	destFolder, destRoot, err := s.managedVisibleFolderLocked(ctx, destTree, destinationLibraryID, destinationFolderPath, filter, "destination path is not a folder")
+	if err != nil {
 		return ManagedMovePlan{}, movePlanInternal{}, err
 	}
+	places, err := s.newLibraryPlaces(ctx, s.catalogR)
+	if err != nil {
+		return ManagedMovePlan{}, movePlanInternal{}, err
+	}
+	folders := s.newUnitFolders(s.catalogR, sourceLibraryID, spec, nil, len(paths) > 1)
+	hidden, err := s.hiddenLibraryMedia(ctx, s.catalogR, places, sourceLibraryID, policies...)
+	if err != nil {
+		return ManagedMovePlan{}, movePlanInternal{}, err
+	}
+	hidden.folders = folders
 
 	plan := ManagedMovePlan{
 		SourceLibraryID:      sourceLibraryID,
@@ -1293,11 +1379,13 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 		}
 		seenSources[srcPath] = true
 		target := filepath.Join(destFolder.Path, filepath.Base(srcPath))
-		if err := validateManagedTarget(destRoot, target); err != nil {
-			return err
-		}
 		if srcPath == target {
 			return nil
+		}
+		if _, _, err := places.checkAction(sourceLibraryID, destinationLibraryID, FilePlanAction{
+			Op: "move", SourcePath: srcPath, TargetPath: target, destRoot: destRoot,
+		}); err != nil {
+			return err
 		}
 		conflict := false
 		conflictReason := ""
@@ -1330,39 +1418,123 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 	}
 
 	for _, raw := range paths {
-		src, srcRoot, srcErr := s.managedExistingPathLocked(ctx, sourceLibraryID, raw, filter)
+		src, srcRoot, srcErr := s.managedVisiblePathLocked(ctx, sourceTree, sourceLibraryID, raw, filter)
 		if srcErr != nil {
 			return ManagedMovePlan{}, movePlanInternal{}, srcErr
 		}
 		if src.Path == srcRoot {
 			return ManagedMovePlan{}, movePlanInternal{}, ValidationError("library root cannot be moved")
 		}
+		if err := hidden.refuse(ctx, src.Path); err != nil {
+			return ManagedMovePlan{}, movePlanInternal{}, err
+		}
 		if src.Kind == "folder" && pathWithinRoot(src.Path, destFolder.Path) {
 			return ManagedMovePlan{}, movePlanInternal{}, ValidationError("folder cannot be moved into itself")
 		}
 		var mediaID MediaID
+		var unit FileUnit
 		if src.Kind == "file" {
-			if id, _, mediaErr := s.mediaForManagedFilePath(ctx, sourceLibraryID, src.Path); mediaErr == nil {
-				mediaID = id
+			own, ownErr := places.owner(sourceLibraryID, src.Path)
+			if ownErr != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, ownErr
+			}
+			if _, mediaID, _, err = s.catalogedAs(ctx, places, own); err != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, err
+			}
+			unit, err = folders.resolve(ctx, src.Path)
+			if err != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, err
+			}
+			if mediaID != "" && unit.movableDirectory(srcRoot) {
+				if pathWithinRoot(unit.FolderUnitDir, destFolder.Path) {
+					return ManagedMovePlan{}, movePlanInternal{}, ValidationError("folder cannot be moved into itself")
+				}
+				if err := addPlanned(unit.FolderUnitDir, srcRoot, "folder", ""); err != nil {
+					return ManagedMovePlan{}, movePlanInternal{}, err
+				}
+				continue
 			}
 		}
 		if err := addPlanned(src.Path, srcRoot, src.Kind, string(mediaID)); err != nil {
 			return ManagedMovePlan{}, movePlanInternal{}, err
 		}
 		if src.Kind == "file" {
-			sidecars, scErr := DiscoverCompanionSidecars(src.Path)
-			if scErr != nil {
-				return ManagedMovePlan{}, movePlanInternal{}, scErr
+			if err := hidden.leaveShared(ctx, &unit); err != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, err
 			}
-			for _, sc := range sidecars {
-				if err := addPlanned(sc, srcRoot, "sidecar", string(mediaID)); err != nil {
+			for _, sc := range unit.Companions {
+				if err := addPlanned(sc.Path, srcRoot, "sidecar", string(mediaID)); err != nil {
 					return ManagedMovePlan{}, movePlanInternal{}, err
+				}
+			}
+			// Preserve legacy sidecar discovery (.nfo, -poster, -fanart) when no
+			// plugin FileManagementSpec is registered for this Library.
+			resolvedSpec, _, specErr := s.resolveLibraryFileSpecLocked(ctx, s.catalogR, sourceLibraryID, spec, nil)
+			if specErr != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, specErr
+			}
+			if resolvedSpec == nil {
+				sidecars, scErr := DiscoverCompanionSidecars(src.Path)
+				if scErr != nil {
+					return ManagedMovePlan{}, movePlanInternal{}, scErr
+				}
+				for _, sc := range sidecars {
+					shared, err := hidden.hasCompanion(ctx, realFile(places, sourceLibraryID, sc))
+					if err != nil {
+						return ManagedMovePlan{}, movePlanInternal{}, err
+					}
+					if shared {
+						continue
+					}
+					if err := addPlanned(sc, srcRoot, "sidecar", string(mediaID)); err != nil {
+						return ManagedMovePlan{}, movePlanInternal{}, err
+					}
 				}
 			}
 		}
 	}
 
+	if sourceLibraryID == destinationLibraryID {
+		return plan, internal, nil
+	}
+	var sources []string
+	var items []int
+	for i, item := range plan.Items {
+		if item.Kind != "sidecar" {
+			sources, items = append(sources, item.SourcePath), append(items, i)
+		}
+	}
+	split, err := s.splitMediaMoves(ctx, s.catalogR, places, sourceLibraryID, destinationLibraryID, sources)
+	if err != nil {
+		return ManagedMovePlan{}, movePlanInternal{}, err
+	}
+	for i := range split {
+		if item := &plan.Items[items[i]]; !item.Conflict {
+			item.Conflict, item.ConflictReason = true, string(errMoveSplitsMedia)
+		}
+		plan.HasConflicts = true
+	}
 	return plan, internal, nil
+}
+
+// managedMediaIDsTx names the Media with a live file at or under a path, given
+// in each spelling the catalog can have for it.
+func managedMediaIDsTx(ctx context.Context, tx *sql.Tx, spellings []string, kind string, foldCase bool) ([]MediaID, error) {
+	var out []MediaID
+	seen := map[MediaID]bool{}
+	for _, path := range spellings {
+		ids, err := managedMediaIDsAtPathTx(ctx, tx, path, kind, foldCase)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	return out, nil
 }
 
 func managedMediaIDsAtPathTx(ctx context.Context, tx *sql.Tx, path, kind string, foldCase bool) ([]MediaID, error) {

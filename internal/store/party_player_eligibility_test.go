@@ -200,14 +200,22 @@ func TestPartyStageETAsRequireVisibleTimingSources(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC()
 	st.now = func() time.Time { return now }
-	host := LibraryFilter{AllLibraries: true, Revealed: true}
+	hiddenLib, err := st.CreateLibrary(ctx, "Guest Room", false, "demo", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hiddenMedia, err := st.CreateManualMedia(ctx, ManualMedia{LibraryID: hiddenLib.ID, Title: "Hidden Timing Item"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := LibraryFilter{AllLibraries: true}
 	partyID, err := st.StartPartySession(ctx, PartyStartInput{
-		Host: "profile-default", HostName: "Rowan", LibraryIDs: []LibraryID{"library-local", "library-archive"}, Filter: host,
+		Host: "profile-default", HostName: "Rowan", LibraryIDs: []LibraryID{"library-local", hiddenLib.ID}, Filter: host,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []MediaID{"media-archive", "media-alpha", "media-alpha", "media-archive", "media-alpha"} {
+	for _, id := range []MediaID{hiddenMedia, "media-alpha", "media-alpha", hiddenMedia, "media-alpha"} {
 		now = now.Add(time.Second)
 		if err := st.AddPartyEntry(ctx, "profile-default", host, id, "", "Avery"); err != nil {
 			t.Fatal(err)

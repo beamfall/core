@@ -87,8 +87,15 @@ func (s *Store) ResolveManagedMediaFile(ctx context.Context, libraryID LibraryID
 	if err := s.guardLocked(); err != nil {
 		return "", "", "", err
 	}
-	source, root, err := s.managedExistingPathLocked(ctx, libraryID, path, filter)
+	tree, err := s.managedTreeLocked(ctx, libraryID, filter)
 	if err != nil {
+		return "", "", "", err
+	}
+	source, root, err := s.managedVisiblePathLocked(ctx, tree, libraryID, path, filter)
+	if err != nil {
+		return "", "", "", err
+	}
+	if err := s.refuseHiddenMediaLocked(ctx, s.catalogR, libraryID, []LibraryFilter{filter}, source.Path); err != nil {
 		return "", "", "", err
 	}
 	if source.Kind != "file" {

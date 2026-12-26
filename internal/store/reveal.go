@@ -115,7 +115,12 @@ func (s *Store) ProfileRevealPINSet(ctx context.Context, id ProfileID) (bool, er
 // stored verifier is still the legacy bare-sha256 form is re-stored as a salted
 // argon2id verifier (upgrade-on-verify), so leaked-database brute-force
 // resistance improves the first time the PIN is used after the upgrade.
-func (s *Store) VerifyRevealPIN(ctx context.Context, id ProfileID, pin string) error {
+//
+// A Profile may use one PIN for both, so its PIN grid would narrow a search for
+// the reveal PIN too. A guess the grid admits therefore spends the entry PIN's
+// guess budgets, and fails with ErrProfilePINGuessLimit once they are gone.
+// device is the one the server authenticated.
+func (s *Store) VerifyRevealPIN(ctx context.Context, id ProfileID, device DeviceID, pin string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -128,21 +133,26 @@ func (s *Store) VerifyRevealPIN(ctx context.Context, id ProfileID, pin string) e
 	if profile.Kind != ProfileAdult {
 		return ErrNoRevealPath
 	}
-	var hash sql.NullString
+	var hash, entryVerifier sql.NullString
 	var salt []byte
-	if err := s.catalogR.QueryRowContext(ctx,
-		`SELECT reveal_pin_hash, reveal_pin_salt FROM profile WHERE id = ?`, id).Scan(&hash, &salt); err != nil {
+	if err := s.catalogR.QueryRowContext(ctx, `
+		SELECT p.reveal_pin_hash, p.reveal_pin_salt, c.value
+		FROM profile p
+		LEFT JOIN server_config c ON c.key = ?
+		WHERE p.id = ?`, profileEntryPINConfigKey(id), id).Scan(&hash, &salt, &entryVerifier); err != nil {
 		return err
 	}
 	if !hash.Valid || hash.String == "" {
 		return ErrNoRevealPath
 	}
-	ok, err := verifyRevealPINHash(ctx, hash.String, salt, pin)
-	if err != nil {
+	if err := s.underPINGridBudget(ctx, id, device, entryVerifier.String, pin, func() error {
+		ok, err := verifyRevealPINHash(ctx, hash.String, salt, pin)
+		if err == nil && !ok {
+			return ErrRevealPINMismatch
+		}
 		return err
-	}
-	if !ok {
-		return ErrRevealPINMismatch
+	}); err != nil {
+		return err
 	}
 	if !strings.HasPrefix(hash.String, revealArgon2Prefix) {
 		// Legacy bare-sha256 verifier just verified: upgrade it in place to a

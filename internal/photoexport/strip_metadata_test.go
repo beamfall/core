@@ -221,6 +221,31 @@ func TestExportStripsMotionPartLocationMetadata(t *testing.T) {
 	}
 }
 
+// An unstrippable photo (such as GIF or CR3) fails the export when stripping
+// is on rather than leaking unstripped metadata, and exports unchanged when off.
+func TestExportStripRefusesUnstrippablePhoto(t *testing.T) {
+	gif := []byte("GIF89a " + gpsMarker)
+	st := gpsPhotoStore(t, gif)
+	st.strip = true
+	dest := t.TempDir()
+	if _, err := NewService(st, nil).Export(context.Background(), "lib", dest); err == nil || !strings.Contains(err.Error(), "strip photo metadata") {
+		t.Fatalf("Export of unstrippable photo with strip=true = %v, want strip refusal", err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, manifestName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("manifest published after a refused strip: %v", err)
+	}
+
+	st.strip = false
+	destOff := t.TempDir()
+	if _, err := NewService(st, nil).Export(context.Background(), "lib", destOff); err != nil {
+		t.Fatalf("Export with strip=false: %v", err)
+	}
+	got := exportedBytes(t, destOff, itemByID(t, readManifest(t, destOff), "m1").Files[0])
+	if !bytes.Equal(got, gif) {
+		t.Fatalf("exported GIF with strip=false = %q, want %q", got, gif)
+	}
+}
+
 func TestExportStripRefusesUnstrippableFormats(t *testing.T) {
 	webpVP8WithEXIF := func() []byte {
 		vp8 := append([]byte("VP8 \x06\x00\x00\x00"), []byte("simple")...)

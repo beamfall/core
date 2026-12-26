@@ -272,7 +272,7 @@ func TestAutoIdentifyHighestDistinctScoreApplies(t *testing.T) {
 	}
 	queue := &fakeQueue{}
 	service := identify.NewService(engine, demoBundles(autoScraper()), &fakeStore{})
-	service.RegisterScorer("demo", scoreByIDScorer{"10": 1, "11": 0.99}, 0.75)
+	service.RegisterScorer("demo", scoreByIDScorer{"10": 1, "11": 0.90}, 0.75)
 	service.SetAutoStores(queue, fakePins{})
 
 	outcome, err := service.AutoIdentify(context.Background(), "media-near-popular", "demo", "sha256:near-popular",

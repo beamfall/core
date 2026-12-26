@@ -102,6 +102,12 @@ func identifiedPredicate(p LibraryHealthProfile) (string, []any) {
 // Missing artwork is judged in Go (healthMissingArtworkLocked) and has no
 // fragment here.
 func dimensionPredicate(p LibraryHealthProfile, dim HealthDimension) (string, []any) {
+	return visibleDimensionPredicate(p, dim, LibraryFilter{})
+}
+
+// visibleDimensionPredicate is dimensionPredicate for a caller with certification
+// limits, which must not learn that a hidden Media shares a file.
+func visibleDimensionPredicate(p LibraryHealthProfile, dim HealthDimension, filter LibraryFilter) (string, []any) {
 	switch dim {
 	case HealthUnmatched, HealthNoScraper:
 		identified, args := identifiedPredicate(p)
@@ -135,6 +141,17 @@ func dimensionPredicate(p LibraryHealthProfile, dim HealthDimension) (string, []
 			WHERE q.media_id = m.id AND q.scraper_id <> ?
 		)`, append(args, UnmatchedManualScraperID)
 	case HealthDuplicate:
+		if certClause, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs); certClause != "" {
+			// The clause reads alias m, so the other Media takes that name here.
+			return `m.id IN (
+				SELECT f.media_id
+				FROM media_file f
+				JOIN media_file g ON g.oshash = f.oshash AND g.media_id <> f.media_id
+				JOIN media m ON m.id = g.media_id AND m.extra = 0 AND m.trashed_at_ms IS NULL
+				WHERE f.missing_at_ms IS NULL AND g.missing_at_ms IS NULL
+				  AND f.oshash <> ''` + certClause + `
+			)`, certArgs
+		}
 		// Another distinct, non-Extra Media has an available file sharing this
 		// Media's non-empty oshash — byte-identical content under two catalog
 		// rows. An Extra partner (trailer/BTS) is excluded by default
@@ -244,12 +261,13 @@ func (s *Store) LibraryHealthCounts(ctx context.Context, filter LibraryFilter) (
 			if !healthDimensionApplies(profile, dim) {
 				continue
 			}
-			if n, ok := cached[cacheKey{library.ID, dim}]; ok {
+			// The cache counts everything, hidden Media included.
+			if n, ok := cached[cacheKey{library.ID, dim}]; ok && len(filter.Certification) == 0 {
 				counts[dim] = n
 				continue
 			}
 			// Cache miss: fall back to a live count for this dimension.
-			n, err := s.dimensionCountLocked(ctx, library.ID, profile, dim)
+			n, err := s.dimensionCountLocked(ctx, library.ID, profile, dim, filter)
 			if err != nil {
 				return nil, err
 			}
@@ -268,17 +286,18 @@ func (s *Store) LibraryHealthCounts(ctx context.Context, filter LibraryFilter) (
 	return out, nil
 }
 
-func (s *Store) dimensionCountLocked(ctx context.Context, libraryID LibraryID, profile LibraryHealthProfile, dim HealthDimension) (int, error) {
+func (s *Store) dimensionCountLocked(ctx context.Context, libraryID LibraryID, profile LibraryHealthProfile, dim HealthDimension, filter LibraryFilter) (int, error) {
 	if dim == HealthMissingArtwork {
-		items, err := s.healthMissingArtworkLocked(ctx, libraryID, profile, 0)
+		items, err := s.healthMissingArtworkLocked(ctx, libraryID, profile, 0, filter)
 		return len(items), err
 	}
-	pred, args := dimensionPredicate(profile, dim)
+	pred, args := visibleDimensionPredicate(profile, dim, filter)
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 	var n int
 	err := s.catalogR.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM media m
-		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+` AND (`+pred+`)
-	`, append([]any{libraryID}, args...)...).Scan(&n)
+		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+` AND (`+pred+`)`+certClause+`
+	`, append(append([]any{libraryID}, args...), certArgs...)...).Scan(&n)
 	if err != nil {
 		return 0, err
 	}
@@ -287,22 +306,23 @@ func (s *Store) dimensionCountLocked(ctx context.Context, libraryID LibraryID, p
 
 // healthItemsLocked lists the live Media in one Library exhibiting an applicable
 // dimension, ordered by Media ID. limit <= 0 is uncapped.
-func (s *Store) healthItemsLocked(ctx context.Context, libraryID LibraryID, profile LibraryHealthProfile, dim HealthDimension, limit int) ([]HealthItem, error) {
+func (s *Store) healthItemsLocked(ctx context.Context, libraryID LibraryID, profile LibraryHealthProfile, dim HealthDimension, limit int, filter LibraryFilter) ([]HealthItem, error) {
 	if !healthDimensionApplies(profile, dim) {
 		return []HealthItem{}, nil
 	}
 	if dim == HealthMissingArtwork {
-		return s.healthMissingArtworkLocked(ctx, libraryID, profile, limit)
+		return s.healthMissingArtworkLocked(ctx, libraryID, profile, limit, filter)
 	}
-	pred, args := dimensionPredicate(profile, dim)
+	pred, args := visibleDimensionPredicate(profile, dim, filter)
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 	if limit <= 0 {
 		limit = -1 // SQLite: a negative LIMIT is uncapped.
 	}
-	args = append(append([]any{libraryID}, args...), limit)
+	args = append(append(append([]any{libraryID}, args...), certArgs...), limit)
 	// #nosec G202 -- the predicate is a closed SQL fragment from dimensionPredicate; every value is bound.
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT m.id, m.library_id, m.title FROM media m
-		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+` AND (`+pred+`)
+		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+` AND (`+pred+`)`+certClause+`
 		ORDER BY m.id
 		LIMIT ?
 	`, args...)
@@ -325,7 +345,7 @@ func (s *Store) healthItemsLocked(ctx context.Context, libraryID LibraryID, prof
 // hold neither an applied candidate nor (through the installed probe) stored,
 // non-generated artwork. The archetype is the profile's class field when set,
 // else the stored media class. limit <= 0 is uncapped.
-func (s *Store) healthMissingArtworkLocked(ctx context.Context, libraryID LibraryID, profile LibraryHealthProfile, limit int) ([]HealthItem, error) {
+func (s *Store) healthMissingArtworkLocked(ctx context.Context, libraryID LibraryID, profile LibraryHealthProfile, limit int, filter LibraryFilter) ([]HealthItem, error) {
 	archetype := `m.media_class`
 	args := []any{}
 	if profile.ClassField != "" {
@@ -334,15 +354,17 @@ func (s *Store) healthMissingArtworkLocked(ctx context.Context, libraryID Librar
 		), m.media_class)`
 		args = append(args, profile.ClassField)
 	}
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	//nolint:gosec // G202: the clauses are closed SQL; every value is bound as an argument.
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT m.id, m.library_id, m.title, `+archetype+`, (
 			SELECT group_concat(a.slot, ',') FROM artwork_candidate a
 			WHERE a.media_id = m.id AND a.applied = 1
 		)
 		FROM media m
-		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
+		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+certClause+`
 		ORDER BY m.id
-	`, append(args, libraryID)...)
+	`, append(append(args, libraryID), certArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +437,7 @@ func (s *Store) RefreshLibraryHealthCache(ctx context.Context, now time.Time) er
 				}
 				continue
 			}
-			n, err := s.dimensionCountLocked(ctx, library.ID, profile, dim)
+			n, err := s.dimensionCountLocked(ctx, library.ID, profile, dim, LibraryFilter{})
 			if err != nil {
 				return err
 			}
@@ -456,7 +478,7 @@ func (s *Store) LibraryHealthItems(ctx context.Context, libraryID LibraryID, dim
 	if !visible {
 		return []HealthItem{}, nil
 	}
-	return s.healthItemsLocked(ctx, libraryID, s.healthProfileLocked(library), dim, limit)
+	return s.healthItemsLocked(ctx, libraryID, s.healthProfileLocked(library), dim, limit, filter)
 }
 
 // LibraryHealthBulkItems lists every live Media in one Library exhibiting a
@@ -478,7 +500,7 @@ func (s *Store) LibraryHealthBulkItems(ctx context.Context, libraryID LibraryID,
 	if !visible {
 		return []HealthItem{}, nil
 	}
-	return s.healthItemsLocked(ctx, libraryID, s.healthProfileLocked(library), dim, 0)
+	return s.healthItemsLocked(ctx, libraryID, s.healthProfileLocked(library), dim, 0, filter)
 }
 
 func validHealthDimension(dim HealthDimension) bool {
@@ -547,6 +569,10 @@ func (s *Store) HealthDuplicateGroups(ctx context.Context, libraryID LibraryID, 
 	if !visible {
 		return [][]HealthItem{}, nil
 	}
+	// A group left with one visible member is dropped below. The clause is strict,
+	// as it is for the merge this list leads to.
+	certClause, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
+	//nolint:gosec // G202: clause is closed certification SQL; every value is bound as an argument.
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT f.oshash, m.id, m.library_id, m.title
 		FROM media m
@@ -557,9 +583,9 @@ func (s *Store) HealthDuplicateGroups(ctx context.Context, libraryID LibraryID, 
 			JOIN media m2 ON m2.id = g.media_id AND m2.library_id = ? AND m2.trashed_at_ms IS NULL AND m2.extra = 0
 			WHERE g.missing_at_ms IS NULL AND g.oshash <> ''
 			GROUP BY g.oshash HAVING COUNT(DISTINCT g.media_id) > 1
-		  )
+		  )`+certClause+`
 		ORDER BY f.oshash, m.id
-	`, libraryID, libraryID)
+	`, append([]any{libraryID, libraryID}, certArgs...)...)
 	if err != nil {
 		return nil, err
 	}

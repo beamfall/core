@@ -85,29 +85,38 @@ func (s *Service) generateWaveform(ctx context.Context, id store.MediaID, finger
 	if err != nil || !ok {
 		return err
 	}
-	dst := s.WaveformPath(file.ContentFingerprint)
-	if regularFileExists(dst) {
-		return nil
+	return s.generateFrom(ctx, file.ContentFingerprint, WaveformName, func() error {
+		dst := s.WaveformPath(file.ContentFingerprint)
+		if regularFileExists(dst) {
+			return nil
+		}
+		src, target, encrypted := s.encryptedPlane(media, file)
+		var samples []float64
+		if encrypted {
+			samples, err = s.encGen.WaveformAmplitudes(ctx, src)
+		} else {
+			samples, err = s.gen.WaveformAmplitudes(ctx, file.Path)
+		}
+		if err != nil {
+			return err
+		}
+		points := normalizeWaveform(bucketWaveform(samples, WaveformPoints))
+		if len(points) == 0 {
+			return fmt.Errorf("waveform analysis for %s produced no amplitude samples", id)
+		}
+		data, err := json.Marshal(WaveformEnvelope{Version: waveformVersion, Points: points})
+		if err != nil {
+			return err
+		}
+		return s.publishData(target, string(id), file.ContentFingerprint, "waveform:v1", WaveformName, data)
+	})
+}
+
+func finiteNonNeg(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0
 	}
-	src, target, encrypted := s.encryptedPlane(media, file)
-	var samples []float64
-	if encrypted {
-		samples, err = s.encGen.WaveformAmplitudes(ctx, src)
-	} else {
-		samples, err = s.gen.WaveformAmplitudes(ctx, file.Path)
-	}
-	if err != nil {
-		return err
-	}
-	points := normalizeWaveform(bucketWaveform(samples, WaveformPoints))
-	if len(points) == 0 {
-		return fmt.Errorf("waveform analysis for %s produced no amplitude samples", id)
-	}
-	data, err := json.Marshal(WaveformEnvelope{Version: waveformVersion, Points: points})
-	if err != nil {
-		return err
-	}
-	return s.publishData(target, string(id), file.ContentFingerprint, "waveform:v1", WaveformName, data)
+	return v
 }
 
 // bucketWaveform folds per-window amplitude samples down to at most target
@@ -121,7 +130,9 @@ func bucketWaveform(samples []float64, target int) []float64 {
 	}
 	if len(samples) <= target {
 		out := make([]float64, len(samples))
-		copy(out, samples)
+		for i, v := range samples {
+			out[i] = finiteNonNeg(v)
+		}
 		return out
 	}
 	out := make([]float64, target)
@@ -131,10 +142,10 @@ func bucketWaveform(samples []float64, target int) []float64 {
 		if hi <= lo {
 			hi = lo + 1
 		}
-		peak := samples[lo]
+		peak := 0.0
 		for _, v := range samples[lo:hi] {
-			if v > peak {
-				peak = v
+			if s := finiteNonNeg(v); s > peak {
+				peak = s
 			}
 		}
 		out[i] = peak
@@ -144,13 +155,13 @@ func bucketWaveform(samples []float64, target int) []float64 {
 
 // normalizeWaveform scales amplitudes into [0,1] against the loudest point —
 // the [0,1] commitment of ADR-0035 §6. A silent or single-valued envelope (max
-// <= 0) clamps to all-zeros rather than dividing by zero. Negative inputs (none
-// expected from a magnitude measure) clamp to 0.
+// <= 0) clamps to all-zeros rather than dividing by zero. Negative and
+// non-finite inputs clamp to 0.
 func normalizeWaveform(samples []float64) []float64 {
 	max := 0.0
 	for _, v := range samples {
-		if v > max {
-			max = v
+		if s := finiteNonNeg(v); s > max {
+			max = s
 		}
 	}
 	out := make([]float64, len(samples))
@@ -158,10 +169,8 @@ func normalizeWaveform(samples []float64) []float64 {
 		return out
 	}
 	for i, v := range samples {
-		n := v / max
-		if n < 0 {
-			n = 0
-		} else if n > 1 {
+		n := finiteNonNeg(v) / max
+		if n > 1 {
 			n = 1
 		}
 		out[i] = math.Round(n*1000) / 1000

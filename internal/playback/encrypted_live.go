@@ -91,6 +91,7 @@ func (s *Sessions) startEncryptedRung(ctx context.Context, start *encoderStart, 
 	live, err := encderiv.StartLiveRun(encderiv.LiveRunConfig{
 		Session:      session.live,
 		Rung:         rung.ID,
+		TTL:          encderiv.LiveTTL,
 		Open:         session.secure.Open,
 		Size:         session.secure.Size,
 		Disabled:     true,
@@ -149,6 +150,7 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 	cfg := encderiv.LiveRunConfig{
 		Session:      upload,
 		Rung:         rung.ID,
+		TTL:          encderiv.LiveTTL,
 		PairRung:     pair.ID,
 		NoSource:     true, // FFmpeg reads session.src itself
 		Disabled:     true,

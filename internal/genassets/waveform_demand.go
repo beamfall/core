@@ -2,6 +2,7 @@ package genassets
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -35,6 +36,9 @@ func (s *Service) EnsureWaveform(ctx context.Context, id store.MediaID, fingerpr
 		return
 	}
 	if _, ok := s.WaveformAsset(fingerprint); ok {
+		return
+	}
+	if s.failures.failed(fingerprint, WaveformName, time.Now()) {
 		return
 	}
 	d := &s.waveformDemand
@@ -72,5 +76,7 @@ func (s *Service) runWaveformDemand(ctx context.Context, id store.MediaID, finge
 		return
 	}
 	defer func() { <-d.slots }()
-	_ = s.generateWaveform(ctx, id, fingerprint)
+	if err := s.generateWaveform(ctx, id, fingerprint); err != nil && ctx.Err() == nil && !errors.Is(err, ErrLibrarySealed) {
+		s.failures.record(fingerprint, WaveformName, time.Now())
+	}
 }

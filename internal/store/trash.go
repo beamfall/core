@@ -255,6 +255,11 @@ func (s *Store) RestoreMedia(ctx context.Context, id MediaID, filter LibraryFilt
 	}) {
 		return errors.New("media not found")
 	}
+	if err := undoMediaCertifiedTx(ctx, tx, filter, live, id); errors.Is(err, errUndoTargetHidden) {
+		return errors.New("media not found")
+	} else if err != nil {
+		return err
+	}
 	merged, err := mergedAsVersion(ctx, tx, id)
 	if err != nil {
 		return err
@@ -336,6 +341,8 @@ func (s *Store) trashedMediaSQL(ctx context.Context, filter LibraryFilter) ([]Tr
 	// The live merge-version batch item, if any, explains the trash. A Media
 	// a merge folded and the user undid is never folded again, so at most one
 	// such batch is live; the newest wins defensively.
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	//nolint:gosec // G202: clause is closed certification SQL; every value is bound as an argument.
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT m.id, m.library_id, m.title, m.trashed_at_ms,
 		  COALESCE(b.id, ''), COALESCE(json_extract(i.prior_state, '$.survivor'), ''),
@@ -347,9 +354,9 @@ func (s *Store) trashedMediaSQL(ctx context.Context, filter LibraryFilter) ([]Tr
 		  ORDER BY b2.created_at_ms DESC, b2.id DESC LIMIT 1)
 		LEFT JOIN op_batch b ON b.id = i.batch_id
 		LEFT JOIN media sm ON sm.id = json_extract(i.prior_state, '$.survivor')
-		WHERE m.trashed_at_ms IS NOT NULL
+		WHERE m.trashed_at_ms IS NOT NULL`+certClause+`
 		ORDER BY m.trashed_at_ms DESC
-	`, opKindMergeVersion)
+	`, append([]any{opKindMergeVersion}, certArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -539,6 +546,9 @@ func (s *Store) PurgeTrashedMediaBefore(ctx context.Context, cutoff time.Time) (
 	// Fence the Media against offline reports observed before this purge
 	// (CORE-3628), before the catalog commits.
 	if err := s.fenceMediaPurge(ctx, purged); err != nil {
+		return nil, err
+	}
+	if err := keepPurgedMovesTx(ctx, tx, purgeableTrashedMediaSelect, timeToMillis(cutoff)); err != nil {
 		return nil, err
 	}
 	affected, err := purgeMediaRowsTx(ctx, tx, purgeableTrashedMediaSelect, timeToMillis(cutoff))

@@ -49,18 +49,18 @@ func testPINEnrollmentPolicy(t *testing.T, set, verify func(context.Context, Pro
 	t.Helper()
 	ctx := t.Context()
 	const profileID = "profile-default"
-	if err := set(ctx, profileID, "2468"); err != nil {
-		t.Fatalf("enroll four-digit PIN: %v", err)
+	if err := set(ctx, profileID, "246810"); err != nil {
+		t.Fatalf("enroll six-digit PIN: %v", err)
 	}
-	for _, pin := range []string{"", "7", "é9a", "1111", "aaaa", "1234", "4321", "98765", "١٢٣٤", "ab-4"} {
+	for _, pin := range []string{"", "7", "2468", "12345", "é9a", "111111", "aaaaaa", "123456", "654321", "987654", "١٢٣٤٥٦", "ab-456"} {
 		if err := set(ctx, profileID, pin); !errors.Is(err, invalidEnrollmentPIN) {
 			t.Errorf("rotate to %q: got %v, want enrollment ValidationError", pin, err)
 		}
 	}
-	if err := verify(ctx, profileID, "2468"); err != nil {
+	if err := verify(ctx, profileID, "246810"); err != nil {
 		t.Fatalf("verify prior PIN after rejected rotations: %v", err)
 	}
-	for _, pin := range []string{"Ab42x7", "7890", "12٣5", "é9aβ"} {
+	for _, pin := range []string{"Ab42x7", "789012", "12٣567", "é9aβ82"} {
 		if err := set(ctx, profileID, pin); err != nil {
 			t.Fatalf("rotate to %q: %v", pin, err)
 		}
@@ -100,7 +100,7 @@ func TestProfileEntryPINIsSaltedAndIndependentFromReveal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProfile Bravo: %v", err)
 	}
-	const revealPIN, entryPIN = "4231", "5180"
+	const revealPIN, entryPIN = "423190", "518092"
 	if err := st.SetProfileRevealPIN(ctx, a.ID, revealPIN); err != nil {
 		t.Fatalf("SetProfileRevealPIN: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestProfileEntryPINIsSaltedAndIndependentFromReveal(t *testing.T) {
 	if err := st.VerifyProfileEntryPIN(ctx, a.ID, revealPIN); !errors.Is(err, ErrProfileEntryPINMismatch) {
 		t.Fatalf("Reveal PIN verified as entry PIN: %v", err)
 	}
-	if err := st.VerifyRevealPIN(ctx, a.ID, entryPIN); !errors.Is(err, ErrRevealPINMismatch) {
+	if err := st.VerifyRevealPIN(ctx, a.ID, "", entryPIN); !errors.Is(err, ErrRevealPINMismatch) {
 		t.Fatalf("entry PIN verified as Reveal PIN: %v", err)
 	}
 }
@@ -254,7 +254,7 @@ func TestProfileEntryPINsSetReportsOnlyAdultsWithAPIN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, locked.ID, "4242"); err != nil {
+	if err := st.SetProfileEntryPIN(ctx, locked.ID, "424290"); err != nil {
 		t.Fatal(err)
 	}
 	set, err := st.ProfileEntryPINsSet(ctx)
@@ -276,7 +276,7 @@ func TestSetSessionProfileWithEntryPINIsAtomicAndRelocks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProfile: %v", err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, target.ID, "4242"); err != nil {
+	if err := st.SetProfileEntryPIN(ctx, target.ID, "424290"); err != nil {
 		t.Fatalf("SetProfileEntryPIN: %v", err)
 	}
 	if _, err := st.catalogW.ExecContext(ctx,
@@ -297,7 +297,7 @@ func TestSetSessionProfileWithEntryPINIsAtomicAndRelocks(t *testing.T) {
 		t.Fatalf("rejected switch mutated session: %+v", before)
 	}
 
-	if err := st.SetSessionProfileWithEntryPIN(ctx, "session-revealed", target.ID, "4242"); err != nil {
+	if err := st.SetSessionProfileWithEntryPIN(ctx, "session-revealed", target.ID, "424290"); err != nil {
 		t.Fatalf("correct entry PIN switch: %v", err)
 	}
 	after, err := st.Session(ctx, "session-revealed")

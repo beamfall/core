@@ -144,6 +144,9 @@ patterns = (
     re.compile(r'^start_parallel_step \S+ "([^"$]+)" (.+)$'),
 )
 inventory = []
+# CORE-0980: these steps are written twice, once in the serial order and once
+# overlapped. Both forms must run the same command.
+layouts = {name: [] for name in ("go test + line-coverage ratchet", "race-prove", "race-short")}
 for line in rest_of_gate.splitlines():
     line = line.strip()
     if not line or line.startswith("#"):
@@ -151,8 +154,19 @@ for line in rest_of_gate.splitlines():
     for pattern in patterns:
         match = pattern.match(line)
         if match:
-            inventory.append(match.groups())
+            name, command = match.groups()
+            if name in layouts:
+                layouts[name].append((line.split()[0], command))
+                if len(layouts[name]) > 1:
+                    break
+            inventory.append((name, command))
             break
+
+for name, forms in layouts.items():
+    if sorted(form for form, _ in forms) != ["run_step", "start_parallel_step"]:
+        raise SystemExit(f"gate_scope_test: {name!r} needs one serial and one overlapped form: {forms!r}")
+    if len({command for _, command in forms}) != 1:
+        raise SystemExit(f"gate_scope_test: {name!r} runs different commands per layout: {forms!r}")
 
 inventory_names = [name for name, _ in inventory]
 if len(inventory_names) != len(set(inventory_names)):

@@ -22,12 +22,23 @@ import (
 // Media's slot or upload.
 const encryptedArtworkObjectPrefix = "artwork/media/"
 
+const encryptedEntityArtworkObjectPrefix = "artwork/entity/"
+
 // EncryptedSlotObjectID is the immutable object identity a sealed slot
 // original is bound to. It names the slot, not the requested bucket: an
 // Encrypted Library keeps only the sealed original, so every bucket request
 // for the slot is served (and decrypted) from that one object (CORE-3761).
 func EncryptedSlotObjectID(id store.MediaID, slot string) string {
 	return encryptedArtworkObjectPrefix + string(id) + "/" + slot + "/original"
+}
+
+// EncryptedEntitySlotObjectID is the immutable object identity a sealed Entity
+// slot original is bound to. Like EncryptedSlotObjectID, it names the slot,
+// not the requested bucket: an Encrypted Library keeps only the sealed
+// original, so every bucket request for the slot is served from that one
+// object.
+func EncryptedEntitySlotObjectID(id store.EntityID, slot string) string {
+	return encryptedEntityArtworkObjectPrefix + string(id) + "/" + slot + "/original"
 }
 
 // EncryptedUploadObjectID is the immutable object identity of a sealed kept

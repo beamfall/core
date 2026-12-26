@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +14,8 @@ import (
 	"testing"
 	"time"
 )
+
+const testIntegrationToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func TestIntegrationSessionKindsAndOptIn(t *testing.T) {
 	ctx := context.Background()
@@ -28,7 +32,7 @@ func TestIntegrationSessionKindsAndOptIn(t *testing.T) {
 
 	now := time.Now().UTC()
 	session := Session{
-		ID: "integration-one", ProfileID: "profile-default", Kind: SessionKindIntegration,
+		ID: IntegrationSessionID(testIntegrationToken), ProfileID: "profile-default", Kind: SessionKindIntegration,
 		IntegrationScopes: []IntegrationScope{IntegrationScopeRead}, ExpiresAt: now.Add(time.Hour),
 	}
 	policy := AuthBackoff{Window: time.Minute, FreeAttempts: 3, BaseDelay: time.Second, MaxDelay: time.Minute}
@@ -37,14 +41,14 @@ func TestIntegrationSessionKindsAndOptIn(t *testing.T) {
 	if err != nil || !until.IsZero() {
 		t.Fatalf("reserve integration attempts: locked until %v, error %v", until, err)
 	}
-	if err := st.CreateIntegrationSession(ctx, session, true, reservation, time.Now); err != ValidationError("integration sign-in is disabled") {
+	if err := st.CreateIntegrationSession(ctx, session, testIntegrationToken, true, reservation, time.Now); err != ValidationError("integration sign-in is disabled") {
 		t.Fatalf("integration session without Profile opt-in: %v", err)
 	}
 	enabled := true
 	if _, err := st.UpdateProfileSettings(ctx, session.ProfileID, ProfileSettings{IntegrationSignIn: &enabled}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateIntegrationSession(ctx, session, true, reservation, time.Now); err != nil {
+	if err := st.CreateIntegrationSession(ctx, session, testIntegrationToken, true, reservation, time.Now); err != nil {
 		t.Fatalf("CreateIntegrationSession: %v", err)
 	}
 	got, err := st.Session(ctx, session.ID)
@@ -53,12 +57,36 @@ func TestIntegrationSessionKindsAndOptIn(t *testing.T) {
 	}
 
 	invalid := session
-	invalid.ID = "integration-invalid"
+	invalid.ID = IntegrationSessionID(strings.Repeat("a", 64))
 	invalid.IntegrationScopes = []IntegrationScope{"compat.admin"}
-	if err := st.CreateIntegrationSession(ctx, invalid, true, reservation, time.Now); err != ValidationError("unknown integration session scope") {
+	if err := st.CreateIntegrationSession(ctx, invalid, strings.Repeat("a", 64), true, reservation, time.Now); err != ValidationError("unknown integration session scope") {
 		t.Fatalf("integration session with a scope outside the ceiling: %v", err)
 	}
 
+	var stored []byte
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT integration_token_hash FROM auth_session WHERE id = ?`, session.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	want := sha256.Sum256([]byte(testIntegrationToken))
+	if string(stored) != string(want[:]) || strings.Contains(string(session.ID), testIntegrationToken) {
+		t.Fatal("expected a digest and a separate noncredential ID")
+	}
+	if _, err := st.VerifyIntegrationSession(ctx, testIntegrationToken); err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{string(session.ID), hex.EncodeToString(stored)} {
+		if _, err := st.VerifyIntegrationSession(ctx, token); !errors.Is(err, ErrSessionNotFound) {
+			t.Fatal("stored value was accepted as a credential")
+		}
+	}
+	for _, bad := range [][]byte{make([]byte, sha256.Size), nil} {
+		if _, err := st.catalogW.ExecContext(ctx, `UPDATE auth_session SET integration_token_hash = ? WHERE id = ?`, bad, session.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.VerifyIntegrationSession(ctx, testIntegrationToken); !errors.Is(err, ErrSessionNotFound) {
+			t.Fatal("session ID alone authorized a missing or incorrect verifier")
+		}
+	}
 	enabled = false
 	if _, err := st.UpdateProfileSettings(ctx, session.ProfileID, ProfileSettings{IntegrationSignIn: &enabled}); err != nil {
 		t.Fatal(err)
@@ -117,10 +145,10 @@ func TestIntegrationSessionTransactionRollbackSurvivesReopen(t *testing.T) {
 				t.Fatal(err)
 			}
 			session := Session{
-				ID: "rejected-integration", ProfileID: "profile-default", Kind: SessionKindIntegration,
+				ID: IntegrationSessionID(testIntegrationToken), ProfileID: "profile-default", Kind: SessionKindIntegration,
 				IntegrationScopes: scopes, ExpiresAt: now.Add(time.Hour),
 			}
-			if err := st.CreateIntegrationSession(ctx, session, true, reservation, time.Now); err == nil || !strings.Contains(err.Error(), tc.message) {
+			if err := st.CreateIntegrationSession(ctx, session, testIntegrationToken, true, reservation, time.Now); err == nil || !strings.Contains(err.Error(), tc.message) {
 				t.Fatalf("CreateIntegrationSession = %v, want injected failure %q", err, tc.message)
 			}
 			if err := st.Close(); err != nil {
@@ -169,8 +197,20 @@ func TestIntegrationSessionMigrationPreservesLegacyRows(t *testing.T) {
 		VALUES ('legacy-offer', 'legacy-session', 'legacy-device', 'legacy-profile', 'legacy-media', 0, 2, 1);`); err != nil {
 		t.Fatal(err)
 	}
+	preHash := migrationsBefore(t, catalogMigrations, "migrate/catalog", "0200")
+	if err := migrate(ctx, slog.Default(), db, dbPath, "catalog", preHash, "migrate/catalog", backupDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO auth_session(id, profile_id, revealed, kind, integration_scopes, expires_at_ms)
+		VALUES (?, 'legacy-profile', 0, 'integration', ',compat.read,', 4102444800000)`, testIntegrationToken); err != nil {
+		t.Fatal(err)
+	}
 	if err := migrate(ctx, slog.Default(), db, dbPath, "catalog", catalogMigrations, "migrate/catalog", backupDir); err != nil {
 		t.Fatal(err)
+	}
+	var remaining int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM auth_session WHERE kind = 'integration'`).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("legacy integration rows after upgrade = %d, %v", remaining, err)
 	}
 	var deviceID string
 	var kind sql.NullString
@@ -261,10 +301,10 @@ func TestIntegrationSetupSessionBinding(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			session := Session{
-				ID: SessionID(fmt.Sprintf("setup-%d", i)), ProfileID: tc.profile, Kind: SessionKindIntegration,
+				ID: IntegrationSessionID(fmt.Sprintf("%064x", i)), ProfileID: tc.profile, Kind: SessionKindIntegration,
 				IntegrationScopes: tc.scopes, ExpiresAt: now.Add(tc.ttl),
 			}
-			err := st.CreateIntegrationSession(ctx, session, tc.requireOptIn, reserve(tc.key), time.Now)
+			err := st.CreateIntegrationSession(ctx, session, fmt.Sprintf("%064x", i), tc.requireOptIn, reserve(tc.key), time.Now)
 			switch {
 			case tc.want == "" && err != nil:
 				t.Fatalf("owner setup session: %v", err)
@@ -279,7 +319,7 @@ func TestIntegrationSetupSessionBinding(t *testing.T) {
 	// A setup window that closes while the sign-in waits for the writer
 	// refuses the insert.
 	closed := Session{
-		ID: "setup-closed", ProfileID: "profile-default", Kind: SessionKindIntegration,
+		ID: IntegrationSessionID(testIntegrationToken), ProfileID: "profile-default", Kind: SessionKindIntegration,
 		IntegrationScopes: setupScopes, ExpiresAt: now.Add(IntegrationSetupTTL),
 	}
 	reservation := reserve(adminKey)
@@ -297,7 +337,9 @@ func TestIntegrationSetupSessionBinding(t *testing.T) {
 	}
 	waits := st.catalogW.Stats().WaitCount
 	created := make(chan error, 1)
-	go func() { created <- st.CreateIntegrationSession(ctx, closed, false, reservation, clock) }()
+	go func() {
+		created <- st.CreateIntegrationSession(ctx, closed, testIntegrationToken, false, reservation, clock)
+	}()
 	for deadline := time.Now().Add(10 * time.Second); st.catalogW.Stats().WaitCount == waits; time.Sleep(time.Millisecond) {
 		select {
 		case err := <-created:
@@ -323,16 +365,16 @@ func TestIntegrationSetupSessionBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	ordinary := Session{
-		ID: "ordinary", ProfileID: "profile-default", Kind: SessionKindIntegration,
+		ID: IntegrationSessionID(testIntegrationToken), ProfileID: "profile-default", Kind: SessionKindIntegration,
 		IntegrationScopes: []IntegrationScope{IntegrationScopeRead}, ExpiresAt: now.Add(time.Minute),
 	}
-	if err := st.CreateIntegrationSession(ctx, ordinary, true, reserve("profile:profile-default"), time.Now); err != nil {
+	if err := st.CreateIntegrationSession(ctx, ordinary, testIntegrationToken, true, reserve("profile:profile-default"), time.Now); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetProfileOwner(ctx, other.ID); err != nil {
 		t.Fatal(err)
 	}
-	if sessionStored(t, st, "setup-5") {
+	if sessionStored(t, st, IntegrationSessionID(fmt.Sprintf("%064x", 5))) {
 		t.Fatal("the former owner's setup session outlived the transfer")
 	}
 	if !sessionStored(t, st, ordinary.ID) {
