@@ -83,10 +83,11 @@ func TestNotificationServiceExpiry(t *testing.T) {
 
 func TestNotificationServiceRechecksManager(t *testing.T) {
 	for name, change := range map[string]string{
-		"role lost":  "UPDATE device SET role='viewer' WHERE id='device-mac'",
-		"locked":     "UPDATE auth_session SET admin_until_ms=NULL WHERE id='session-manager'",
-		"expired":    "UPDATE auth_session SET expires_at_ms=1 WHERE id='session-manager'",
-		"signed out": "DELETE FROM auth_session WHERE id='session-manager'",
+		"role lost":      "UPDATE device SET role='viewer' WHERE id='device-mac'",
+		"locked":         "UPDATE auth_session SET admin_until_ms=NULL WHERE id='session-manager'",
+		"expired":        "UPDATE auth_session SET expires_at_ms=1 WHERE id='session-manager'",
+		"missing expiry": "UPDATE auth_session SET expires_at_ms=NULL WHERE id='session-manager'",
+		"signed out":     "DELETE FROM auth_session WHERE id='session-manager'",
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := openSeeded(t)

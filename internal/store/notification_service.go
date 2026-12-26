@@ -122,6 +122,11 @@ func (s *Store) DecideNotificationService(ctx context.Context, actor ProfileID, 
 		return notificationDecisionError(err)
 	}
 	defer release()
+	// Unlike non-session writers, a Console grant always requires a live,
+	// expiring session. A legacy NULL expiry is not an unlimited credential.
+	if live.writeScope.expiresAt.IsZero() {
+		return ErrNotificationGrant
+	}
 	now := s.serverNow()
 	switch action {
 	case "approve":
