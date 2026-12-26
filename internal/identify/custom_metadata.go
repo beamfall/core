@@ -290,6 +290,11 @@ func (s *Service) lookupCustomMetadata(ctx context.Context, src CustomMetadataSo
 		return scrape.Result{}, nil, nil, err
 	}
 	result = resultFromExternalDocument(rawID, doc)
+	if hasEncoded && decodedScheme != "" {
+		if _, _, alreadyEncoded := decodeCustomCandidateID(result.ID); !alreadyEncoded {
+			result.ID = encodeCustomCandidateID(decodedScheme, result.ID)
+		}
+	}
 	fields = normalizeCustomMediaFields(doc.Fields)
 	if len(doc.ExternalIDs) > 0 {
 		externalIDs = maps.Clone(doc.ExternalIDs)

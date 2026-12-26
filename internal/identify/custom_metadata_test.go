@@ -615,6 +615,84 @@ func TestCustomMetadataEncodedCandidateIDDisambiguatesSchemesAndColons(t *testin
 	}
 }
 
+func TestCustomMetadataLookupPreservesEncodedIdentityIntoApplyAndRefresh(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Lookup Identity Lib", false, "wasm-id", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: lib.ID, Class: store.MediaClassVideo, Path: "/lib/roundtrip.mkv", Title: "Roundtrip",
+		ContentFingerprint: "fp-roundtrip-wasm", SizeBytes: 256, Container: "mkv", Codec: "h264",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := &fakeCustomMetadataSource{
+		providers: map[string]bool{"wasm-id": true},
+		searchFn: func(int) ([]identify.ExternalMetadataCandidate, error) {
+			return []identify.ExternalMetadataCandidate{
+				{ExternalID: "42", Scheme: "tmdb", Title: "TMDB Match", Year: 2024},
+				{ExternalID: "42", Scheme: "tvdb", Title: "TVDB Match", Year: 2024},
+			}, nil
+		},
+		fetchDoc: identify.ExternalMetadataDocument{
+			ExternalID: "42",
+			Title:      "Resolved Match",
+			Year:       2024,
+		},
+	}
+
+	// 1. Search on Service #1.
+	searchSvc := identify.NewService(&recordingEngine{}, nil, st)
+	searchSvc.SetCustomMetadataSource(custom)
+	cands, err := searchSvc.Search(ctx, "wasm-id", identify.DefaultCustomMetadataScraperID, "Roundtrip", media.ID)
+	if err != nil || len(cands) != 2 {
+		t.Fatalf("Search = (%+v, %v)", cands, err)
+	}
+
+	// 2. Lookup on fresh Service #2 must preserve the encoded scheme identity in returned Candidate.ID.
+	lookupSvc := identify.NewService(&recordingEngine{}, nil, st)
+	lookupSvc.SetCustomMetadataSource(custom)
+	lookupCand, err := lookupSvc.Lookup(ctx, "wasm-id", identify.DefaultCustomMetadataScraperID, cands[1].ID, media.ID)
+	if err != nil {
+		t.Fatalf("Lookup: %v", err)
+	}
+	if lookupCand.ID != cands[1].ID {
+		t.Fatalf("Lookup returned ID %q, want encoded identity %q", lookupCand.ID, cands[1].ID)
+	}
+	if got := custom.fetchCalls[len(custom.fetchCalls)-1]; got.scheme != "tvdb" || got.externalID != "42" {
+		t.Fatalf("Lookup FetchMetadata = %+v, want (tvdb, 42)", got)
+	}
+
+	// 3. Apply on fresh Service #3 using Lookup's returned ID (not Search's ID).
+	applySvc := identify.NewService(&recordingEngine{}, nil, st)
+	applySvc.SetCustomMetadataSource(custom)
+	if err := applySvc.Apply(ctx, media.ID, "wasm-id", identify.DefaultCustomMetadataScraperID, lookupCand.ID); err != nil {
+		t.Fatalf("Apply(lookupCand.ID): %v", err)
+	}
+	if got := custom.fetchCalls[len(custom.fetchCalls)-1]; got.scheme != "tvdb" || got.externalID != "42" {
+		t.Fatalf("Apply FetchMetadata = %+v, want (tvdb, 42)", got)
+	}
+	extIDs, err := st.MediaExternalIDs(ctx, media.ID)
+	if err != nil || len(extIDs) != 1 || extIDs[0].Scheme != "tvdb" || extIDs[0].Value != "42" {
+		t.Fatalf("expected raw external ID {tvdb, 42} (no bfscheme: prefix), got (%+v, %v)", extIDs, err)
+	}
+
+	// 4. Refresh on fresh Service #4 preserves (tvdb, 42).
+	refreshSvc := identify.NewService(&recordingEngine{}, nil, st)
+	refreshSvc.SetCustomMetadataSource(custom)
+	before := len(custom.fetchCalls)
+	if err := refreshSvc.Refresh(ctx, media.ID); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if got := custom.fetchCalls[before]; got.scheme != "tvdb" || got.externalID != "42" {
+		t.Fatalf("Refresh FetchMetadata = %+v, want (tvdb, 42)", got)
+	}
+}
+
 func TestHealthProfileDynamicWASMScorerAndCustomMetadata(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t)
