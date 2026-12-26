@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/push"
 	"github.com/beamfall/core/internal/store"
@@ -132,5 +133,23 @@ func TestDeviceMessageDelivery(t *testing.T) {
 	d := <-recorder
 	if d.token != "device-mac-token" || d.payload.Type != "message" || d.payload.EventID != id {
 		t.Fatalf("unexpected delivery: %+v", d)
+	}
+}
+
+func TestDeviceMessageWorkerCancellation(t *testing.T) {
+	st := storetest.Open(t)
+	for _, d := range []*push.Dispatcher{push.NewDispatcher(nil), push.NewDispatcher(map[push.PushPlatform]push.Backend{push.PlatformAPNs: make(pushRecorder, 1)})} {
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			notificationDeliveryWorker(st, d, slog.Default())(ctx)
+		}()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("notification workers did not stop")
+		}
 	}
 }

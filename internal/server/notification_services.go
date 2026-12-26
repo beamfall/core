@@ -98,7 +98,8 @@ func (s *Server) notificationCredential(w http.ResponseWriter, r *http.Request) 
 		}
 		return empty, false
 	}
-	if rejectPublicPlainHTTPWebCredentials(w, r) {
+	if !requestIsHTTPS(r) {
+		writeError(w, r, http.StatusForbidden, "notification services require HTTPS")
 		return empty, false
 	}
 	if s.notificationServices == nil {

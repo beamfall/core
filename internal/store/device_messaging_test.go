@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -210,5 +212,33 @@ func TestDeviceMessageRefreshesDestinationBeforeRetry(t *testing.T) {
 				t.Fatalf("retry %+v ok=%v err=%v", d, ok, err)
 			}
 		})
+	}
+}
+
+func TestDeviceMessageExpiryDrainsBacklog(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	now := time.Now()
+	result, err := st.catalogW.ExecContext(ctx, `WITH RECURSIVE items(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM items WHERE i<2203)
+        INSERT INTO notification(id,recipient_profile_id,kind,title,created_at_ms,expires_at_ms)
+        SELECT 'expiry-'||i,'profile-default','message','test',0,
+        CASE i WHEN 2203 THEN NULL WHEN 2202 THEN ? ELSE ? END FROM items`, now.UnixMilli(), now.Add(-2*time.Minute).UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 2203 {
+		t.Fatalf("inserted %d err=%v", n, err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := st.ExpireNotifications(canceled, now); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if err := st.ExpireNotifications(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT count(*) FROM notification WHERE id LIKE 'expiry-%'`).Scan(&count); err != nil || count != 2 {
+		t.Fatal(count, err)
 	}
 }

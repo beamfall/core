@@ -108,15 +108,38 @@ func (s *Store) FinishNotificationDelivery(ctx context.Context, d NotificationDe
 	return err
 }
 
-// ExpireNotifications removes only explicitly short-lived messages. Retain
-// expired entries through the rate-limit window even for one-second events.
+// ExpireNotifications uses one fixed cutoff per pass, retaining the full
+// rate-limit window. Release the writer between batches so other work can
+// progress while draining a backlog accumulated during downtime.
 func (s *Store) ExpireNotifications(ctx context.Context, now time.Time) error {
+	const batch = 1000
+	cutoff := now.Add(-time.Minute).UnixMilli()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := s.expireNotificationBatch(ctx, cutoff, batch)
+		if err != nil || n < batch {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+func (s *Store) expireNotificationBatch(ctx context.Context, cutoff, limit int64) (int64, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return err
+		return 0, err
 	}
-	_, err := s.catalogW.ExecContext(ctx, `DELETE FROM notification WHERE id IN (
-        SELECT id FROM notification WHERE expires_at_ms <= ? ORDER BY expires_at_ms LIMIT 1000)`, now.Add(-time.Minute).UnixMilli())
-	return err
+	result, err := s.catalogW.ExecContext(ctx, `DELETE FROM notification WHERE id IN (
+        SELECT id FROM notification WHERE expires_at_ms <= ? ORDER BY expires_at_ms LIMIT ?)`, cutoff, limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

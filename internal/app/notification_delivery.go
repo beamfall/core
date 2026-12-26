@@ -13,27 +13,44 @@ import (
 // Retention runs even when the operator disables push.
 func notificationDeliveryWorker(st *store.Store, dispatcher *push.Dispatcher, logger *slog.Logger) func(context.Context) {
 	return func(ctx context.Context) {
-		retention := time.NewTicker(15 * time.Minute)
-		defer retention.Stop()
-		var delivery <-chan time.Time
-		if dispatcher.Configured() {
-			tick := time.NewTicker(2 * time.Second)
-			defer tick.Stop()
-			delivery = tick.C
+		// Retention and provider timeouts must not starve each other.
+		if !dispatcher.Configured() {
+			runNotificationRetention(ctx, st, logger)
+			return
 		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runNotificationRetention(ctx, st, logger)
+		}()
+		defer func() { <-done }()
+		tick := time.NewTicker(2 * time.Second)
+		defer tick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case now := <-retention.C:
-				if err := st.ExpireNotifications(ctx, now); err != nil && ctx.Err() == nil {
-					logger.Warn("notification expiry failed")
-				}
-			case <-delivery:
+			case <-tick.C:
 				if err := deliverNotifications(ctx, st, dispatcher, logger); err != nil && ctx.Err() == nil {
 					logger.Warn("notification queue unavailable")
 				}
 			}
+		}
+	}
+}
+
+func runNotificationRetention(ctx context.Context, st *store.Store, logger *slog.Logger) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-timer.C:
+			if err := st.ExpireNotifications(ctx, now); err != nil && ctx.Err() == nil {
+				logger.Warn("notification expiry failed")
+			}
+			timer.Reset(15 * time.Minute)
 		}
 	}
 }

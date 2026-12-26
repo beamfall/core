@@ -19,7 +19,7 @@ func TestNotificationServiceApprovalAndPublish(t *testing.T) {
 	token := "bfn_" + strings.Repeat("ab", 32)
 	post := func(path, body string, status int) string {
 		t.Helper()
-		rec := v1Post(t, srv, path, token, body)
+		rec := v1Post(t, srv, "https://example.com"+path, token, body)
 		if rec.Code != status || strings.Contains(rec.Body.String(), token) {
 			t.Fatalf("%s: got %d %s, want %d", path, rec.Code, rec.Body, status)
 		}
@@ -50,6 +50,18 @@ func TestNotificationServiceApprovalAndPublish(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
+	rejectLAN := func(path, payload string) {
+		t.Helper()
+		req := newJSONRequest(http.MethodPost, path, strings.NewReader(payload))
+		req.RemoteAddr = "192.168.1.2:12345"
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), token) {
+			t.Fatalf("cleartext %s status %d", path, rec.Code)
+		}
+	}
+	rejectLAN(signup, request)
 	id := post(signup, request, 202)
 	if again := post(signup, request, 202); again != id {
 		t.Fatal("duplicate application")
@@ -61,6 +73,7 @@ func TestNotificationServiceApprovalAndPublish(t *testing.T) {
 	admin("approve", id, authorizeViewer, true, 403)
 	admin("approve", id, authorizeManager, false, 403)
 	admin("approve", id, authorizeManager, true, 200)
+	rejectLAN(send, body)
 	post(send, strings.Replace(body, "job.ready", "other.type", 1), 403)
 	post(send, strings.Replace(body, "{", `{"profileID":"profile-managed",`, 1), 400)
 	post(send, body+"{}", 400)
@@ -83,7 +96,7 @@ func TestNotificationServiceApprovalAndPublish(t *testing.T) {
 		}
 	}
 	for _, path := range []string{path, "/v1/libraries", serviceAdminPath} {
-		if rec := v1Get(t, srv, path, token); rec.Code < 400 {
+		if rec := v1Get(t, srv, "https://example.com"+path, token); rec.Code < 400 {
 			t.Fatalf("service read %s", path)
 		}
 	}
