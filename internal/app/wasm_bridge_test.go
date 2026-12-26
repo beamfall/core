@@ -1543,6 +1543,24 @@ func TestWASMWebhookFormattersLegacyAliasAndCollisionSafety(t *testing.T) {
 	if slices.Contains(got, wasmLegacyWebhookFormatSlug("com.example.foo")) {
 		t.Fatalf("ambiguous legacy slug must not be registered: %v", got)
 	}
+
+	// A plugin whose legacy slug collides with another plugin's primary
+	// hash-suffixed slug (e.g. "x" -> "wasm-x-<hash>" vs "x-<hash>") must not
+	// emit a duplicate slug.
+	collisionID := sdk.ID(strings.TrimPrefix(string(wasmWebhookFormatSlug("x")), "wasm-"))
+	collisionHost := newEmptyWASMHost(t)
+	if err := collisionHost.LoadModule(ctx, "x", makeManifest("x"), wasmBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := collisionHost.LoadModule(ctx, collisionID, makeManifest(string(collisionID)), wasmBytes); err != nil {
+		t.Fatal(err)
+	}
+	reg := webhook.NewFormatterRegistry()
+	for _, f := range wasmWebhookFormatters(collisionHost) {
+		if err := reg.Register(f); err != nil {
+			t.Fatalf("duplicate or invalid webhook formatter registration for %q: %v", f.Format(), err)
+		}
+	}
 }
 
 type staticWebhookFormatter struct{ format webhook.Format }

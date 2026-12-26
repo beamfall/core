@@ -197,7 +197,12 @@ export function MediaDetailPage({
   const recoveryEpoch = useServerRecoveryEpoch();
   const seenRecoveryEpochRef = useRef(recoveryEpoch);
 
+  const isExternalShared = Boolean(shared?.external);
   useEffect(() => {
+    if (isExternalShared) {
+      setEntityDetailSurfaces([]);
+      return;
+    }
     let alive = true;
     const appStore = isBeamfallAppStoreHost();
     void fetchPluginSurfaces("entity-detail", locale)
@@ -212,7 +217,7 @@ export function MediaDetailPage({
     return () => {
       alive = false;
     };
-  }, [locale]);
+  }, [locale, isExternalShared]);
 
   useEffect(() => {
     if (seenRecoveryEpochRef.current === recoveryEpoch) return;

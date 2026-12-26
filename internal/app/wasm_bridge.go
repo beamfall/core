@@ -2050,12 +2050,14 @@ func wasmWebhookFormatters(host *wasmrt.Host) []webhook.Formatter {
 		return nil
 	}
 	var ids []sdk.ID
+	reserved := map[webhook.Format]bool{}
 	legacyCount := map[webhook.Format]int{}
 	for _, id := range host.LoadedIDs() {
 		if !host.HasCapability(id, "webhook") {
 			continue
 		}
 		ids = append(ids, id)
+		reserved[wasmWebhookFormatSlug(id)] = true
 		legacyCount[wasmLegacyWebhookFormatSlug(id)]++
 	}
 	out := make([]webhook.Formatter, 0, len(ids)*2)
@@ -2067,9 +2069,10 @@ func wasmWebhookFormatters(host *wasmrt.Host) []webhook.Formatter {
 			format:   hashed,
 		})
 		// Preserve unambiguous unsuffixed legacy slugs so existing saved
-		// endpoints keep running across upgrades without colliding.
+		// endpoints keep running across upgrades without colliding with either
+		// another legacy alias or any plugin's primary hash-suffixed slug.
 		legacy := wasmLegacyWebhookFormatSlug(id)
-		if legacy != hashed && legacyCount[legacy] == 1 {
+		if legacy != hashed && !reserved[legacy] && legacyCount[legacy] == 1 {
 			out = append(out, &wasmWebhookFormatter{
 				host:     host,
 				pluginID: id,
