@@ -8,11 +8,58 @@ import (
 )
 
 const (
-	webpFlagXMP  = 0x04
-	webpFlagEXIF = 0x08
+	webpFlagXMP   = 0x04
+	webpFlagEXIF  = 0x08
+	webpFlagAlpha = 0x10
 )
 
-// stripWebP drops XMP and EXIF chunks from an extended (VP8X) WebP. Simple
+// webpKept lists the chunks that rendering needs, colour and animation
+// included, and webpFrameKept those inside an animation frame. Any other chunk
+// may carry metadata.
+var (
+	webpKept      = map[string]bool{"ICCP": true, "ANIM": true, "ALPH": true, "VP8 ": true, "VP8L": true}
+	webpFrameKept = map[string]bool{"ALPH": true, "VP8 ": true, "VP8L": true}
+)
+
+// webpFrameHeader is the size of the fixed fields that open an ANMF chunk.
+const webpFrameHeader = 16
+
+// stripWebPFrame adds the ANMF chunk whose data is [lo,hi) to p, without the
+// chunks inside it that rendering does not need.
+func stripWebPFrame(src io.ReaderAt, lo, hi int64, p *plan, chunks *int) error {
+	if hi-lo < webpFrameHeader {
+		return malformed("webp ANMF too short")
+	}
+	frame := &plan{}
+	frame.copyRange(lo, webpFrameHeader)
+	for off := lo + webpFrameHeader; off < hi; {
+		if *chunks++; *chunks > maxChunks {
+			return malformed("webp has too many chunks")
+		}
+		ch, err := readAt(src, off, 8, "webp frame chunk")
+		if err != nil {
+			return err
+		}
+		n := int64(binary.LittleEndian.Uint32(ch[4:8]))
+		if n > hi-off-8 {
+			return malformed("webp frame chunk out of bounds")
+		}
+		next := min(off+8+n+n&1, hi)
+		if webpFrameKept[string(ch[0:4])] {
+			frame.copyRange(off, next-off)
+		}
+		off = next
+	}
+	p.literal(binary.LittleEndian.AppendUint32([]byte("ANMF"), uint32(frame.size))) //nolint:gosec // G115: no larger than the chunk it came from.
+	for _, pc := range frame.pieces {
+		p.copyRange(pc.off, pc.size)
+	}
+	p.zeros(frame.size & 1)
+	return nil
+}
+
+// stripWebP keeps only the chunks of an extended (VP8X) WebP that rendering
+// needs, and a non-default orientation. Simple
 // VP8/VP8L files with no trailing chunks or trailing bytes cannot carry
 // metadata and are copied unchanged; non-VP8X files with trailing chunks or
 // trailing bytes fail closed with ErrUnsupported.
@@ -29,7 +76,11 @@ func stripWebP(src io.ReaderAt, size int64) (*plan, error) {
 	var vp8x []byte
 	orientation := 1
 	exifSeen := false
+	chunks := 0
 	for off := int64(12); off < end; {
+		if chunks++; chunks > maxChunks {
+			return nil, malformed("webp has too many chunks")
+		}
 		ch, err := readAt(src, off, 8, "webp chunk")
 		if err != nil {
 			return nil, err
@@ -55,10 +106,11 @@ func stripWebP(src io.ReaderAt, size int64) (*plan, error) {
 			if n < 10 {
 				return nil, malformed("webp VP8X too short")
 			}
-			vp8x, err = readAt(src, off, next-off, "webp VP8X")
+			fields, err := readAt(src, off+8, 10, "webp VP8X")
 			if err != nil {
 				return nil, err
 			}
+			vp8x = append([]byte{'V', 'P', '8', 'X', 10, 0, 0, 0}, fields...)
 		case fourcc == "EXIF":
 			data, err := readAt(src, off+8, n, "webp EXIF")
 			if err != nil {
@@ -73,8 +125,11 @@ func stripWebP(src io.ReaderAt, size int64) (*plan, error) {
 					body.literal(append(lit, tiff...))
 				}
 			}
-		case fourcc == "XMP ":
-		default:
+		case fourcc == "ANMF":
+			if err := stripWebPFrame(src, off+8, off+8+n, body, &chunks); err != nil {
+				return nil, err
+			}
+		case webpKept[fourcc]:
 			body.copyRange(off, next-off)
 		}
 		off = next

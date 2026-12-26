@@ -79,7 +79,10 @@ GATE_OWNED_GROUPS=""
 # "pgid=owner" pairs naming the step or lane that registered each group, so a
 # residual group found at exit can be attributed (CORE-0845).
 GATE_GROUP_OWNERS=""
-GATE_PARALLEL_RSS_DIR=""
+# Parallel steps started and not yet reported, and whether one has failed.
+GATE_PARALLEL_RUNNING=""
+GATE_PARALLEL_FAILED=0
+GATE_ABORT_RECORDED=0
 GATE_FULL_RSS_TRACKER_PID=""
 GATE_FULL_RSS_FILE=""
 GATE_FULL_RSS_STOP_FILE=""
@@ -275,7 +278,6 @@ gate_cleanup_children() {
   # A gate that reds before its overlapped lanes are joined never reaches
   # retire_lane, so drop the lane handoff dir here too.
   [ -z "${GATE_LANE_DIR:-}" ] || rm -rf "$GATE_LANE_DIR"
-  [ -z "${GATE_PARALLEL_RSS_DIR:-}" ] || rm -rf "$GATE_PARALLEL_RSS_DIR"
   if [ -n "$survivors" ]; then
     echo "ERROR gate cleanup could not reap process groups:${survivors}" >&2
     for group in $survivors; do
@@ -673,7 +675,16 @@ gate_step_is_infrastructure_abort() {  # gate_step_is_infrastructure_abort <stat
 gate_record_infrastructure_abort() {  # gate_record_infrastructure_abort <step> <status>
   local step="$1" status="$2" receipt="${GATE_INFRASTRUCTURE_ABORT_FILE:-}"
   [ -n "$receipt" ] || return 0
-  printf 'gate infrastructure aborted\nstep=%s\nstatus=%s\n' "$step" "$status" >"$receipt"
+  printf 'gate infrastructure aborted\nstep=%s\nstatus=%s\n' "$step" "$status" >"$receipt" || return 1
+  GATE_ABORT_RECORDED=1
+}
+
+# A gate that ends red because another lane failed is not an interrupted gate,
+# so it must not leave a receipt that says it was.
+gate_withdraw_infrastructure_abort() {
+  [ "$GATE_ABORT_RECORDED" -eq 1 ] || return 0
+  rm -f "$GATE_INFRASTRUCTURE_ABORT_FILE"
+  GATE_ABORT_RECORDED=0
 }
 
 # CORE-1815: record a signal that reaches a step's wrapper so run_step can name
@@ -964,7 +975,7 @@ gate_step_reuse_material() {  # <step> <command> <policy> -> everything the key 
   # So are the lane (GATE_PREFLIGHT, keyed above for a mode-bound step) and the
   # variables that say which coordinator lock or machine slot the run holds.
   { env | LC_ALL=C grep -E '^(GO[A-Z0-9_]*|CGO_[A-Z0-9_]*|BEAMFALL_[A-Z0-9_]*|GATE_[A-Z0-9_]*|NODE_[A-Z0-9_]*|PLAYWRIGHT_[A-Z0-9_]*|CI)=' |
-    LC_ALL=C grep -Ev '^(GATE_RUN_ID|GATE_PROCESS_[A-Z0-9_]*|GATE_INHERITED_RSS_FILE|GATE_PARALLEL_RSS_[A-Za-z0-9_]*|GATE_DIFF_(BASE|HEAD)|GATE_LANE_DIR|GATE_LOG_TAIL|GATE_STEP_REUSE[A-Z0-9_]*|GATE_PREFLIGHT|BEAMFALL_GATE_CAPACITY_(FD|HELD)|BEAMFALL_GATE_SLOT_[A-Z0-9_]*)=' |
+    LC_ALL=C grep -Ev '^(GATE_RUN_ID|GATE_PROCESS_[A-Z0-9_]*|GATE_DIFF_(BASE|HEAD)|GATE_LANE_DIR|GATE_LOG_TAIL|GATE_STEP_REUSE[A-Z0-9_]*|GATE_PREFLIGHT|BEAMFALL_GATE_CAPACITY_(FD|HELD)|BEAMFALL_GATE_SLOT_[A-Z0-9_]*)=' |
     LC_ALL=C sort; } || true
 }
 
@@ -1042,13 +1053,19 @@ gate_step_reuse_record() {  # <step> <command> <policy> <material before the ste
   return 0
 }
 
-run_step() {
-  local name="$1" log status rerun start elapsed_ns elapsed_s failure_dir failure_log slug command_pid
-  local owns_group=0 retire_status=0 signal_file="" externally_signalled=0
-  local step_pgid="" rss_tracker_pid="" rss_tracker_file="" peak_rss_kb=0 pgid_tries
+# A step has three parts: begin, launch and finish. run_step does them in turn; a
+# parallel step does other work between launch and finish. All three run in the
+# gate's own shell, which therefore owns every step's process group, reads its
+# exit status, and is the only writer to the gate's output. They share the
+# caller's locals, named here so that a parallel step can keep them meanwhile.
+GATE_STEP_STATE="name log rerun start reuse_policy reuse_material reuse_key signal_file command_pid rss_tracker_pid rss_tracker_file"
+
+# Sets reused=1 when an earlier pass stands in for the step.
+gate_step_begin() {  # gate_step_begin <name> <command...>
+  local reuse_dir="" reuse_hit=""
+  name="$1"
   shift
   rerun="$(format_command "$@")"
-  local reuse_policy="" reuse_material="" reuse_key="" reuse_dir="" reuse_hit=""
   if gate_step_reuse_enabled && reuse_policy="$(gate_step_reuse_policy "$name")" &&
     reuse_dir="$(gate_step_reuse_dir)" &&
     reuse_material="$(gate_step_reuse_material "$name" "$rerun" "$reuse_policy")" &&
@@ -1056,6 +1073,7 @@ run_step() {
     if reuse_hit="$(gate_step_reuse_lookup "$reuse_dir/$reuse_key" "$reuse_key")"; then
       gate_metric "$name" reuse 0 0 "$rerun [$reuse_hit key=$reuse_key]"
       echo "REUSE $name ($reuse_hit)"
+      reused=1
       return 0
     fi
   else
@@ -1065,60 +1083,75 @@ run_step() {
   start="$(gate_monotonic_ns)"
   gate_metric "$name" running 0 0 "$rerun"
   echo "RUN $name"
+}
+
+# Runs the command in a process group of its own, registered for the EXIT/TERM
+# cleanup trap, with all its output in the step's log.
+gate_step_launch() {  # gate_step_launch <owner> <command...>
+  local owner="$1" step_pgid="" pgid_tries
+  shift
+  signal_file="$(mktemp)"
+  set -m
+  (
+    export GATE_PROCESS_GROUP_OWNED=1
+    export GATE_STEP_SIGNAL_FILE="$signal_file"
+    gate_group_wrapper "$@"
+  ) >"$log" 2>&1 &
+  command_pid=$!
+  gate_register_group "$command_pid" "$owner"
+  set +m
+  # The step's process group id is its own leader pid (see
+  # gate_rss_sample_kb); ask the OS rather than assume, since a freshly
+  # backgrounded pid can take a beat to show up in `ps`.
+  pgid_tries=10
+  while [ "$pgid_tries" -gt 0 ]; do
+    step_pgid="$(ps -o pgid= -p "$command_pid" 2>/dev/null | tr -d ' ')" || step_pgid=""
+    [ -n "$step_pgid" ] && break
+    pgid_tries=$((pgid_tries - 1))
+    sleep 0.05
+  done
+  [ -z "$step_pgid" ] || gate_rss_track_start "$step_pgid" rss_tracker_pid rss_tracker_file
+}
+
+run_step() {
+  local name="" log="" rerun="" start="" reuse_policy="" reuse_material="" reuse_key=""
+  local signal_file="" command_pid="" rss_tracker_pid="" rss_tracker_file=""
+  local reused=0 aborted=0 status=0
+  gate_step_begin "$@"
+  [ "$reused" -eq 0 ] || return 0
+  shift
   set +e
   # Keep even logically foreground work visible to the EXIT/TERM cleanup trap.
   # A root invocation creates an owned group; a nested invocation (notably the
   # two slow-orchestration lanes) stays in its wrapper's existing owned group.
   if [ "${GATE_PROCESS_GROUP_OWNED:-0}" = "1" ]; then
-    command_pid=""
     "$@" >"$log" 2>&1
     status=$?
   else
-    signal_file="$(mktemp)"
-    set -m
-    (
-      export GATE_PROCESS_GROUP_OWNED=1
-      export GATE_STEP_SIGNAL_FILE="$signal_file"
-      gate_group_wrapper "$@"
-    ) >"$log" 2>&1 &
-    command_pid=$!
-    gate_register_group "$command_pid" "step:$name"
-    owns_group=1
-    set +m
+    gate_step_launch "step:$name" "$@"
   fi
-  # A nested parallel-batch member cannot stop its outer wrapper's sampler:
-  # wait_parallel owns group retirement. It reads that sampler's atomic peak
-  # handoff instead, avoiding the cleanup deadlock while retaining per-step RSS.
-  if [ "$owns_group" -eq 1 ]; then
-    # The step's process group id is its own leader pid (see
-    # gate_rss_sample_kb); ask the OS rather than assume, since a freshly
-    # backgrounded pid can take a beat to show up in `ps`.
-    pgid_tries=10
-    while [ "$pgid_tries" -gt 0 ]; do
-      step_pgid="$(ps -o pgid= -p "$command_pid" 2>/dev/null | tr -d ' ')"
-      [ -n "$step_pgid" ] && break
-      pgid_tries=$((pgid_tries - 1))
-      sleep 0.05
-    done
-    [ -n "$step_pgid" ] && gate_rss_track_start "$step_pgid" rss_tracker_pid rss_tracker_file
-  elif [ -n "${GATE_INHERITED_RSS_FILE:-}" ]; then
-    rss_tracker_file="$GATE_INHERITED_RSS_FILE"
-  fi
+  gate_step_finish
+}
+
+# Waits for the command, then records and prints the verdict. Returns the
+# step's status, or 75 with aborted=1 when the step was interrupted. A verdict
+# that cannot be recorded or printed is a failure. Each such command says so
+# itself: errexit is off in here whenever a caller tests the result, as every
+# parallel step's does.
+gate_step_finish() {
+  local retire_status=0 externally_signalled=0 step_members="" peak_rss_kb=0
+  local elapsed_ns elapsed_s failure_dir failure_log slug unrecorded=""
+  set +e
   if [ -n "$command_pid" ]; then
     wait "$command_pid" 2>/dev/null
     status=$?
-  fi
-  if [ -n "$signal_file" ]; then
     # Read the record before retiring: retirement sends its own TERM.
     if [ -s "$signal_file" ] && [ "$status" -gt 128 ]; then
       externally_signalled=1
       gate_report_external_signal "$status" "$signal_file" >>"$log"
     fi
     rm -f "$signal_file"
-  fi
-  if [ "$owns_group" -eq 1 ]; then
-    local step_members=""
-    gate_group_alive "$command_pid" && step_members="$(gate_group_members "$command_pid" "step:$name")"
+    gate_group_alive "$command_pid" && step_members="$(gate_group_members "$command_pid" "$(gate_group_owner "$command_pid")")"
     gate_retire_group "$command_pid" || retire_status=$?
     if [ "$retire_status" -ne 0 ]; then
       printf 'ERROR gate step left a residual process group: pgid=%s cleanup_status=%s\n' \
@@ -1131,28 +1164,40 @@ run_step() {
     gate_rss_track_stop "$rss_tracker_pid"
     peak_rss_kb="$(gate_rss_read_peak "$rss_tracker_file")"
     rm -f "$rss_tracker_file" "$rss_tracker_file.partial"
-  elif [ -n "$rss_tracker_file" ]; then
-    peak_rss_kb="$(gate_rss_read_peak "$rss_tracker_file")"
   fi
   set -e
-  elapsed_ns="$(gate_elapsed_ns "$start")"
+  elapsed_ns="$(gate_elapsed_ns "$start")" || { elapsed_ns=0; unrecorded="elapsed time"; }
   elapsed_s="$((elapsed_ns / 1000000000))"
   # An externally signalled step is an interrupted run, not a red one, even
   # when the signal also left a residual group for retirement to reap.
   if [ "$externally_signalled" -eq 1 ] || gate_step_is_infrastructure_abort "$status" "$log"; then
-    gate_metric "$name" abort "$status" "$elapsed_ns" "$rerun" "$peak_rss_kb"
-    echo "gate infrastructure aborted: step=$name status=$status" >&2
-    echo "rerun: $rerun" >&2
-    tail -n "${GATE_LOG_TAIL:-200}" "$log" >&2
-    gate_record_infrastructure_abort "$name" "$status"
+    gate_metric "$name" abort "$status" "$elapsed_ns" "$rerun" "$peak_rss_kb" || unrecorded="evidence row"
+    {
+      echo "gate infrastructure aborted: step=$name status=$status" &&
+        echo "rerun: $rerun" &&
+        tail -n "${GATE_LOG_TAIL:-200}" "$log"
+    } >&2 || unrecorded="output"
+    [ -n "$unrecorded" ] || gate_record_infrastructure_abort "$name" "$status" || unrecorded="abort receipt"
     rm -f "$log"
+    if [ -n "$unrecorded" ]; then
+      echo "ERROR gate step $name: could not record its $unrecorded" >&2
+      return 1
+    fi
+    aborted=1
     return 75
   fi
-  gate_metric "$name" "$([[ "$status" -eq 0 ]] && echo pass || echo fail)" "$status" "$elapsed_ns" "$rerun" "$peak_rss_kb"
+  gate_metric "$name" "$([[ "$status" -eq 0 ]] && echo pass || echo fail)" "$status" "$elapsed_ns" "$rerun" "$peak_rss_kb" \
+    || unrecorded="evidence row"
+  if [ -n "$unrecorded" ]; then
+    echo "ERROR gate step $name: could not record its $unrecorded" >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
   if [[ "$status" -eq 0 ]]; then
-    echo "PASS $name elapsed_s=$elapsed_s"
-    rm -f "$log"
-    [ -z "$reuse_key" ] || gate_step_reuse_record "$name" "$rerun" "$reuse_policy" "$reuse_material" "$elapsed_ns" "$reuse_key"
+    echo "PASS $name elapsed_s=$elapsed_s" || return 1
+    rm -f "$log" || return 1
+    if [ -n "$reuse_key" ]; then
+      gate_step_reuse_record "$name" "$rerun" "$reuse_policy" "$reuse_material" "$elapsed_ns" "$reuse_key" || return 1
+    fi
     return 0
   fi
   echo "FAIL $name elapsed_s=$elapsed_s" >&2
@@ -1181,71 +1226,87 @@ run_step() {
   return "$status"
 }
 
-run_parallel_step() {
-  local log status
-  log="$(mktemp)"
-  if run_step "$@" >"$log" 2>&1; then
-    status=0
-  else
-    status=$?
-  fi
-  if [[ "$status" -eq 0 ]]; then
-    cat "$log"
-  else
-    cat "$log" >&2
-  fi
-  rm -f "$log"
-  return "$status"
-}
-
-start_parallel_step() {
-  local pid_variable="$1" rss_tracker_pid rss_tracker_file
+# Starts a step and leaves it running. Sets <pid_variable> for wait_parallel.
+start_parallel_step() {  # start_parallel_step <pid_variable> <name> <command...>
+  local pid_variable="$1" field
+  local name="" log="" rerun="" start="" reuse_policy="" reuse_material="" reuse_key=""
+  local signal_file="" command_pid="" rss_tracker_pid="" rss_tracker_file="" reused=0
   shift
-  [ -n "$GATE_PARALLEL_RSS_DIR" ] || GATE_PARALLEL_RSS_DIR="$(mktemp -d)"
-  rss_tracker_file="$GATE_PARALLEL_RSS_DIR/$pid_variable.rss_peak"
-  # The wrapper, rather than its nested run_step command, must be the process
-  # group leader: only wrapper jobs are visible in the root gate's jobs table.
-  set -m
-  (
-    export GATE_PROCESS_GROUP_OWNED=1
-    export GATE_INHERITED_RSS_FILE="$rss_tracker_file"
-    gate_group_wrapper run_parallel_step "$@"
-  ) &
-  printf -v "$pid_variable" '%s' "$!"
-  gate_register_group "${!pid_variable}" "parallel:$pid_variable"
-  set +m
-  gate_rss_track_start "${!pid_variable}" rss_tracker_pid rss_tracker_file "$rss_tracker_file"
-  printf -v "GATE_PARALLEL_RSS_TRACKER_${!pid_variable}" '%s' "$rss_tracker_pid"
-  printf -v "GATE_PARALLEL_RSS_FILE_${!pid_variable}" '%s' "$rss_tracker_file"
+  gate_step_begin "$@"
+  if [ "$reused" -eq 1 ]; then
+    printf -v "$pid_variable" '%s' reused
+    return 0
+  fi
+  shift
+  gate_step_launch "parallel:$pid_variable" "$@"
+  for field in $GATE_STEP_STATE; do
+    printf -v "GATE_PARALLEL_${command_pid}_$field" '%s' "${!field}"
+  done
+  unset "GATE_PARALLEL_${command_pid}_result"
+  GATE_PARALLEL_RUNNING="$GATE_PARALLEL_RUNNING $command_pid"
+  printf -v "$pid_variable" '%s' "$command_pid"
 }
 
-wait_parallel() {
-  local status=0 pid wait_status retire_status lane_members tracker_var file_var rss_tracker_pid rss_tracker_file
-  for pid in "$@"; do
-    wait_status=0
-    wait "$pid" 2>/dev/null || wait_status=$?
-    [ "$wait_status" -eq 0 ] || status=1
-    if gate_group_is_registered "$pid"; then
-      retire_status=0
-      lane_members=""
-      gate_group_alive "$pid" && lane_members="$(gate_group_members "$pid" "$(gate_group_owner "$pid")")"
-      gate_retire_group "$pid" || retire_status=$?
-      if [ "$retire_status" -ne 0 ]; then
-        echo "ERROR parallel gate lane left a residual process group: pgid=$pid cleanup_status=$retire_status" >&2
-        [ -z "$lane_members" ] || printf '%s\n' "$lane_members" >&2
-        status=1
-      fi
-    fi
-    tracker_var="GATE_PARALLEL_RSS_TRACKER_$pid"
-    file_var="GATE_PARALLEL_RSS_FILE_$pid"
-    rss_tracker_pid="${!tracker_var:-}"
-    rss_tracker_file="${!file_var:-}"
-    if ! gate_group_alive "$pid"; then
-      [ -z "$rss_tracker_pid" ] || gate_rss_track_stop "$rss_tracker_pid"
-      [ -z "$rss_tracker_file" ] || rm -f "$rss_tracker_file" "$rss_tracker_file.partial"
-      unset "$tracker_var" "$file_var"
-    fi
+# Finishes a parallel step whose wrapper has ended and keeps its result: 0
+# passed, 75 interrupted, 1 failed.
+gate_finish_parallel_step() {  # gate_finish_parallel_step <pid>
+  local pid="$1" field saved held kept="" result=0 aborted=0 status=0
+  # Named by GATE_STEP_STATE.
+  local name log rerun start reuse_policy reuse_material reuse_key
+  local signal_file command_pid rss_tracker_pid rss_tracker_file
+  for field in $GATE_STEP_STATE; do
+    saved="GATE_PARALLEL_${pid}_$field"
+    printf -v "$field" '%s' "${!saved}"
+    unset "$saved"
   done
+  gate_step_finish || result=1
+  if [ "$aborted" -eq 1 ]; then
+    result=75
+  elif [ "$result" -ne 0 ]; then
+    GATE_PARALLEL_FAILED=1
+  fi
+  printf -v "GATE_PARALLEL_${pid}_result" '%s' "$result"
+  for held in $GATE_PARALLEL_RUNNING; do
+    [ "$held" = "$pid" ] || kept="$kept $held"
+  done
+  GATE_PARALLEL_RUNNING="$kept"
+}
+
+gate_parallel_running() {  # gate_parallel_running <pid>
+  local held
+  for held in $GATE_PARALLEL_RUNNING; do [ "$held" = "$1" ] && return 0; done
+  return 1
+}
+
+gate_parallel_result() {  # gate_parallel_result <pid>: a step without a result counts as failed
+  local result_variable="GATE_PARALLEL_$1_result"
+  if [ "$1" = reused ]; then printf 0; else printf '%s' "${!result_variable:-1}"; fi
+}
+
+# Returns 0 when every named step passed, 75 when the only trouble is an
+# interruption, 1 otherwise. While it waits it reports any parallel step that
+# ends, so an early result is printed and timed when it happens.
+wait_parallel() {  # wait_parallel <pid...>
+  local status=0 pid other ended
+  for pid in "$@"; do
+    while gate_parallel_running "$pid"; do
+      ended=0
+      for other in $GATE_PARALLEL_RUNNING; do
+        kill -0 "$other" 2>/dev/null && continue
+        gate_finish_parallel_step "$other"
+        ended=1
+      done
+      [ "$ended" -eq 1 ] || sleep 0.2
+    done
+    case "$(gate_parallel_result "$pid")" in
+      0) ;;
+      75) [ "$status" -ne 0 ] || status=75 ;;
+      *) status=1 ;;
+    esac
+  done
+  # An interruption never hides a failure, even one in a step nobody waited for.
+  [ "$status" -ne 75 ] || [ "$GATE_PARALLEL_FAILED" -eq 0 ] || status=1
+  [ "$status" -ne 1 ] || gate_withdraw_infrastructure_abort
   return "$status"
 }
 
@@ -1275,6 +1336,7 @@ run_support_orchestration_tests() {
         'script/release-gate-evidence_test.sh' \
         'script/clean-checkout-canary_test.sh' \
         'tools/gate/race_prove_test.sh' \
+        'tools/gate/gate_go_lanes_test.sh' \
         'script/gate-affected_test.sh' \
         'python3 script/gate_disk_space_test.py' \
         'tools/gate/web_runner_test.sh' \
@@ -1293,6 +1355,141 @@ run_gate_scope_selftest() {
     unset GATE_PREFLIGHT
     tools/gate/gate_scope_test.sh
   )
+}
+
+# --- coverage and race lanes on a large host --------------------------------
+#
+# CORE-0980: the coverage step and race-short are the two longest steps and
+# leave most of a large host idle when they run one after the other. On a host
+# with room for both they run at the same time; every other host keeps the
+# serial order. The gate's environment allowlist drops custom variables, so the
+# choice comes from the host itself, and anything unreadable means serial.
+#
+# CPUs: race-short runs at most 4 packages x 2 parallel tests, so 24 leaves
+# coverage 16, more than the whole 12-core Mac that runs these steps in turn.
+# Memory: a whole passing Linux gate peaked at 6.7 GB RSS (gate-peak-rss.json,
+# 2026-12-23). Two of those is 13.3 GB; half as much again is 20 GiB.
+GATE_GO_LANES=serial
+GATE_GO_LANES_MIN_CPUS=24
+GATE_GO_LANES_MIN_AVAILABLE_KB=$((20 * 1024 * 1024))
+
+gate_host_capacity() {  # -> "<cpus> <available-kb>" usable by this process; non-zero = unknown
+  local memory
+  memory="$(gate_host_memory_snapshot)" || return 1
+  python3 - "$memory" <<'PY'
+import os
+from pathlib import Path
+import sys
+
+available_kb = int(sys.argv[1].split()[1])
+if sys.platform == "linux":
+    cpus = len(os.sched_getaffinity(0))
+    # A container's limits bind before the host's totals do. Every level from
+    # this process's cgroup up to the mount can hold one. Without cgroup v2 a
+    # limit could go unseen, so that is an unknown host.
+    top = Path("/sys/fs/cgroup")
+    if not (top / "cgroup.controllers").is_file():
+        raise SystemExit("cgroup v2 is not mounted")
+    path = next(line[3:] for line in Path("/proc/self/cgroup").read_text().splitlines()
+                if line.startswith("0::"))
+    level = top / path.lstrip("/")
+    if ".." in level.parts or not level.is_dir():
+        raise SystemExit("own cgroup is not visible")
+    while True:
+        if (level / "cpu.max").is_file():
+            quota, period = (level / "cpu.max").read_text().split()
+            if quota != "max":
+                cpus = min(cpus, int(quota) // int(period))
+        if (level / "memory.max").is_file():
+            limit = (level / "memory.max").read_text().strip()
+            if limit != "max":
+                stat = dict(line.split() for line in (level / "memory.stat").read_text().splitlines())
+                used = int((level / "memory.current").read_text()) - int(stat["inactive_file"])
+                available_kb = min(available_kb, max(0, int(limit) - used) // 1024)
+        if level == top:
+            break
+        level = level.parent
+else:
+    cpus = os.cpu_count() or 0
+print(cpus, available_kb)
+PY
+}
+
+# Zero when race-short may run the full suite of a heavy package, or when that
+# cannot be ruled out. Those shards already fill a 32-core host, and beside them
+# cmd/beamfall has hit its 1800 s race deadline (CORE-4955).
+gate_race_short_may_promote() (
+  configure_race_short_scope
+  # No usable diff means the full-tree scope, which promotes nothing.
+  [ -n "${GATE_DIFF_BASE:-}" ] || exit 1
+  packages="$(sed -nE '/^RACE_SHORT_(EXCLUDED|HOT)_PKGS=\(/,/^\)/s#^ *github.com/beamfall/core/##p' script/race-test.sh)" || exit 0
+  [ -n "$packages" ] || exit 0
+  paths="$(git diff --no-renames --name-only "$GATE_DIFF_BASE" "${GATE_DIFF_HEAD:-HEAD}" 2>/dev/null)" || exit 0
+  while IFS= read -r path; do
+    case "$path" in *.go) ;; *) continue ;; esac
+    while IFS= read -r package; do
+      [ "${path%/*}" != "$package" ] || exit 0
+    done <<<"$packages"
+  done <<<"$paths"
+  exit 1
+)
+
+gate_choose_go_lanes() {  # sets GATE_GO_LANES to overlap or serial and says why
+  local capacity cpus="" available_kb=""
+  GATE_GO_LANES=serial
+  capacity="$(gate_host_capacity 2>/dev/null)" || capacity=""
+  read -r cpus available_kb _ <<<"$capacity" || true
+  case "$cpus" in ''|*[!0-9]*) available_kb="" ;; esac
+  case "$available_kb" in
+    ''|*[!0-9]*)
+      echo "GO LANES serial: host CPU count and available memory could not be read"
+      return 0 ;;
+  esac
+  local seen="$cpus CPUs, $((available_kb / 1024)) MiB available"
+  local need="$GATE_GO_LANES_MIN_CPUS CPUs and $((GATE_GO_LANES_MIN_AVAILABLE_KB / 1024)) MiB"
+  if [ "$cpus" -lt "$GATE_GO_LANES_MIN_CPUS" ] || [ "$available_kb" -lt "$GATE_GO_LANES_MIN_AVAILABLE_KB" ]; then
+    echo "GO LANES serial: host has $seen; overlapping coverage and race-short needs $need"
+  elif gate_race_short_may_promote; then
+    echo "GO LANES serial: host has $seen, but race-short may run the full suite of a changed heavy package"
+  else
+    GATE_GO_LANES=overlap
+    echo "GO LANES overlap: coverage runs beside race-prove and race-short; host has $seen (needs $need)"
+  fi
+}
+
+# Runs coverage beside race-prove then race-short. Both lanes always finish and
+# both results are printed; a failure in either fails the gate. race-short still
+# starts only after race-prove shows that the detector is live.
+run_overlapped_go_lanes() {
+  local pid_line_coverage pid_race_prove pid_race_short
+  local status=0 coverage_status=0 prove_result race_result
+  start_parallel_step pid_line_coverage "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json
+  start_parallel_step pid_race_prove "race-prove" make race-prove
+  if wait_parallel "$pid_race_prove"; then
+    prove_result="$(gate_lane_result "$pid_race_prove")"
+    # After coverage has started, so its environment matches the serial order.
+    configure_race_short_scope
+    start_parallel_step pid_race_short "race-short" make race-short
+    wait_parallel "$pid_line_coverage" "$pid_race_short" || status=$?
+    race_result="$(gate_lane_result "$pid_race_short")"
+  else
+    status=$?
+    prove_result="$(gate_lane_result "$pid_race_prove")"
+    race_result="not run (race-prove $prove_result)"
+    wait_parallel "$pid_line_coverage" || coverage_status=$?
+    # race-prove was interrupted (75) or failed (1); a failed coverage makes it 1.
+    [ "$coverage_status" -ne 1 ] || status=1
+  fi
+  echo "GO LANES results: coverage $(gate_lane_result "$pid_line_coverage"); race-prove $prove_result; race-short $race_result"
+  return "$status"
+}
+
+gate_lane_result() {  # gate_lane_result <pid>
+  case "$(gate_parallel_result "$1")" in
+    0) printf passed ;;
+    75) printf aborted ;;
+    *) printf failed ;;
+  esac
 }
 
 # --- overlapped script-scoped lanes ----------------------------------------
@@ -1847,9 +2044,17 @@ wait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_scenario_ledger"
 # peaking together and lets both reuse the persistent Go build cache.
 run_step "go test -tags beamfall_appstore conformance capabilities graph" go test -tags beamfall_appstore -count=1 ./internal/conformance ./internal/capabilities ./internal/graph
 run_scoped_step "ADR-0122 cross-repo wire conformance" contract make crossrepo-conformance
-run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json
+# CORE-0980: a large enough host runs this step beside race-prove and
+# race-short; any other host runs it alone and the race steps further down.
+gate_choose_go_lanes
+if [ "$GATE_GO_LANES" = overlap ]; then
+  run_overlapped_go_lanes
+else
+  run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json
+fi
 
-# Real-encoder wall-clock SLOs run only after mandatory parallel work drains;
+# Real-encoder wall-clock SLOs run only after mandatory parallel work drains,
+# the overlapped lanes above included;
 # coverage still exercises the deterministic budget classification above.
 run_step "playback transcode latency budgets" env BEAMFALL_PERF=1 BEAMFALL_PERF_LOAD_WORKERS=1 GOMAXPROCS=2 go test ./internal/playback -run '^Test(TranscodeLatencyBudgetsOnReferenceClip|InjectedPlaybackLatencyRegressionReds)$' -v -count=1 -timeout 45s
 run_docker_step "pinned FFmpeg tone-map conformance" tonemap make ffmpeg-tonemap-conforming
@@ -1858,7 +2063,7 @@ run_docker_step "pinned FFmpeg tone-map conformance" tonemap make ffmpeg-tonemap
 run_step "Live TV Dev tagged tests" go test -tags beamfall_dev_live -count=1 ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview|LiveReadV1)'
 
 # The script-scoped orchestration suites are process-heavy. Keep them in the
-# serial tail: overlapping roadmap fixtures with race-short previously made
+# serial tail on every host: overlapping roadmap fixtures with race-short made
 # both slower and multiplied their resident-memory demand on swapless hosts.
 
 # ADR-0121 §3 (TEST-CORE-1): the `-race` subset runs IN this gate. It was
@@ -1873,9 +2078,13 @@ run_step "Live TV Dev tagged tests" go test -tags beamfall_dev_live -count=1 ./i
 # race-prove runs FIRST and is nearly free: it asserts the detector actually
 # fires on a deliberately-racy fixture. Without it a green race-short cannot be
 # distinguished from a detector that silently is not running.
-run_step "race-prove" make race-prove
-configure_race_short_scope
-run_step "race-short" make race-short
+#
+# On a large host both already ran beside coverage (run_overlapped_go_lanes).
+if [ "$GATE_GO_LANES" != overlap ]; then
+  run_step "race-prove" make race-prove
+  configure_race_short_scope
+  run_step "race-short" make race-short
+fi
 
 # ADR-0121 §5 (TEST-CORE-4): E2E smoke — io-ops ledger completeness check.
 # Runs `cmd/ioe2e check`: cross-references every exported *ffmpeg.Runner method,

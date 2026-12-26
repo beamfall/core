@@ -21,6 +21,10 @@ func TestRescanKeepsUnverifiedFilesPresent(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores file permissions")
 	}
+	// The file goes on being written, so waiting does not settle it.
+	sleep := settleSleep
+	settleSleep = func(context.Context, time.Duration) error { return nil }
+	t.Cleanup(func() { settleSleep = sleep })
 	for _, workers := range []int{1, 4} {
 		t.Run(fmt.Sprintf("workers=%d", workers), func(t *testing.T) {
 			ctx := context.Background()

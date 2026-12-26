@@ -68,11 +68,15 @@ func TestPodcastEpisodeResolvesToAudioLongForm(t *testing.T) {
 	}
 
 	// The ref names the declaring spec, so it differs by design, and the
-	// horizontal input is the declared override; everything else the player
-	// renders must match.
+	// horizontal input and trim silence are the declared overrides; everything
+	// else the player renders must match.
+	if !got.Spec.PlaybackOptions.TrimSilence.Offered {
+		t.Fatalf("plugin-podcasts %s episode does not offer trim silence", b.Version)
+	}
 	cmp := got.Spec
 	cmp.Ref = want.Spec.Ref
 	cmp.Inputs.Horizontal = want.Spec.Inputs.Horizontal
+	cmp.PlaybackOptions.TrimSilence = want.Spec.PlaybackOptions.TrimSilence
 	gotJSON, err := json.Marshal(cmp)
 	if err != nil {
 		t.Fatal(err)

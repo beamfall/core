@@ -141,6 +141,32 @@ func TestRewrapInvalidatesPIN(t *testing.T) {
 	}
 }
 
+// TestFailedRewrapPreservesEnrolledPIN: a rotation that fails before commit
+// leaves the old DEK in force, so the PIN enrolled under it must survive and
+// still unlock the Library (CORE-5052).
+func TestFailedRewrapPreservesEnrolledPIN(t *testing.T) {
+	m, store := newTestManager()
+	want := provisionPINLibrary(t, m)
+	if err := m.EnrollPIN(testLib, testPIN, testPINPass, ""); err != nil {
+		t.Fatalf("EnrollPIN: %v", err)
+	}
+	boom := errors.New("rewrite failed")
+	if _, err := m.Rewrap(testLib, UnsealModePassphrase, "a changed operator passphrase", func(RewrapCipher) error { return boom }); !errors.Is(err, boom) {
+		t.Fatalf("Rewrap error = %v, want %v", err, boom)
+	}
+	if v, err := store.Secret(ownerRef(testLib, secretKindPIN)); err != nil || v == "" {
+		t.Fatalf("a failed rewrap erased the PIN enrollment: %q, %v", v, err)
+	}
+	m.Seal(testLib)
+	if err := m.UnlockWithPIN(testLib, testPIN); err != nil {
+		t.Fatalf("UnlockWithPIN after a failed rewrap = %v, want success", err)
+	}
+	got, err := m.DEK(testLib)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("DEK after PIN unlock = %x, %v; want the unchanged DEK", got, err)
+	}
+}
+
 // TestPINNeedsPassphraseAfterRestart: a fresh process over the same secure
 // store (everything on disk) cannot unlock with the PIN until the passphrase
 // re-arms it, and then the enrolled PIN works without re-enrolling.

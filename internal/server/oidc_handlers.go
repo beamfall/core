@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,8 +33,14 @@ const (
 type OIDCStore interface {
 	LinkOIDCSubject(ctx context.Context, subjectKey string, profileID store.ProfileID) error
 	UnlinkOIDCSubject(ctx context.Context, subjectKey string) (bool, error)
+	UnlinkOIDCSubjectWithOptions(ctx context.Context, subjectKey string, revokeDevices bool) (bool, []store.DeviceID, error)
 	EnrollOIDCSignInDevice(ctx context.Context, subjectKey string, device store.Device, sessionID store.SessionID, now time.Time) (store.Profile, store.Session, error)
+	AppendActivity(ctx context.Context, entry store.ActivityEntry) error
 }
+
+// ReleaseRevokedDevice ends what a revoked Device still holds: its in-flight
+// transcodes and its Offline Pack files.
+type ReleaseRevokedDevice func(ctx context.Context, id store.DeviceID, sessionIDs ...store.SessionID) int
 
 // OIDCController coordinates first-party OIDC discovery, PKCE login
 // transactions, ID-token verification, and browser session enrollment.
@@ -40,6 +48,7 @@ type OIDCController struct {
 	cfg          oidc.ProviderConfig
 	providerName string
 	store        OIDCStore
+	release      ReleaseRevokedDevice
 	httpClient   *http.Client
 	clock        func() time.Time
 	txs          *oidc.TransactionStore
@@ -52,7 +61,7 @@ type OIDCController struct {
 }
 
 // NewOIDCController constructs an OIDCController from validated provider settings.
-func NewOIDCController(cfg oidc.ProviderConfig, providerName string, st OIDCStore, httpClient *http.Client, clock func() time.Time) (*OIDCController, error) {
+func NewOIDCController(cfg oidc.ProviderConfig, providerName string, st OIDCStore, release ReleaseRevokedDevice, httpClient *http.Client, clock func() time.Time) (*OIDCController, error) {
 	validated, err := oidc.ValidateProviderConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -62,6 +71,9 @@ func NewOIDCController(cfg oidc.ProviderConfig, providerName string, st OIDCStor
 	}
 	if st == nil {
 		return nil, errors.New("oidc store is required")
+	}
+	if release == nil {
+		return nil, errors.New("oidc device release is required")
 	}
 	name := strings.TrimSpace(providerName)
 	if name == "" {
@@ -77,6 +89,7 @@ func NewOIDCController(cfg oidc.ProviderConfig, providerName string, st OIDCStor
 		cfg:          validated,
 		providerName: name,
 		store:        st,
+		release:      release,
 		httpClient:   httpClient,
 		clock:        clock,
 		txs:          oidc.NewTransactionStore(oidc.DefaultTransactionTTL, clock),
@@ -391,30 +404,30 @@ type oidcLinkSubjectRequest struct {
 	Issuer    string `json:"issuer"`
 }
 
-func (s *Server) requireAdminManagerOIDCScope(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) requireAdminManagerOIDCScope(w http.ResponseWriter, r *http.Request) (auth.Scope, bool) {
 	if r.Header.Get(auth.CSRFHeader) == "" {
 		writeError(w, r, http.StatusForbidden, "missing CSRF header")
-		return false
+		return auth.Scope{}, false
 	}
 	if rejectPublicPlainHTTPWebCredentials(w, r) {
-		return false
+		return auth.Scope{}, false
 	}
 	scope, err := s.auth.ScopeFromRequest(r.Context(), r)
 	if err != nil {
 		writeScopeError(w, r, err, "invalid session")
-		return false
+		return auth.Scope{}, false
 	}
 	if scope.SessionID == "" || scope.APITokenID != "" || scope.APIKeyID != "" || scope.DeviceRole != store.DeviceRoleManager || !scope.Admin {
 		writeError(w, r, http.StatusForbidden, "admin manager session required")
-		return false
+		return auth.Scope{}, false
 	}
-	return true
+	return scope, true
 }
 
 func (s *Server) oidcLinkSubject(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = r.Body.Close() }()
 	r.Body = http.MaxBytesReader(w, r.Body, maxControlBody)
-	if !s.requireAdminManagerOIDCScope(w, r) {
+	if _, ok := s.requireAdminManagerOIDCScope(w, r); !ok {
 		return
 	}
 	if s.oidc == nil {
@@ -468,7 +481,8 @@ func (s *Server) oidcLinkSubject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) oidcUnlinkSubject(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdminManagerOIDCScope(w, r) {
+	scope, ok := s.requireAdminManagerOIDCScope(w, r)
+	if !ok {
 		return
 	}
 	if s.oidc == nil {
@@ -496,7 +510,17 @@ func (s *Server) oidcUnlinkSubject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	removed, err := s.oidc.store.UnlinkOIDCSubject(r.Context(), subjectKey)
+	revokeDevices := true
+	if rawRevoke := strings.TrimSpace(q.Get("revokeDevices")); rawRevoke != "" {
+		parsed, err := strconv.ParseBool(rawRevoke)
+		if err != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid revokeDevices query parameter")
+			return
+		}
+		revokeDevices = parsed
+	}
+
+	removed, revoked, err := s.oidc.store.UnlinkOIDCSubjectWithOptions(r.Context(), subjectKey, revokeDevices)
 	if err != nil {
 		var invalid store.ValidationError
 		if errors.As(err, &invalid) {
@@ -506,9 +530,27 @@ func (s *Server) oidcUnlinkSubject(w http.ResponseWriter, r *http.Request) {
 		writeErrorCause(w, r, http.StatusInternalServerError, "could not unlink OIDC subject", err)
 		return
 	}
+	// The revocations are committed, so a client that leaves stops neither the
+	// records nor the releases.
+	ctx := context.WithoutCancel(r.Context())
+	for _, id := range revoked {
+		if err := s.oidc.store.AppendActivity(ctx, store.ActivityEntry{
+			OccurredAt: time.Now().UTC(),
+			Action:     store.ActivityDeviceRevoke,
+			SessionID:  scope.SessionID,
+			DeviceID:   scope.DeviceID,
+			ProfileID:  scope.ProfileID,
+			TargetType: "device",
+			TargetID:   string(id),
+		}); err != nil {
+			slog.Error("OIDC unlink device revocation audit failed", "device", id, "error", err)
+		}
+		s.oidc.release(ctx, id)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"subjectKey": subjectKey,
-		"removed":    removed,
+		"subjectKey":     subjectKey,
+		"removed":        removed,
+		"revokedDevices": len(revoked),
 	})
 }
 

@@ -289,14 +289,25 @@ func (h *Handler) revokeDevice(ctx context.Context, scope auth.Scope, req reques
 	// live transcode (direct play, or no playback) aborts zero — the event-stream
 	// termination above is the whole propagation for that case.
 	byDevice, err := h.transcodeSessionIDsByDevice(ctx, scope)
+	aborted := h.ReleaseRevokedDevice(ctx, store.DeviceID(id), byDevice[store.DeviceID(id)]...)
 	if err != nil {
 		return RevokeDeviceResult{}, err
 	}
-	aborted := h.abortTranscodesForDevice(store.DeviceID(id), byDevice[store.DeviceID(id)])
 	if err := h.logActivity(ctx, scope, store.ActivityDeviceRevoke, "device", id, ""); err != nil {
 		return RevokeDeviceResult{}, err
 	}
 	return RevokeDeviceResult{DeviceID: id, TranscodesAborted: aborted}, nil
+}
+
+// ReleaseRevokedDevice ends what a Device still holds once its revocation has
+// committed: its Offline Pack files and its in-flight transcodes, including any
+// bound only to one of sessionIDs. It returns how many transcodes it stopped.
+// Pack files it cannot remove are left to the pack service's sweep.
+func (h *Handler) ReleaseRevokedDevice(ctx context.Context, id store.DeviceID, sessionIDs ...store.SessionID) int {
+	if h.offlinePacks != nil {
+		_ = h.offlinePacks.InvalidateDevice(context.WithoutCancel(ctx), id)
+	}
+	return h.abortTranscodesForDevice(id, sessionIDs)
 }
 
 // transcodeSessionIDsByDevice lists, per device, every session that may own a

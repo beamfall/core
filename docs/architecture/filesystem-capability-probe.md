@@ -70,7 +70,7 @@ is `unknown`/`unsupported`, the operation takes its safe-degrade path (above) or
 | **batch rename** | atomic-rename, case-only, path-normalization, permission (+ job handoff for large batches) | per-item verified temp-swap; **partial-failure report**, continue others |
 | **Trash restore** | trash-location-compat, same-fs, path-normalization, permission | name-collision-aware restore; cross-device copy-back; block if write-denied |
 | **destructive file operations** | trash-location-compat, permission, same-fs (fail-closed) | route to Trash; if Trash degraded, **explicit confirm**, never silent permanent delete |
-| **file-tag write-back** | atomic-rename, permission, mtime-stability, network-mount | verified temp-swap write; on coarse mtime avoid re-scan storm; skip on network fs if unsafe |
+| **file-tag write-back** (separate files only; writes into media files are off in this release) | atomic-rename, permission, mtime-stability, network-mount | verified temp-swap write; on coarse mtime avoid re-scan storm; skip on network fs if unsafe |
 | **Watcher activation** | watcher-support, network-mount, mtime-stability | **scheduled scan fallback** (ADR-0032) — correctness preserved |
 | **scan move/missing detection** | stable-inode, mtime/size-stability, **content-fingerprint fallback**, same-fs | fingerprint-based move/missing (ADR-0009), never inode-only |
 

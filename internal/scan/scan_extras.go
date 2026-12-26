@@ -93,7 +93,7 @@ func (m extraMatch) isExtra() bool {
 // for an extra-of relation.
 func matchExtraPath(root, path string) extraMatch {
 	var match extraMatch
-	stem := strings.ToLower(titleFromPath(path))
+	stem := normalizedStem(titleFromPath(path))
 	for _, suffix := range extraNameSuffixes {
 		if strings.HasSuffix(stem, suffix) {
 			match.suffix = suffix
@@ -203,7 +203,7 @@ func linkExtraRelationsForLibrary(ctx context.Context, st *store.Store, libraryI
 		}
 		dir := filepath.Clean(filepath.Dir(imported.Path))
 		byDir[dir] = append(byDir[dir], imported.MediaID)
-		key := extraParentTitleKey{dir: dir, title: strings.ToLower(titleFromPath(imported.Path))}
+		key := extraParentTitleKey{dir: dir, title: normalizedStem(titleFromPath(imported.Path))}
 		if existing := byDirTitle[key]; existing != "" {
 			// Two Versions of one Media may share a title; only a different
 			// Media makes the title ambiguous.
@@ -248,7 +248,7 @@ func extraParentMediaID(root, path string, byDir map[string][]store.MediaID, byD
 	match := matchExtraPath(root, path)
 	dir := filepath.Clean(filepath.Dir(path))
 	if match.suffix != "" {
-		parentTitle := strings.TrimSuffix(strings.ToLower(titleFromPath(path)), match.suffix)
+		parentTitle := strings.TrimSuffix(normalizedStem(titleFromPath(path)), match.suffix)
 		if parentTitle != "" {
 			if id := byDirTitle[extraParentTitleKey{dir: dir, title: parentTitle}]; id != "" {
 				return id

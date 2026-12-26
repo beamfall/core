@@ -115,7 +115,8 @@ func (w *symlinkWalk) walkRoot(virtualRoot, realRoot string, expectedInfo fs.Fil
 	if err != nil {
 		return w.fn(virtualRoot, fs.FileInfoToDirEntry(expectedInfo), err)
 	}
-	defer func() { _ = dirRoot.Close() }()
+	held := &heldRoot{Root: dirRoot, path: virtualRoot, real: realRoot, info: expectedInfo}
+	defer func() { _ = held.Close() }()
 	dirFile, err := dirRoot.Open(".")
 	if err != nil {
 		return skipDirIsDone(w.fn(virtualRoot, fs.FileInfoToDirEntry(expectedInfo), err))
@@ -135,10 +136,10 @@ func (w *symlinkWalk) walkRoot(virtualRoot, realRoot string, expectedInfo fs.Fil
 	if readErr != nil {
 		return skipDirIsDone(w.fn(virtualRoot, entry, readErr))
 	}
-	return w.walkChildren(dirRoot, virtualRoot, ".", children)
+	return w.walkChildren(held, virtualRoot, ".", children)
 }
 
-func (w *symlinkWalk) walkChildren(dirRoot *os.Root, dirVirtual, relDir string, children []fs.DirEntry) error {
+func (w *symlinkWalk) walkChildren(dirRoot *heldRoot, dirVirtual, relDir string, children []fs.DirEntry) error {
 	slices.SortFunc(children, func(a, b fs.DirEntry) int {
 		return strings.Compare(a.Name(), b.Name())
 	})
@@ -162,9 +163,11 @@ func (w *symlinkWalk) walkChildren(dirRoot *os.Root, dirVirtual, relDir string, 
 			}
 			continue
 		}
-		// Defer per-file Lstat until the callback actually asks for entry.Info()
-		// so skipped sidecars, ignored files, and resumed walks avoid extra RTTs.
-		if callErr := w.fn(childVirtual, child, nil); callErr != nil {
+		// The listing took every entry's stat, and a large folder is walked long
+		// after it was listed. Info asks again, so a file that changed since, or
+		// whose drive did, is not judged by what it was.
+		entry := rootEntry{DirEntry: child, root: dirRoot, rel: childRel}
+		if callErr := w.fn(childVirtual, entry, nil); callErr != nil {
 			if errors.Is(callErr, fs.SkipDir) {
 				return nil
 			}
@@ -174,11 +177,70 @@ func (w *symlinkWalk) walkChildren(dirRoot *os.Root, dirVirtual, relDir string, 
 	return nil
 }
 
-func (w *symlinkWalk) descendDir(dirRoot *os.Root, childVirtual, childRel string, entry fs.DirEntry) error {
+// heldRoot is an approved root that a walk holds open.
+type heldRoot struct {
+	*os.Root
+	path string // as the walk reports it
+	real string // its resolved path
+	info fs.FileInfo
+}
+
+// refresh opens the folder at the root's path again when that is another one by
+// now. A drive mounted there during the walk hides the folder held open, and the
+// files a scan reads are opened by path. The path has to resolve to the approved
+// place still, checked as when the walk came to it.
+func (r *heldRoot) refresh() error {
+	info, err := os.Stat(r.path)
+	if err != nil {
+		return err
+	}
+	if os.SameFile(info, r.info) {
+		return nil
+	}
+	if real, err := filepath.EvalSymlinks(r.path); err != nil || real != r.real {
+		return dirChangedErr(err)
+	}
+	dir, opened, _, err := openVerifiedDir(r.path, r.real, info)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	root, err := os.OpenRoot(r.real)
+	if err != nil {
+		return err
+	}
+	if held, err := root.Stat("."); err != nil || !os.SameFile(opened, held) {
+		_ = root.Close()
+		return dirChangedErr(err)
+	}
+	_ = r.Close()
+	r.Root, r.info = root, opened
+	return nil
+}
+
+// rootEntry is a listed file whose Info is read when asked for, inside the
+// approved root.
+type rootEntry struct {
+	fs.DirEntry
+	root *heldRoot
+	rel  string
+}
+
+func (e rootEntry) Info() (fs.FileInfo, error) {
+	if err := e.root.refresh(); err != nil {
+		return nil, err
+	}
+	return e.root.Lstat(e.rel)
+}
+
+func (w *symlinkWalk) descendDir(dirRoot *heldRoot, childVirtual, childRel string, entry fs.DirEntry) error {
 	// Call fn before Lstat/Open so fs.SkipDir (e.g. excluded folders or folders
 	// before a resume checkpoint) never touches an unreadable or skipped directory.
 	if err := w.fn(childVirtual, entry, nil); err != nil {
 		return skipDirIsDone(err)
+	}
+	if err := dirRoot.refresh(); err != nil {
+		return skipDirIsDone(w.fn(childVirtual, entry, err))
 	}
 	info, err := dirRoot.Lstat(childRel)
 	if err != nil {
@@ -251,7 +313,8 @@ func (w *symlinkWalk) follow(path string) error {
 		_ = dirFile.Close()
 		return skipDirIsDone(w.fn(path, fs.FileInfoToDirEntry(opened), err))
 	}
-	defer func() { _ = targetRoot.Close() }()
+	held := &heldRoot{Root: targetRoot, path: path, real: real, info: opened}
+	defer func() { _ = held.Close() }()
 	targetInfo, err := targetRoot.Stat(".")
 	if err != nil || !targetInfo.IsDir() || !os.SameFile(opened, targetInfo) {
 		_ = dirFile.Close()
@@ -271,7 +334,7 @@ func (w *symlinkWalk) follow(path string) error {
 	if readErr != nil {
 		return skipDirIsDone(w.fn(path, entry, readErr))
 	}
-	return w.walkChildren(targetRoot, path, ".", children)
+	return w.walkChildren(held, path, ".", children)
 }
 
 // openVerifiedDir opens the directory at real only if real itself is a

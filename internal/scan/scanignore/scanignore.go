@@ -82,7 +82,13 @@ func (m *Matcher) AllowExternalDir(virtualPath, realDir string) {
 		m.externalDirs = map[string]string{}
 	}
 	m.externalDirs[v] = r
-	delete(m.rules, v)
+	// Rules asked for before the approval were cached without the ones behind it,
+	// for the folder and for every folder below it.
+	for dir := range m.rules {
+		if withinBase(dir, v) {
+			delete(m.rules, dir)
+		}
+	}
 	m.mu.Unlock()
 }
 
@@ -97,6 +103,22 @@ func (m *Matcher) Skip(entryPath string, isDir bool) bool {
 		return true
 	}
 	return matches(m.rulesFor(filepath.Dir(entryPath)), entryPath, isDir)
+}
+
+// RulesSkip reports whether the .beamfallignore globs leave out entryPath,
+// directly or through a folder above it. Unlike Skip it disregards marker files
+// and needs no folder at entryPath: it asks what the operator's rules say of a
+// path that may be gone.
+func (m *Matcher) RulesSkip(entryPath string, isDir bool) bool {
+	entryPath = filepath.Clean(entryPath)
+	for entryPath != m.root && m.within(entryPath) {
+		dir := filepath.Dir(entryPath)
+		if matches(m.rulesFor(dir), entryPath, isDir) {
+			return true
+		}
+		entryPath, isDir = dir, true
+	}
+	return false
 }
 
 // HasMarker reports whether dir directly holds a regular .nomedia or .ignore file.

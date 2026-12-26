@@ -212,6 +212,8 @@ func TestContextualPreflightProbesWithinWorkerBudget(t *testing.T) {
 			time.Sleep(2 * time.Millisecond)
 			prober.peak.Store(0)
 			prober.calls.Store(0)
+			// Forget the first scan's probes, as a restart would.
+			st.ScanProbeCache(context.Background(), library.ID).Clear()
 			result, err = ScanWithWorkerGovernor(context.Background(), st, prober, nil, parsers, nil, nil, nil, nil, fixedGovernor(workers), Request{LibraryID: library.ID, Root: root})
 			if err != nil {
 				t.Fatal(err)

@@ -72,30 +72,32 @@ func (s *Service) GenerateSilenceMap(ctx context.Context, id store.MediaID) erro
 	if err != nil || !ok {
 		return err
 	}
-	dst := s.SilenceMapPath(file.ContentFingerprint)
-	if regularFileExists(dst) {
+	return s.generateFrom(ctx, file.ContentFingerprint, SilenceMapName, func() error {
+		dst := s.SilenceMapPath(file.ContentFingerprint)
+		if regularFileExists(dst) {
+			return nil
+		}
+		src, target, encrypted := s.encryptedPlane(media, file)
+		var detected [][2]float64
+		if encrypted {
+			detected, err = s.encGen.SilenceSpans(ctx, src)
+		} else {
+			detected, err = s.gen.SilenceSpans(ctx, file.Path)
+		}
+		if err != nil {
+			return err
+		}
+		spans := make([]SilenceSpan, 0, len(detected))
+		for _, span := range detected {
+			spans = append(spans, SilenceSpan{StartSeconds: span[0], EndSeconds: span[1]})
+		}
+		data, err := json.Marshal(SilenceMap{Version: silenceMapVersion, Spans: spans})
+		if err != nil {
+			return err
+		}
+		if err := s.publishData(target, string(id), file.ContentFingerprint, "silence-map:v1", SilenceMapName, data); err != nil {
+			return fmt.Errorf("publishing silence map for %s: %w", id, err)
+		}
 		return nil
-	}
-	src, target, encrypted := s.encryptedPlane(media, file)
-	var detected [][2]float64
-	if encrypted {
-		detected, err = s.encGen.SilenceSpans(ctx, src)
-	} else {
-		detected, err = s.gen.SilenceSpans(ctx, file.Path)
-	}
-	if err != nil {
-		return err
-	}
-	spans := make([]SilenceSpan, 0, len(detected))
-	for _, span := range detected {
-		spans = append(spans, SilenceSpan{StartSeconds: span[0], EndSeconds: span[1]})
-	}
-	data, err := json.Marshal(SilenceMap{Version: silenceMapVersion, Spans: spans})
-	if err != nil {
-		return err
-	}
-	if err := s.publishData(target, string(id), file.ContentFingerprint, "silence-map:v1", SilenceMapName, data); err != nil {
-		return fmt.Errorf("publishing silence map for %s: %w", id, err)
-	}
-	return nil
+	})
 }

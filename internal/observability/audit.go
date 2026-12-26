@@ -36,6 +36,8 @@ type AuditRecord struct {
 	Actor     AuditActor
 	Operation string
 	Outcome   AuditOutcome
+	// At is the event time. Zero uses the recorder's wall clock.
+	At time.Time
 }
 
 type AuditRecorder interface {
@@ -81,7 +83,11 @@ func (l *AuditLogger) RecordAudit(ctx context.Context, record AuditRecord) error
 	if !l.handler.Enabled(ctx, slog.LevelInfo) {
 		return ErrAuditUnavailable
 	}
-	entry := slog.NewRecord(time.Now(), slog.LevelInfo, "privileged operation", 0)
+	at := record.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	entry := slog.NewRecord(at, slog.LevelInfo, "privileged operation", 0)
 	entry.AddAttrs(
 		slog.String("operation", record.Operation),
 		slog.String("outcome", string(record.Outcome)),

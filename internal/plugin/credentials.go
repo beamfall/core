@@ -86,6 +86,13 @@ func validateBundleCredentialRefs(bundle Bundle) error {
 		if scraper.ClientAuth != nil && !validPortableCredentialName(scraper.ClientAuth.AuthRef) {
 			return fmt.Errorf("plugin %s scraper %s has invalid client credential ref %q", bundle.ID, scraper.ID, scraper.ClientAuth.AuthRef)
 		}
+		if scraper.Login != nil {
+			for field, ref := range scraper.Login.SecretFields {
+				if !validPortableCredentialName(ref) {
+					return fmt.Errorf("plugin %s scraper %s login field %s has invalid credential ref %q", bundle.ID, scraper.ID, field, ref)
+				}
+			}
+		}
 	}
 	for _, importer := range bundle.Importers {
 		if importer.CredentialRef != "" && !validPortableCredentialName(importer.CredentialRef) {
@@ -106,6 +113,18 @@ func scopeBundleCredentialRefs(bundle *Bundle) {
 			scoped := *client
 			scoped.AuthRef = ScopedCredentialRef(bundle.ID, client.AuthRef)
 			bundle.Scrapers[i].ClientAuth = &scoped
+		}
+		if login := bundle.Scrapers[i].Login; login != nil && len(login.SecretFields) > 0 {
+			scopedLogin := *login
+			scopedFields := make(map[string]string, len(login.SecretFields))
+			for field, ref := range login.SecretFields {
+				if ref == "" {
+					continue
+				}
+				scopedFields[field] = ScopedCredentialRef(bundle.ID, ref)
+			}
+			scopedLogin.SecretFields = scopedFields
+			bundle.Scrapers[i].Login = &scopedLogin
 		}
 	}
 	for i := range bundle.Importers {

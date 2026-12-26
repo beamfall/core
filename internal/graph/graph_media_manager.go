@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"math"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -42,27 +43,39 @@ type ManagedFolderNodeInfo struct {
 	Children            []ManagedFolderNodeInfo `json:"children,omitempty"`
 }
 
+// CompanionSidecarInfo describes one coupled companion sidecar file on disk.
+type CompanionSidecarInfo struct {
+	Ext       string `json:"ext"`
+	RelPath   string `json:"relPath"`
+	FileName  string `json:"fileName,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	SizeBytes int64  `json:"sizeBytes,omitempty"`
+	Writable  bool   `json:"writable,omitempty"`
+}
+
 // MediaManagerItemInfo is one Media item projected for the Media Manager
 // center pane grid/table and inspector.
 type MediaManagerItemInfo struct {
-	ID             string    `json:"id"`
-	LibraryID      string    `json:"libraryID"`
-	Title          string    `json:"title"`
-	SortTitle      string    `json:"sortTitle"`
-	Year           int       `json:"year"`
-	Summary        string    `json:"summary"`
-	Kind           string    `json:"kind"`
-	MediaClass     string    `json:"mediaClass"`
-	FilePath       string    `json:"filePath"`
-	FileName       string    `json:"fileName"`
-	FolderPath     string    `json:"folderPath"`
-	SizeBytes      int64     `json:"sizeBytes"`
-	ArtworkURL     string    `json:"artworkURL"`
-	Unmatched      bool      `json:"unmatched"`
-	MissingArtwork bool      `json:"missingArtwork"`
-	TrashedAt      string    `json:"trashedAt,omitempty"`
-	Tags           []TagInfo `json:"tags"`
-	LockedFields   []string  `json:"lockedFields"`
+	ID             string                    `json:"id"`
+	LibraryID      string                    `json:"libraryID"`
+	Title          string                    `json:"title"`
+	SortTitle      string                    `json:"sortTitle"`
+	Year           int                       `json:"year"`
+	Summary        string                    `json:"summary"`
+	Kind           string                    `json:"kind"`
+	MediaClass     string                    `json:"mediaClass"`
+	FilePath       string                    `json:"filePath"`
+	FileName       string                    `json:"fileName"`
+	FolderPath     string                    `json:"folderPath"`
+	SizeBytes      int64                     `json:"sizeBytes"`
+	ArtworkURL     string                    `json:"artworkURL"`
+	Unmatched      bool                      `json:"unmatched"`
+	MissingArtwork bool                      `json:"missingArtwork"`
+	TrashedAt      string                    `json:"trashedAt,omitempty"`
+	Tags           []TagInfo                 `json:"tags"`
+	LockedFields   []string                  `json:"lockedFields"`
+	DiskTags       []store.MediaDiskTagEntry `json:"diskTags,omitempty"`
+	Sidecars       []CompanionSidecarInfo    `json:"sidecars,omitempty"`
 }
 
 // MediaManagerItemsResultInfo is one page of Media Manager items.
@@ -179,7 +192,7 @@ func (h *Handler) mediaManagerFolderTree(ctx context.Context, scope auth.Scope, 
 	return managedFolderNodeInfo(node), nil
 }
 
-func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req request) (MediaManagerItemsResultInfo, error) {
+func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req request, withDiskTags, withSidecars bool) (MediaManagerItemsResultInfo, error) {
 	if h.store == nil {
 		return MediaManagerItemsResultInfo{Items: []MediaManagerItemInfo{}}, nil
 	}
@@ -199,6 +212,17 @@ func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req r
 	if err != nil {
 		return MediaManagerItemsResultInfo{}, err
 	}
+	var units map[string]store.FileUnit
+	if withSidecars {
+		paths := make([]string, 0, len(res.Items))
+		for _, item := range res.Items {
+			if item.FilePath != "" {
+				paths = append(paths, item.FilePath)
+			}
+		}
+		// Companions are best effort: without them the page still lists its items.
+		units, _ = h.store.ResolveFileUnits(ctx, store.LibraryID(libraryID), paths)
+	}
 	items := make([]MediaManagerItemInfo, len(res.Items))
 	for i, item := range res.Items {
 		trashedAt := ""
@@ -212,6 +236,30 @@ func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req r
 		tags := tagInfos(item.Tags)
 		if tags == nil {
 			tags = []TagInfo{}
+		}
+		var diskTags []store.MediaDiskTagEntry
+		var sidecars []CompanionSidecarInfo
+		if item.FilePath != "" {
+			ext := strings.ToLower(filepath.Ext(item.FilePath))
+			isHeavyVideo := ext == ".mkv" || ext == ".mka" || ext == ".mks" || ext == ".webm" || ext == ".avi"
+			if withDiskTags && !isHeavyVideo && item.SizeBytes <= 64<<20 {
+				if dt, dtErr := h.store.MediaDiskTags(ctx, item.LibraryID, item.ID, item.FilePath, locks, scope.LibraryFilter()); dtErr == nil && len(dt) > 0 {
+					diskTags = dt
+				}
+			}
+			if unit := units[item.FilePath]; len(unit.Companions) > 0 {
+				sidecars = make([]CompanionSidecarInfo, 0, len(unit.Companions))
+				for _, c := range unit.Companions {
+					sidecars = append(sidecars, CompanionSidecarInfo{
+						Ext:       strings.ToLower(filepath.Ext(c.RelPath)),
+						RelPath:   c.RelPath,
+						FileName:  filepath.Base(c.RelPath),
+						Kind:      c.Kind,
+						SizeBytes: c.SizeBytes,
+						Writable:  c.RewritePaths,
+					})
+				}
+			}
 		}
 		items[i] = MediaManagerItemInfo{
 			ID:             string(item.ID),
@@ -232,6 +280,8 @@ func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req r
 			TrashedAt:      trashedAt,
 			Tags:           tags,
 			LockedFields:   locks,
+			DiskTags:       diskTags,
+			Sidecars:       sidecars,
 		}
 	}
 	return MediaManagerItemsResultInfo{Total: res.Total, Items: items}, nil

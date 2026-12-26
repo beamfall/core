@@ -763,6 +763,62 @@ export interface LibrarySourceHealth {
   lastSuccessAt?: string | null;
 }
 
+/** Plugin-declared rename/organize template preset (ADR-0258). */
+export interface FileManagementPresetInfo {
+  id: string;
+  label: string;
+  template: string;
+  description?: string;
+  folderUnit?: boolean;
+}
+
+/** Plugin-declared template token chip (ADR-0258). */
+export interface FileManagementTokenInfo {
+  token: string;
+  label: string;
+  category?: string;
+  example?: string;
+}
+
+/** Plugin-declared companion sidecar rule (ADR-0258). */
+export interface CompanionSidecarSpecInfo {
+  ext: string;
+  label?: string;
+  group?: string;
+  writable?: boolean;
+  readonly?: boolean;
+}
+
+/** Plugin-declared on-disk tag writeback capabilities (ADR-0258). */
+export interface TagWritebackSpecInfo {
+  supported: boolean;
+  defaultMode?: "off" | "manual-only" | "on-edit";
+  formats?: string[];
+  sidecarFormats?: string[];
+  readonlyExtensions?: string[];
+  writableFields?: string[];
+}
+
+/** Plugin-declared disk hygiene rule (ADR-0258). */
+export interface HygieneRuleSpecInfo {
+  id: string;
+  label: string;
+  description?: string;
+  severity?: "info" | "warn" | "error";
+}
+
+/** Declarative per-Library file management specification (ADR-0258). */
+export interface FileManagementSpec {
+  storageBacked: boolean;
+  capabilities: string[];
+  presets: FileManagementPresetInfo[];
+  tokens?: FileManagementTokenInfo[];
+  folderUnitMode?: "file" | "folder" | "auto" | string;
+  companionSidecars?: CompanionSidecarSpecInfo[];
+  tagWriteback?: TagWritebackSpecInfo;
+  hygieneRules?: HygieneRuleSpecInfo[];
+}
+
 /** A Library as the manage area selects it (graph.LibraryInfo). */
 export interface LibraryInfo {
   id: string;
@@ -786,6 +842,8 @@ export interface LibraryInfo {
   capabilities?: string[];
   /** Reachability state for this Library's source (CORE-4556). */
   sourceHealth?: LibrarySourceHealth;
+  /** Plugin-driven file management spec (ADR-0258); optional for backward compatibility. */
+  fileManagementSpec?: FileManagementSpec | null;
 }
 
 /**
@@ -1670,6 +1728,8 @@ export interface BatchResultInfo {
   batchID: string;
   kind: string;
   affected: number;
+  /** What an undo could not put back. */
+  notRestored?: { path: string; reason: string }[];
 }
 
 /** A typed Media field value (graph.BulkEditFieldInfo). */

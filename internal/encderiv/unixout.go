@@ -157,9 +157,12 @@ type playlistSlot struct {
 // rung, inside the first rung's directory and so inside the confinement the
 // encoder already holds for it).
 func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.UnixConn) (int, error), gate <-chan struct{}, parent string, limit func() int) error {
-	dir, err := unixSocketDir()
+	var dir string
+	var err error
 	if parent != "" {
 		dir, err = unixNestedSocketDir(parent)
+	} else {
+		dir, err = unixSocketDir()
 	}
 	if err != nil {
 		return err
@@ -209,9 +212,11 @@ func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.
 // the platform's sun_path; a temporary directory too deep for that falls
 // back to /tmp, and the run is refused if neither fits.
 func unixSocketDir() (string, error) {
+	socketDirMu.Lock()
+	defer socketDirMu.Unlock()
 	var lastErr error
 	for _, parent := range []string{os.TempDir(), "/tmp"} {
-		dir, err := os.MkdirTemp(parent, "bfo-")
+		dir, err := os.MkdirTemp(parent, socketDirPrefix+strconv.Itoa(os.Getpid())+"-")
 		if err != nil {
 			lastErr = err
 			continue
@@ -220,6 +225,11 @@ func unixSocketDir() (string, error) {
 			dir = resolved
 		}
 		if len(dir)+1+unixLongestName < sunPathMax {
+			if err := os.WriteFile(filepath.Join(dir, socketDirMarker), nil, 0o600); err != nil {
+				_ = os.Remove(dir)
+				return "", err
+			}
+			liveSocketDirs.Store(dir, struct{}{})
 			return dir, nil
 		}
 		_ = os.Remove(dir)
@@ -501,10 +511,19 @@ func (o *unixOutput) releaseSlot() { <-o.slots }
 // holds unpublished stays bounded however far the encoder could run ahead.
 // The hold ends when publication catches up or the encoder has exited, and
 // counts as upload progress, so the idle timeout does not fail the upload
-// it deliberately stalled. It reports false once the output stops or the
-// run fails.
+// it deliberately stalled. The hold is bounded by the token's own deadline:
+// a window that never advances fails the run with ErrExpired at the TTL
+// instead of pinning the connection and its staged scratch past it. It
+// reports false once the output stops or the run fails.
 func (o *unixOutput) awaitWindow(k int) bool {
 	held := false
+	var expiry *time.Timer
+	var expired <-chan time.Time
+	defer func() {
+		if expiry != nil {
+			expiry.Stop()
+		}
+	}()
 	for {
 		o.stageMu.Lock()
 		if o.limit == nil || o.stageClosed || k <= o.stored+unixSegmentWindow {
@@ -517,6 +536,15 @@ func (o *unixOutput) awaitWindow(k int) bool {
 		wake := o.advanced
 		o.stageMu.Unlock()
 		held = true
+		if expiry == nil {
+			remaining := o.e.deadline.Sub(o.e.now())
+			if remaining <= 0 {
+				o.e.expire()
+				return false
+			}
+			expiry = time.NewTimer(remaining)
+			expired = expiry.C
+		}
 		select {
 		case <-wake:
 		case <-o.drained:
@@ -525,6 +553,9 @@ func (o *unixOutput) awaitWindow(k int) bool {
 		case <-o.done:
 			return false
 		case <-o.e.Failed():
+			return false
+		case <-expired:
+			o.e.expire()
 			return false
 		}
 	}
@@ -887,7 +918,15 @@ func (o *unixOutput) abort() {
 // directory.
 func (o *unixOutput) close() {
 	o.loops.Wait()
-	_ = os.RemoveAll(o.dir)
+	// Removing and deregistering the directory is one step to a sweep, which
+	// would otherwise find it unregistered and take it for a predecessor's.
+	socketDirMu.Lock()
+	defer socketDirMu.Unlock()
+	if filepath.Base(o.dir) != unixPairSubdir {
+		_ = os.Remove(filepath.Join(o.dir, socketDirMarker))
+	}
+	_ = os.Remove(o.dir)
+	liveSocketDirs.Delete(o.dir)
 }
 
 // boxCheck passes a media upload through while checking that it is a

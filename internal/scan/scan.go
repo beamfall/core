@@ -297,18 +297,6 @@ var sampleScanFile = store.SampleMediaFileContentChecked
 // a file still growing is left for a later one.
 const stabilityWindow = 5 * time.Second
 
-// clockAheadLimit is how far ahead of the clock a modification time may be and
-// still mean a file being written, as on a share whose own clock runs fast.
-// Beyond it the date is simply wrong, as a camera with a bad clock leaves it,
-// and waiting for it would keep the file out for days or years.
-const clockAheadLimit = 24 * time.Hour
-
-// settledAt reports whether a file modified at modTime counts as finished.
-func settledAt(modTime time.Time) bool {
-	age := now().Sub(modTime)
-	return age >= stabilityWindow || age < -clockAheadLimit
-}
-
 // settleSleep waits out part of the stability window; tests replace it.
 var settleSleep = func(ctx context.Context, wait time.Duration) error {
 	timer := time.NewTimer(wait)
@@ -399,6 +387,9 @@ type jobPayload struct {
 }
 
 type jobCheckpoint struct {
+	// flushSeen stores the batched last-seen times this checkpoint depends on.
+	// It must succeed before the checkpoint is stored.
+	flushSeen     func() error
 	Version       int    `json:"version"`
 	Stage         string `json:"stage"`
 	LastPath      string `json:"last_path,omitempty"`
@@ -423,6 +414,9 @@ type jobCheckpoint struct {
 	// Versions are spread across directories and passes (CORE-2194).
 	VersionMedia     []string `json:"version_media,omitempty"`
 	SplitVersionDirs []string `json:"split_version_dirs,omitempty"`
+	// UnparsedDirs lists the folders of catalogued files whose parse failed,
+	// so a resumed scan still does not regroup parts without them.
+	UnparsedDirs []string `json:"unparsed_dirs,omitempty"`
 	// CountedVersionMedia lists the Version Media a finished walk already
 	// counted, kept by the complete checkpoint: a job reclaimed after a crash
 	// before it completed resumes from there and may walk a new Version of
@@ -497,7 +491,10 @@ type ImportedFile struct {
 }
 
 type parsedPartImport struct {
-	key            string
+	key string
+	// unchangedOf is the Media an unchanged file already belongs to; "" for
+	// a new or changed file.
+	unchangedOf    store.MediaID
 	imported       store.ImportMediaFile
 	parsed         ParsedMedia
 	refresh        store.ParserFieldRefresh
@@ -510,4 +507,6 @@ type parsedPartImport struct {
 	// hydrates from its first part's.
 	hydrate bool
 	tags    map[string]string
+	// unchanged is the catalog state of a part an import would not alter.
+	unchanged *store.FastPathSnapshot
 }

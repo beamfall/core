@@ -346,6 +346,16 @@ func main() {
 			writeErr(err.Error())
 			return
 		}
+		// A scheduled task has no caller Profile; its grants scope these calls.
+		for op, payload := range map[string]map[string]any{
+			"catalog.search":      {"query": "alpha", "limit": 10},
+			"playback.read_state": {"mediaID": "media-1"},
+		} {
+			if resp, err := invokeHost(op, payload); err != nil || !resp.OK {
+				writeErr(fmt.Sprintf("%s: %v %s", op, err, resp.Error))
+				return
+			}
+		}
 		writeOK(map[string]any{
 			"ok":             true,
 			"summary":        "<b>Completed</b> " + in.ScheduleID,

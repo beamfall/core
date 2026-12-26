@@ -1575,13 +1575,19 @@ func (p *wasmDiagnosticsProvider) PluginDiagnostics(_ context.Context, pluginID 
 // --- Existing scan parser, match scorer, webhook formatter, and action runner adapters ---
 
 type wasmScanParser struct {
-	host     *wasmrt.Host
+	host interface {
+		Invoke(context.Context, sdk.ID, string, string, any, any) error
+	}
 	pluginID sdk.ID
 	logger   *slog.Logger
 }
 
 func (p *wasmScanParser) Parse(path string, probe scanpkg.ParseProbe) (sdk.ParsedMedia, bool) {
-	parsed, matched, err := p.host.ParseFilename(context.Background(), p.pluginID, "", path, probe)
+	return p.ParseWithContext(path, probe, sdk.ParseContext{})
+}
+
+func (p *wasmScanParser) ParseWithContext(path string, probe sdk.ParseProbe, pc sdk.ParseContext) (sdk.ParsedMedia, bool) {
+	parsed, matched, _, err := p.ParseWithFields(context.Background(), path, probe, pc)
 	if err != nil {
 		if p.logger != nil {
 			p.logger.Warn("WASM parser invocation failed", "plugin", p.pluginID, "error", err)
@@ -1589,6 +1595,28 @@ func (p *wasmScanParser) Parse(path string, probe scanpkg.ParseProbe) (sdk.Parse
 		return sdk.ParsedMedia{}, false
 	}
 	return parsed, matched
+}
+
+func (p *wasmScanParser) ParseWithFields(ctx context.Context, path string, probe sdk.ParseProbe, pc sdk.ParseContext) (sdk.ParsedMedia, bool, []sdk.ParsedField, error) {
+	req := wasmrt.ParseFilenameRequest{Path: path, Probe: probe, Context: wasmrt.ParseContext(pc)}
+	var resp wasmrt.ParseFilenameResponse
+	if err := p.host.Invoke(ctx, p.pluginID, wasmrt.OpParseFilename, "", req, &resp); err != nil {
+		return sdk.ParsedMedia{}, false, nil, err
+	}
+	if !resp.Matched {
+		return sdk.ParsedMedia{}, false, nil, nil
+	}
+	if err := sdk.ValidateParseHints(resp.Parsed); err != nil {
+		return sdk.ParsedMedia{}, false, nil, err
+	}
+	fields := make([]sdk.ParsedField, 0, len(resp.TypedMediaFields)+len(resp.MediaFields))
+	for _, field := range resp.TypedMediaFields {
+		fields = append(fields, sdk.ParsedField(field))
+	}
+	for _, field := range resp.MediaFields {
+		fields = append(fields, sdk.ParsedField{Name: field.Name, Text: field.Text})
+	}
+	return resp.Parsed, true, fields, nil
 }
 
 func mergeWASMScanParsers(
@@ -1622,7 +1650,11 @@ type wasmMatchScorer struct {
 }
 
 func (s *wasmMatchScorer) Score(candidate plugin.Candidate, parsed plugin.ParsedMedia) float64 {
-	score, err := s.host.ScoreCandidate(context.Background(), s.pluginID, "", candidate, parsed)
+	return s.ScoreContext(context.Background(), candidate, parsed)
+}
+
+func (s *wasmMatchScorer) ScoreContext(ctx context.Context, candidate plugin.Candidate, parsed plugin.ParsedMedia) float64 {
+	score, err := s.host.ScoreCandidate(ctx, s.pluginID, "", candidate, parsed)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Warn("WASM match scorer failed", "plugin", s.pluginID, "error", err)
@@ -1639,6 +1671,12 @@ func registerWASMIdentifyScorers(service *identify.Service, host *wasmrt.Host, l
 	const defaultWASMThreshold = 0.8
 	for _, id := range host.LoadedIDs() {
 		if !host.HasCapability(id, "scorer") {
+			continue
+		}
+		if service.HasScorer(string(id)) {
+			if logger != nil {
+				logger.Warn("skipping WASM scorer; compiled scorer already registered", "plugin", id)
+			}
 			continue
 		}
 		threshold := defaultWASMThreshold

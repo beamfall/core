@@ -189,16 +189,50 @@ func (e *Engine) childRows(ctx context.Context, spec plugin.ScraperSpec, listing
 		}
 	}
 
-	// SDK child templates have no pagination placeholder.
-	rawURL := buildURL(spec.Endpoint, listing.ListTemplate, "{id}", candidateID, Variables{}, config, 0, pairs...)
-	body, err := e.fetchAuthorizedResponse(ctx, spec, http.MethodGet, rawURL, nil, "", true)
-	if err != nil {
-		return nil, err
+	limit := listing.MaxItems
+	if limit <= 0 {
+		limit = 200
 	}
-	root, err := decodeJSON(body)
-	if err != nil {
-		return nil, fmt.Errorf("scrape: scraper %q: %w", spec.ID, err)
+	limit = min(limit, 500)
+	size := listing.PageSize
+	if size < 0 || size > 100 || (size > 0) != strings.Contains(listing.ListTemplate, "{offset}") || (size > 0 && listing.GroupsPath != "") {
+		return nil, fmt.Errorf("scrape: scraper %q: invalid child pagination", spec.ID)
 	}
+	rows := []ChildRow{}
+	// Count raw positions, including malformed rows, against the request
+	// budget. A provider ignoring offsets must not cause an infinite walk.
+	for offset := 0; offset < limit; offset += size {
+		pagePairs := append(pairs, [2]string{"{offset}", strconv.Itoa(offset)})
+		rawURL := buildURL(spec.Endpoint, listing.ListTemplate, "{id}", candidateID, Variables{}, config, 0, pagePairs...)
+		body, err := e.fetchAuthorizedResponse(ctx, spec, http.MethodGet, rawURL, nil, "", true)
+		if err != nil {
+			return nil, err
+		}
+		root, err := decodeJSON(body)
+		if err != nil {
+			return nil, fmt.Errorf("scrape: scraper %q: %w", spec.ID, err)
+		}
+		if size == 0 {
+			return childPageRows(root, spec, listing, config, limit)
+		}
+		node, _ := resolveJSONNode(root, substituteConfig(listing.ItemsPath, config, identity))
+		elements, ok := node.([]any)
+		if !ok || len(elements) > size {
+			return nil, fmt.Errorf("scrape: scraper %q: invalid child page at offset %d", spec.ID, offset)
+		}
+		for _, element := range elements[:min(len(elements), limit-offset)] {
+			if row, ok := mapChildRow(element, listing, spec.ArtworkBaseURL, config); ok {
+				rows = append(rows, row)
+			}
+		}
+		if len(elements) < size {
+			break
+		}
+	}
+	return rows, nil
+}
+
+func childPageRows(root any, spec plugin.ScraperSpec, listing sdk.ChildListing, config map[string]string, limit int) ([]ChildRow, error) {
 	groups := []any{root}
 	if listing.GroupsPath != "" {
 		node, _ := resolveJSONNode(root, substituteConfig(listing.GroupsPath, config, identity))
@@ -208,11 +242,6 @@ func (e *Engine) childRows(ctx context.Context, spec plugin.ScraperSpec, listing
 		}
 	}
 
-	limit := listing.MaxItems
-	if limit <= 0 {
-		limit = 200
-	}
-	limit = min(limit, 500)
 	var rows []ChildRow
 	// Rows flatten in group order, then item order; MaxItems caps the total.
 	for _, group := range groups {

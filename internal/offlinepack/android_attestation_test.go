@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"math/big"
@@ -64,6 +65,8 @@ type leafSpec struct {
 	emptyWrapper   bool // an explicit tag wrapping no value
 	hwEmptyWrapper bool // the same, in the hardware-enforced list only, whatever the level
 	notAfter       time.Time
+	appPackages    []string
+	appCertDigests [][]byte
 }
 
 func defaultLeaf() leafSpec {
@@ -146,14 +149,34 @@ func keyDescriptionDER(t *testing.T, spec leafSpec) []byte {
 	list := func(b []byte) asn1.RawValue {
 		return asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSequence, IsCompound: true, Bytes: b}
 	}
+	var sw []byte
+	if len(spec.appPackages) > 0 || len(spec.appCertDigests) > 0 {
+		var appID attestationApplicationID
+		for _, pkg := range spec.appPackages {
+			ver, err := asn1.Marshal(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			appID.PackageInfos = append(appID.PackageInfos, attestationPackageInfo{
+				PackageName: []byte(pkg),
+				Version:     asn1.RawValue{FullBytes: ver},
+			})
+		}
+		appID.SignatureDigests = spec.appCertDigests
+		encoded, err := asn1.Marshal(appID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sw = append(sw, tagged(authorizationTagAttestationApplicationID, encoded, "")...)
+	}
 	desc := keyDescription{
 		AttestationVersion: 200, AttestationSecurityLevel: asn1.Enumerated(spec.attestLevel),
 		KeymasterVersion: 200, KeymasterSecurityLevel: asn1.Enumerated(spec.keymasterLevel),
 		AttestationChallenge: []byte(spec.challenge), UniqueID: []byte{},
-		SoftwareEnforced: list(nil), HardwareEnforced: list(hw),
+		SoftwareEnforced: list(sw), HardwareEnforced: list(hw),
 	}
 	if spec.attestLevel == attestationSecuritySoftware {
-		desc.SoftwareEnforced, desc.HardwareEnforced = list(hw), list(nil)
+		desc.SoftwareEnforced, desc.HardwareEnforced = list(append(slices.Clone(sw), hw...)), list(nil)
 	}
 	if spec.hwEmptyWrapper {
 		empty, err := asn1.Marshal(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 2, IsCompound: true})
@@ -338,12 +361,16 @@ func TestEmbeddedGoogleAttestationRoots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Root 3 (c1984a3e, notAfter=2026-05-24) was pruned; the 4 active roots remain.
 	want := map[string]bool{
-		"cedb1cb6": false, "6d9db4ce": false, "c1984a3e": false, "1ef1a04b": false, "ab664117": false,
+		"cedb1cb6": false, "6d9db4ce": false, "1ef1a04b": false, "ab664117": false,
 	}
 	for _, root := range roots {
 		sum := sha256.Sum256(root.Raw)
 		prefix := hex.EncodeToString(sum[:4])
+		if prefix == "c1984a3e" {
+			t.Fatalf("expired root c1984a3e must be pruned")
+		}
 		if _, ok := want[prefix]; !ok {
 			t.Fatalf("unexpected embedded root %s (%s)", prefix, root.Subject)
 		}
@@ -356,6 +383,141 @@ func TestEmbeddedGoogleAttestationRoots(t *testing.T) {
 	}
 	if _, err := NewAndroidKeyAttestationVerifier(AndroidKeyAttestationOptions{AllowSoftware: true}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAndroidAttestationAllowedApplications(t *testing.T) {
+	f := newAttestationFixture(t)
+	empty, err := ParseAttestationStatusList([]byte(`{"entries":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	certDigest := sha256.Sum256([]byte("beamfall-android-release-cert"))
+	otherDigest := sha256.Sum256([]byte("attacker-cert"))
+	// Exercise colon/uppercase normalization in SigningCertSHA256.
+	formattedDigest := strings.ToUpper(hex.EncodeToString(certDigest[:2]) + ":" + hex.EncodeToString(certDigest[2:]))
+
+	v, err := NewAndroidKeyAttestationVerifier(AndroidKeyAttestationOptions{
+		Now:   func() time.Time { return testNow },
+		roots: []*x509.Certificate{f.root},
+		Status: func(context.Context) (*AttestationStatusList, error) {
+			return empty, nil
+		},
+		AllowedApplications: []AndroidApplication{
+			{Package: "com.beamfall.android", SigningCertSHA256: formattedDigest},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	okSpec := defaultLeaf()
+	okSpec.appPackages = []string{"com.beamfall.android"}
+	okSpec.appCertDigests = [][]byte{certDigest[:]}
+	if err := v.VerifyDeviceKey(context.Background(), testEnrollmentID, f.devicePublicKey(t), f.chain(t, okSpec)); err != nil {
+		t.Fatalf("allowlisted application failed: %v", err)
+	}
+
+	// Missing ATTESTATION_APPLICATION_ID is refused.
+	if err := v.VerifyDeviceKey(context.Background(), testEnrollmentID, f.devicePublicKey(t), f.chain(t, defaultLeaf())); err == nil {
+		t.Fatal("missing ATTESTATION_APPLICATION_ID was accepted")
+	}
+	// Wrong package is refused.
+	wrongPkg := okSpec
+	wrongPkg.appPackages = []string{"com.evil.clone"}
+	if err := v.VerifyDeviceKey(context.Background(), testEnrollmentID, f.devicePublicKey(t), f.chain(t, wrongPkg)); err == nil {
+		t.Fatal("disallowed package was accepted")
+	}
+	// Shared UID including a disallowed package is refused.
+	mixedPkg := okSpec
+	mixedPkg.appPackages = []string{"com.beamfall.android", "com.evil.clone"}
+	if err := v.VerifyDeviceKey(context.Background(), testEnrollmentID, f.devicePublicKey(t), f.chain(t, mixedPkg)); err == nil {
+		t.Fatal("mixed package list with disallowed app was accepted")
+	}
+	// Wrong signing cert is refused.
+	wrongCert := okSpec
+	wrongCert.appCertDigests = [][]byte{otherDigest[:]}
+	if err := v.VerifyDeviceKey(context.Background(), testEnrollmentID, f.devicePublicKey(t), f.chain(t, wrongCert)); err == nil {
+		t.Fatal("wrong signing certificate digest was accepted")
+	}
+}
+
+func TestAndroidAttestationEphemeralChallenge(t *testing.T) {
+	f := newAttestationFixture(t)
+	empty, err := ParseAttestationStatusList([]byte(`{"entries":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := testNow
+	challenges := NewAttestationChallenges(func() time.Time { return now })
+	v, err := NewAndroidKeyAttestationVerifier(AndroidKeyAttestationOptions{
+		Now:        func() time.Time { return now },
+		roots:      []*x509.Certificate{f.root},
+		Status:     func(context.Context) (*AttestationStatusList, error) { return empty, nil },
+		Challenges: challenges,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Static enrollment ID challenge is refused when AllowStaticChallenge is false.
+	if err := v.VerifyDeviceKey(WithAttestationSession(context.Background(), "session-1"), testEnrollmentID, f.devicePublicKey(t), f.chain(t, defaultLeaf())); err == nil {
+		t.Fatal("static enrollment challenge was accepted without AllowStaticChallenge")
+	}
+
+	encoded, expires, err := challenges.Issue(testEnrollmentID, "session-1")
+	if err != nil || !expires.Equal(now.Add(attestationChallengeLifetime)) {
+		t.Fatalf("Issue = %q, %v, %v", encoded, expires, err)
+	}
+	nonceBytes, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := defaultLeaf()
+	spec.challenge = string(nonceBytes)
+	chain := f.chain(t, spec)
+
+	// Wrong session is refused and must not burn the nonce.
+	if err := v.VerifyDeviceKey(WithAttestationSession(context.Background(), "session-other"), testEnrollmentID, f.devicePublicKey(t), chain); err == nil {
+		t.Fatal("wrong session accepted ephemeral nonce")
+	}
+	// Right session redeems the nonce once.
+	if err := v.VerifyDeviceKey(WithAttestationSession(context.Background(), "session-1"), testEnrollmentID, f.devicePublicKey(t), chain); err != nil {
+		t.Fatalf("valid ephemeral nonce failed: %v", err)
+	}
+	// Replay of the exact same attestation chain fails.
+	if err := v.VerifyDeviceKey(WithAttestationSession(context.Background(), "session-1"), testEnrollmentID, f.devicePublicKey(t), chain); err == nil {
+		t.Fatal("replayed ephemeral nonce was accepted")
+	}
+
+	// Expired nonce fails.
+	expEncoded, _, err := challenges.Issue(testEnrollmentID, "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expNonce, _ := base64.RawURLEncoding.DecodeString(expEncoded)
+	expSpec := defaultLeaf()
+	expSpec.challenge = string(expNonce)
+	expChain := f.chain(t, expSpec)
+	now = now.Add(attestationChallengeLifetime + time.Second)
+	if err := v.VerifyDeviceKey(WithAttestationSession(context.Background(), "session-1"), testEnrollmentID, f.devicePublicKey(t), expChain); err == nil {
+		t.Fatal("expired ephemeral nonce was accepted")
+	}
+
+	// Transition mode (AllowStaticChallenge) accepts static enrollmentID alongside ephemeral challenges.
+	now = testNow
+	transition, err := NewAndroidKeyAttestationVerifier(AndroidKeyAttestationOptions{
+		Now:                  func() time.Time { return now },
+		roots:                []*x509.Certificate{f.root},
+		Status:               func(context.Context) (*AttestationStatusList, error) { return empty, nil },
+		Challenges:           challenges,
+		AllowStaticChallenge: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transition.VerifyDeviceKey(context.Background(), testEnrollmentID, f.devicePublicKey(t), f.chain(t, defaultLeaf())); err != nil {
+		t.Fatalf("transition AllowStaticChallenge failed: %v", err)
 	}
 }
 

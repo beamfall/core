@@ -42,6 +42,7 @@ import { fetchFolderTree, fetchLibraries } from "@/lib/graphql";
 import type { FolderEntryInfo, LibraryInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import { batchRenameManagedPaths, undoBatchRename } from "../lib/powertools";
 import {
   type CaseTransform,
@@ -55,6 +56,7 @@ import {
   type RenameSource,
   validatePatternRegex,
 } from "../lib/renamePattern";
+import { undoProblems } from "../lib/undoProblems";
 
 // Number widths for the sequence number (CORE-2445): a few named choices
 // instead of a free 0–6 field. 0 is no padding; the default stays 2.
@@ -292,6 +294,8 @@ export function RenamePage({ initialFolder = "", autoLoad = false }: RenamePageP
       setNotice(t("renameReverted").replace("{count}", String(result.affected)));
       setLastBatchID(null);
       if (loadedFrom) await onReloadAfterChange(loadedFrom, generation);
+      const problems = undoProblems(result, t);
+      if (problems) setError(problems);
     } catch {
       setError(t("renameUndoFailed"));
     } finally {
@@ -320,6 +324,7 @@ export function RenamePage({ initialFolder = "", autoLoad = false }: RenamePageP
 
   return (
     <div className="space-y-4">
+      <LegacyPageWorkbenchBanner featureLabel={t("workbenchRename")} query="tool=find-replace" />
       <ManageSection title={t("renameBatchTitle")}>
         <div className="space-y-3">
           <div className="grid grid-cols-1 items-end gap-3 lg:grid-cols-[220px_1fr_auto]">

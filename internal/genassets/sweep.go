@@ -231,7 +231,8 @@ func CatchUpHandler(service *Service) jobs.Handler {
 // generateMediaAssets is the shared per-item recipe for full sweeps and catch-up.
 // Asset failures do not prevent other asset families or later items from running.
 func generateMediaAssets(ctx context.Context, service *Service, id store.MediaID) (failed bool) {
-	for _, generate := range []func(context.Context, store.MediaID) error{
+	ctx = context.WithValue(ctx, failureCacheKey{}, true)
+	for _, item := range []func(context.Context, store.MediaID) error{
 		service.GenerateTrickplay,
 		service.GenerateMarkerThumbs,
 		service.GeneratePreviewClip,
@@ -244,7 +245,7 @@ func generateMediaAssets(ctx context.Context, service *Service, id store.MediaID
 		if ctx.Err() != nil {
 			break
 		}
-		if err := generate(ctx, id); err != nil {
+		if err := item(ctx, id); err != nil {
 			failed = true
 		}
 	}

@@ -24,6 +24,12 @@ declared set.
 A client that declares a rendering profile must list every Player Spec ID it
 renders: an omitted ID is filtered out of the spec that client receives.
 
+## 1.3.0: duration and geo field types
+
+Vocabulary 1.3.0 adds `config-duration`, `config-geo`, `field-duration` and
+`field-geo`, following the field types of plugin SDK v0.7.13. Clients that do not
+advertise them are unaffected, because negotiation is set intersection.
+
 ## 1.2.0: two Player Spec input values
 
 Vocabulary 1.2.0 adds `playerspec-horizontal-skip-interval-scrubber` and

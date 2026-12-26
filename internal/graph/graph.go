@@ -637,6 +637,10 @@ type Handler struct {
 	// feedCatalogue overrides the store's feed-catalogue reads and writes;
 	// nil uses the store (graph_feeds.go).
 	feedCatalogue subscriptionCatalogue
+
+	filePlanMu    sync.Mutex
+	filePlanCache map[string]cachedFilePlan
+	filePlanOrder []string
 	prePlayPolicy PrePlayPolicy
 	// playbackCache wires the precomputed-playback-rendition cache controls:
 	// explicit operator generation, on-demand eviction, and the
@@ -919,6 +923,10 @@ type OfflinePackService interface {
 	CancelBuild(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) error
 	// BuildJobCanceled fails the build an operator-cancelled job was running.
 	BuildJobCanceled(ctx context.Context, payload []byte) error
+	// InvalidateDevice bumps rev_enrollment and reclaims files for a revoked device.
+	InvalidateDevice(ctx context.Context, deviceID store.DeviceID) error
+	// InvalidateProfile bumps rev_profile and reclaims files for a disabled profile.
+	InvalidateProfile(ctx context.Context, profileID store.ProfileID) error
 }
 
 // SetOfflinePacks wires the Offline Pack substrate (ADR-0098 area 6).
@@ -1964,10 +1972,17 @@ func requestedMutationFields(plan operationPlan) []string {
 	return names
 }
 
+// privilegedAudit reports whether a field leaves an audit record: every Console
+// field, and setRevealPin, which needs an Admin Session too but is published at
+// session tier, so adding it to adminFields would break the wire contract.
+func privilegedAudit(field string) bool {
+	return adminFields[field] || field == "setrevealpin"
+}
+
 func requestedPrivilegedOperationFields(plan operationPlan) []string {
 	var names []string
 	for _, occurrence := range plan.occurrences {
-		if adminFields[occurrence.canonical] {
+		if privilegedAudit(occurrence.canonical) {
 			names = append(names, occurrence.canonical)
 		}
 	}
@@ -1977,7 +1992,7 @@ func requestedPrivilegedOperationFields(plan operationPlan) []string {
 func requestedPrivilegedMutationFields(plan operationPlan) []string {
 	var names []string
 	for _, occurrence := range plan.occurrences {
-		if adminFields[occurrence.canonical] && mutationFields[occurrence.canonical] {
+		if privilegedAudit(occurrence.canonical) && mutationFields[occurrence.canonical] {
 			names = append(names, occurrence.canonical)
 		}
 	}
@@ -2019,7 +2034,7 @@ func (h *Handler) recordPrivilegedAuditFailure(ctx context.Context, names []stri
 func (h *Handler) recordPrivilegedResults(ctx context.Context, plan operationPlan, actor observability.AuditActor, resp response) error {
 	var errs []error
 	for _, occurrence := range plan.occurrences {
-		if !adminFields[occurrence.canonical] {
+		if !privilegedAudit(occurrence.canonical) {
 			continue
 		}
 		outcome := privilegedOperationOutcome(occurrence.responseKey, resp)
@@ -2131,7 +2146,7 @@ func (h *Handler) execute(ctx context.Context, scope auth.Scope, req request, pl
 	actors := map[string]observability.AuditActor{}
 	finish := func(resp response) response {
 		for _, occurrence := range plan.occurrences {
-			if _, ok := actors[occurrence.responseKey]; !ok && adminFields[occurrence.canonical] {
+			if _, ok := actors[occurrence.responseKey]; !ok && privilegedAudit(occurrence.canonical) {
 				actors[occurrence.responseKey] = privilegedAuditActor(scope)
 			}
 		}
@@ -2248,7 +2263,7 @@ type occurrenceResult struct {
 
 func (h *Handler) executeOccurrence(ctx context.Context, scope auth.Scope, req request, occurrence operationOccurrence) occurrenceResult {
 	var res occurrenceResult
-	if adminFields[occurrence.canonical] {
+	if privilegedAudit(occurrence.canonical) {
 		res.hasActor = true
 		res.actor = privilegedAuditActor(scope)
 	}
@@ -2264,6 +2279,7 @@ func (h *Handler) executeOccurrence(ctx context.Context, scope auth.Scope, req r
 		privilegedOutcomes: map[string]observability.AuditOutcome{},
 		canonical:          occurrence.canonical,
 		responseKey:        occurrence.responseKey,
+		selections:         occurrence.selections,
 	}
 	for _, order := range selectedFieldDispatchOrders(dispatch.fields) {
 		resp := fieldDispatchRuns[order](&dispatch)
@@ -2326,7 +2342,7 @@ func completePrivilegedOutcomes(resp response, plan operationPlan, outcomes map[
 		fallback = observability.AuditRefused
 	}
 	for _, occurrence := range plan.occurrences {
-		if !adminFields[occurrence.canonical] {
+		if !privilegedAudit(occurrence.canonical) {
 			continue
 		}
 		if _, ok := outcomes[occurrence.responseKey]; !ok {
@@ -3158,6 +3174,12 @@ type ProfileSummary struct {
 	EntryPinSet bool `json:"entryPinSet"`
 }
 
+// ProfilePinGrid is the four options offered for each entry PIN position, in
+// the order up, down, left, right.
+type ProfilePinGrid struct {
+	Positions [][]string `json:"positions"`
+}
+
 // profilePictureURL is the versioned path a client fetches a Profile's
 // picture from, empty when the Profile has none (CORE-1240). The version
 // prefix bypasses entries cached before compatibility revalidation.
@@ -3307,10 +3329,10 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		return SessionInfo{}, store.ValidationError("profile not found")
 	}
 	adult := profile.Kind == store.ProfileAdult
-	attemptKey := pinAttemptKey(targetID, scope.DeviceID)
+	attemptKeys := pinAttemptKeys(targetID, scope.DeviceID)
 	now := time.Now().UTC()
 	if adult {
-		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, profileEntryAttemptAction, []string{attemptKey}, now, profileEntryBackoff)
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, profileEntryAttemptAction, attemptKeys, now, profileEntryBackoff)
 		if err != nil {
 			return SessionInfo{}, err
 		}
@@ -3325,12 +3347,7 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		h.transcodeTerminator.TerminateSession(scope.SessionID)
 	}
 	if adult && switchErr == nil {
-		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
-			OccurredAt: now,
-			Action:     profileEntryAttemptAction,
-			Key:        attemptKey,
-			Success:    true,
-		}); recordErr != nil {
+		if recordErr := h.recordPINSuccess(ctx, profileEntryAttemptAction, attemptKeys, now); recordErr != nil {
 			slog.Error("profile entry success attempt append failed", "profile", profileID, "error", recordErr)
 		}
 	}
@@ -3338,7 +3355,11 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		if errors.Is(switchErr, store.ErrNoProfileEntryPIN) || errors.Is(switchErr, store.ErrProfileEntryPINMismatch) {
 			return SessionInfo{}, clientError("profile PIN required")
 		}
-		if errors.Is(switchErr, store.ErrCredentialKDFBusy) {
+		if errors.Is(switchErr, store.ErrProfilePINGuessLimit) {
+			// Distinct so a client can say this wait is long (CORE-5104).
+			return SessionInfo{}, clientError("profile PIN guess limit throttled")
+		}
+		if errors.Is(switchErr, store.ErrCredentialKDFBusy) || errors.Is(switchErr, store.ErrProfileEntryThrottled) {
 			return SessionInfo{}, clientError("profile PIN attempts throttled")
 		}
 		if errors.Is(switchErr, store.ErrProfileDisabled) {
@@ -3369,6 +3390,24 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		RevealPinSet: pinSet,
 		ExpiresAt:    expiresAt,
 	}, nil
+}
+
+// profilePinGrid serves the TV "pick from four" grid to an enrolled Device
+// session that may switch into the Profile. Every other case the Device cannot
+// act on answers null, so a client falls back to normal PIN entry.
+func (h *Handler) profilePinGrid(ctx context.Context, scope auth.Scope, req request) (*ProfilePinGrid, error) {
+	if !scope.IsEnrolledDeviceSession() || scope.IsPlayerBound() || scope.SessionFixed {
+		return nil, clientError("a paired device session that can switch profiles is required")
+	}
+	profileID := trimmedVariable(req, "profileID")
+	if profileID == "" {
+		return nil, clientError("profileID is required")
+	}
+	positions, err := h.store.ProfilePINGrid(ctx, store.ProfileID(profileID), scope.DeviceID)
+	if err != nil || positions == nil {
+		return nil, err
+	}
+	return &ProfilePinGrid{Positions: positions}, nil
 }
 
 // createProfile inserts a Profile granted Libraries from the creating scope:
@@ -3424,6 +3463,9 @@ func (h *Handler) updateProfile(ctx context.Context, scope auth.Scope, req reque
 		if err := h.store.SetProfileEntryPIN(ctx, id, strings.TrimSpace(entryPIN)); err != nil {
 			return ProfileInfo{}, err
 		}
+		if err := h.logActivity(ctx, scope, store.ActivityProfileEntryPIN, "profile", profileID, ""); err != nil {
+			return ProfileInfo{}, err
+		}
 		profile, err := h.store.Profile(ctx, id)
 		if err != nil {
 			return ProfileInfo{}, err
@@ -3440,6 +3482,9 @@ func (h *Handler) updateProfile(ctx context.Context, scope auth.Scope, req reque
 	profile, err := h.store.UpdateProfileSettings(ctx, id, settings)
 	if err != nil {
 		return ProfileInfo{}, err
+	}
+	if settings.Disabled != nil && *settings.Disabled && h.offlinePacks != nil {
+		_ = h.offlinePacks.InvalidateProfile(context.WithoutCancel(ctx), id)
 	}
 	if settings.Kind != nil && before.Kind != profile.Kind && profile.Kind == store.ProfileManaged {
 		if err := h.emitAccessCeilingInvalidation(ctx, id); err != nil {
@@ -3689,6 +3734,9 @@ type LibraryInfo struct {
 	// SourceHealth reports the reachability of this Library's source roots
 	// when tracked (CORE-4556). Omitted when no root has been probed yet.
 	SourceHealth *LibrarySourceHealthInfo `json:"sourceHealth,omitempty"`
+	// FileManagementSpec declares how Libraries bound to this plugin organize,
+	// name, sidecar-match, write back tags, and check disk hygiene (ADR-0258).
+	FileManagementSpec *FileManagementSpecInfo `json:"fileManagementSpec,omitempty"`
 }
 
 // createLibrary inserts a Library granted to the manager's Profile, or to the
@@ -3879,6 +3927,7 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 		Presentation:           presentation,
 		Capabilities:           capabilities,
 		SourceHealth:           h.librarySourceHealth(roots),
+		FileManagementSpec:     h.libraryFileManagementSpec(library),
 	}, nil
 }
 
@@ -5066,13 +5115,22 @@ const (
 	profileEntryAttemptAction = store.ProfileEntryAttemptAction
 )
 
-// pinAttemptKey is the throttle lane for PIN guesses against one Profile from
-// one Device. It must not include the session: a Device can renew into a new
-// session with only its device secret, which would hand it a fresh lane
-// (CORE-2108). Keeping the Device in the key stops one Device from locking a
-// Profile's PIN for the rest of the household.
-func pinAttemptKey(profile store.ProfileID, device store.DeviceID) string {
-	return store.ProfileEntryAttemptKey(profile, device)
+// pinAttemptKeys is the per-(Profile, Device) lane plus a global per-Profile
+// lane, so many Devices cannot multiply one Profile's PIN guess budget. Neither
+// lane includes the session: a Device can renew into a new session with only its
+// device secret, which would hand it a fresh lane (CORE-2108).
+func pinAttemptKeys(profile store.ProfileID, device store.DeviceID) []string {
+	return store.ProfileEntryAttemptKeys(profile, device)
+}
+
+// recordPINSuccess clears every lane in keys after a correct PIN.
+func (h *Handler) recordPINSuccess(ctx context.Context, action string, keys []string, now time.Time) error {
+	for _, key := range keys {
+		if err := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{OccurredAt: now, Action: action, Key: key, Success: true}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // revealBackoff is the Reveal-PIN lane's exponential-backoff curve (ADR-0012
@@ -5468,12 +5526,15 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 			}
 			return nil, err
 		}
+		if err := h.logActivity(ctx, scope, store.ActivityProfileRevealPIN, "profile", string(scope.ProfileID), ""); err != nil {
+			return nil, err
+		}
 		data["setrevealpin"] = RevealState{Revealed: scope.Revealed, RevealPinSet: true}
 	}
 	if fields["reveal"] {
 		now := time.Now().UTC()
-		attemptKey := pinAttemptKey(scope.ProfileID, scope.DeviceID)
-		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, revealAttemptAction, []string{attemptKey}, now, revealBackoff)
+		attemptKeys := pinAttemptKeys(scope.ProfileID, scope.DeviceID)
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, revealAttemptAction, attemptKeys, now, revealBackoff)
 		if err != nil {
 			return nil, err
 		}
@@ -5481,9 +5542,9 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 			return nil, clientError("reveal attempts throttled")
 		}
 		pin := stringVar(req, "pin")
-		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, strings.TrimSpace(pin))
+		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, scope.DeviceID, strings.TrimSpace(pin))
 		if verifyErr != nil {
-			if errors.Is(verifyErr, store.ErrCredentialKDFBusy) {
+			if errors.Is(verifyErr, store.ErrCredentialKDFBusy) || errors.Is(verifyErr, store.ErrProfilePINGuessLimit) {
 				return nil, clientError("reveal attempts throttled")
 			}
 			if logErr := h.logActivity(ctx, scope, store.ActivityRevealDenied, "", "", ""); logErr != nil {
@@ -5494,12 +5555,7 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 			}
 			return nil, clientError("reveal PIN mismatch")
 		}
-		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
-			OccurredAt: now,
-			Action:     revealAttemptAction,
-			Key:        attemptKey,
-			Success:    true,
-		}); recordErr != nil {
+		if recordErr := h.recordPINSuccess(ctx, revealAttemptAction, attemptKeys, now); recordErr != nil {
 			return nil, recordErr
 		}
 		if err := h.whileScopeProfile(ctx, scope, func() error {
@@ -8371,6 +8427,7 @@ var queryFields = map[string]bool{
 	"ambientqueue":           true,
 	"currentsession":         true,
 	"profiles":               true,
+	"profilepingrid":         true,
 	"search":                 true,
 	"searchresult":           true,
 	"semanticcapability":     true,
@@ -8522,14 +8579,20 @@ var queryFields = map[string]bool{
 	"stations":        true,
 	"stationgenerate": true,
 	// Manage curation helpers: bounded reads and dry-run previews.
-	"foldertree":              true,
-	"foldermetadata":          true,
-	"mediamanagerfoldertree":  true,
-	"mediamanageritems":       true,
-	"previewmanagedmediamove": true,
-	"batcheditpreview":        true,
-	"bulkeditpreview":         true,
-	"organizepreview":         true,
+	"foldertree":                  true,
+	"foldermetadata":              true,
+	"mediamanagerfoldertree":      true,
+	"mediamanageritems":           true,
+	"fileplanpreview":             true,
+	"recentbatches":               true,
+	"parsefilenamespreview":       true,
+	"filemanagementpolicy":        true,
+	"libraryfilemanagementpolicy": true,
+	"auditlibrarydiskhygiene":     true,
+	"previewmanagedmediamove":     true,
+	"batcheditpreview":            true,
+	"bulkeditpreview":             true,
+	"organizepreview":             true,
 	// Setup folder picker: manager-gated, non-Library-scoped server
 	// filesystem browse for the first-run wizard's root field.
 	"browseserverfolders": true,
@@ -8640,6 +8703,10 @@ var mutationFields = map[string]bool{
 	"setmute":                            true, // ENR-4 (ADR-0054 §2.8): set "Not interested" on an Entity/Tag (own Profile)
 	"clearmute":                          true, // ENR-4 (ADR-0054 §2.8): unmute one target (own Profile)
 	"clearallmutes":                      true, // ENR-4 (ADR-0054 §2.8): My-Data clear-all reset (own Profile)
+	"fileplanapply":                      true,
+	"parsefilenamesapply":                true,
+	"setfilemanagementpolicy":            true,
+	"setlibraryfilemanagementpolicy":     true,
 	"recordengagement":                   true, // ADULT-1 (ADR-0027 D1): increment a per-Profile engagement counter (own Profile)
 	"removelastengagement":               true, // ADULT-1 (ADR-0027 D1): remove-last correction (compensating event; own Profile)
 	"deletemyengagement":                 true,

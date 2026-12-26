@@ -285,6 +285,18 @@ budgets) always run; the comment above `gate_step_reuse_policy` in `tools/gate/g
 reason for each. Records are local, under the common git directory in `gate-step-reuse/`, and expire
 after seven days. `tools/gate/gate_step_reuse_test.sh` proves these rules.
 
+**Coverage and race lanes.** The coverage ratchet and `race-short` are the two longest steps. On a host
+with at least 24 usable CPUs and 20 GiB of available memory (cgroup v2 limits included) the full gate
+runs coverage beside `race-prove` then `race-short`. Both lanes finish and report, a failure in either
+fails the gate, and `race-short` starts only after `race-prove` passes. A lane whose processes are
+signalled from outside the gate is an abort (exit 75), as in the serial order, unless the other lane
+failed. The playback latency budgets
+follow once both lanes have ended. Any other host, including a 12-core Mac, runs the steps one at a
+time. So does a gate whose diff changes Go files in a package with its own `race-short` full-suite
+shard, and a host whose CPUs or memory cannot be read. The `GO LANES` line in the output names the
+layout and the reason. The thresholds are in `tools/gate/gate.sh`, and
+`tools/gate/gate_go_lanes_test.sh` proves these rules (CORE-0980).
+
 **Machine gate slot.** One full gate runs at a time per user on a machine, across every repository
 and worktree. `make gate` runs its seconds-long prelude (the web E2E runner self-test, the seeded-red
 controls and the pin freshness checks), then queues for the slot in `script/gate-slot.py` and

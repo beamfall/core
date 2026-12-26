@@ -129,6 +129,11 @@ func (h *Handler) revokeAllDevices(ctx context.Context, scope auth.Scope) (Revok
 			}
 			result.RevokedCount++
 		}
+		if h.offlinePacks != nil {
+			if err := h.offlinePacks.InvalidateDevice(context.WithoutCancel(ctx), d.ID); err != nil {
+				revocationErrors = append(revocationErrors, err)
+			}
+		}
 
 		if h.transcodeTerminator != nil {
 			// The durable revoke fences renewal. Resolve sessions here so a renewal

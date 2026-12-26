@@ -77,9 +77,12 @@ type DuplicateGroupInfo struct {
 }
 
 // BulkOpResult reports a bulk operation's outcome: how many Media were affected
-// (rescanned / trashed / merged-away).
+// (rescanned / trashed / merged-away), plus per-outcome counts where applicable.
 type BulkOpResult struct {
 	Affected int `json:"affected"`
+	Applied  int `json:"applied,omitempty"`
+	Queued   int `json:"queued,omitempty"`
+	Skipped  int `json:"skipped,omitempty"`
 }
 
 func healthItemInfo(item store.HealthItem) HealthItemInfo {
@@ -225,37 +228,71 @@ func (h *Handler) remediateSelectedIdentification(ctx context.Context, scope aut
 	if err != nil {
 		return BulkOpResult{}, err
 	}
+	var res BulkOpResult
 	if h.identify != nil && pluginID != "" {
 		for _, item := range items {
-			if err := h.remediateSelectedMediaIdentification(ctx, scope, item.MediaID, pluginID); err != nil {
+			outcome, err := h.remediateSelectedMediaIdentification(ctx, scope, item.MediaID, pluginID)
+			if err != nil {
 				return BulkOpResult{}, err
+			}
+			switch {
+			case outcome.Applied:
+				res.Applied++
+				res.Affected++
+			case outcome.Queued:
+				res.Queued++
+				res.Affected++
+			default:
+				res.Skipped++
 			}
 		}
 		if err := h.refreshHealthCache(ctx); err != nil {
 			return BulkOpResult{}, err
 		}
+	} else {
+		res.Skipped = len(items)
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityLibraryRoots, "library", string(libraryID), libraryID); err != nil {
 		return BulkOpResult{}, err
 	}
-	return BulkOpResult{Affected: len(items)}, nil
+	return res, nil
 }
 
-func (h *Handler) remediateSelectedMediaIdentification(ctx context.Context, scope auth.Scope, mediaID store.MediaID, pluginID string) error {
+func (h *Handler) remediateSelectedMediaIdentification(ctx context.Context, scope auth.Scope, mediaID store.MediaID, pluginID string) (identify.AutoOutcome, error) {
 	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
 	if err != nil {
-		return err
+		return identify.AutoOutcome{}, err
 	}
 	file, err := h.store.PrimaryMediaFile(ctx, mediaID, scope.LibraryFilter())
 	if err != nil {
-		return err
+		return identify.AutoOutcome{}, err
 	}
-	_, err = h.identify.AutoIdentify(ctx, mediaID, pluginID, file.ContentFingerprint, identify.ParsedMedia{
-		Title: media.Title,
-		Class: string(media.Class),
-		Year:  media.Year,
-	})
-	return err
+	parsed, ok, err := h.identify.ParsedMediaFor(ctx, mediaID, pluginID)
+	if err != nil {
+		return identify.AutoOutcome{}, err
+	}
+	if !ok {
+		parsed = identify.ParsedMedia{
+			Title: media.Title,
+			Year:  media.Year,
+		}
+		if fields, fErr := h.store.MediaFields(ctx, mediaID, scope.LibraryFilter()); fErr == nil {
+			for _, f := range fields {
+				if f.Name == "class" && f.Text != "" {
+					parsed.Class = f.Text
+					break
+				}
+			}
+		}
+	} else {
+		if parsed.Title == "" {
+			parsed.Title = media.Title
+		}
+		if parsed.Year == 0 {
+			parsed.Year = media.Year
+		}
+	}
+	return h.identify.AutoIdentify(ctx, mediaID, pluginID, file.ContentFingerprint, parsed)
 }
 
 // bulkRescanUnmatched enqueues a scan job for each persisted root of one visible

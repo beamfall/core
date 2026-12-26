@@ -170,3 +170,75 @@ func assertOnlyEntries(t *testing.T, dir string, want ...string) {
 		t.Fatalf("directory entries = %v, want %v", got, want)
 	}
 }
+
+func TestEncryptObjectFromDeferredSyncRoundTripsAndLeavesNoTemp(t *testing.T) {
+	payload := strings.Repeat("deferred object payload ", 9000)
+	for _, generation := range []string{"v2", "v1"} {
+		t.Run(generation, func(t *testing.T) {
+			m, _ := newTestManager()
+			if _, err := m.Provision(testLib, UnsealModeAuto, ""); err != nil {
+				t.Fatalf("Provision: %v", err)
+			}
+			if generation == "v1" {
+				forceV1Generation(t, m, testLib)
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "object.enc")
+			obj := GeneratedAssetObjectContext(testLib, "sha256:fixture", "segment-0")
+			if err := m.EncryptObjectFromDeferredSync(testLib, strings.NewReader(payload), path, obj); err != nil {
+				t.Fatalf("EncryptObjectFromDeferredSync: %v", err)
+			}
+			if err := SyncObjectDirs(dir, dir, dir+string(filepath.Separator)); err != nil {
+				t.Fatalf("SyncObjectDirs: %v", err)
+			}
+			if got := readObject(t, m, path, obj); got != payload {
+				t.Fatalf("round trip returned %d bytes, want %d", len(got), len(payload))
+			}
+			assertOnlyEntries(t, dir, "object.enc")
+		})
+	}
+}
+
+func TestEncryptObjectFromDeferredSyncFailureLeavesNoTempAndKeepsTarget(t *testing.T) {
+	m, _ := newTestManager()
+	if _, err := m.Provision(testLib, UnsealModeAuto, ""); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "object.enc")
+	if err := os.WriteFile(path, []byte("previous"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	obj := GeneratedAssetObjectContext(testLib, "sha256:fixture", "segment-0")
+	if err := m.EncryptObjectFromDeferredSync(testLib, &failingObjectSource{}, path, obj); err == nil {
+		t.Fatal("a failing source was accepted")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "previous" { // #nosec G304 -- test temp-dir path.
+		t.Fatalf("target = %q, %v; want it untouched", got, err)
+	}
+	assertOnlyEntries(t, dir, "object.enc")
+}
+
+func TestEncryptObjectFromDeferredSyncRefusesSealedLibrary(t *testing.T) {
+	m, _ := newTestManager()
+	if _, err := m.Provision(testLib, UnsealModeAuto, ""); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	m.Seal(testLib)
+	dir := t.TempDir()
+	obj := GeneratedAssetObjectContext(testLib, "sha256:fixture", "segment-0")
+	err := m.EncryptObjectFromDeferredSync(testLib, strings.NewReader("x"), filepath.Join(dir, "object.enc"), obj)
+	if !errors.Is(err, ErrSealed) {
+		t.Fatalf("deferred write to a Sealed library = %v, want ErrSealed", err)
+	}
+	assertOnlyEntries(t, dir)
+}
+
+func TestSyncObjectDirsReportsAMissingDirectory(t *testing.T) {
+	if err := SyncObjectDirs(filepath.Join(t.TempDir(), "absent")); err == nil {
+		t.Fatal("syncing a directory that does not exist succeeded")
+	}
+	if err := SyncObjectDirs(); err != nil {
+		t.Fatalf("syncing nothing = %v", err)
+	}
+}

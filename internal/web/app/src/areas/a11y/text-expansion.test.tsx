@@ -256,7 +256,9 @@ const CLIP_UTILITY =
 // stays in the DOM text node for AT.
 // CORE-4726: +1 for the ServerSection toggle. CSS ellipsis leaves the
 // full label in the button's accessible name alongside a decorative icon.
-const CLIP_BASELINE = 78;
+// CORE-5042: +1 -> 79 for `truncate` on the on-disk value in DualTruthInspector.tsx. It sits in a
+// wrapping flex row; CSS ellipsis only, and the full value stays in the DOM text node for AT.
+const CLIP_BASELINE = 79;
 
 function tsSources(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

@@ -248,7 +248,7 @@ func TestAuthenticateByNameFailureResponsesAreUniform(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := st.SetProfileEntryPIN(ctx, profile.ID, "2468"); err != nil {
+		if err := st.SetProfileEntryPIN(ctx, profile.ID, "246813"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.UpdateProfileSettings(ctx, profile.ID, store.ProfileSettings{IntegrationSignIn: &optIn, Disabled: &disabled}); err != nil {
@@ -299,7 +299,7 @@ func TestAuthenticateByNameFailureResponsesAreUniform(t *testing.T) {
 	requireLogin := func(body, clientIP string) {
 		t.Helper()
 		if got := request(body, clientIP); got.status != http.StatusOK {
-			t.Fatalf("valid login returned %d, want 200", got.status)
+			t.Fatalf("valid login returned %d (refusal %q), want 200", got.status, got.refusal)
 		}
 	}
 
@@ -321,8 +321,8 @@ func TestAuthenticateByNameFailureResponsesAreUniform(t *testing.T) {
 	checkFailure("wrong password", want, auth.RefusalIntegrationRejected)
 
 	const (
-		validNameLogin = `{"Username":"Name Lockout Probe","Pw":"2468"}`
-		validIPLogin   = `{"Username":"IP Lockout Probe","Pw":"2468"}`
+		validNameLogin = `{"Username":"Name Lockout Probe","Pw":"246813"}`
+		validIPLogin   = `{"Username":"IP Lockout Probe","Pw":"246813"}`
 		wrongNameLogin = `{"Username":"Name Lockout Probe","Pw":"wrong"}`
 		repeatedIP     = "192.0.2.2"
 		budget         = 5
@@ -348,7 +348,14 @@ func TestAuthenticateByNameFailureResponsesAreUniform(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	st = storetest.OpenAt(t, dataDir)
+	// Reopen without development seeding: it would replace every adult's
+	// newly enrolled PIN with the four-digit demo credential.
+	reopened, err := store.OpenOwner(ctx, dataDir, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	st = reopened
 	handler = newHandler(st)
 	checkFailure("name locked after restart", request(validNameLogin, "192.0.2.22"), auth.RefusalIntegrationLocked)
 	checkFailure("IP locked after restart", request(validIPLogin, repeatedIP), auth.RefusalIntegrationLocked)
@@ -373,10 +380,10 @@ func TestAuthenticateByNameFailureResponsesAreUniform(t *testing.T) {
 		name string
 		body string
 	}{
-		{"unknown profile", `{"Username":"missing-profile-sensitive-name","Pw":"2468"}`},
+		{"unknown profile", `{"Username":"missing-profile-sensitive-name","Pw":"246813"}`},
 		{"wrong password", `{"Username":"Opted In","Pw":"wrong"}`},
-		{"opted out", `{"Username":"Opted Out","Pw":"2468"}`},
-		{"disabled", `{"Username":"Disabled","Pw":"2468"}`},
+		{"opted out", `{"Username":"Opted Out","Pw":"246813"}`},
+		{"disabled", `{"Username":"Disabled","Pw":"246813"}`},
 		{"managed", `{"Username":"Managed","Pw":"anything"}`},
 		{"malformed", `{"Username":`},
 	}

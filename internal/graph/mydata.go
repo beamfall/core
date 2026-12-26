@@ -249,7 +249,7 @@ func (h *Handler) myEngagement(ctx context.Context, scope auth.Scope, req reques
 			return MyEngagementExportInfo{}, clientError("reveal PIN attempts throttled")
 		}
 		pin := trimmedVariable(req, "pin")
-		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, pin)
+		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, scope.DeviceID, pin)
 		switch {
 		case verifyErr == nil:
 			if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
@@ -260,7 +260,7 @@ func (h *Handler) myEngagement(ctx context.Context, scope auth.Scope, req reques
 			}); recordErr != nil {
 				return MyEngagementExportInfo{}, recordErr
 			}
-		case errors.Is(verifyErr, store.ErrCredentialKDFBusy):
+		case errors.Is(verifyErr, store.ErrCredentialKDFBusy), errors.Is(verifyErr, store.ErrProfilePINGuessLimit):
 			return MyEngagementExportInfo{}, clientError("reveal PIN attempts throttled")
 		case errors.Is(verifyErr, store.ErrNoRevealPath):
 			profile, err := h.store.Profile(ctx, scope.ProfileID)
@@ -671,7 +671,7 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 			return MyDataDeleteResult{}, clientError("reveal PIN attempts throttled")
 		}
 		pin := trimmedVariable(req, "pin")
-		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, pin)
+		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, scope.DeviceID, pin)
 		// Record success only when a real PIN verified; failures were already
 		// reserved above, and ProfileRevealPINSet avoids polluting the lane when
 		// no reveal PIN exists.
@@ -685,7 +685,7 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 			}); recordErr != nil {
 				return MyDataDeleteResult{}, recordErr
 			}
-		case errors.Is(verifyErr, store.ErrCredentialKDFBusy):
+		case errors.Is(verifyErr, store.ErrCredentialKDFBusy), errors.Is(verifyErr, store.ErrProfilePINGuessLimit):
 			return MyDataDeleteResult{}, clientError("reveal PIN attempts throttled")
 		case errors.Is(verifyErr, store.ErrNoRevealPath):
 			// concurrent PIN clear: no reveal PIN exists to confirm against
