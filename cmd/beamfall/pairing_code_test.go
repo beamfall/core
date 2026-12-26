@@ -173,13 +173,12 @@ func TestPairingExpiry(t *testing.T) {
 // no Beamfall data is refused without creating anything.
 func TestPairingCodeDataDirResolution(t *testing.T) {
 	t.Setenv("BEAMFALL_DATA_DIR", "")
-	owned, _ := ownerDataDir(t)
 	parent := t.TempDir()
 	for _, dir := range []string{"data-a", ".beamfall"} {
+		owned, _ := ownerDataDir(t)
 		if err := os.Rename(owned, filepath.Join(parent, dir)); err != nil {
 			t.Fatal(err)
 		}
-		owned, _ = ownerDataDir(t)
 	}
 	t.Chdir(parent)
 	for _, args := range [][]string{{"--data-dir", "data-a"}, nil} {
