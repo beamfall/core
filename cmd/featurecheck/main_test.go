@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1215,6 +1216,188 @@ func TestScanMarkersSkipsNestedLaneWorktrees(t *testing.T) {
 	}
 }
 
+func TestFeatureMatrixJSON(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, dir := range []string{"testing", "internal", "web", "apple"} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const registry = `
+schemaVersion: 1
+targets: [server, web, tvos, iphone, ipad, androidtv]
+fullParity: [androidtv]
+features:
+  - id: watch-party
+    area: playback
+    summary: "Synchronised group playback."
+    adr: ["0050", "0237"]
+    applies: [server, web, tvos]
+    unsupported:
+      androidtv: Remote-only input: joins by phone handoff. (owner 2026-11-18)
+      iphone: Covered by the iPad layout.
+    tickets:
+      tvos: CORE-2700
+    release:
+      web: "1.0"
+      tvos: "1.1"
+    distributions:
+      web: [web]
+      tvos: [app-store, direct]
+    status: partial
+  - id: search-keyword
+    area: browse
+    summary: Search the library by keyword.
+    adr: ["0011"]
+    applies: [server, web, tvos, ipad]
+    status: shipped
+  - id: client-only
+    area: ux
+    summary: Client-only layout feature.
+    adr: ["0012"]
+    applies: [web]
+    status: planned
+`
+	if err := os.WriteFile(registryPath, []byte(strings.TrimSpace(registry)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join("internal", "party_test.go"), []byte("// feature:watch-party\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join("web", "party.test.ts"), []byte("// feature:watch-party\n// feature:search-keyword\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withScanJobs(t, []scanJob{
+		{dir: "internal", ext: "_test.go", targets: []string{"server"}},
+		{dir: "web", ext: ".test.ts", targets: []string{"web"}},
+		{dir: "apple", ext: ".swift", targets: []string{"tvos", "iphone", "ipad"}},
+		{dir: "absent-android", ext: ".kt", targets: []string{"androidtv"}, requiredUnless: "android-old"},
+	})
+
+	var stdout, stderr bytes.Buffer
+	code := run(runOptions{matrixJSON: true, now: releaseFixedNow}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("run(-matrix-json) code = %d, want 0\nstderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "SKIP absent-android") {
+		t.Errorf("scan notes belong on stderr beside matrix JSON, got:\n%s", stderr.String())
+	}
+
+	var got featureMatrix
+	dec := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&got); err != nil {
+		t.Fatalf("stdout is not a valid featureMatrix: %v\n%s", err, stdout.String())
+	}
+	if dec.More() {
+		t.Fatalf("stdout holds more than one JSON document:\n%s", stdout.String())
+	}
+
+	if got.Profile != "taskman-feature-matrix/0" {
+		t.Errorf("profile = %q, want taskman-feature-matrix/0", got.Profile)
+	}
+	if got.SyncedAt != "2026-11-28T09:30:15Z" {
+		t.Errorf("syncedAt = %q, want 2026-11-28T09:30:15Z", got.SyncedAt)
+	}
+	if got.Source != registryPath {
+		t.Errorf("source = %q, want %q", got.Source, registryPath)
+	}
+	if strings.Join(got.Targets, ",") != "server,web,tvos,iphone,ipad,androidtv" {
+		t.Errorf("targets = %v", got.Targets)
+	}
+	if strings.Join(got.FullParity, ",") != "androidtv" {
+		t.Errorf("fullParity = %v", got.FullParity)
+	}
+	if len(got.Features) != 3 {
+		t.Fatalf("len(features) = %d, want 3", len(got.Features))
+	}
+
+	wp := got.Features[0]
+	if wp.FeatureID != "watch-party" || wp.Area != "playback" || wp.Summary != "Synchronised group playback." || wp.Status != "partial" {
+		t.Errorf("watch-party metadata = %#v", wp)
+	}
+	if strings.Join(wp.ADR, ",") != "0050,0237" {
+		t.Errorf("watch-party adr = %#v, want [0050 0237]", wp.ADR)
+	}
+	if c := wp.Surfaces["server"]; c.State != "supported" || c.Reason != "" || c.TicketID != "" || c.Release != "" || len(c.Distributions) != 0 {
+		t.Errorf("watch-party.server = %#v", c)
+	}
+	if c := wp.Surfaces["web"]; c.State != "supported" || c.Release != "1.0" || strings.Join(c.Distributions, ",") != "web" {
+		t.Errorf("watch-party.web = %#v", c)
+	}
+	if c := wp.Surfaces["tvos"]; c.State != "planned" || c.TicketID != "CORE-2700" || c.Release != "1.1" || strings.Join(c.Distributions, ",") != "app-store,direct" {
+		t.Errorf("watch-party.tvos = %#v", c)
+	}
+	if c := wp.Surfaces["androidtv"]; c.State != "unsupported" || c.Reason != "Remote-only input: joins by phone handoff. (owner 2026-11-18)" {
+		t.Errorf("watch-party.androidtv = %#v", c)
+	}
+	if c := wp.Surfaces["iphone"]; c.State != "unsupported" || c.Reason != "Covered by the iPad layout." {
+		t.Errorf("watch-party.iphone = %#v", c)
+	}
+	if c := wp.Surfaces["ipad"]; c.State != "undecided" || c.Reason != "" {
+		t.Errorf("watch-party.ipad = %#v", c)
+	}
+	if c := got.Features[1].Surfaces["server"]; c.State != "planned" {
+		t.Errorf("search-keyword.server = %#v, want planned", c)
+	}
+	if c := got.Features[2].Surfaces["server"]; c.State != "undecided" {
+		t.Errorf("client-only.server = %#v, want undecided", c)
+	}
+
+	// Cross-check derived counts against the default text report.
+	var textOut, textErr bytes.Buffer
+	if code := run(runOptions{}, &textOut, &textErr); code != 0 {
+		t.Fatalf("run() code = %d, want 0\nstderr:\n%s", code, textErr.String())
+	}
+	for _, tgt := range got.Targets {
+		if tgt == serverTarget {
+			continue
+		}
+		var supported, planned, unsupported, undecided int
+		for _, f := range got.Features {
+			switch f.Surfaces[tgt].State {
+			case "supported":
+				supported++
+			case "planned":
+				planned++
+			case "unsupported":
+				unsupported++
+			case "undecided":
+				undecided++
+			default:
+				t.Fatalf("unexpected state %q for %s/%s", f.Surfaces[tgt].State, f.FeatureID, tgt)
+			}
+		}
+		want := fmt.Sprintf("supported=%d planned=%d unsupported=%d undecided=%d", supported, planned, unsupported, undecided)
+		if !strings.Contains(textOut.String(), "  "+tgt) || !strings.Contains(textOut.String(), want) {
+			t.Errorf("text report missing %s %q:\n%s", tgt, want, textOut.String())
+		}
+	}
+
+	// Reject incompatible JSON output flags.
+	var badOut, badErr bytes.Buffer
+	if code := run(runOptions{matrixJSON: true, jsonOut: true, release: "1.0"}, &badOut, &badErr); code != 2 {
+		t.Fatalf("run(-matrix-json -json) code = %d, want 2", code)
+	}
+}
+
+func TestMatrixRejectsSiblingAndGateModes(t *testing.T) {
+	for _, opts := range []runOptions{
+		{siblingsFresh: true},
+		{ratchetPath: "ratchet.json", allowMissing: true},
+		{strict: true},
+		{strictAreas: "console"},
+		{release: "1.0"},
+		{gaps: true},
+	} {
+		opts.matrixJSON = true
+		var stdout, stderr bytes.Buffer
+		if code := run(opts, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "runs alone") {
+			t.Errorf("run(%+v) code=%d stdout=%q stderr=%q", opts, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
 // TestRatchetFailureNamesAbsentRoots covers CORE-4736: an isolated checkout
 // without ../beamfall-web failed the ratchet on counts alone; the failure now
 // names the roots that credited nothing.
@@ -1416,5 +1599,54 @@ func TestMissingSiblingRootsSkipsReplacedLegacyRoot(t *testing.T) {
 	}
 	if got := missingSiblingRoots(jobs, assessable); !reflect.DeepEqual(got["tvos"], []string{"legacy", "mobile-tv"}) {
 		t.Fatalf("with the replacement absent, tvos missing roots = %v", got["tvos"])
+	}
+}
+
+func TestRegistryMetadataKeySyntaxAndCRLF(t *testing.T) {
+	withScanJobs(t, decisionScanJobs)
+	for _, key := range []string{"targets", "fullParity", "id"} {
+		for _, quote := range []string{"'", `"`} {
+			registry := strings.Replace(decisionRegistry, key+":", quote+key+quote+":", 1)
+			if _, _, err := parseRegistry(writeRegistry(t, registry)); err == nil {
+				t.Errorf("accepted quoted %s key", key)
+			}
+		}
+	}
+	registry := strings.ReplaceAll(decisionRegistry, "\n", "\r\n")
+	_, parity, features, err := parseRegistryWithMeta(writeRegistry(t, registry))
+	if err != nil || len(parity) != 1 || parity[0] != "androidtv" || features[0].id != "watch-party" {
+		t.Fatalf("CRLF metadata: %v, %v", parity, err)
+	}
+}
+
+func TestMalformedRegistryDeclarations(t *testing.T) {
+	withScanJobs(t, decisionScanJobs)
+	for _, bad := range []string{"fullParity: [web,,androidtv]", "fullParity: [androidtv]junk", "fullParity : [web]", "targets: [web]", "  - id: bad id"} {
+		registry := strings.Replace(decisionRegistry, "fullParity: [androidtv]", bad, 1)
+		if _, _, err := parseRegistry(writeRegistry(t, registry)); err == nil {
+			t.Errorf("incorrectly accepted %q", bad)
+		}
+	}
+}
+
+func TestRegistryEscapedOwnerAndMetadata(t *testing.T) {
+	withScanJobs(t, decisionScanJobs)
+	for quoted, want := range map[string]string{
+		`"Use \"desk\" #2 (owner 2026-11-18)"`: `Use "desk" #2 (owner 2026-11-18)`,
+		`'Use ''desk'' #2 (owner 2026-11-18)'`: `Use 'desk' #2 (owner 2026-11-18)`,
+	} {
+		registry := strings.Replace(decisionRegistry, "Remote-only input: joins by phone handoff. (owner 2026-11-18)", quoted+" # note", 1)
+		_, features, err := parseRegistry(writeRegistry(t, registry))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := features[0].unsupported["androidtv"]; got != want {
+			t.Errorf("lost owner: %q", got)
+		}
+	}
+	registry := strings.NewReplacer("ipad, androidtv]", "ipad, androidtv] # targets", "id: watch-party", "id: watch-party # id").Replace(decisionRegistry)
+	_, features, err := parseRegistry(writeRegistry(t, registry))
+	if err != nil || features[0].id != "watch-party" {
+		t.Fatalf("metadata: %+v, %v", features, err)
 	}
 }
