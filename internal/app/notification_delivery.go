@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -26,6 +25,8 @@ func notificationDeliveryWorker(st *store.Store, dispatcher *push.Dispatcher, lo
 			runNotificationRetention(ctx, st, logger)
 		}()
 		defer func() { <-done }()
+		pool := newNotificationPool()
+		defer pool.workers.Wait()
 		tick := time.NewTicker(2 * time.Second)
 		defer tick.Stop()
 		for {
@@ -33,7 +34,7 @@ func notificationDeliveryWorker(st *store.Store, dispatcher *push.Dispatcher, lo
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				if err := deliverNotifications(ctx, st, dispatcher, logger); err != nil && ctx.Err() == nil {
+				if err := pool.dispatch(ctx, st, dispatcher, logger); err != nil && ctx.Err() == nil {
 					logger.Warn("notification queue unavailable")
 				}
 			}
@@ -59,30 +60,36 @@ func runNotificationRetention(ctx context.Context, st *store.Store, logger *slog
 
 const notificationConcurrency = 8
 
-func deliverNotifications(ctx context.Context, st *store.Store, dispatcher *push.Dispatcher, logger *slog.Logger) error {
-	const batch = 32
-	var workers sync.WaitGroup
-	slots := make(chan struct{}, notificationConcurrency)
-	failures := make(chan error, batch)
+// Sharing slots across ticks lets newly queued work start while a slow
+// request from an earlier drain is still waiting for its provider.
+type notificationPool struct {
+	workers sync.WaitGroup
+	slots   chan struct{}
+}
+
+func newNotificationPool() *notificationPool {
+	return &notificationPool{slots: make(chan struct{}, notificationConcurrency)}
+}
+
+func (p *notificationPool) dispatch(ctx context.Context, st *store.Store, dispatcher *push.Dispatcher, logger *slog.Logger) error {
 	// Keep claims serial. Reserve a worker before leasing so a slow provider
 	// cannot leave a checked destination sitting in a buffer behind it.
-	var claimErr error
-	for range batch {
-		select {
-		case slots <- struct{}{}:
-		case <-ctx.Done():
+	for range 32 {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if ctx.Err() != nil {
-			claimErr = ctx.Err()
-			break
+		select {
+		case p.slots <- struct{}{}:
+		default:
+			return nil
 		}
 		d, ok, err := st.NextNotificationDelivery(ctx, time.Now())
 		if err != nil || !ok {
-			claimErr = err
-			break
+			<-p.slots
+			return err
 		}
-		workers.Go(func() {
-			defer func() { <-slots }()
+		p.workers.Go(func() {
+			defer func() { <-p.slots }()
 			sendCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			sendErr := dispatcher.SendTo(sendCtx, push.PushPlatform(d.Platform), d.Token, push.Payload{Type: string(d.Kind), EventID: d.ID})
 			cancel()
@@ -90,15 +97,10 @@ func deliverNotifications(ctx context.Context, st *store.Store, dispatcher *push
 				// Provider errors can contain tokens or subscription URLs.
 				logger.Warn("notification delivery failed", "event", d.ID)
 			}
-			if err := st.FinishNotificationDelivery(ctx, d, sendErr == nil, time.Now()); err != nil {
-				failures <- err
+			if err := st.FinishNotificationDelivery(ctx, d, sendErr == nil, time.Now()); err != nil && ctx.Err() == nil {
+				logger.Warn("notification delivery outcome unavailable", "event", d.ID)
 			}
 		})
 	}
-	workers.Wait()
-	close(failures)
-	for err := range failures {
-		claimErr = errors.Join(claimErr, err)
-	}
-	return claimErr
+	return nil
 }

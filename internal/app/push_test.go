@@ -124,9 +124,11 @@ func TestDeviceMessageDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := deliverNotifications(ctx, st, dispatcher, slog.Default()); err != nil {
+	pool := newNotificationPool()
+	if err := pool.dispatch(ctx, st, dispatcher, slog.Default()); err != nil {
 		t.Fatal(err)
 	}
+	pool.workers.Wait()
 	if len(recorder) != 1 {
 		t.Fatalf("deliveries=%d", len(recorder))
 	}
@@ -178,16 +180,24 @@ func TestDeviceMessageBoundedParallelDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for i := range total {
+	pool := newNotificationPool()
+	defer func() { cancel(); pool.workers.Wait() }()
+	enqueue := func(i int) {
+		t.Helper()
 		_, err := st.SendNotification(ctx, store.SendNotificationRequest{Source: "device:device-tv", SessionID: "session-default", ProfileID: "profile-default", DeviceID: []store.DeviceID{"device-tv", "device-mac"}[i%2], Title: "test", IdempotencyKey: rand.Text()})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	done := make(chan error, 1)
-	go func() { done <- deliverNotifications(ctx, st, dispatcher, slog.Default()) }()
+	dispatch := func() {
+		t.Helper()
+		if err := pool.dispatch(ctx, st, dispatcher, slog.Default()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	seen := map[string]bool{}
-	for range notificationConcurrency {
+	waitForDelivery := func() {
+		t.Helper()
 		select {
 		case id := <-b.started:
 			if seen[id] {
@@ -198,11 +208,25 @@ func TestDeviceMessageBoundedParallelDelivery(t *testing.T) {
 			t.Fatal("slow provider blocked unrelated deliveries")
 		}
 	}
+	enqueue(0)
+	dispatch()
+	waitForDelivery()
+	// Another tick sees new work while the original provider is still blocked.
+	for i := 1; i < total; i++ {
+		enqueue(i)
+	}
+	dispatch()
+	for i := 1; i < notificationConcurrency; i++ {
+		waitForDelivery()
+	}
+	dispatch()
 	cancel()
+	done := make(chan struct{})
+	go func() { pool.workers.Wait(); close(done) }()
 	select {
-	case err := <-done:
-		if err == nil || len(b.started) != 0 || len(b.finished) != notificationConcurrency {
-			t.Fatalf("err=%v extra=%d completed=%d", err, len(b.started), len(b.finished))
+	case <-done:
+		if len(b.started) != 0 || len(b.finished) != notificationConcurrency {
+			t.Fatalf("extra=%d completed=%d", len(b.started), len(b.finished))
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("workers did not stop")
