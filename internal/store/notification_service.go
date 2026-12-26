@@ -106,18 +106,23 @@ func (s *Store) NotificationServices(ctx context.Context, now time.Time) ([]Noti
 	return services, rows.Err()
 }
 
-func (s *Store) DecideNotificationService(ctx context.Context, id, action string, now time.Time) error {
+func (s *Store) DecideNotificationService(ctx context.Context, actor ProfileID, session SessionID, id, action string) error {
+	if actor == "" || session == "" {
+		return ErrNotificationGrant
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
 	var result sql.Result
-	tx, release, err := beginCatalogPolicyTx(ctx, s.catalogW)
+	filter := LibraryFilter{}.WithWriteScope(actor, session, LibraryWriteAdmin)
+	tx, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
 	if err != nil {
-		return err
+		return notificationDecisionError(err)
 	}
 	defer release()
+	now := s.serverNow()
 	switch action {
 	case "approve":
 		var profile ProfileID
@@ -166,7 +171,17 @@ func (s *Store) DecideNotificationService(ctx context.Context, id, action string
 			return err
 		}
 	}
-	return tx.Commit()
+	return notificationDecisionError(s.commitLibraryWrite(tx, live))
+}
+
+func notificationDecisionError(err error) error {
+	switch {
+	case errors.Is(err, errPlaneMediaNotFound), errors.Is(err, ErrSessionExpired),
+		errors.Is(err, ErrSessionNotFound), errors.Is(err, ErrSessionProfileMismatch),
+		errors.Is(err, ErrDeviceRevoked), errors.Is(err, ErrDeviceNotFound), errors.Is(err, ErrProfileDisabled):
+		return ErrNotificationGrant
+	}
+	return err
 }
 
 // ServiceNotificationSender resolves only an active service credential. Recheck

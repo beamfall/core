@@ -6,12 +6,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/auth"
 )
 
 func TestNotificationServiceApprovalAndPublish(t *testing.T) {
-	srv, _ := newTestServerWithStore(t)
+	srv, st := newTestServerWithStore(t)
 	const signup = "/v1/notification-services"
 	const send = "/v1/notifications"
 	const request = `{"name":"Job service","eventType":"job.ready","profileID":"profile-default","deviceID":"device-mac"}`
@@ -72,6 +73,12 @@ func TestNotificationServiceApprovalAndPublish(t *testing.T) {
 	}
 	admin("approve", id, authorizeViewer, true, 403)
 	admin("approve", id, authorizeManager, false, 403)
+	// The fixture's auth clock is at the Unix epoch. Its admin window is
+	// still valid at dispatch but expired on the store's real clock.
+	admin("approve", id, authorizeManager, true, 403)
+	if err := st.SetSessionAdminUntil(t.Context(), "session-manager", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	admin("approve", id, authorizeManager, true, 200)
 	rejectLAN(send, body)
 	post(send, strings.Replace(body, "job.ready", "other.type", 1), 403)

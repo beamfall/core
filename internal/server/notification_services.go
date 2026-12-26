@@ -19,7 +19,7 @@ import (
 type notificationServiceStore interface {
 	RequestNotificationService(context.Context, [32]byte, store.NotificationService, time.Time) (string, error)
 	NotificationServices(context.Context, time.Time) ([]store.NotificationService, error)
-	DecideNotificationService(context.Context, string, string, time.Time) error
+	DecideNotificationService(context.Context, store.ProfileID, store.SessionID, string, string) error
 	ServiceNotificationSender(context.Context, [32]byte) (store.SendNotificationRequest, error)
 	SendNotification(context.Context, store.SendNotificationRequest) (string, error)
 }
@@ -208,7 +208,7 @@ func (s *Server) administerNotificationServices(w http.ResponseWriter, r *http.R
 	if !serviceJSON(w, r, &input) {
 		return
 	}
-	if err := s.notificationServices.DecideNotificationService(r.Context(), input.ID, input.Action, time.Now()); err != nil {
+	if err := s.notificationServices.DecideNotificationService(r.Context(), scope.ProfileID, scope.SessionID, input.ID, input.Action); err != nil {
 		serviceFailure(w, r, err)
 		return
 	}
