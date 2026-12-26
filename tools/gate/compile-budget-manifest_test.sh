@@ -23,6 +23,7 @@ if [[ "$*" == "env GOHOSTOS GOHOSTARCH" ]]; then
 fi
 
 if [[ "$1" == "test" ]]; then
+  verbose=0
   regex=""
   pkg=""
   count=0
@@ -31,6 +32,7 @@ if [[ "$1" == "test" ]]; then
   for arg in "$@"; do
     case "$arg" in
       -count=1) count=$((count + 1)) ;;
+      -v) verbose=1 ;;
       -run=*) regex="${arg#-run=}" ;;
       ./internal/*/) pkg="$arg" ;;
     esac
@@ -38,8 +40,18 @@ if [[ "$1" == "test" ]]; then
     prev="$arg"
   done
   printf '%s\t%s\t%s\t%s\n' "$regex" "$pkg" "$count" "$tags" >>"$FUZZ_LOG"
-  [[ -z "${FAIL_FUZZ_TARGET:-}" || "$regex" != *"$FAIL_FUZZ_TARGET"* ]]
-  exit
+  [[ "$verbose" == 1 ]] || exit 2
+  names="${regex#'^('}"
+  names="${names%')$'}"
+  IFS='|' read -ra targets <<<"$names"
+  for target in "${targets[@]}"; do
+    if [[ "$target" == "${FAIL_FUZZ_TARGET:-}" ]]; then
+      echo "injected failure: $target" >&2
+      exit 1
+    fi
+    [[ "$target" == "${SKIP_FUZZ_TARGET:-}" ]] || printf '=== RUN   %s\n' "$target"
+  done
+  exit 0
 fi
 
 echo "unexpected fuzz go invocation: $*" >&2
@@ -60,19 +72,15 @@ rows = {tuple(line.split("\t")) for line in Path(sys.argv[1]).read_text().splitl
 expected = {
     ("matrix", "-", "-", "-"),
     ("env", "-", "-", "-"),
-    ("^FuzzOpenReceipt$", "./internal/backup/", "1", ""),
-    ("^FuzzParseProbe$", "./internal/ffmpeg/", "1", ""),
-    ("^FuzzPairingInputNormalization$", "./internal/pairing/", "1", ""),
-    ("^FuzzRequestDecodeAndFieldScan$", "./internal/graph/", "1", ""),
-    ("^FuzzDocumentNesting$", "./internal/graphquery/", "1", ""),
-    ("^FuzzLocaleStringJSON$", "./internal/plugin/", "1", ""),
-    ("^FuzzValidateBundleJSON$", "./internal/plugin/", "1", ""),
-    ("^FuzzParseRules$", "./internal/scan/scanignore/", "1", ""),
-    ("^FuzzUnverifiedGrant$", "./internal/streamtoken/", "1", ""),
-    ("^FuzzResolveJSONPath$", "./internal/scrape/", "1", ""),
-    ("^FuzzResolveXMLPath$", "./internal/scrape/", "1", ""),
-    ("^FuzzParseFeedEntries$", "./internal/scrape/", "1", ""),
-    ("^FuzzScrapeTransforms$", "./internal/scrape/", "1", ""),
+    ("^(FuzzOpenReceipt)$", "./internal/backup/", "1", ""),
+    ("^(FuzzParseProbe)$", "./internal/ffmpeg/", "1", ""),
+    ("^(FuzzPairingInputNormalization)$", "./internal/pairing/", "1", ""),
+    ("^(FuzzRequestDecodeAndFieldScan)$", "./internal/graph/", "1", ""),
+    ("^(FuzzDocumentNesting)$", "./internal/graphquery/", "1", ""),
+    ("^(FuzzLocaleStringJSON|FuzzValidateBundleJSON)$", "./internal/plugin/", "1", ""),
+    ("^(FuzzParseRules)$", "./internal/scan/scanignore/", "1", ""),
+    ("^(FuzzUnverifiedGrant)$", "./internal/streamtoken/", "1", ""),
+    ("^(FuzzParseFeedEntries|FuzzResolveJSONPath|FuzzResolveXMLPath|FuzzScrapeTransforms)$", "./internal/scrape/", "1", ""),
 }
 if rows != expected:
     raise SystemExit(f"fuzz invocation manifest mismatch: {rows!r}")
@@ -88,6 +96,7 @@ fuzz_targets=(
   FuzzDocumentNesting
   FuzzLocaleStringJSON
   FuzzValidateBundleJSON
+  FuzzParseRules
   FuzzUnverifiedGrant
   FuzzResolveJSONPath
   FuzzResolveXMLPath
@@ -100,7 +109,15 @@ for target in "${fuzz_targets[@]}"; do
     echo "fuzz target failure was hidden: $target" >&2
     exit 1
   fi
+  grep -Fxq "injected failure: $target" "$TMP/fuzz-fail.out"
 done
+
+# A successful package command cannot stand in for a target it never ran.
+if SKIP_FUZZ_TARGET=FuzzValidateBundleJSON "$ROOT/script/fuzz-seed.sh" >"$TMP/skipped.out" 2>&1; then
+  echo "missing fuzz target was accepted" >&2
+  exit 1
+fi
+grep -Fq "fuzz seed target did not execute: ./internal/plugin FuzzValidateBundleJSON" "$TMP/skipped.out"
 
 export CAP_ROOT="$TMP/capability-root"
 mkdir -p "$CAP_ROOT/bin" "$CAP_ROOT/script"
@@ -308,7 +325,10 @@ for check_case in "${checks[@]}"; do
   fi
   grep -Fq "$diagnostic" "$TMP/capability.err"
   [[ "$(tail -n 1 "$OP_LOG")" == "cli-version-run" ]]
-  ! grep -q '^appstore-' "$OP_LOG"
+  if grep -q '^appstore-' "$OP_LOG"; then
+    echo "App Store checks ran after a failed capability check: $check" >&2
+    exit 1
+  fi
   unset FAIL_CHECK
 done
 
