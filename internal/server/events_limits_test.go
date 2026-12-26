@@ -272,39 +272,86 @@ func TestEventStreamIdleDoesNotPollStore(t *testing.T) {
 	}
 }
 
+// Observe the first empty backlog read. The handler subscribes to the next
+// commit before this read, so an immediate write cannot be lost.
+type idleEventStore struct {
+	EventStore
+	idle chan struct{}
+}
+
+func (s idleEventStore) ReadEventOutbox(ctx context.Context, afterSeq int64, limit int) ([]store.OutboxEvent, error) {
+	events, err := s.EventStore.ReadEventOutbox(ctx, afterSeq, limit)
+	if err == nil && len(events) == 0 {
+		select {
+		case s.idle <- struct{}{}:
+		default:
+		}
+	}
+	return events, err
+}
+
+func observeStreamIdle(t *testing.T, srv *Server, st EventStore) func() {
+	t.Helper()
+	idle := make(chan struct{}, 1)
+	srv.SetEvents(idleEventStore{st, idle})
+	return func() {
+		t.Helper()
+		select {
+		case <-idle:
+		case <-time.After(3 * time.Second):
+			t.Fatal("stream did not drain its backlog")
+		}
+	}
+}
+
+func openIdleStream(t *testing.T, srv *Server, st EventStore) <-chan string {
+	t.Helper()
+	waitIdle := observeStreamIdle(t, srv, st)
+	server := httptest.NewServer(srv)
+	t.Cleanup(server.Close)
+	client := newStreamClient(t)
+	client.Transport.(*http.Transport).ResponseHeaderTimeout = 3 * time.Second
+	status, lines, cancel := openTestStream(t, client, server.URL, authorizeViewer)
+	t.Cleanup(cancel)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	waitIdle()
+	return lines
+}
+
+func awaitEvent(t *testing.T, lines <-chan string, want string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.After(timeout)
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				t.Fatalf("stream closed before %q", want)
+			}
+			if line == want {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("%q not delivered within %v", want, timeout)
+		}
+	}
+}
+
 // TestEventStreamDeliversOnCommitSignal proves an event appended while the
 // stream is idle is delivered at once: the fallback read is 30 s away, so a
 // prompt delivery can only come from the commit signal.
 func TestEventStreamDeliversOnCommitSignal(t *testing.T) {
 	// feature:sse-events
 	srv, st := newTestServerWithStore(t)
-	httpSrv := httptest.NewServer(srv)
-	defer httpSrv.Close()
-
-	status, lines, cancel := openTestStream(t, newStreamClient(t), httpSrv.URL, authorizeViewer)
-	defer cancel()
-	if status != http.StatusOK {
-		t.Fatalf("status = %d, want 200", status)
-	}
-	time.Sleep(100 * time.Millisecond) // let the stream drain its empty backlog and wait
+	lines := openIdleStream(t, srv, st)
 	const want = "event: job.queued"
 	for i := range 2 {
 		sent := time.Now()
 		if _, err := st.EnqueueJob(context.Background(), store.Job{Kind: "scan", CreatedAt: sent}); err != nil {
 			t.Fatalf("enqueue job %d: %v", i, err)
 		}
-		deadline := time.After(2 * time.Second)
-		for got := false; !got; {
-			select {
-			case line, ok := <-lines:
-				if !ok {
-					t.Fatalf("stream closed before %q", want)
-				}
-				got = line == want
-			case <-deadline:
-				t.Fatalf("%q not delivered within 2s of its commit", want)
-			}
-		}
+		awaitEvent(t, lines, want, 2*time.Second)
 		if elapsed := time.Since(sent); elapsed > time.Second {
 			t.Fatalf("%q delivered %v after its commit, want it on the commit signal", want, elapsed)
 		}
@@ -322,18 +369,12 @@ func (silentEventStore) EventOutboxChanged() <-chan struct{} { return nil }
 func TestEventStreamFallbackReadFindsUnsignalledEvent(t *testing.T) {
 	// feature:sse-events
 	srv, st := newTestServerWithStore(t)
-	srv.SetEvents(silentEventStore{st})
 	srv.eventStreams.fallback = 200 * time.Millisecond
-
-	body := serveStreamFor(t, srv, 900*time.Millisecond, func() {
-		time.Sleep(100 * time.Millisecond)
-		if _, err := st.EnqueueJob(context.Background(), store.Job{Kind: "scan", CreatedAt: time.Now()}); err != nil {
-			t.Errorf("enqueue job: %v", err)
-		}
-	})
-	if !strings.Contains(body, "event: job.queued") {
-		t.Fatalf("fallback read did not deliver the unsignalled event:\n%s", body)
+	lines := openIdleStream(t, srv, silentEventStore{st})
+	if _, err := st.EnqueueJob(context.Background(), store.Job{Kind: "scan", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
 	}
+	awaitEvent(t, lines, "event: job.queued", 900*time.Millisecond)
 }
 
 // TestEventStreamRederivesScopeWhenEventsArrive proves the cached Scope is
@@ -343,18 +384,18 @@ func TestEventStreamRederivesScopeWhenEventsArrive(t *testing.T) {
 	srv, st := newTestServerWithStore(t)
 	scopes := countScopes(srv)
 
-	body := serveStreamFor(t, srv, 1200*time.Millisecond, func() {
-		time.Sleep(500 * time.Millisecond)
-		if err := st.AppendMediaEvent(context.Background(), "media.updated", "media-alpha", nil, time.Unix(0, 0).UTC()); err != nil {
-			t.Errorf("append event: %v", err)
+	// Register first so cancellation and server shutdown join the handler
+	// before checking the final count, including any extra derivations.
+	t.Cleanup(func() {
+		if got := scopes.Load(); got != 2 {
+			t.Fatalf("Scope derivations = %d, want 2 (handshake + one for the new batch)", got)
 		}
 	})
-	if !strings.Contains(body, "event: media.updated") {
-		t.Fatalf("stream missing appended event:\n%s", body)
+	lines := openIdleStream(t, srv, st)
+	if err := st.AppendMediaEvent(context.Background(), "media.updated", "media-alpha", nil, time.Unix(0, 0).UTC()); err != nil {
+		t.Fatal(err)
 	}
-	if got := scopes.Load(); got != 2 {
-		t.Fatalf("Scope derivations = %d, want 2 (handshake + one for the new batch)", got)
-	}
+	awaitEvent(t, lines, "event: media.updated", 1200*time.Millisecond)
 }
 
 // TestEventStreamBacklogRederivesScope proves a backlog drained on the first
@@ -383,6 +424,7 @@ func TestEventStreamIdleRecheckEndsRevokedStream(t *testing.T) {
 	// feature:sse-events
 	srv, st := newTestServerWithStore(t)
 	srv.eventStreams.recheck = 300 * time.Millisecond
+	waitIdle := observeStreamIdle(t, srv, st)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -394,7 +436,7 @@ func TestEventStreamIdleRecheckEndsRevokedStream(t *testing.T) {
 		defer close(done)
 		srv.ServeHTTP(rec, req)
 	}()
-	time.Sleep(100 * time.Millisecond)
+	waitIdle()
 	revokedAt := time.Now()
 	if err := st.RevokeDevice(context.Background(), "device-tv"); err != nil {
 		t.Fatalf("revoke device: %v", err)

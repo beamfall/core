@@ -20,7 +20,7 @@ import (
 // items to page and sort.
 func newDemoLibraryHandler(t *testing.T) *Handler {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir(), store.Options{SeedProfile: store.SeedProfileDemo})
+	st, err := store.Open(context.Background(), storetest.MigratedDataDir(t), store.Options{SeedProfile: store.SeedProfileDemo})
 	if err != nil {
 		t.Fatal(err)
 	}

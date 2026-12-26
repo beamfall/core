@@ -8,7 +8,10 @@ import (
 
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/testbinary"
 )
+
+var shimBinary = testbinary.New(".", "../../cmd/beamfall", "beamfall")
 
 // TestMain pins the FFmpeg tone-map, composed-recipe and audio-adjustment
 // capabilities for this package's tests.
@@ -31,7 +34,8 @@ func TestMain(m *testing.M) {
 	// The host FFmpeg decides this in production; tests opt in per case so
 	// they do not depend on whether the host build has libass.
 	textSubtitleBurnInSupported = func(context.Context) bool { return false }
-	os.Exit(m.Run())
+	defer shimBinary.Close()
+	m.Run()
 }
 
 // withToneMapSupport states the FFmpeg build one test means.

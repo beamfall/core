@@ -16,6 +16,7 @@ import (
 
 	"github.com/beamfall/core/internal/mediahttp"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 	"github.com/beamfall/core/internal/streamtoken"
 )
 
@@ -145,7 +146,7 @@ func TestCircleWireTier2CompatibilityMatrix(t *testing.T) {
 
 func TestCircleRevocationTerminatesActiveFederatedStreamWithPeerUnreachable(t *testing.T) {
 	ctx := context.Background()
-	ownerState, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	ownerState, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}

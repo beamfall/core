@@ -5,7 +5,6 @@ package ffmpeg
 import (
 	"os/exec"
 	"testing"
-	"time"
 )
 
 func TestWaitForProcessExitLeavesLeaderWaitable(t *testing.T) {
@@ -30,7 +29,12 @@ func TestWaitForProcessExitAcceptsAnAlreadyExitedLeader(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond) // let the leader exit and become a zombie
+	// The first observation leaves the child waitable. The second must
+	// register after exit, independent of when the shell was scheduled.
+	if err := waitForProcessExit(cmd.Process.Pid); err != nil {
+		_ = cmd.Wait()
+		t.Fatalf("observe exit before re-registering: %v", err)
+	}
 	if err := waitForProcessExit(cmd.Process.Pid); err != nil {
 		_ = cmd.Wait()
 		t.Fatalf("already-exited leader: %v", err)

@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/testbinary"
 )
 
 // rlimitReport is the JSON the re-exec target prints so the parent can confirm
@@ -29,6 +30,8 @@ type rlimitReport struct {
 // rlimitReport JSON and exit — letting the shim test exec "the ffmpeg binary"
 // (this very test binary) and read back the limits it inherited.
 const shimReportEnv = "BEAMFALL_SHIM_TEST_REPORT"
+
+var shimBinary = testbinary.New(".", ".", "beamfall")
 
 // TestMain gives the test binary two extra roles the rlimit end-to-end test
 // re-execs into, because a `go test` binary never calls package main's main()/
@@ -67,7 +70,8 @@ func TestMain(m *testing.M) {
 		_ = json.NewEncoder(os.Stdout).Encode(rep)
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	defer shimBinary.Close()
+	m.Run()
 }
 
 // TestParseShimArgs pins the shim argv parser: --ro/--rw collect their paths,

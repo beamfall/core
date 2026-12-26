@@ -1,6 +1,11 @@
 package app
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -212,13 +217,32 @@ func TestPluginInventoryCannotReachExecutableOrLegacyAuthorizationPaths(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range [][]byte{
-		[]byte("activeFeedSearcher(executablePlugins, hooks.FeedSearcher"),
-		[]byte("scanParsers(executablePlugins, hooks.Parsers)"),
-		[]byte("registerIdentifyScorers(identifyService, executablePlugins, hooks.IdentifyScorers)"),
-	} {
-		if !bytes.Contains(appSource, required) {
-			t.Fatalf("staged inventory reached a compiled hook path; missing %q", required)
+	file, err := parser.ParseFile(token.NewFileSet(), "app.go", appSource, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	required := map[string][]string{
+		"activeFeedSearcher":      {"executablePlugins", "hooks.FeedSearcher"},
+		"scanParsers":             {"executablePlugins", "hooks.Parsers"},
+		"registerIdentifyScorers": {"identifyService", "executablePlugins", "hooks.IdentifyScorers"},
+	}
+	seen := map[string]bool{}
+	for n := range ast.Preorder(file) {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			continue
+		}
+		name := types.ExprString(call.Fun)
+		for i, want := range required[name] {
+			if i >= len(call.Args) || types.ExprString(call.Args[i]) != want {
+				t.Errorf("%s argument %d must be %s", name, i+1, want)
+			}
+			seen[name] = true
+		}
+	}
+	for name := range required {
+		if !seen[name] {
+			t.Errorf("missing executable hook %s", name)
 		}
 	}
 	if bytes.Contains(appSource, []byte("IsFirstParty")) {

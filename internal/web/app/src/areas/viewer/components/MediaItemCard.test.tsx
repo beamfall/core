@@ -19,6 +19,8 @@ import { readPlayerNavState } from "../lib/watchQueue";
 import { preloadPlayer } from "../player/preload";
 import { DETAIL_PREFETCH_DELAY_MS, MediaItemCard, PREVIEW_DWELL_MS } from "./MediaItemCard";
 
+const css = readFileSync(resolve(process.cwd(), "src/components/chrome/chrome.css"), "utf8");
+
 vi.mock("@/lib/graphql", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql")>()),
   fetchEntity: vi.fn(),
@@ -689,7 +691,6 @@ describe("MediaItemCard art frame (CORE-2362)", () => {
   });
 
   it("styles the square frame 1:1 over the 2:3 poster rule", () => {
-    const css = readFileSync(resolve(process.cwd(), "src/components/chrome/chrome.css"), "utf8");
     const poster = css.search(/\.bf-poster \{[^}]*aspect-ratio: 2 \/ 3;/);
     const square = css.search(/\.bf-poster\.bf-poster-square \{\s*aspect-ratio: 1 \/ 1;/);
     expect(poster).toBeGreaterThan(-1);
@@ -847,7 +848,6 @@ describe("MediaItemCard display options (CORE-2386)", () => {
   });
 
   it("styles the wide frame 16:9", () => {
-    const css = readFileSync(resolve(process.cwd(), "src/components/chrome/chrome.css"), "utf8");
     expect(css).toMatch(/\.bf-poster\.bf-poster-wide \{\s*aspect-ratio: 16 \/ 9;/);
   });
 });
@@ -994,7 +994,6 @@ describe("MediaItemCard actions", () => {
   });
 
   it("keeps the touch menu target at 44px, declared after the base row height", () => {
-    const css = readFileSync(resolve(process.cwd(), "src/components/chrome/chrome.css"), "utf8");
     const base = css.indexOf(".bf-card-menu-item {\n  display: flex;");
     const touch = css.search(
       /@media \(hover: none\) \{\s*\.bf-card-menu-item \{\s*min-height: 44px;/,

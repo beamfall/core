@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -479,7 +479,7 @@ describe("SetupWizard first scan", () => {
 
   it("does not overlap scan polling requests", async () => {
     let resolveJobs: ((jobs: unknown[]) => void) | undefined;
-    mocks.fetchJobs.mockImplementation(
+    mocks.fetchJobs.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           resolveJobs = resolve;
@@ -490,15 +490,23 @@ describe("SetupWizard first scan", () => {
 
     await screen.findByRole("heading", { name: "Create your first Library" });
     await user.type(screen.getByLabelText("Root folder"), "/media/films");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await screen.findByRole("heading", { name: "Your library is filling up" });
-    await waitFor(() => expect(mocks.fetchJobs).toHaveBeenCalledTimes(1));
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+      await screen.findByRole("heading", { name: "Your library is filling up" });
+      expect(mocks.fetchJobs).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTimeAsync(2_100));
+      expect(mocks.fetchJobs).toHaveBeenCalledTimes(1);
 
-    await new Promise((resolve) => window.setTimeout(resolve, 2_100));
-    expect(mocks.fetchJobs).toHaveBeenCalledTimes(1);
-    resolveJobs?.([]);
-    await waitFor(() => expect(mocks.fetchJobs).toHaveBeenCalledTimes(2), { timeout: 2_500 });
-  }, 7_000);
+      await act(async () => resolveJobs?.([]));
+      expect(mocks.fetchJobs).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTimeAsync(1_900));
+      expect(mocks.fetchJobs).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("SetupWizard setup URL", () => {

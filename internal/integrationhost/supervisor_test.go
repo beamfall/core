@@ -19,6 +19,7 @@ import (
 
 	"github.com/beamfall/core/internal/causation"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/testbinary"
 )
 
 func TestFixtureWorkerDoesNotImportCoreServerPackages(t *testing.T) {
@@ -89,6 +90,7 @@ func TestFixtureWorkerRejectsMalformedNegotiationResponses(t *testing.T) {
 
 func runFixtureNegotiationProbe(t *testing.T, respond func(net.Conn) error) (string, error) {
 	t.Helper()
+	fixtureWorkerPath := fixtureWorker.Path(t)
 	socketDir, err := os.MkdirTemp("", "bf-fixture-probe-")
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +111,7 @@ func runFixtureNegotiationProbe(t *testing.T, respond func(net.Conn) error) (str
 	}
 	defer func() { _ = tokenR.Close() }()
 	defer func() { _ = tokenW.Close() }()
-	// #nosec G204 -- fixtureWorkerPath is the TestMain-built binary and socketPath is test-owned.
+	// #nosec G204 -- fixtureWorkerPath is the test fixture and socketPath is test-owned.
 	cmd := exec.Command(fixtureWorkerPath, "--host-api-socket", socketPath)
 	cmd.Env = []string{}
 	cmd.ExtraFiles = []*os.File{tokenR}
@@ -157,61 +159,26 @@ func mustJSONBytes(v any) []byte {
 	return b
 }
 
-// fixtureWorkerPath is the built fixture-worker binary, set by TestMain. The
-// supervisor isolation tests launch it as a real out-of-process worker.
 var (
-	fixtureWorkerPath     string
-	treeWorkerPath        string
-	beamfallShimPath      string
-	supervisorFixturePath string
+	fixtureWorker, treeWorker, beamfallShim, supervisorFixture *testbinary.Binary
 )
 
-// TestMain builds the fixture worker binary once for the whole package (the
-// build-in-TestMain pattern introduced by this ticket — no prior precedent).
-// A build failure fails the suite fast with a clear message rather than letting
-// the isolation tests silently skip.
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "integrationhost-fixture-")
-	if err != nil {
-		panic("integrationhost test: temp dir: " + err.Error())
-	}
-	bin := filepath.Join(dir, "fixture-worker")
-	// Built for the host GOOS/GOARCH; each CI platform rebuilds it here.
-	build := exec.Command("go", "build", "-o", bin, "./testdata/fixtureworker")
+	var env []string
 	if runtime.GOOS == "linux" {
-		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		env = []string{"CGO_ENABLED=0"}
 	}
-	if out, err := build.CombinedOutput(); err != nil {
-		_ = os.RemoveAll(dir)
-		panic("integrationhost test: go binary not found or fixture build failed: " + err.Error() + "\n" + string(out))
-	}
-	fixtureWorkerPath = bin
+	fixtureWorker = testbinary.New(".", "./testdata/fixtureworker", "fixture-worker", env...)
+	defer fixtureWorker.Close()
 	if runtime.GOOS != "windows" {
-		beamfallShimPath = filepath.Join(dir, "beamfall")
-		// #nosec G204 -- go is a fixed tool; output is the private TestMain temp directory.
-		build = exec.Command("go", "build", "-o", beamfallShimPath, "../../cmd/beamfall")
-		if out, err := build.CombinedOutput(); err != nil {
-			_ = os.RemoveAll(dir)
-			panic("integrationhost test: beamfall shim build failed: " + err.Error() + "\n" + string(out))
-		}
-		treeWorkerPath = filepath.Join(dir, "tree-worker")
-		// #nosec G204 -- go is a fixed tool; output is the private TestMain temp directory.
-		build = exec.Command("go", "build", "-o", treeWorkerPath, "./testdata/treeworker")
-		if out, err := build.CombinedOutput(); err != nil {
-			_ = os.RemoveAll(dir)
-			panic("integrationhost test: tree worker build failed: " + err.Error() + "\n" + string(out))
-		}
-		supervisorFixturePath = filepath.Join(dir, "supervisor-fixture")
-		// #nosec G204 -- go is a fixed tool; output is the private TestMain temp directory.
-		build = exec.Command("go", "build", "-o", supervisorFixturePath, "./testdata/supervisorfixture")
-		if out, err := build.CombinedOutput(); err != nil {
-			_ = os.RemoveAll(dir)
-			panic("integrationhost test: supervisor fixture build failed: " + err.Error() + "\n" + string(out))
-		}
+		beamfallShim = testbinary.New(".", "../../cmd/beamfall", "beamfall")
+		treeWorker = testbinary.New(".", "./testdata/treeworker", "tree-worker")
+		supervisorFixture = testbinary.New(".", "./testdata/supervisorfixture", "supervisor-fixture")
+		defer beamfallShim.Close()
+		defer treeWorker.Close()
+		defer supervisorFixture.Close()
 	}
-	code := m.Run()
-	_ = os.RemoveAll(dir)
-	os.Exit(code)
+	m.Run()
 }
 
 // fixedGrants backs GrantSource with a static set (a worker's approved grants).
@@ -302,6 +269,8 @@ func TestSupervisorWorkerIsolation(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("Integration Worker transport is unsupported on this platform")
 	}
+	fixtureWorkerPath := fixtureWorker.Path(t)
+	beamfallShimPath := beamfallShim.Path(t)
 	const pluginID = "fixture"
 	digest, err := HashFile(fixtureWorkerPath)
 	if err != nil {

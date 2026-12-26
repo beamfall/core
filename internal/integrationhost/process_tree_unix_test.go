@@ -24,6 +24,8 @@ import (
 const fixturePIDPublicationTimeout = 8 * time.Second
 
 func TestSupervisorRetiresCompleteWorkerTree(t *testing.T) {
+	treeWorkerPath := treeWorker.Path(t)
+	beamfallShimPath := beamfallShim.Path(t)
 	sentinel := startSentinel(t)
 	tests := []struct {
 		name       string
@@ -92,6 +94,8 @@ func TestSupervisorRetiresCompleteWorkerTree(t *testing.T) {
 }
 
 func TestSupervisorReadinessTimeoutRetiresCompleteTree(t *testing.T) {
+	treeWorkerPath := treeWorker.Path(t)
+	beamfallShimPath := beamfallShim.Path(t)
 	sentinel := startSentinel(t)
 	pidFile := filepath.Join(t.TempDir(), "worker.pids")
 	digest, err := HashFile(treeWorkerPath)
@@ -129,6 +133,8 @@ func TestSupervisorReadinessTimeoutRetiresCompleteTree(t *testing.T) {
 }
 
 func TestLocalInferenceCancellationRetiresCompleteTree(t *testing.T) {
+	treeWorkerPath := treeWorker.Path(t)
+	beamfallShimPath := beamfallShim.Path(t)
 	req := localInferenceRequest(t)
 	pidFile := filepath.Join(req.WorkRoot, "inference.pids")
 	req.Binary = treeWorkerPath
@@ -164,9 +170,10 @@ func TestLocalInferenceCancellationRetiresCompleteTree(t *testing.T) {
 }
 
 func TestSupervisorOwnsCommandCancellation(t *testing.T) {
+	treeWorkerPath := treeWorker.Path(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// #nosec G204 -- treeWorkerPath is built by TestMain and arguments are test-owned.
+	// #nosec G204 -- treeWorkerPath is a test fixture and arguments are test-owned.
 	cmd := exec.CommandContext(ctx, treeWorkerPath, "--descendant", "--ready-file", filepath.Join(t.TempDir(), "ready"))
 	var commandCanceled atomic.Bool
 	cmd.Cancel = func() error {
@@ -188,6 +195,9 @@ func TestSupervisorOwnsCommandCancellation(t *testing.T) {
 }
 
 func TestSupervisorSignalAndUnexpectedParentContainment(t *testing.T) {
+	treeWorkerPath := treeWorker.Path(t)
+	supervisorFixturePath := supervisorFixture.Path(t)
+	beamfallShimPath := beamfallShim.Path(t)
 	sentinel := startSentinel(t)
 	tests := []struct {
 		name      string
@@ -205,7 +215,7 @@ func TestSupervisorSignalAndUnexpectedParentContainment(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			pidFile := filepath.Join(t.TempDir(), "worker.pids")
 			worker := treeWorkerPath
-			// #nosec G204 -- supervisorFixturePath is built by TestMain; all arguments are test temp paths.
+			// #nosec G204 -- supervisorFixturePath is a test fixture; all arguments are test temp paths.
 			harness := exec.Command(
 				supervisorFixturePath,
 				"--worker", worker,
@@ -250,8 +260,9 @@ func releaseFixture(t *testing.T, pidFile string) {
 
 func startSentinel(t *testing.T) *exec.Cmd {
 	t.Helper()
+	treeWorkerPath := treeWorker.Path(t)
 	ready := filepath.Join(t.TempDir(), "sentinel.ready")
-	// #nosec G204 -- treeWorkerPath is built by TestMain and receives only fixed test arguments.
+	// #nosec G204 -- treeWorkerPath is a test fixture and receives only fixed test arguments.
 	cmd := exec.Command(
 		treeWorkerPath,
 		"--descendant",
