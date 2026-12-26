@@ -775,14 +775,15 @@ func (s *Server) filterEventForSession(ctx context.Context, event store.OutboxEv
 		return event, profileID != "" && payload.ProfileID == profileID
 	}
 	if event.AggregateType == store.OutboxAggregateNotification {
-		// Inbox-notification signal (CORE-2344): Profile-gated only, content-free,
-		// fail-closed. Without this branch the catch-all would hand it to every
-		// session.
+		// Inbox signals are gated by profile and, for private messages, device.
 		var payload store.NotificationEventPayload
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return event, false
 		}
-		return event, profileID != "" && payload.ProfileID == profileID
+		if payload.ExpiresAtMS != 0 && (payload.ExpiresAtMS <= time.Now().UnixMilli() || filter.InboxDeviceID == "") {
+			return event, false
+		}
+		return event, profileID != "" && payload.ProfileID == profileID && (payload.DeviceID == "" || payload.DeviceID == filter.InboxDeviceID)
 	}
 	if event.AggregateType == store.OutboxAggregateBackup {
 		// Scheduled-backup outcomes are operator signals for webhooks

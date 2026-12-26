@@ -32,6 +32,8 @@
   "manifest.shelf.most_played": "Más reproducido",
   "media_relation.invalid_input": "Comprueba el contenido, el tipo de entidad, la relación y los atributos.",
   "media_relation.undo_conflict": "No se puede deshacer la fusión porque después se editó una relación.",
+  "notification.device.title": "Dispositivo · {title}",
+  "notification.service.title": "Servicio · {title}",
   "notification.subscription_new.title": "Nuevas entradas de una suscripción que sigues",
   "notification.invalid_quiet_hours": "Introduce horas de inicio y fin diferentes y una zona horaria válida.",
   "notification.access_request.title": "Acceso solicitado",

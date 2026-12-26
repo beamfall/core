@@ -46,6 +46,8 @@ func (failingRouteAuditRecorder) RecordAudit(context.Context, observability.Audi
 // change that adds it.
 var v1AutomationMutationRoutes = []string{
 	"POST /v1/playback-control",
+	"POST /v1/notification-services",
+	"POST /v1/notifications",
 	"POST /v1/scans",
 	"POST /v1/backups/media",
 	"POST /v1/backups/{libraryID}/uploads",

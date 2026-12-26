@@ -49,6 +49,8 @@ type ManagementRouteErrorContract struct {
 var artworkYearMinimum int64
 
 var managementRouteContracts = []ManagementRouteContract{
+	{Method: http.MethodGet, Pattern: serviceAdminPath, Note: "List notification service grants (admin)", Authorization: "manager-admin-session"},
+	{Method: http.MethodPost, Pattern: serviceAdminPath, Note: "Decide a notification service grant (admin)", Authorization: "manager-admin-session"},
 	{Method: http.MethodPost, Pattern: "/api/setup", Note: "First-run setup bootstrap (admin password, first Library, owner Profile)"},
 	{
 		Method:        http.MethodPost,

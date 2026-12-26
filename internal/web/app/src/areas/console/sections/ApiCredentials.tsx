@@ -27,6 +27,7 @@ import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
+import { NotificationServices } from "./NotificationServices";
 
 // The five-scope closed vocabulary (ADR-0040 §2.2). Order + labels mirror app.js.
 const SCOPES: { id: string; label: StringKey }[] = [
@@ -309,6 +310,8 @@ export function ApiCredentials() {
       <ApiTokens />
       <Separator />
       <ApiKeys />
+      <Separator />
+      <NotificationServices />
     </div>
   );
 }
