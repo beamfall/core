@@ -158,9 +158,9 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 			return OfflineEngagementOutcome{}, err
 		}
 	}
-	if event.Watched && hasPrior && (priorWatched != 0 || priorTime > playedAt) {
-		// Known already. On unwatched Media this is a finish a newer online
-		// rewatch or an unwatched mark came after, which it must not undo.
+	if event.Watched && hasPrior {
+		// Another Device can set a resume point between the watched threshold
+		// and the end. Even a newer end can therefore be a known finish.
 		known, err := offlineFinishKnownTx(ctx, tx, progress, sentAt, playedAt)
 		if err != nil {
 			return OfflineEngagementOutcome{}, err

@@ -457,6 +457,31 @@ func TestOfflineEngagementKnownFinishKeepsOnlineRewatch(t *testing.T) {
 	assertRebuildKeeps(t, st)
 }
 
+func TestOfflineEngagementKnownThresholdKeepsInterveningResume(t *testing.T) {
+	for _, source := range []string{"online", "offline"} {
+		t.Run(source, func(t *testing.T) {
+			st := openSeeded(t)
+			start := time.Now().Add(-time.Hour)
+			threshold := offlineEvent("profile-default", "evt-threshold", 955, false, start)
+			if source == "online" {
+				onlineReport(t, st, threshold.Progress.DeviceID, 955, false, start)
+			} else {
+				replayOffline(t, st, threshold)
+			}
+			onlineReport(t, st, "device-tv", 200, false, start.Add(10*time.Second))
+			before := mustProgress(t, st, "profile-default")
+			if before.Watched || before.PlayCount != 1 || before.PositionSeconds != 200 {
+				t.Fatalf("intervening TV resume: %+v", before)
+			}
+			end := offlineEvent("profile-default", "evt-end", 1000, true, start.Add(45*time.Second))
+			if after := replayOffline(t, st, end, end); after != before {
+				t.Fatalf("known finish changed TV resume: %+v, want %+v", after, before)
+			}
+			assertRebuildKeeps(t, st)
+		})
+	}
+}
+
 func TestOfflineEngagementThresholdMarksWatched(t *testing.T) {
 	st := openSeeded(t)
 	out, err := st.ApplyOfflineEngagementEvent(context.Background(), offlineEvent("profile-default", "evt-1", 960, false, time.Now().Add(-time.Hour)))
