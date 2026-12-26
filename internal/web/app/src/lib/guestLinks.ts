@@ -24,8 +24,14 @@ export interface GuestLink {
 
 export type GuestLinkTarget = { mediaID: string } | { entityID: string };
 
-export const GUEST_PASSWORD_MIN = 8;
+const GUEST_PASSWORD_MIN = 8;
 export const GUEST_PASSWORD_MAX = 256;
+
+/** Measures a password the way the server does: at least 8 characters, at most 256 UTF-8 bytes. */
+export function checkGuestPassword(password: string): "ok" | "short" | "long" {
+  if ([...password].length < GUEST_PASSWORD_MIN) return "short";
+  return new TextEncoder().encode(password).length > GUEST_PASSWORD_MAX ? "long" : "ok";
+}
 
 export async function fetchGuestLinks(signal?: AbortSignal): Promise<GuestLink[]> {
   return (await getJSON<{ links: GuestLink[] }>("/api/guest-links", signal)).links ?? [];

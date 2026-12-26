@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, postJSON } from "@/lib/api";
@@ -66,6 +66,21 @@ describe("GuestLinkDialog", () => {
     expect(screen.getByRole("button", { name: "Create link" })).toBeDisabled();
     await userEvent.type(field, "3");
     expect(screen.getByRole("button", { name: "Create link" })).toBeEnabled();
+  });
+
+  it("measures the password the way the server does", async () => {
+    renderDialog();
+    const field = screen.getByLabelText("Password");
+    const create = screen.getByRole("button", { name: "Create link" });
+    fireEvent.change(field, { target: { value: "😀".repeat(7) } });
+    expect(create).toBeDisabled();
+    fireEvent.change(field, { target: { value: "😀".repeat(8) } });
+    expect(create).toBeEnabled();
+    fireEvent.change(field, { target: { value: "é".repeat(128) } });
+    expect(create).toBeEnabled();
+    fireEvent.change(field, { target: { value: "é".repeat(129) } });
+    expect(create).toBeDisabled();
+    expect(screen.getByText("This password is too long. Use a shorter one.")).toBeVisible();
   });
 
   it("shows the link and password once, each with its own copy button", async () => {

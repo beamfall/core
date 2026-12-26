@@ -63,10 +63,32 @@ function pageLink(): string {
   return /\/guest\/([\w-]+)\/?$/.exec(window.location.pathname)?.[1] ?? "";
 }
 
+// A server or proxy that stops answering must not leave the page waiting.
+// Working out how to play a title can take longer than the rest.
+const DEADLINE_MS = 30_000;
+const PLAYBACK_DEADLINE_MS = 60_000;
+
+// Joined by hand: AbortSignal.any is missing on phones a guest may still use.
+function withDeadline(signal: AbortSignal | undefined, ms: number): AbortSignal {
+  const deadline = AbortSignal.timeout(ms);
+  if (!signal) return deadline;
+  const joined = new AbortController();
+  for (const source of [signal, deadline]) {
+    if (source.aborted) joined.abort(source.reason);
+    source.addEventListener("abort", () => joined.abort(source.reason), { once: true });
+  }
+  return joined.signal;
+}
+
 async function send(
   path: string,
   token: string | null,
-  { body, signal, keepalive }: { body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {},
+  {
+    body,
+    signal,
+    keepalive,
+    deadlineMs = DEADLINE_MS,
+  }: { body?: unknown; signal?: AbortSignal; keepalive?: boolean; deadlineMs?: number } = {},
 ): Promise<Response> {
   const headers: Record<string, string> = { [LINK_HEADER]: pageLink() };
   if (token) headers[GUEST_HEADER] = token;
@@ -79,7 +101,7 @@ async function send(
       credentials: "omit",
       cache: "no-store",
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
+      signal: withDeadline(signal, deadlineMs),
       keepalive,
     });
   } catch (error) {
@@ -122,7 +144,13 @@ export async function fetchGuestPlaybackInfo<T = PlaybackInfo>(
   request: { mediaID: string; capabilityProfile: object } & PlaybackTrackChoice,
   signal?: AbortSignal,
 ): Promise<T> {
-  return json(await send("/api/guest/playback-info", token, { body: request, signal }));
+  return json(
+    await send("/api/guest/playback-info", token, {
+      body: request,
+      signal,
+      deadlineMs: PLAYBACK_DEADLINE_MS,
+    }),
+  );
 }
 
 /** Keeps (or, with `watching` false, gives up) this guest's viewer place. */

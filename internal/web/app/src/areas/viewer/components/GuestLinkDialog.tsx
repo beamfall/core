@@ -15,9 +15,9 @@ import { NativeSelect } from "@/components/ui/select";
 import { ApiError } from "@/lib/api";
 import { verifyAdminSession } from "@/lib/graphql";
 import {
+  checkGuestPassword,
   createGuestLink,
   GUEST_PASSWORD_MAX,
-  GUEST_PASSWORD_MIN,
   type GuestLinkReach,
   type GuestLinkTarget,
   generateGuestPassword,
@@ -118,7 +118,8 @@ export function GuestLinkDialog({
     }
   }
 
-  const valid = step === "unlock" ? adminPassword !== "" : password.length >= GUEST_PASSWORD_MIN;
+  const passwordCheck = checkGuestPassword(password);
+  const valid = step === "unlock" ? adminPassword !== "" : passwordCheck === "ok";
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
@@ -194,7 +195,11 @@ export function GuestLinkDialog({
                     onChange={(event) => setPassword(event.target.value)}
                   />
                   <p id={`${id}-hint`} className="m-0 text-sm text-muted-foreground">
-                    {t("guestLinkPasswordHint")}
+                    {t(
+                      passwordCheck === "long"
+                        ? "guestLinkPasswordTooLong"
+                        : "guestLinkPasswordHint",
+                    )}
                   </p>
                 </div>
                 <div className="flex flex-col gap-1">

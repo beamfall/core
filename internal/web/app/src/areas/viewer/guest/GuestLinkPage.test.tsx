@@ -118,6 +118,36 @@ afterEach(() => {
 });
 
 describe("GuestLinkPage password", () => {
+  it("opens on a browser without AbortSignal.any", async () => {
+    vi.spyOn(AbortSignal, "any").mockImplementation(() => {
+      throw new TypeError("AbortSignal.any is not a function");
+    });
+    renderPage();
+    await enterPassword();
+    expect(await screen.findByRole("button", { name: "Play" })).toBeVisible();
+  });
+
+  it("offers another try when the server stops answering", async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_path: string, init: RequestInit) =>
+          new Promise((_, reject) => {
+            init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      ),
+    );
+    renderPage();
+    await enterPassword();
+    expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+    act(() => deadline.abort());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open" })).toBeEnabled());
+    expect(screen.getByRole("alert")).toBeVisible();
+    timeout.mockRestore();
+  });
+
   it("shows only a password form and asks the server nothing", async () => {
     const { container } = renderPage();
     expect(screen.getByRole("heading", { name: "Enter the password" })).toBeVisible();
