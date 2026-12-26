@@ -138,16 +138,22 @@ func createToken(path string) (*os.File, error) {
 		return nil, ErrPrivateToken
 	}
 	attrs := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, &attrs, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.DELETE, 0, &attrs, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
 		return nil, ErrPrivateToken
 	}
-	f := os.NewFile(uintptr(handle), path)
+	return validateCreatedToken(handle, path)
+}
+
+// This handle comes exclusively from CREATE_NEW. Mark only this file for
+// deletion before closing it, never a new occupant of its former path.
+func validateCreatedToken(handle windows.Handle, path string) (*os.File, error) {
 	if !privateToken(handle) {
-		_ = f.Close()
-		return nil, ErrPrivateToken
+		remove := byte(1)
+		err := windows.SetFileInformationByHandle(handle, windows.FileDispositionInfo, &remove, 1)
+		return nil, errors.Join(ErrPrivateToken, err, windows.CloseHandle(handle))
 	}
-	return f, nil
+	return os.NewFile(uintptr(handle), path), nil
 }
 
 func ReadStreamKey(path string) ([]byte, error) {
