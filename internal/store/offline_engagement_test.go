@@ -1015,3 +1015,60 @@ func TestOfflineEngagementCombinePartsState(t *testing.T) {
 		assertRebuildKeeps(t, st)
 	})
 }
+
+// CORE-5144: a pre-upgrade non-rewatch watched progress report received while
+// the title is already watched adds no play and must not suppress a queued
+// offline rewatch replay at the same timestamp/window.
+func TestOfflineEngagementAlreadyWatchedOnlineReportDoesNotHideRewatch(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	base := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	firstFinish := base.Add(-time.Hour)
+	// First online finish transitions unwatched -> watched (play_count = 1).
+	onlineReport(t, st, "device-phone", 1000, true, firstFinish)
+	if got := mustProgress(t, st, "profile-default"); !got.Watched || got.PlayCount != 1 {
+		t.Fatalf("after first finish = %+v, want Watched=true PlayCount=1", got)
+	}
+	// Online end report for a rewatch received while already watched adds 0 plays.
+	onlineReport(t, st, "device-phone", 1000, true, base)
+	if got := mustProgress(t, st, "profile-default"); !got.Watched || got.PlayCount != 1 {
+		t.Fatalf("after already-watched report = %+v, want Watched=true PlayCount=1", got)
+	}
+	// Emulate pre-upgrade event by stripping uncountedFinish.
+	result, err := st.eventsW.ExecContext(ctx, `UPDATE engagement_event SET payload=json_remove(payload,'$.uncountedFinish') WHERE json_extract(payload,'$.uncountedFinish')=1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); n != 1 || err != nil {
+		t.Fatalf("legacy rows = %d, %v", n, err)
+	}
+	// Queued offline rewatch finish at the same timestamp must still count play #2.
+	outcome, err := st.ApplyOfflineEngagementEvent(ctx, offlineEvent("profile-default", "evt-rewatch", 1000, true, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !outcome.BecameWatched {
+		t.Fatalf("rewatch outcome = %+v, want BecameWatched=true", outcome)
+	}
+	got := mustProgress(t, st, "profile-default")
+	if got.PlayCount != 2 || !got.Watched || got.PositionSeconds != 0 {
+		t.Fatalf("after rewatch replay = %+v, want PlayCount=2 Watched=true PositionSeconds=0", got)
+	}
+	// The first counted online finish still suppresses a resend of play #1.
+	resend, err := st.ApplyOfflineEngagementEvent(ctx, offlineEvent("profile-default", "evt-first-resend", 1000, true, firstFinish))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resend.BecameWatched {
+		t.Fatalf("resend of first finish = %+v, want BecameWatched=false", resend)
+	}
+	// The rewatch finish itself now suppresses a resend under a new event ID.
+	rewatchResend, err := st.ApplyOfflineEngagementEvent(ctx, offlineEvent("profile-default", "evt-rewatch-resend", 1000, true, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rewatchResend.BecameWatched {
+		t.Fatalf("resend of rewatch finish = %+v, want BecameWatched=false", rewatchResend)
+	}
+	assertRebuildKeeps(t, st)
+}

@@ -257,11 +257,14 @@ func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProg
 		if err := json.Unmarshal(payload, &event); err != nil {
 			return false, err
 		}
+		wasWatched := hasRow && position.Watched
+		counted := false
 		switch event.Operation {
 		case playbackProjectionOperationMark:
 			if !event.Watched && !hasRow {
 				continue
 			}
+			counted = event.Watched && !wasWatched
 			hasRow = true
 			position.EventTimeMS = &event.UpdatedAtMS
 			position.Watched = event.Watched
@@ -276,12 +279,16 @@ func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProg
 				if position.EventTimeMS != nil && event.EventTimeMS != nil && *event.EventTimeMS < *position.EventTimeMS {
 					continue
 				}
+				counted = event.Watched && !wasWatched
 				position = event
 				hasRow = true
-			} else if event.EventTimeMS != nil && hasRow {
-				position = event
-				position.Watched = true
-				position.ChannelContext = false
+			} else {
+				counted = hasRow && event.Watched
+				if event.EventTimeMS != nil && hasRow {
+					position = event
+					position.Watched = true
+					position.ChannelContext = false
+				}
 			}
 		case playbackProjectionOperationImport:
 			hasRow = true
@@ -310,7 +317,7 @@ func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProg
 		default:
 			continue
 		}
-		if !event.Watched || event.UncountedFinish || event.Provenance != "" {
+		if !counted || event.UncountedFinish || event.Provenance != "" {
 			continue
 		}
 		if sameOfflineFinish(event, occurred, offline, progress, sentAt) {
