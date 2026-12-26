@@ -56,15 +56,9 @@ func storedNotificationTitle(kind store.NotificationKind) string {
 
 // notificationTitle renders a notification's title in the request locale.
 func notificationTitle(ctx context.Context, n store.Notification) string {
-	switch n.SenderKind {
-	case "device":
-		return l10n.Text(l10n.FromContext(ctx), l10n.NotificationDeviceTitle, l10n.Args{"title": n.Title})
-	case "service":
-		return l10n.Text(l10n.FromContext(ctx), l10n.NotificationServiceTitle, l10n.Args{"title": n.Title})
-	}
 	key, ok := notificationTitleKeys[n.Kind]
 	if !ok {
-		return n.Title
+		return l10n.NotificationSenderTitle(ctx, n.SenderKind, n.Title)
 	}
 	return l10n.Text(l10n.FromContext(ctx), key, nil)
 }

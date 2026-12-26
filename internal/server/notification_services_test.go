@@ -96,9 +96,10 @@ func TestNotificationServiceApprovalAndPublish(t *testing.T) {
 	}{{authorizeManager, 200}, {authorizeViewer, 404}} {
 		req := newJSONRequest(http.MethodGet, path, nil)
 		test.authorize(req)
+		req.Header.Set("Accept-Language", "de")
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
-		if rec.Code != test.want || (test.want == 200 && !strings.Contains(rec.Body.String(), "Job service")) {
+		if rec.Code != test.want || (test.want == 200 && !strings.Contains(rec.Body.String(), "Dienst · Job service · Job ready")) {
 			t.Fatal(rec.Code, rec.Body)
 		}
 	}

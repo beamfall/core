@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/l10n"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -60,7 +61,7 @@ func (s *Server) pushNotification(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, pushNotificationResponse{
 		ID:        n.ID,
 		Kind:      string(n.Kind),
-		Title:     n.Title,
+		Title:     l10n.NotificationSenderTitle(r.Context(), n.SenderKind, n.Title),
 		Body:      n.Body,
 		Ref:       n.Ref,
 		CreatedAt: n.CreatedAt.Format(time.RFC3339),

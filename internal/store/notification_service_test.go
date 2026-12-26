@@ -31,6 +31,10 @@ func TestNotificationServiceRechecksGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	got, ok, err := st.NotificationByID(ctx, note, grant.ProfileID, LibraryFilter{InboxDeviceID: "device-tv"})
+	if err != nil || !ok || got.SenderKind != "service" || got.Title != "Home · Home event" {
+		t.Fatalf("missing service attribution: %+v, err=%v", got, err)
+	}
 	if _, err = st.catalogW.ExecContext(ctx, `INSERT OR IGNORE INTO notification_push_work(notification_id,device_id,due_ms) VALUES (?,'device-tv',0)`, note); err != nil {
 		t.Fatal(err)
 	}
