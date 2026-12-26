@@ -1,0 +1,1062 @@
+#!/usr/bin/env python3
+"""Intake a new product feature into testing/features.yaml and Corvint Tasks.
+
+Infers applicable targets/surfaces from the feature area, validates all
+ADR-0237 surface-decision rules (matching cmd/featurecheck) before making any
+writes, appends the canonical entry to testing/features.yaml, and ensures one
+Corvint Tasks ticket per target (`server` first, with every non-server surface
+ticket depending on it).
+
+Shared conventions:
+  - Feature ID: lowercase kebab-case (^[a-z0-9]+(-[a-z0-9]+)*$)
+  - Requirement ref: feature:<id> in every ticket's requirementRefs
+  - Ensure key: feature:<id>:<target>
+  - Dependency wiring: non-server surface tickets depend on the server ticket
+    via [{"gateId": null, "obligation": "COMPLETED", "ticketId": "<full server id>"}]
+
+  script/feature-intake.py --id offline-downloads --area playback --summary "..."
+  script/feature-intake.py --id offline-downloads --area playback --summary "..." --apply
+  script/feature-intake.py --id offline-downloads --area playback --summary "..." --release 1.0 --add-to-release --apply
+"""
+import argparse
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+REGISTRY = ROOT / "testing" / "features.yaml"
+SERVER_TARGET = "server"
+PARKED = {"windows"}
+DEFAULT_ADR = ["0237"]
+OWNER_WEB_ONLY_DATE = "2026-11-18"
+MAX_REQUEST_ID_BYTES = 64
+MAX_TITLE_BYTES = 512
+
+FEATURE_ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+RELEASE_RE = re.compile(r"^\d+\.\d+(\.\d+)?$")
+OWNER_DECISION_RE = re.compile(r"\(owner \d{4}-\d{2}-\d{2}\)")
+TICKET_ID_RE = re.compile(r"([A-Z][A-Z0-9]*-\d+)$")
+FULL_TICKET_ID_RE = re.compile(r"ticket:[a-z0-9_-]+:[a-z0-9_-]+:[A-Z][A-Z0-9]*-\d+")
+
+DECISION_ORDER = ["unsupported", "tickets", "release", "distributions"]
+VALID_PRIORITIES = ("P0", "P1", "P2", "P3")
+CLOSED_STATUSES = ("COMPLETED", "CLOSED", "ARCHIVED", "CANCELLED")
+
+# Area default inference profiles.
+VIEWER_ALL_AREAS = frozenset({
+    "playback", "browse", "a11y", "ux", "assets", "transport", "plugin",
+    "auth", "reveal", "l10n", "privacy", "client", "photos",
+})
+MANAGER_SERVER_AREAS = frozenset({
+    "manage", "console", "ops", "backup", "workflow", "onboarding", "ingest",
+})
+WEB_ONLY_AREAS = frozenset({"marketing", "account"})
+MOBILE_ONLY_AREAS = frozenset({"photo-backup"})
+SERVER_ONLY_AREAS = frozenset({"api", "integration"})
+
+MANAGER_TARGETS = ("server", "web", "ipad", "macos", "windows")
+MOBILE_TARGETS = ("iphone", "androidmobile")
+
+SURFACE_NAMES = {
+    "server": "server",
+    "web": "web",
+    "tvos": "Apple TV",
+    "androidtv": "Android TV",
+    "iphone": "iPhone",
+    "ipad": "iPad",
+    "androidmobile": "Android phone",
+    "macos": "macOS",
+    "windows": "Windows",
+}
+
+YAML_SPECIAL_START = set("[]{}'\"#*&!|>%@`?,:-")
+
+
+def parse_registry_meta(registry_text):
+    """Read targets, fullParity, and existing feature IDs from features.yaml."""
+    targets_m = re.search(r"^targets:\s*\[([^\]]+)\]\s*$", registry_text, re.M)
+    if not targets_m:
+        raise ValueError("testing/features.yaml is missing top-level targets: [...]")
+    targets = [t.strip() for t in targets_m.group(1).split(",") if t.strip()]
+
+    parity_m = re.search(r"^fullParity:\s*\[([^\]]*)\]\s*$", registry_text, re.M)
+    if parity_m:
+        full_parity = [t.strip() for t in parity_m.group(1).split(",") if t.strip()]
+    else:
+        full_parity = []
+
+    existing_ids = set(re.findall(r"^  - id:\s*(\S+)\s*$", registry_text, re.M))
+    return targets, full_parity, existing_ids
+
+
+def compare_versions(a, b):
+    """Compare dotted version strings already validated by RELEASE_RE."""
+    left = [int(p) for p in a.split(".")]
+    right = [int(p) for p in b.split(".")]
+    length = max(len(left), len(right))
+    left.extend([0] * (length - len(left)))
+    right.extend([0] * (length - len(right)))
+    return (left > right) - (left < right)
+
+
+def split_csv(values):
+    """Split a list of possibly comma-separated CLI flag values."""
+    out = []
+    for raw in values or []:
+        for item in raw.split(","):
+            item = item.strip()
+            if item:
+                out.append(item)
+    return out
+
+
+def parse_excludes(raw_excludes):
+    """Parse repeatable TARGET=REASON entries, rejecting malformed or duplicate ones."""
+    excludes = {}
+    for entry in raw_excludes or []:
+        if "=" not in entry:
+            raise ValueError(f"--exclude must be TARGET=REASON, got {entry!r}")
+        target, reason = entry.split("=", 1)
+        target = target.strip()
+        reason = reason.strip()
+        if not target or not reason:
+            raise ValueError(f"--exclude must have non-empty TARGET and REASON, got {entry!r}")
+        if "\n" in reason or "\r" in reason:
+            raise ValueError(f"--exclude reason for {target!r} must be single-line")
+        if target in excludes:
+            raise ValueError(f"duplicate --exclude for target {target!r}")
+        excludes[target] = reason
+    return excludes
+
+
+def normalize_adrs(raw_adrs):
+    """Normalize ADR identifiers (e.g. 'ADR-0237' -> '0237')."""
+    if not raw_adrs:
+        return list(DEFAULT_ADR), True
+    out = []
+    seen = set()
+    for item in split_csv(raw_adrs):
+        val = re.sub(r"^(?:ADR|adr)-", "", item).strip()
+        if not val:
+            raise ValueError(f"invalid ADR value: {item!r}")
+        if val not in seen:
+            seen.add(val)
+            out.append(val)
+    if not out:
+        return list(DEFAULT_ADR), True
+    return out, False
+
+
+def humanize_id(feature_id):
+    words = feature_id.replace("-", " ").strip()
+    return words[:1].upper() + words[1:] if words else feature_id
+
+
+def truncate_utf8(text, max_bytes):
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore").rstrip()
+
+
+def ensure_key(feature_id, target):
+    return f"feature:{feature_id}:{target}"
+
+
+def requirement_ref(feature_id):
+    return f"feature:{feature_id}"
+
+
+def safe_request_id(base, suffix=""):
+    """Keep Corvint --request-id within MAX_REQUEST_ID_BYTES deterministically."""
+    raw = f"{base}{suffix}"
+    if len(raw.encode("utf-8")) <= MAX_REQUEST_ID_BYTES:
+        return raw
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    suffix_bytes = len(suffix.encode("utf-8"))
+    budget = MAX_REQUEST_ID_BYTES - 1 - len(digest) - suffix_bytes
+    prefix = truncate_utf8(base, max(1, budget)).rstrip(":-_")
+    return f"{prefix}-{digest}{suffix}"
+
+
+def milestone_for(target, release):
+    if target in PARKED or not release or compare_versions(release, "1.0") > 0:
+        return "post-1-0"
+    return "v1-0"
+
+
+def infer_targets(area, targets, full_parity):
+    """Infer default (applies_set, unsupported_dict, warnings) for an area."""
+    known = set(targets)
+    parity = set(full_parity)
+    warnings = []
+    unsupported = {}
+
+    if area in VIEWER_ALL_AREAS:
+        applies = set(targets)
+    elif area in MANAGER_SERVER_AREAS:
+        applies = {t for t in MANAGER_TARGETS if t in known}
+        for t in targets:
+            if t == SERVER_TARGET or t in applies:
+                continue
+            if t in parity:
+                # Never fabricate an owner decision for a fullParity surface here.
+                warnings.append(
+                    f"area {area!r} left full-parity surface {t!r} undecided; "
+                    f"pass --include {t} or --exclude '{t}=... (owner YYYY-MM-DD)'"
+                )
+            else:
+                unsupported[t] = f"Manager/console area ({area}); not a TV or phone viewer surface."
+    elif area in WEB_ONLY_AREAS:
+        applies = {"web"} if "web" in known else set()
+        for t in targets:
+            if t == SERVER_TARGET or t in applies:
+                continue
+            if t in parity:
+                unsupported[t] = (
+                    f"Web-only {area} feature the server does not serve; "
+                    f"full parity covers what the server supports (owner {OWNER_WEB_ONLY_DATE})."
+                )
+            else:
+                unsupported[t] = f"Web-only {area} feature; native clients have no equivalent surface."
+        if any(t in parity for t in unsupported):
+            warnings.append(
+                f"web-only area {area!r} cites owner {OWNER_WEB_ONLY_DATE} for fullParity exclusions; "
+                f"review if this feature adds server support"
+            )
+    elif area in MOBILE_ONLY_AREAS:
+        applies = {t for t in MOBILE_TARGETS if t in known}
+    elif area in SERVER_ONLY_AREAS:
+        applies = {SERVER_TARGET} if SERVER_TARGET in known else set()
+    else:
+        applies = ({SERVER_TARGET} if SERVER_TARGET in known else set()) | (known & parity)
+        warnings.append(
+            f"unrecognised area {area!r}: defaulted to server + fullParity targets "
+            f"({', '.join(t for t in targets if t in applies)}); review mobile/TV applicability"
+        )
+
+    return applies, unsupported, warnings
+
+
+def build_plan(
+    feature_id,
+    area,
+    summary,
+    title,
+    adrs,
+    release,
+    priority,
+    applies_override,
+    includes,
+    excludes,
+    add_to_release,
+    registry_text,
+):
+    """Validate inputs and compute the full intake plan without side effects."""
+    if not FEATURE_ID_RE.match(feature_id):
+        raise ValueError(
+            f"invalid feature id {feature_id!r}: must match {FEATURE_ID_RE.pattern}"
+        )
+    if not FEATURE_ID_RE.match(area):
+        raise ValueError(
+            f"invalid area {area!r}: must match {FEATURE_ID_RE.pattern}"
+        )
+    summary = (summary or "").strip()
+    if not summary:
+        raise ValueError("--summary must be non-empty")
+    if "\n" in summary or "\r" in summary:
+        raise ValueError("--summary must be single-line")
+    if title is not None:
+        title = title.strip()
+        if not title:
+            raise ValueError("--title must be non-empty when provided")
+        if "\n" in title or "\r" in title:
+            raise ValueError("--title must be single-line")
+    if priority not in VALID_PRIORITIES:
+        raise ValueError(f"invalid priority {priority!r}: want one of {', '.join(VALID_PRIORITIES)}")
+    if release is not None and not RELEASE_RE.match(release):
+        raise ValueError(f"invalid --release {release!r}: want X.Y or X.Y.Z")
+    if add_to_release and not release:
+        raise ValueError("--add-to-release requires --release VER")
+
+    targets, full_parity, existing_ids = parse_registry_meta(registry_text)
+    known = set(targets)
+    parity = set(full_parity)
+
+    if feature_id in existing_ids:
+        raise ValueError(f"duplicate feature id {feature_id!r}: already in testing/features.yaml")
+
+    norm_adrs, adr_defaulted = normalize_adrs(adrs)
+    applies_set, unsupported, warnings = infer_targets(area, targets, full_parity)
+    if adr_defaulted:
+        warnings.append(
+            f"--adr not provided; defaulted to {DEFAULT_ADR} (update if a feature ADR exists)"
+        )
+
+    explicit_applies = split_csv(applies_override)
+    explicit_includes = split_csv(includes)
+    explicit_excludes = parse_excludes(excludes)
+
+    for group_name, group in (
+        ("--applies", explicit_applies),
+        ("--include", explicit_includes),
+        ("--exclude", list(explicit_excludes)),
+    ):
+        for t in group:
+            if t not in known:
+                raise ValueError(
+                    f"unknown target {t!r} in {group_name}; valid targets: {', '.join(targets)}"
+                )
+
+    if SERVER_TARGET in explicit_excludes:
+        raise ValueError(
+            f"{SERVER_TARGET!r} is not a surface and cannot be placed in unsupported (--exclude)"
+        )
+
+    if explicit_applies:
+        applies_set = set(explicit_applies)
+        unsupported = {}
+        warnings = [w for w in warnings if "full-parity surface" not in w and "owner " not in w]
+
+    explicit_applies_set = set(explicit_applies)
+    explicit_includes_set = set(explicit_includes)
+    for t in explicit_includes:
+        if t in explicit_excludes:
+            raise ValueError(f"target {t!r} is specified in both --include and --exclude")
+        applies_set.add(t)
+        unsupported.pop(t, None)
+
+    for t, reason in explicit_excludes.items():
+        if t in explicit_applies_set or t in explicit_includes_set:
+            raise ValueError(f"target {t!r} is in both applies and unsupported (--exclude)")
+        if t in parity and not OWNER_DECISION_RE.search(reason):
+            raise ValueError(
+                f"unsupported {t!r} needs an owner decision: {t!r} is a full-parity surface, "
+                f"so the reason must carry (owner YYYY-MM-DD)"
+            )
+        applies_set.discard(t)
+        unsupported[t] = reason
+
+    # Final fail-closed consistency checks matching cmd/featurecheck.
+    if not applies_set:
+        raise ValueError("feature must apply to at least one target")
+    overlap = sorted(applies_set & set(unsupported))
+    if overlap:
+        raise ValueError(f"target(s) in both applies and unsupported: {', '.join(overlap)}")
+    if SERVER_TARGET in unsupported:
+        raise ValueError(f"{SERVER_TARGET!r} is not a surface and cannot be in unsupported")
+    for t, reason in unsupported.items():
+        if t not in known or t == SERVER_TARGET:
+            raise ValueError(f"invalid unsupported surface {t!r}")
+        if not reason:
+            raise ValueError(f"unsupported surface {t!r} has an empty reason")
+        if t in parity and not OWNER_DECISION_RE.search(reason):
+            raise ValueError(
+                f"unsupported {t!r} needs an owner decision: {t!r} is a full-parity surface, "
+                f"so the reason must carry (owner YYYY-MM-DD)"
+            )
+
+    ordered_applies = [t for t in targets if t in applies_set]
+    ordered_unsupported = {t: unsupported[t] for t in targets if t in unsupported}
+    surface_applies = [t for t in ordered_applies if t != SERVER_TARGET]
+
+    # Build release block (never includes server; parked surfaces skip release <= 1.0).
+    release_block = {}
+    if release:
+        for t in surface_applies:
+            if t in PARKED and compare_versions(release, "1.0") <= 0:
+                warnings.append(
+                    f"parked surface {t!r} omitted from release {release!r} block (milestone post-1-0)"
+                )
+                continue
+            release_block[t] = release
+
+    base_title = title if title else humanize_id(feature_id)
+    has_server = SERVER_TARGET in ordered_applies
+    server_key = ensure_key(feature_id, SERVER_TARGET) if has_server else None
+    req_ref = requirement_ref(feature_id)
+
+    ticket_plans = []
+    # Create/ensure server first, then non-server surfaces in registry order.
+    ordered_ticket_targets = ([SERVER_TARGET] if has_server else []) + surface_applies
+    for target in ordered_ticket_targets:
+        key = ensure_key(feature_id, target)
+        ms = milestone_for(target, release)
+        labels = sorted({"feature-intake", "surface-ledger", area, target})
+        deps = [server_key] if (has_server and target != SERVER_TARGET) else []
+        ticket_plans.append({
+            "target": target,
+            "key": key,
+            "milestone": ms,
+            "labels": labels,
+            "requirementRefs": [req_ref],
+            "dependsOnKeys": deps,
+        })
+
+    return {
+        "feature": {
+            "id": feature_id,
+            "area": area,
+            "title": base_title,
+            "summary": summary,
+            "adr": norm_adrs,
+            "priority": priority,
+            "release": release,
+            "status": "planned",
+            "applies": ordered_applies,
+            "unsupported": ordered_unsupported,
+            "releaseBlock": release_block,
+            "requirementRef": req_ref,
+        },
+        "targets": targets,
+        "fullParity": full_parity,
+        "addToRelease": bool(add_to_release and release),
+        "warnings": warnings,
+        "tickets": ticket_plans,
+    }
+
+
+def yaml_scalar(value):
+    """Format a single-line YAML scalar safe for both featurecheck and PyYAML."""
+    if not value:
+        return '""'
+    needs_quote = (
+        value[0] in YAML_SPECIAL_START
+        or ": " in value
+        or value.endswith(":")
+        or " #" in value
+        or value.startswith("#")
+        or value != value.strip()
+        or value.lower() in ("true", "false", "null", "yes", "no", "on", "off")
+    )
+    if needs_quote:
+        return json.dumps(value, ensure_ascii=False)
+    return value
+
+
+def format_feature_yaml(feature, targets, tickets=None):
+    """Format one canonical testing/features.yaml entry matching DECISION_ORDER."""
+    order = {t: n for n, t in enumerate(targets)}
+    adr_list = ", ".join(json.dumps(a) for a in feature["adr"])
+    applies_list = ", ".join(feature["applies"])
+    lines = [
+        f"  - id: {feature['id']}",
+        f"    area: {feature['area']}",
+        f"    summary: {yaml_scalar(feature['summary'])}",
+        f"    adr: [{adr_list}]",
+        f"    applies: [{applies_list}]",
+        f"    status: {feature['status']}",
+    ]
+    blocks = {
+        "unsupported": feature.get("unsupported") or {},
+        "tickets": {k: v for k, v in (tickets or {}).items() if k != SERVER_TARGET},
+        "release": {k: v for k, v in (feature.get("releaseBlock") or {}).items() if k != SERVER_TARGET},
+    }
+    for name in DECISION_ORDER:
+        entries = blocks.get(name)
+        if not entries:
+            continue
+        lines.append(f"    {name}:")
+        for surface in sorted(entries, key=lambda s: order.get(s, 99)):
+            val = entries[surface]
+            if name == "release":
+                lines.append(f"      {surface}: {json.dumps(val)}")
+            elif name == "tickets":
+                lines.append(f"      {surface}: {val}")
+            else:
+                lines.append(f"      {surface}: {yaml_scalar(val)}")
+    return "\n".join(lines)
+
+
+def append_feature_entry(registry_text, entry_yaml):
+    """Insert entry_yaml after the last feature and before trailing comments."""
+    lines = registry_text.split("\n")
+    # Strip trailing empty lines for scanning, then restore a single trailing newline.
+    end = len(lines)
+    while end > 0 and lines[end - 1].strip() == "":
+        end -= 1
+
+    # Walk backwards over trailing comment block (e.g. `# Evidence — ...`).
+    insert_at = end
+    while insert_at > 0 and (lines[insert_at - 1].lstrip().startswith("#") or lines[insert_at - 1].strip() == ""):
+        insert_at -= 1
+
+    head = lines[:insert_at]
+    tail = lines[insert_at:end]
+    # Trim blank lines between head and insertion point so spacing stays canonical.
+    while head and head[-1].strip() == "":
+        head.pop()
+    while tail and tail[0].strip() == "":
+        tail.pop(0)
+
+    out = head + entry_yaml.split("\n")
+    if tail:
+        out.append("")
+        out.extend(tail)
+    return "\n".join(out) + "\n"
+
+
+def record_tickets(registry_text, assignments, targets):
+    """Add `surface: ticket` lines to each feature's tickets: block.
+
+    Preserves DECISION_ORDER (`unsupported`, `tickets`, `release`, `distributions`).
+    Never emits `server` and never overwrites an existing ticket assignment.
+    """
+    lines = registry_text.split("\n")
+    out, i = [], 0
+    order = {t: n for n, t in enumerate(targets)}
+    while i < len(lines):
+        m = re.match(r"^  - id: (\S+)$", lines[i])
+        if not m or m.group(1) not in assignments:
+            out.append(lines[i])
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and lines[j].startswith("    "):
+            j += 1
+        surface_adds = {s: t for s, t in assignments[m.group(1)].items() if s != SERVER_TARGET}
+        if surface_adds:
+            out.extend(_with_tickets(lines[i:j], surface_adds, order))
+        else:
+            out.extend(lines[i:j])
+        i = j
+    return "\n".join(out)
+
+
+def _with_tickets(feature_lines, adds, order):
+    blocks, start = {}, None
+    for n, line in enumerate(feature_lines):
+        m = re.match(r"^    ([a-z]+):\s*$", line)
+        if m and m.group(1) in DECISION_ORDER:
+            start = m.group(1)
+            blocks[start] = [n, n + 1]
+        elif start and line.startswith("      "):
+            blocks[start][1] = n + 1
+        else:
+            start = None
+    entries = {}
+    if "tickets" in blocks:
+        s, e = blocks["tickets"]
+        for line in feature_lines[s + 1:e]:
+            surface, _, value = line.strip().partition(":")
+            if surface != SERVER_TARGET:
+                entries[surface] = value.strip()
+    for surface, ticket in adds.items():
+        if surface != SERVER_TARGET:
+            entries.setdefault(surface, ticket)
+    block = ["    tickets:"] + [
+        f"      {s}: {entries[s]}" for s in sorted(entries, key=lambda s: order.get(s, 99))
+    ]
+    if "tickets" in blocks:
+        s, e = blocks["tickets"]
+        return feature_lines[:s] + block + feature_lines[e:]
+    if "unsupported" in blocks:
+        at = blocks["unsupported"][1]
+    else:
+        later = [blocks[b][0] for b in ("release", "distributions") if b in blocks]
+        at = min(later) if later else len(feature_lines)
+    return feature_lines[:at] + block + feature_lines[at:]
+
+
+def short_id(ticket_id):
+    m = TICKET_ID_RE.search(ticket_id or "")
+    if not m:
+        raise ValueError(f"not a ticket id: {ticket_id!r}")
+    return m.group(1)
+
+
+def extract_ticket_ids(result):
+    """Return (full_ticket_id, short_ticket_id) from a Corvint ticket result."""
+    item = (result.get("items") or [{}])[0]
+    ticket_id = item.get("ticketId") or (item.get("ticket") or {}).get("ticketId")
+    if not ticket_id:
+        match = FULL_TICKET_ID_RE.search(json.dumps(item))
+        ticket_id = match.group(0) if match else None
+    if not ticket_id:
+        raise ValueError(f"could not find ticketId in response: {result!r}")
+    return ticket_id, short_id(ticket_id)
+
+
+def duplicate_matches(result):
+    """Ticket ids a DUPLICATE_ID refusal names."""
+    text = json.dumps(result)
+    full_ids = set(FULL_TICKET_ID_RE.findall(text))
+    full_short_ids = {short_id(fid) for fid in full_ids}
+    bare_ids = set(
+        re.findall(r"\b[A-Z][A-Z0-9]*-\d{3,}\b", " ".join(result.get("warnings") or []))
+    )
+    return sorted(full_ids | (bare_ids - full_short_ids))
+
+
+def is_unknown_ensure(result):
+    """Return True when the installed corvint-tasks lacks `ticket ensure`."""
+    if result.get("outcome") == "OK":
+        return False
+    codes = set(result.get("codes") or [])
+    warnings = " ".join(str(w) for w in (result.get("warnings") or [])).lower()
+    return (
+        "UNSUPPORTED" in codes
+        or "unknown ticket verb" in warnings
+        or "unknown command" in warnings
+        or "unknown flag" in warnings
+        or ("ensure" in warnings and "unknown" in warnings)
+        or ("--key" in warnings and "unknown" in warnings)
+    )
+
+
+def ticket_payload(feature, ticket_plan, server_full_id=None):
+    """Build a canonical Corvint Tasks CREATE/ensure payload for one target."""
+    target = ticket_plan["target"]
+    name = SURFACE_NAMES.get(target, target)
+    key = ticket_plan["key"]
+    fid = feature["id"]
+    area = feature["area"]
+    adr_text = ", ".join(f"ADR-{a}" for a in feature["adr"])
+
+    if target == SERVER_TARGET:
+        title = truncate_utf8(f"{feature['title']} (server)", MAX_TITLE_BYTES)
+        acceptance = [
+            f"Server enforcement/logic for `{fid}` is implemented and passes focused Go tests.",
+            f"A Go test under `internal/` carries a `// feature:{fid}` marker.",
+        ]
+        body_lines = [
+            f"Ledger key: {key}",
+            "",
+            f"Server implementation ticket for feature `{fid}` (area `{area}`, {adr_text}).",
+            f"Summary: {feature['summary']}",
+            "",
+            "Filed by `script/feature-intake.py`. Add a `// feature:" + fid + "` marker "
+            "to the Go test that proves this feature on `server`.",
+        ]
+        dependencies = []
+    else:
+        title = truncate_utf8(f"{feature['title']} ({name})", MAX_TITLE_BYTES)
+        acceptance = [
+            f"`{fid}` is implemented on {name} (`{target}`) and proven by a test carrying "
+            f"`feature:{fid}` attributable to `{target}`.",
+            f"`go run ./cmd/featurecheck` reports `{fid} @ {target}` as proven.",
+        ]
+        body_lines = [
+            f"Ledger key: {key}",
+            "",
+            f"{name} (`{target}`) ticket for feature `{fid}` (area `{area}`, {adr_text}).",
+            f"Summary: {feature['summary']}",
+            "",
+            "Filed by `script/feature-intake.py`. Scope the test marker as "
+            f"`feature:{fid}@{target}` when the test lives in a shared multi-surface repo.",
+        ]
+        if server_full_id:
+            body_lines.append(f"Depends on server ticket: {server_full_id}")
+            dependencies = [{"gateId": None, "obligation": "COMPLETED", "ticketId": server_full_id}]
+        else:
+            dependencies = []
+
+    if feature.get("release"):
+        body_lines.append(f"Target release: {feature['release']}")
+
+    return {
+        "acceptanceCriteria": acceptance,
+        "body": "\n".join(body_lines),
+        "capabilities": [],
+        "dependencies": dependencies,
+        "dueDate": None,
+        "effects": {
+            "coverage": "INCOMPLETE",
+            "externalUnbounded": False,
+            "resources": [],
+            "touchPaths": [],
+        },
+        "estimateMinutes": None,
+        "executionClass": "AUTONOMOUS",
+        "kind": "FEATURE",
+        "labels": sorted(set(ticket_plan["labels"])),
+        "milestone": ticket_plan["milestone"],
+        "order": "0",
+        "owner": None,
+        "priority": feature["priority"],
+        "requiredGates": [],
+        "requirementRefs": sorted(set(ticket_plan["requirementRefs"])),
+        "source": {
+            "kind": "NATIVE",
+            "sourceItemId": None,
+            "sourceQueueId": "queue:core:main",
+            "sourceRevisionSha256": None,
+        },
+        "supersededBy": None,
+        "supersedes": None,
+        "title": title,
+    }
+
+
+class Tasks:
+    """Thin corvint-tasks client; `run` is replaceable in tests."""
+
+    def __init__(self, tasks_dir, binary="corvint-tasks"):
+        self.tasks_dir, self.binary = tasks_dir, binary
+
+    def run(self, args, stdin=None, attempts=6):
+        for attempt in range(attempts):
+            proc = subprocess.run(
+                [self.binary, *args],
+                cwd=self.tasks_dir,
+                input=stdin,
+                capture_output=True,
+                text=True,
+            )
+            try:
+                res = json.loads(proc.stdout)
+            except json.JSONDecodeError:
+                raise RuntimeError(
+                    f"corvint-tasks {' '.join(args[:2])}: "
+                    f"{proc.stderr.strip() or proc.stdout[:400]}"
+                )
+            if not res.get("retryable") or attempt == attempts - 1:
+                return res
+            time.sleep(10)
+
+    def ensure(self, key, payload):
+        return self.run(
+            ["ticket", "ensure", "--key", key, "--payload-stdin"],
+            stdin=json.dumps(payload),
+        )
+
+    def tickets_with_key(self, key):
+        """Return [(ticketId, status)] whose body carries `Ledger key: <key>` exactly."""
+        res = self.run([
+            "ticket", "search",
+            "--label", "surface-ledger",
+            "--text", key,
+            "--limit", "all",
+            "--fields", "ticketId,status,record.body",
+        ])
+        if res.get("outcome") != "OK":
+            raise RuntimeError(f"ticket search {key}: {res.get('warnings')}")
+        marker = f"Ledger key: {key}"
+        found = []
+        for item in res.get("items", []):
+            body = (item.get("record") or {}).get("body") or ""
+            if marker in body.splitlines():
+                found.append((item["ticketId"], item.get("status")))
+        return found
+
+    def is_intake_ticket(self, ticket_id):
+        res = self.run(["ticket", "show", ticket_id])
+        items = res.get("items") or [{}]
+        body = ((items[0].get("record") or {}).get("body")) or ""
+        return any(line.startswith("Ledger key: feature:") for line in body.splitlines())
+
+    def create(self, request_id, payload, not_duplicate_of=()):
+        args = ["ticket", "create", "--request-id", request_id, "--payload-stdin"]
+        for t in not_duplicate_of:
+            args += ["--not-duplicate-of", t]
+        return self.run(args, stdin=json.dumps(payload))
+
+    def release_show(self, release):
+        return self.run(["release", "show", release])
+
+    def release_membership_add(self, request_id, release, expected_revision, ticket_ids):
+        args = [
+            "release", "membership",
+            "--request-id", request_id,
+            "--target", release,
+            "--expected-revision", str(expected_revision),
+        ]
+        for tid in ticket_ids:
+            args += ["--add", tid]
+        return self.run(args)
+
+
+def ensure_one_ticket(tasks, key, payload, log):
+    """Ensure one ticket, preferring `ticket ensure` with idempotent create fallback.
+
+    Returns dict `{fullTicketId, shortId, method, reused}` or `None` if held.
+    """
+    res = tasks.ensure(key, payload)
+    if res.get("outcome") == "OK":
+        full_id, sid = extract_ticket_ids(res)
+        reused = bool(res.get("replayed") or (res.get("items") or [{}])[0].get("reused"))
+        return {"fullTicketId": full_id, "shortId": sid, "method": "ensure", "reused": reused}
+
+    if not is_unknown_ensure(res):
+        raise RuntimeError(f"ticket ensure {key}: {res.get('codes')} {res.get('warnings')}")
+
+    # Fallback: parity-gap-tickets.py idempotent search + ticket create pattern.
+    existing = tasks.tickets_with_key(key)
+    open_ids = [t for t, status in existing if status not in CLOSED_STATUSES]
+    if open_ids:
+        chosen = sorted(open_ids)[0]
+        return {
+            "fullTicketId": chosen,
+            "shortId": short_id(chosen),
+            "method": "create-fallback",
+            "reused": True,
+        }
+
+    suffix = "" if not existing else f"-r{len(existing) + 1}"
+    req_id = safe_request_id(key, suffix)
+    create_res = tasks.create(req_id, payload)
+    if create_res.get("outcome") != "OK" and "DUPLICATE_ID" in (create_res.get("codes") or []):
+        matches = duplicate_matches(create_res)
+        own = [m for m in matches if tasks.is_intake_ticket(m)]
+        others = [m for m in matches if m not in own]
+        if others or not own:
+            log(
+                f"HOLD {key}: duplicate check names {', '.join(matches) or '(no ids)'}; "
+                f"map the cells manually or file with --not-duplicate-of"
+            )
+            return None
+        create_res = tasks.create(req_id, payload, not_duplicate_of=own)
+    if create_res.get("outcome") != "OK":
+        raise RuntimeError(
+            f"ticket create {key}: {create_res.get('codes')} {create_res.get('warnings')}"
+        )
+    full_id, sid = extract_ticket_ids(create_res)
+    return {
+        "fullTicketId": full_id,
+        "shortId": sid,
+        "method": "create-fallback",
+        "reused": bool(create_res.get("replayed")),
+    }
+
+
+def extract_release_revision(result):
+    items = result.get("items") or []
+    if not items:
+        return None
+    item = items[0]
+    for candidate in (item, item.get("record") or {}, item.get("release") or {}):
+        if isinstance(candidate, dict) and candidate.get("revision") is not None:
+            return candidate["revision"]
+    return None
+
+
+def add_tickets_to_release(tasks, feature_id, release, ticket_ids):
+    """Add non-server surface tickets to a Corvint Tasks release."""
+    if not ticket_ids:
+        return {"skipped": True, "reason": "no non-server release tickets to add"}
+    show_res = tasks.release_show(release)
+    if show_res.get("outcome") != "OK":
+        raise RuntimeError(f"release show {release}: {show_res.get('codes')} {show_res.get('warnings')}")
+    revision = extract_release_revision(show_res)
+    if revision is None:
+        raise RuntimeError(f"release show {release}: missing revision in response")
+    req_id = safe_request_id(f"feature-release:{feature_id}:{release}")
+    res = tasks.release_membership_add(req_id, release, revision, ticket_ids)
+    if res.get("outcome") != "OK":
+        raise RuntimeError(
+            f"release membership {release}: {res.get('codes')} {res.get('warnings')}"
+        )
+    return {
+        "target": release,
+        "expectedRevision": revision,
+        "added": list(ticket_ids),
+        "outcome": res.get("outcome"),
+    }
+
+
+def apply_plan(plan, registry_path, tasks, log):
+    """Execute the validated plan: append YAML, ensure tickets, record tickets, release membership."""
+    feature = plan["feature"]
+    fid = feature["id"]
+    targets = plan["targets"]
+
+    # Step 1: Append entry to testing/features.yaml.
+    registry_text = registry_path.read_text()
+    entry_yaml = format_feature_yaml(feature, targets)
+    registry_path.write_text(append_feature_entry(registry_text, entry_yaml))
+
+    # Step 2: Ensure server ticket first, then non-server surfaces wired to it.
+    server_full_id = None
+    surface_assignments = {}
+    held = []
+    results = []
+    error = None
+
+    try:
+        for tplan in plan["tickets"]:
+            target = tplan["target"]
+            dep_server = server_full_id if target != SERVER_TARGET else None
+            payload = ticket_payload(feature, tplan, server_full_id=dep_server)
+            ensured = ensure_one_ticket(tasks, tplan["key"], payload, log)
+            if ensured is None:
+                held.append(tplan["key"])
+                results.append({**tplan, "status": "held", "dependencies": payload["dependencies"]})
+                if target == SERVER_TARGET:
+                    # Do not wire surface tickets when the server ticket is held.
+                    break
+                continue
+            results.append({
+                **tplan,
+                "status": "reused" if ensured["reused"] else "created",
+                "method": ensured["method"],
+                "ticketId": ensured["shortId"],
+                "fullTicketId": ensured["fullTicketId"],
+                "dependencies": payload["dependencies"],
+            })
+            if target == SERVER_TARGET:
+                server_full_id = ensured["fullTicketId"]
+            else:
+                surface_assignments[target] = ensured["shortId"]
+    except Exception as exc:
+        error = exc
+    finally:
+        # Step 3: Write tickets: block for all ensured non-server surfaces.
+        if surface_assignments:
+            current_text = registry_path.read_text()
+            registry_path.write_text(
+                record_tickets(current_text, {fid: surface_assignments}, targets)
+            )
+
+    if error is not None:
+        raise error
+
+    # Step 4: Optionally add non-server release tickets to Corvint release membership.
+    release_membership = None
+    if plan["addToRelease"] and feature.get("release"):
+        release_surfaces = set(feature.get("releaseBlock") or {})
+        to_add = [
+            r["fullTicketId"]
+            for r in results
+            if r.get("status") in ("created", "reused")
+            and r["target"] != SERVER_TARGET
+            and r["target"] in release_surfaces
+        ]
+        release_membership = add_tickets_to_release(tasks, fid, feature["release"], to_add)
+
+    return {
+        "mode": "apply",
+        "feature": feature,
+        "warnings": plan["warnings"],
+        "tickets": results,
+        "held": held,
+        "releaseMembership": release_membership,
+        "yaml": format_feature_yaml(feature, targets, tickets=surface_assignments),
+    }
+
+
+def print_dry_run(plan):
+    f = plan["feature"]
+    print(f"DRY RUN — feature intake: {f['id']}")
+    print(f"  area:           {f['area']}")
+    print(f"  title:          {f['title']}")
+    print(f"  summary:        {f['summary']}")
+    print(f"  adr:            {', '.join(f['adr'])}")
+    print(f"  priority:       {f['priority']}")
+    print(f"  release:        {f['release'] or '(none)'}")
+    print(f"  requirementRef: {f['requirementRef']}")
+    print(f"  addToRelease:   {'yes' if plan['addToRelease'] else 'no'}")
+    if plan["warnings"]:
+        print("\nWARNINGS:")
+        for w in plan["warnings"]:
+            print(f"  ! {w}")
+    print("\nTARGET MATRIX:")
+    ticket_by_target = {t["target"]: t for t in plan["tickets"]}
+    for t in plan["targets"]:
+        if t in ticket_by_target:
+            tp = ticket_by_target[t]
+            dep = f" depends={tp['dependsOnKeys'][0]}" if tp["dependsOnKeys"] else ""
+            print(f"  {t:14s} applies      milestone={tp['milestone']:8s} key={tp['key']}{dep}")
+        elif t in f["unsupported"]:
+            print(f"  {t:14s} unsupported  {f['unsupported'][t]}")
+        else:
+            print(f"  {t:14s} undecided")
+    print("\nPLANNED YAML ENTRY (testing/features.yaml):")
+    print(format_feature_yaml(f, plan["targets"]))
+    print("\nRe-run with --apply to write testing/features.yaml and ensure tickets.")
+
+
+def print_apply_summary(result):
+    f = result["feature"]
+    print(f"APPLIED — feature intake: {f['id']}")
+    for w in result["warnings"]:
+        print(f"  ! {w}")
+    for t in result["tickets"]:
+        if t["status"] == "held":
+            print(f"  HOLD {t['key']}")
+        else:
+            dep = f" (depends on {t['dependencies'][0]['ticketId']})" if t.get("dependencies") else ""
+            print(f"  {t['key']} -> {t['ticketId']} [{t['status']}, {t['method']}]{dep}")
+    rm = result.get("releaseMembership")
+    if rm:
+        if rm.get("skipped"):
+            print(f"  release membership: skipped ({rm['reason']})")
+        else:
+            print(f"  release {rm['target']}: added {len(rm['added'])} ticket(s)")
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--id", required=True, dest="feature_id", help="feature id (lowercase kebab-case)")
+    ap.add_argument("--area", required=True, help="feature area (e.g. playback, manage, api)")
+    ap.add_argument("--summary", required=True, help="single-line feature summary")
+    ap.add_argument("--title", help="optional ticket title base (defaults to humanized id)")
+    ap.add_argument("--adr", action="append", help="ADR number(s), comma-separated or repeatable")
+    ap.add_argument("--release", help="target release version X.Y or X.Y.Z")
+    ap.add_argument("--priority", default="P2", choices=VALID_PRIORITIES, help="ticket priority (default: P2)")
+    ap.add_argument("--applies", action="append", help="override inferred targets (comma-separated)")
+    ap.add_argument("--include", action="append", help="add target(s) to inferred list (repeatable)")
+    ap.add_argument("--exclude", action="append", help="exclude target as TARGET=REASON (repeatable)")
+    ap.add_argument("--add-to-release", action="store_true", help="add created surface tickets to release membership")
+    ap.add_argument("--apply", action="store_true", help="edit features.yaml and ensure tickets (default: dry run)")
+    ap.add_argument("--json", action="store_true", dest="json_out", help="emit JSON plan/result on stdout")
+    ap.add_argument("--tasks-dir", default=str(ROOT), help="directory corvint-tasks runs in (holds .taskman)")
+    return ap.parse_args(argv)
+
+
+def main(argv=None, tasks=None):
+    args = parse_args(argv)
+    registry_path = REGISTRY
+    try:
+        registry_text = registry_path.read_text()
+        plan = build_plan(
+            feature_id=args.feature_id,
+            area=args.area,
+            summary=args.summary,
+            title=args.title,
+            adrs=args.adr,
+            release=args.release,
+            priority=args.priority,
+            applies_override=args.applies,
+            includes=args.include,
+            excludes=args.exclude,
+            add_to_release=args.add_to_release,
+            registry_text=registry_text,
+        )
+    except ValueError as exc:
+        if args.json_out:
+            print(json.dumps({"error": str(exc)}, indent=2))
+        else:
+            print(f"feature-intake: {exc}", file=sys.stderr)
+        return 2
+
+    if not args.apply:
+        if args.json_out:
+            out = {
+                "mode": "dry-run",
+                "feature": plan["feature"],
+                "warnings": plan["warnings"],
+                "tickets": plan["tickets"],
+                "addToRelease": plan["addToRelease"],
+                "yaml": format_feature_yaml(plan["feature"], plan["targets"]),
+            }
+            print(json.dumps(out, indent=2))
+        else:
+            print_dry_run(plan)
+        return 0
+
+    log = (lambda msg: print(msg, file=sys.stderr)) if args.json_out else print
+    client = tasks if tasks is not None else Tasks(args.tasks_dir)
+    result = apply_plan(plan, registry_path, client, log)
+    if args.json_out:
+        print(json.dumps(result, indent=2))
+    else:
+        print_apply_summary(result)
+    return 1 if result["held"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

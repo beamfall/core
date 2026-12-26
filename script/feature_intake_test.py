@@ -1,0 +1,478 @@
+#!/usr/bin/env python3
+"""Focused tests for script/feature-intake.py. No live store access."""
+import importlib.util
+import io
+import json
+import pathlib
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+SCRIPT = pathlib.Path(__file__).resolve().parent / "feature-intake.py"
+spec = importlib.util.spec_from_file_location("feature_intake", SCRIPT)
+fi = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fi)
+
+REGISTRY = """\
+# Beamfall feature-coverage registry
+
+schemaVersion: 1
+
+targets: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
+
+fullParity: [web, macos, windows]
+
+features:
+  - id: existing-feature
+    area: playback
+    summary: Existing playback feature.
+    adr: ["0001"]
+    applies: [server, web]
+    status: planned
+
+# Evidence — GATE-TEST (2026-08-21)
+# Command: make coverage-ratchet
+"""
+
+
+class FakeTasks:
+    """In-memory mock of fi.Tasks covering ensure, create fallback, and release membership."""
+
+    def __init__(
+        self,
+        supports_ensure=True,
+        existing=None,
+        dupes=None,
+        intake_tickets=(),
+        release_revision=3,
+    ):
+        self.supports_ensure = supports_ensure
+        self.existing = dict(existing or {})
+        self.dupes = list(dupes or [])
+        self.intake_tickets = set(intake_tickets)
+        self.release_revision = release_revision
+        self.ensures = []
+        self.creates = []
+        self.release_shows = []
+        self.release_adds = []
+        self._by_key = {}
+        self._seq = 9000
+
+    def _next_id(self):
+        self._seq += 1
+        return f"ticket:core:main:CORE-{self._seq}"
+
+    def ensure(self, key, payload):
+        self.ensures.append((key, payload))
+        if not self.supports_ensure:
+            return {
+                "codes": ["MALFORMED"],
+                "outcome": "ERROR",
+                "warnings": ["unknown ticket verb `ensure`; run `corvint-tasks help`"],
+            }
+        reused = key in self._by_key
+        if not reused:
+            self._by_key[key] = self._next_id()
+        return {
+            "outcome": "OK",
+            "replayed": reused,
+            "items": [{"ticketId": self._by_key[key], "reused": reused}],
+        }
+
+    def tickets_with_key(self, key):
+        if key in self.existing:
+            return self.existing[key]
+        if key in self._by_key:
+            return [(self._by_key[key], "OPEN")]
+        return []
+
+    def is_intake_ticket(self, ticket_id):
+        return ticket_id in self.intake_tickets
+
+    def create(self, request_id, payload, not_duplicate_of=()):
+        self.creates.append((request_id, payload, tuple(not_duplicate_of)))
+        if self.dupes and not not_duplicate_of:
+            return {
+                "outcome": "ERROR",
+                "codes": ["DUPLICATE_ID"],
+                "warnings": [f"DUPLICATE_ID: similar to {', '.join(self.dupes)}"],
+            }
+        tid = self._next_id()
+        for line in payload["body"].splitlines():
+            if line.startswith("Ledger key: "):
+                key = line.split("Ledger key: ", 1)[1].strip()
+                self._by_key[key] = tid
+                self.existing[key] = [(tid, "OPEN")]
+                break
+        return {"outcome": "OK", "items": [{"ticketId": tid}]}
+
+    def release_show(self, release):
+        self.release_shows.append(release)
+        return {"outcome": "OK", "items": [{"release": {"name": release, "revision": self.release_revision}}]}
+
+    def release_membership_add(self, request_id, release, expected_revision, ticket_ids):
+        self.release_adds.append((request_id, release, expected_revision, list(ticket_ids)))
+        return {"outcome": "OK", "items": []}
+
+
+class InferenceTest(unittest.TestCase):
+    def plan(self, **kw):
+        defaults = dict(
+            feature_id="offline-downloads",
+            area="playback",
+            summary="Offline media downloads.",
+            title=None,
+            adrs=["0240"],
+            release=None,
+            priority="P2",
+            applies_override=None,
+            includes=None,
+            excludes=None,
+            add_to_release=False,
+            registry_text=REGISTRY,
+        )
+        defaults.update(kw)
+        return fi.build_plan(**defaults)
+
+    def test_viewer_area_applies_all_targets(self):
+        for area in ("playback", "browse", "a11y", "ux", "assets", "transport",
+                     "plugin", "auth", "reveal", "l10n", "privacy", "client", "photos"):
+            p = self.plan(area=area)
+            self.assertEqual(
+                p["feature"]["applies"],
+                ["server", "web", "tvos", "androidtv", "iphone", "ipad", "androidmobile", "macos", "windows"],
+                area,
+            )
+            self.assertEqual(p["feature"]["unsupported"], {})
+
+    def test_manager_area_excludes_tv_and_phone(self):
+        for area in ("manage", "console", "ops", "backup", "workflow", "onboarding", "ingest"):
+            p = self.plan(area=area)
+            self.assertEqual(p["feature"]["applies"], ["server", "web", "ipad", "macos", "windows"], area)
+            self.assertEqual(
+                sorted(p["feature"]["unsupported"]),
+                ["androidmobile", "androidtv", "iphone", "tvos"],
+                area,
+            )
+
+    def test_web_only_area_cites_owner_decision_for_full_parity(self):
+        for area in ("marketing", "account"):
+            p = self.plan(area=area)
+            self.assertEqual(p["feature"]["applies"], ["web"], area)
+            self.assertIn("(owner 2026-11-18)", p["feature"]["unsupported"]["macos"])
+            self.assertIn("(owner 2026-11-18)", p["feature"]["unsupported"]["windows"])
+            self.assertNotIn("server", p["feature"]["unsupported"])
+            self.assertTrue(any("owner 2026-11-18" in w for w in p["warnings"]))
+
+    def test_mobile_only_area(self):
+        p = self.plan(area="photo-backup")
+        self.assertEqual(p["feature"]["applies"], ["iphone", "androidmobile"])
+        self.assertEqual(p["feature"]["unsupported"], {})
+
+    def test_server_only_area(self):
+        for area in ("api", "integration"):
+            p = self.plan(area=area)
+            self.assertEqual(p["feature"]["applies"], ["server"])
+            self.assertEqual(p["feature"]["unsupported"], {})
+            self.assertEqual(len(p["tickets"]), 1)
+            self.assertEqual(p["tickets"][0]["target"], "server")
+
+    def test_unknown_area_defaults_to_server_plus_full_parity_with_warning(self):
+        p = self.plan(area="experimental")
+        self.assertEqual(p["feature"]["applies"], ["server", "web", "macos", "windows"])
+        self.assertTrue(any("experimental" in w for w in p["warnings"]))
+
+    def test_include_and_exclude_modify_inferred_targets(self):
+        p = self.plan(
+            area="manage",
+            includes=["iphone"],
+            excludes=["ipad=Desktop and web only for this workflow."],
+        )
+        self.assertIn("iphone", p["feature"]["applies"])
+        self.assertNotIn("iphone", p["feature"]["unsupported"])
+        self.assertNotIn("ipad", p["feature"]["applies"])
+        self.assertEqual(
+            p["feature"]["unsupported"]["ipad"],
+            "Desktop and web only for this workflow.",
+        )
+
+    def test_applies_override_clears_inferred_unsupported(self):
+        p = self.plan(area="manage", applies_override=["server,web"])
+        self.assertEqual(p["feature"]["applies"], ["server", "web"])
+        self.assertEqual(p["feature"]["unsupported"], {})
+
+    def test_release_block_omits_parked_windows_for_1_0(self):
+        p = self.plan(area="playback", release="1.0")
+        self.assertNotIn("server", p["feature"]["releaseBlock"])
+        self.assertNotIn("windows", p["feature"]["releaseBlock"])
+        self.assertEqual(p["feature"]["releaseBlock"]["web"], "1.0")
+        by_target = {t["target"]: t for t in p["tickets"]}
+        self.assertEqual(by_target["web"]["milestone"], "v1-0")
+        self.assertEqual(by_target["windows"]["milestone"], "post-1-0")
+
+    def test_release_block_includes_windows_for_post_1_0(self):
+        p = self.plan(area="playback", release="1.1")
+        self.assertEqual(p["feature"]["releaseBlock"]["windows"], "1.1")
+        by_target = {t["target"]: t for t in p["tickets"]}
+        self.assertEqual(by_target["windows"]["milestone"], "post-1-0")
+
+
+class ValidationTest(unittest.TestCase):
+    def expect_err(self, pattern, **kw):
+        defaults = dict(
+            feature_id="new-feature",
+            area="playback",
+            summary="A summary.",
+            title=None,
+            adrs=["0240"],
+            release=None,
+            priority="P2",
+            applies_override=None,
+            includes=None,
+            excludes=None,
+            add_to_release=False,
+            registry_text=REGISTRY,
+        )
+        defaults.update(kw)
+        with self.assertRaisesRegex(ValueError, pattern):
+            fi.build_plan(**defaults)
+
+    def test_rejects_invalid_id(self):
+        for bad in ("BadCase", "has_underscore", "-leading", "trailing-", "double--dash", "has space"):
+            self.expect_err("invalid feature id", feature_id=bad)
+
+    def test_rejects_duplicate_id(self):
+        self.expect_err("duplicate feature id", feature_id="existing-feature")
+
+    def test_rejects_unknown_target(self):
+        self.expect_err("unknown target", applies_override=["server,linux"])
+        self.expect_err("unknown target", includes=["visionos"])
+        self.expect_err("unknown target", excludes=["visionos=Not planned."])
+
+    def test_rejects_server_in_unsupported(self):
+        self.expect_err("not a surface", excludes=["server=Client only."])
+
+    def test_rejects_full_parity_exclusion_without_owner_decision(self):
+        self.expect_err("owner decision", excludes=["macos=No desktop."])
+        self.expect_err("owner decision", excludes=["windows=Later (owner 2026)."])
+        # Dated owner decision passes.
+        p = fi.build_plan(
+            feature_id="new-feature",
+            area="playback",
+            summary="A summary.",
+            title=None,
+            adrs=["0240"],
+            release=None,
+            priority="P2",
+            applies_override=None,
+            includes=None,
+            excludes=["windows=Deferred (owner 2026-12-25)."],
+            add_to_release=False,
+            registry_text=REGISTRY,
+        )
+        self.assertEqual(p["feature"]["unsupported"]["windows"], "Deferred (owner 2026-12-25).")
+
+    def test_rejects_overlap_between_applies_and_unsupported(self):
+        self.expect_err("both --include and --exclude", includes=["tvos"], excludes=["tvos=No TV."])
+        self.expect_err("both applies and unsupported", applies_override=["server,tvos"], excludes=["tvos=No TV."])
+
+    def test_rejects_invalid_release(self):
+        self.expect_err("invalid --release", release="v1.0")
+        self.expect_err("invalid --release", release="1")
+        self.expect_err("--add-to-release requires --release", add_to_release=True)
+
+    def test_safe_request_id_respects_64_byte_limit(self):
+        long_key = "feature:" + "a" * 80 + ":androidmobile"
+        rid = fi.safe_request_id(long_key)
+        self.assertLessEqual(len(rid.encode("utf-8")), 64)
+        self.assertEqual(rid, fi.safe_request_id(long_key))
+        short_key = "feature:offline-downloads:tvos"
+        self.assertEqual(fi.safe_request_id(short_key), short_key)
+
+
+class YamlAndCliTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.reg = pathlib.Path(self.tmp.name) / "features.yaml"
+        self.reg.write_text(REGISTRY)
+        self._orig_registry = fi.REGISTRY
+        fi.REGISTRY = self.reg
+
+    def tearDown(self):
+        fi.REGISTRY = self._orig_registry
+        self.tmp.cleanup()
+
+    def run_cli(self, argv, tasks=None):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = fi.main(argv, tasks=tasks)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_dry_run_does_not_modify_registry_or_call_tasks(self):
+        tasks = FakeTasks()
+        code, out, err = self.run_cli([
+            "--id", "offline-downloads",
+            "--area", "manage",
+            "--summary", "Offline downloads for managers.",
+            "--adr", "0240",
+            "--release", "1.0",
+        ], tasks=tasks)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.reg.read_text(), REGISTRY)
+        self.assertEqual(tasks.ensures, [])
+        self.assertIn("DRY RUN", out)
+        self.assertIn("feature:offline-downloads:server", out)
+        self.assertIn("depends=feature:offline-downloads:server", out)
+
+    def test_dry_run_json_output(self):
+        code, out, _ = self.run_cli([
+            "--id", "offline-downloads",
+            "--area", "api",
+            "--summary", "Server-only API.",
+            "--json",
+        ])
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual(data["mode"], "dry-run")
+        self.assertEqual(data["feature"]["requirementRef"], "feature:offline-downloads")
+        self.assertEqual(data["feature"]["applies"], ["server"])
+        self.assertEqual(data["tickets"][0]["key"], "feature:offline-downloads:server")
+
+    def test_apply_with_ensure_wires_server_dependency_and_release_membership(self):
+        tasks = FakeTasks(supports_ensure=True, release_revision=7)
+        code, out, err = self.run_cli([
+            "--id", "offline-downloads",
+            "--area", "manage",
+            "--summary", "Offline downloads for managers.",
+            "--adr", "0240",
+            "--release", "1.0",
+            "--add-to-release",
+            "--apply",
+            "--json",
+        ], tasks=tasks)
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["mode"], "apply")
+        self.assertEqual(data["held"], [])
+
+        # Server created first.
+        self.assertEqual(tasks.ensures[0][0], "feature:offline-downloads:server")
+        server_payload = tasks.ensures[0][1]
+        self.assertEqual(server_payload["dependencies"], [])
+        self.assertEqual(server_payload["requirementRefs"], ["feature:offline-downloads"])
+        self.assertEqual(server_payload["labels"], ["feature-intake", "manage", "server", "surface-ledger"])
+
+        server_full_id = data["tickets"][0]["fullTicketId"]
+        # Every non-server surface depends on the full server ticket ID.
+        for key, payload in tasks.ensures[1:]:
+            self.assertEqual(
+                payload["dependencies"],
+                [{"gateId": None, "obligation": "COMPLETED", "ticketId": server_full_id}],
+                key,
+            )
+            self.assertEqual(payload["requirementRefs"], ["feature:offline-downloads"])
+            self.assertIn("feature-intake", payload["labels"])
+            self.assertIn("surface-ledger", payload["labels"])
+
+        # Release membership gets only non-server, non-parked release tickets (web, ipad, macos).
+        self.assertEqual(len(tasks.release_adds), 1)
+        _, rel_target, rel_rev, rel_ids = tasks.release_adds[0]
+        self.assertEqual(rel_target, "1.0")
+        self.assertEqual(rel_rev, 7)
+        self.assertEqual(len(rel_ids), 3)
+        self.assertNotIn(server_full_id, rel_ids)
+
+        # YAML preserves DECISION_ORDER, excludes server from decision blocks, and stays before trailing comments.
+        updated = self.reg.read_text()
+        self.assertIn("  - id: offline-downloads\n", updated)
+        self.assertLess(updated.index("  - id: offline-downloads"), updated.index("# Evidence — GATE-TEST"))
+        self.assertLess(updated.index("    unsupported:"), updated.index("    tickets:"))
+        self.assertLess(updated.index("    tickets:"), updated.index("    release:"))
+        self.assertNotIn("      server:", updated)
+        self.assertIn("      web: CORE-9002\n", updated)
+        self.assertIn("      windows: CORE-9005\n", updated)
+        self.assertIn('      web: "1.0"\n', updated)
+
+    def test_apply_fallback_to_ticket_create_and_idempotent_rerun(self):
+        tasks = FakeTasks(supports_ensure=False)
+        code, _, err = self.run_cli([
+            "--id", "offline-downloads",
+            "--area", "photo-backup",
+            "--summary", "Background camera downloads.",
+            "--adr", "0045",
+            "--apply",
+        ], tasks=tasks)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(tasks.ensures), 2)  # Attempted ensure first.
+        self.assertEqual(len(tasks.creates), 2)  # Fell back to create for iphone, androidmobile.
+        self.assertEqual(tasks.creates[0][0], "feature:offline-downloads:iphone")
+        self.assertEqual(tasks.creates[1][0], "feature:offline-downloads:androidmobile")
+        self.assertEqual(tasks.creates[0][1]["dependencies"], [])
+
+        # Re-running the fallback helper directly reuses the open ticket without creating duplicates.
+        res = fi.ensure_one_ticket(
+            tasks,
+            "feature:offline-downloads:iphone",
+            tasks.creates[0][1],
+            lambda _: None,
+        )
+        self.assertTrue(res["reused"])
+        self.assertEqual(res["shortId"], "CORE-9001")
+        self.assertEqual(len(tasks.creates), 2)
+
+        # CLI refuses duplicate feature id on second intake run.
+        code2, _, err2 = self.run_cli([
+            "--id", "offline-downloads",
+            "--area", "photo-backup",
+            "--summary", "Background camera downloads.",
+            "--adr", "0045",
+            "--apply",
+        ], tasks=tasks)
+        self.assertEqual(code2, 2)
+        self.assertIn("duplicate feature id", err2)
+
+    def test_apply_fallback_overrides_only_intake_duplicates_and_holds_others(self):
+        tasks_own = FakeTasks(
+            supports_ensure=False,
+            dupes=["ticket:core:main:CORE-0200"],
+            intake_tickets=["ticket:core:main:CORE-0200"],
+        )
+        code, _, err = self.run_cli([
+            "--id", "dup-own",
+            "--area", "api",
+            "--summary", "Server API.",
+            "--apply",
+        ], tasks=tasks_own)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(tasks_own.creates[-1][2], ("ticket:core:main:CORE-0200",))
+
+        self.reg.write_text(REGISTRY)
+        tasks_other = FakeTasks(
+            supports_ensure=False,
+            dupes=["ticket:core:main:CORE-0200", "ticket:core:main:CORE-0300"],
+            intake_tickets=["ticket:core:main:CORE-0200"],
+        )
+        code2, out2, _ = self.run_cli([
+            "--id", "dup-other",
+            "--area", "manage",
+            "--summary", "Manager feature.",
+            "--apply",
+        ], tasks=tasks_other)
+        self.assertEqual(code2, 1)
+        self.assertIn("HOLD feature:dup-other:server", out2)
+        # No surface tickets created when server ticket was held.
+        self.assertEqual(len(tasks_other.creates), 1)
+
+    def test_record_tickets_excludes_server(self):
+        updated = fi.record_tickets(
+            REGISTRY,
+            {"existing-feature": {"server": "CORE-0001", "web": "CORE-0002"}},
+            fi.parse_registry_meta(REGISTRY)[0],
+        )
+        self.assertNotIn("      server:", updated)
+        self.assertIn("      web: CORE-0002\n", updated)
+
+
+if __name__ == "__main__":
+    unittest.main()
