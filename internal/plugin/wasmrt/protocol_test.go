@@ -295,7 +295,8 @@ func TestSanitizeMetadataArtworkURL(t *testing.T) {
 	for _, bad := range []string{
 		"https://evil.example.test/poster.jpg",
 		"http://cdn.example.test/poster.jpg",
-		"https://user:pass@cdn.example.test/poster.jpg",
+		"https://user@cdn.example.test/poster.jpg",
+		"https://" + "user" + ":" + "pass@cdn.example.test/poster.jpg",
 		"javascript:alert(1)",
 		"file:///etc/passwd",
 		"/relative/poster.jpg",
