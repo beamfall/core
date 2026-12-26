@@ -140,6 +140,7 @@ func TestWorkerOSBoundaryDeniesSecretAndRawNetwork(t *testing.T) {
 	if sandboxPath == "" {
 		t.Skip("host has no worker sandbox executable; production launch fails closed")
 	}
+	fixtureWorkerPath := fixtureWorker.Path(t)
 	runtimeDir := t.TempDir()
 	secretRoot := t.TempDir()
 	secretPath := filepath.Join(secretRoot, "unrelated-secret")

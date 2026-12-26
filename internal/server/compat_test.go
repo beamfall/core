@@ -267,6 +267,7 @@ func TestCompatSharedBoundaryCoversNamedWebRoutes(t *testing.T) {
 
 func TestCompatEmbeddedSkewRefusesEveryNamedWebRoute(t *testing.T) {
 	for _, path := range []string{
+		"/api/events",
 		"/api/graphql",
 		"/api/playback-info",
 		"/api/manifest",
@@ -279,7 +280,15 @@ func TestCompatEmbeddedSkewRefusesEveryNamedWebRoute(t *testing.T) {
 			srv.SetCompatPolicy(policy, srv.buildSHA, 0)
 
 			rec := httptest.NewRecorder()
-			srv.ServeHTTP(rec, compatBoundRouteRequest(path))
+			req := compatBoundRouteRequest(path)
+			if path == "/api/events" {
+				// Bound an accidental exemption that would otherwise stream indefinitely.
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				req = httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+				authorizeViewerCookies(req)
+			}
+			srv.ServeHTTP(rec, req)
 			if rec.Code != http.StatusForbidden {
 				t.Fatalf("%s with embedded skew = %d, want 403", path, rec.Code)
 			}

@@ -8,19 +8,32 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/beamfall/core/internal/testbinary"
 )
 
 // endpointReaderEnv makes the test binary an endpoint reader: it fetches the
 // URL and writes the body to stdout.
 const endpointReaderEnv = "APP_TEST_ENDPOINT_READER_URL"
 
+var fixtureBinary, workerShim *testbinary.Binary
+
 func TestMain(m *testing.M) {
 	if url := os.Getenv(endpointReaderEnv); url != "" {
 		os.Exit(readEndpointAsHelper(url))
 	}
-	os.Exit(m.Run())
+	var env []string
+	if runtime.GOOS == "linux" {
+		env = []string{"CGO_ENABLED=0"}
+	}
+	fixtureBinary = testbinary.New("../integrationhost/testdata", "./fixtureworker", "fixture", env...)
+	workerShim = testbinary.New(".", "../../cmd/beamfall", "beamfall")
+	defer workerShim.Close()
+	defer fixtureBinary.Close()
+	m.Run()
 }
 
 // readEndpoint reads an encrypted-derivative endpoint the way FFmpeg does,

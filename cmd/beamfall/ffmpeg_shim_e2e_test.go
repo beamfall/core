@@ -34,10 +34,7 @@ func TestFFmpegShimHappyPathRealTranscode(t *testing.T) {
 
 	// Build the beamfall binary to serve as the real hardening shim.
 	bin := filepath.Join(t.TempDir(), "beamfall")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build beamfall: %v\n%s", err, out)
-	}
+	shimBinary.Copy(t, bin)
 	t.Setenv(ffmpeg.ShimEnvVar, bin)
 
 	// Synthesize a short source clip in its own directory.
@@ -70,10 +67,7 @@ func TestFFmpegShimLivePlaybackWritesSessionRung(t *testing.T) {
 		t.Skip("ffmpeg not available")
 	}
 	bin := filepath.Join(t.TempDir(), "beamfall")
-	// #nosec G204 -- bin is an output under this test's temporary directory.
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build beamfall: %v\n%s", err, out)
-	}
+	shimBinary.Copy(t, bin)
 	src := filepath.Join(t.TempDir(), "source.mp4")
 	// #nosec G204 -- src is an output under this test's temporary directory.
 	if out, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi",
@@ -133,10 +127,7 @@ func TestFFmpegShimComposedTimedText(t *testing.T) {
 		}
 	}
 	bin := filepath.Join(t.TempDir(), "beamfall")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build beamfall: %v\n%s", err, out)
-	}
+	shimBinary.Copy(t, bin)
 	t.Setenv(ffmpeg.ShimEnvVar, bin)
 
 	srcDir := t.TempDir()
