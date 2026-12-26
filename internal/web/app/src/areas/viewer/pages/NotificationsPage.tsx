@@ -9,6 +9,7 @@ import { fetchNotifications, markNotificationRead, respondExtension } from "@/li
 import { fetchNotification } from "@/lib/graphql/subscriptionNotifications";
 import type { ExtensionGrantOption, NotificationInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { NotificationComposer } from "../components/NotificationComposer";
 import {
   NotificationPreferences,
   notificationKindLabel,
@@ -40,6 +41,7 @@ export function NotificationsPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const eventID = params.get("eventId");
+  const [compose, setCompose] = useState<"closed" | "open" | "sent">("closed");
   const [missingEvent, setMissingEvent] = useState<string | null>(null);
   useEffect(() => {
     if (!eventID) return;
@@ -53,8 +55,10 @@ export function NotificationsPage() {
           notification.ref
         ) {
           navigate(mediaPath("media", notification.ref), { replace: true });
-        } else {
+        } else if (!notification) {
           setMissingEvent(eventID);
+        } else {
+          setMissingEvent(null);
         }
       },
       () => {
@@ -197,7 +201,25 @@ export function NotificationsPage() {
   return (
     <AppShell actions={<ViewerActions />}>
       <PageContainer width="medium">
-        <PageHeader title={t("notificationsTitle")} subtitle={t("notificationsLead")} />
+        <PageHeader
+          title={t("notificationsTitle")}
+          subtitle={t("notificationsLead")}
+          actions={
+            compose !== "open" && (
+              <Button onClick={() => setCompose("open")}>{t("notificationCompose")}</Button>
+            )
+          }
+        />
+        {compose === "open" && (
+          <NotificationComposer
+            onCancel={() => setCompose("closed")}
+            onSent={() => {
+              setCompose("sent");
+              void refreshNotifications();
+            }}
+          />
+        )}
+        {compose === "sent" && <InlineAlert tone="success">{t("notificationSent")}</InlineAlert>}
 
         <SubscriptionNotificationSettings />
         <NotificationPreferences />
@@ -313,9 +335,12 @@ function NotificationRow({
             (notification.read ? "bg-transparent" : "bg-[var(--accent)]")
           }
         />
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--text-muted)]">
             {!newEntries && <span>{notificationKindLabel(notification.kind, t)}</span>}
+            {notification.kind === "event" && notification.ref && (
+              <span className="break-all">{notification.ref}</span>
+            )}
             {!notification.read && <span className="sr-only">{t("notificationsUnread")}</span>}
             <span aria-hidden>·</span>
             <span>{formatDateTime(notification.createdAt)}</span>
