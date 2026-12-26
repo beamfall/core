@@ -38,7 +38,7 @@ func TestNotificationServiceApprovalAndPublish(t *testing.T) {
 		if action == "" {
 			method = http.MethodGet
 		}
-		req := newJSONRequest(method, serviceAdminPath, strings.NewReader(`{"action":"`+action+`","id":"`+id+`"}`))
+		req := newJSONRequest(method, "/api/console/notification-services", strings.NewReader(`{"action":"`+action+`","id":"`+id+`"}`))
 		authorize(req)
 		if csrf {
 			req.Header.Set(auth.CSRFHeader, "1")
