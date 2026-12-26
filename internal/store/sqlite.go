@@ -4587,15 +4587,16 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	if allDurationKnown {
 		mediaPrimary.DurationSecondsHint = totalDuration
 	}
-	keepProbeFacts := false
-	if primary.KeepProbeFacts {
+	keepTitle, keepProbeFacts := false, false
+	if primary.KeepProbeFacts || primary.KeepParsedTitle {
 		first, err := firstVersionFingerprintSQL(ctx, tx, mediaID)
 		if err != nil {
 			return Media{}, nil, false, nil, err
 		}
-		keepProbeFacts = first == primary.ContentFingerprint || (first != "" && first == replacedPrimary)
+		keepTitle = primary.KeepParsedTitle && first == primary.ContentFingerprint
+		keepProbeFacts = primary.KeepProbeFacts && (first == primary.ContentFingerprint || (first != "" && first == replacedPrimary))
 	}
-	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, mediaPrimary, plane.encrypted, false, keepProbeFacts)
+	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, mediaPrimary, plane.encrypted, keepTitle, keepProbeFacts)
 	if err != nil {
 		return Media{}, nil, false, nil, err
 	}

@@ -317,6 +317,12 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		}
 		parseProbe = cached
 	}
+	if task.damagedText && authoritative {
+		if s.rereadTextPaths == nil {
+			s.rereadTextPaths = map[string]struct{}{}
+		}
+		s.rereadTextPaths[path] = struct{}{}
+	}
 	if s.parser != nil {
 		var refused bool
 		parsed, parsedOK, refused = s.parseFilename(path, parseProbe)
@@ -338,7 +344,11 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// extractor outcomes (CORE-3029).
 	standalone := s.importsStandalone(imported)
 	if !standalone && s.isParsedPart(parsed, parsedOK) {
-		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, task.probe.succeeded, false); err != nil {
+		unchangedOf := stored.MediaID
+		if stored.FromCopy {
+			unchangedOf = ""
+		}
+		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, task.probe.succeeded, false, unchangedOf); err != nil {
 			return err
 		}
 		return s.ctx.Err()
@@ -353,6 +363,16 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	if mediaID, attached, err := s.attachVersion(versionKey, imported, parsed, task.stored); err != nil || attached {
 		if err != nil {
 			return err
+		}
+		if task.damagedText && authoritative && mediaID == stored.MediaID {
+			// An attach writes no title, yet this file may be the first
+			// Version, whose title the Media shows. The import writes it
+			// only then (CORE-5044). The anchor settled the hydration marker,
+			// which this import must not reopen.
+			imported.TagHydrationMarker = ""
+			if _, _, err := s.st.ImportMediaFile(s.ctx, imported); err != nil {
+				return skipManagedAdmissionInFlight(err, path)
+			}
 		}
 		if err := s.refreshAttachedSidecars(mediaID, path, stored.ContentFingerprint); err != nil {
 			return err
@@ -574,7 +594,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	// extractor outcomes (CORE-3029).
 	standalone := s.importsStandalone(imported)
 	if !standalone && s.isParsedPart(parsed, parsedOK) {
-		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, probeSucceeded, probeSucceeded); err != nil {
+		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, probeSucceeded, probeSucceeded, ""); err != nil {
 			return err
 		}
 		return s.ctx.Err()
