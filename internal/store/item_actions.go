@@ -137,18 +137,42 @@ func (s *Store) itemTargetVisibleLocked(ctx context.Context, target ItemTarget, 
 // remaining count, are followed, so an ordinary link between two Entities
 // never widens the mark.
 func (s *Store) entityTreeMediaLocked(ctx context.Context, entityID EntityID, parentRelations []string, nests []ContainerNest, filter LibraryFilter) ([]itemMedia, error) {
+	reader, from, args, err := s.entityTreeQueryLocked(ctx, entityID, parentRelations, nests, filter)
+	if err != nil || reader == nil {
+		return nil, err
+	}
+	rows, err := reader.QueryContext(ctx, from.media(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var media []itemMedia
+	for rows.Next() {
+		var item itemMedia
+		if err := rows.Scan(&item.id, &item.durationSeconds); err != nil {
+			return nil, err
+		}
+		media = append(media, item)
+	}
+	return media, rows.Err()
+}
+
+// entityTreeQueryLocked builds the visible-tree query of an Entity, its
+// arguments and the plane reader it runs on. A nil reader means no Library is
+// visible.
+func (s *Store) entityTreeQueryLocked(ctx context.Context, entityID EntityID, parentRelations []string, nests []ContainerNest, filter LibraryFilter) (*sql.DB, entityTreeSelect, []any, error) {
 	// An Encrypted Library keeps its Entities, relations and Media in its own
 	// catalog plane, so the tree is read from the plane that holds the root.
 	plane, err := s.catalogPlaneForEntityLocked(ctx, entityID)
 	if err != nil {
-		return nil, err
+		return nil, entityTreeSelect{}, nil, err
 	}
 	if _, err := s.visibleEntitySQLFrom(ctx, plane.reader, entityID, filter); err != nil {
-		return nil, err
+		return nil, entityTreeSelect{}, nil, err
 	}
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {
-		return nil, err
+		return nil, entityTreeSelect{}, nil, err
 	}
 	nestPlugins := map[string]bool{}
 	for _, nest := range nests {
@@ -177,7 +201,7 @@ func (s *Store) entityTreeMediaLocked(ctx context.Context, entityID EntityID, pa
 		}
 	}
 	if len(libArgs) == 0 {
-		return nil, nil
+		return nil, entityTreeSelect{}, nil, nil
 	}
 	libIn := strings.TrimSuffix(strings.Repeat("?, ", len(libArgs)), ", ")
 	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
@@ -203,20 +227,7 @@ func (s *Store) entityTreeMediaLocked(ctx context.Context, entityID EntityID, pa
 	args = append(args, libArgs...)
 	args = append(args, libArgs...)
 	args = append(args, certArgs...)
-	rows, err := plane.reader.QueryContext(ctx, entityTreeMediaSQL(nestLibraryRows, nestRows, relationIn, libIn, certClause), args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var media []itemMedia
-	for rows.Next() {
-		var item itemMedia
-		if err := rows.Scan(&item.id, &item.durationSeconds); err != nil {
-			return nil, err
-		}
-		media = append(media, item)
-	}
-	return media, rows.Err()
+	return plane.reader, entityTreeSQL(nestLibraryRows, nestRows, relationIn, libIn, certClause), args, nil
 }
 
 // valuesRows is a placeholder VALUES list of n rows of width columns, or an
@@ -238,8 +249,33 @@ func valuesRows(n, width int) string {
 // from the tree: with the Library lists bound, the planner otherwise starts
 // from a scan of every Entity or Media in those Libraries.
 func entityTreeMediaSQL(nestLibraryRows, nestRows, relationIn, libIn, certClause string) string {
+	return entityTreeSQL(nestLibraryRows, nestRows, relationIn, libIn, certClause).media()
+}
+
+// entityTreeSelect is the tree query split around its column list, so another
+// read of the same tree keeps one definition of what the tree holds.
+type entityTreeSelect struct{ with, from, where string }
+
+func (q entityTreeSelect) media() string {
+	return q.with + ` SELECT m.id, MAX(m.duration_seconds) ` + q.from + q.where + ` GROUP BY m.id ORDER BY m.id`
+}
+
+// links lists every tree Entity that holds each Media, with the Media's place.
+func (q entityTreeSelect) links() string {
+	return q.with + ` SELECT m.id, subtree.id, r.sort_order ` + q.from + q.where + ` ORDER BY m.id, subtree.id`
+}
+
+// holds reports whether one Media, bound after the other arguments, is in the
+// tree. It starts from that Media, so the rest of the tree's Media is not read.
+func (q entityTreeSelect) holds() string {
+	return q.with + ` SELECT EXISTS (SELECT 1 FROM media m
+		CROSS JOIN entity_relation r ON r.to_media_id = m.id
+		CROSS JOIN subtree ON subtree.id = r.from_entity_id` + q.where + ` AND m.id = ?)`
+}
+
+func entityTreeSQL(nestLibraryRows, nestRows, relationIn, libIn, certClause string) entityTreeSelect {
 	// #nosec G202 -- interpolated fragments are generated placeholders and closed certification SQL.
-	return `
+	return entityTreeSelect{with: `
 		WITH RECURSIVE nest_library(library_id, plugin_id) AS (` + nestLibraryRows + `),
 		nest(plugin_id, child_kind, relation, parent_kind) AS (` + nestRows + `),
 		subtree(id, kind, library_id) AS (
@@ -261,16 +297,12 @@ func entityTreeMediaSQL(nestLibraryRows, nestRows, relationIn, libIn, certClause
 			CROSS JOIN entity child ON child.id = r.from_entity_id
 			WHERE child.kind = n.child_kind AND child.library_id = subtree.library_id
 				AND child.trashed_at_ms IS NULL
-		)
-		SELECT m.id, MAX(m.duration_seconds)
+		)`, from: `
 		FROM subtree
 		CROSS JOIN entity_relation r ON r.from_entity_id = subtree.id
-		CROSS JOIN media m ON m.id = r.to_media_id
+		CROSS JOIN media m ON m.id = r.to_media_id`, where: `
 		WHERE m.trashed_at_ms IS NULL AND m.extra = 0
-			AND m.library_id IN (` + libIn + `)` + certClause + `
-		GROUP BY m.id
-		ORDER BY m.id
-	`
+			AND m.library_id IN (` + libIn + `)` + certClause}
 }
 
 type itemProgress struct {

@@ -1003,6 +1003,7 @@ export function MediaDetailPage({
                 <MediaDetailMoreMenu
                   mediaID={mediaId}
                   title={title}
+                  playable={!askOnly && !!media && !media.locked && mediaClass !== "image"}
                   artwork={{
                     poster: artworkSlotURL(art as SourceItem, "poster"),
                     backdrop,

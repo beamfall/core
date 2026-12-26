@@ -864,7 +864,7 @@ func durableFixtureTables(ctx context.Context, db *sql.DB) ([]string, error) {
 		WHERE schema = 'main'
 		  AND type = 'table'
 		  AND name NOT LIKE 'sqlite_%'
-		  AND name <> 'offline_pack_download_grant'
+		  AND name NOT IN ('offline_pack_download_grant', 'guest_session', 'guest_link')
 		ORDER BY name`)
 	if err != nil {
 		return nil, err
@@ -936,6 +936,10 @@ func insertFixtureRow(ctx context.Context, db *sql.DB, table string) error {
 			return fmt.Errorf("media_relation requires two seeded media rows")
 		}
 		foreignValues["to_media_id"] = value
+	}
+	if table == "guest_link" {
+		// A link names one target; media_id is filled below.
+		foreignValues["entity_id"] = nil
 	}
 	if table == "entity_relation" {
 		fromEntity, found, err := firstFixtureValue(ctx, db, "entity", "id")
@@ -1160,6 +1164,7 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"subscription_seed_folder.state":      "pending",
 		"item_report.category":                "video",
 		"item_report.status":                  "open",
+		"guest_session.stream_generation":     []byte("fixture-guest-16"),
 	}[table+"."+column]; ok {
 		return value
 	}

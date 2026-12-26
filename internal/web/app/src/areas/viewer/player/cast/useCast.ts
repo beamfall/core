@@ -1,5 +1,10 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
-import { buildCastLoad, fetchCastPlaybackInfo, toLoadRequest } from "./castMedia";
+import {
+  buildCastLoad,
+  type CastInfoFetcher,
+  fetchCastPlaybackInfo,
+  toLoadRequest,
+} from "./castMedia";
 import {
   type CastContextLike,
   type CastSdk,
@@ -75,10 +80,20 @@ export function useCast({
   videoRef,
   mediaID,
   title,
+  fetchInfo,
+  ownCast,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   mediaID: string;
   title: string;
+  /** How the receiver's route is negotiated; the device session's request by default. */
+  fetchInfo?: CastInfoFetcher;
+  /**
+   * Tabs of one origin share a receiver session. Given this, the player counts
+   * as connected only for a cast it started, or, when "inherited", one it takes
+   * over from the player before it. Otherwise it joins any live session.
+   */
+  ownCast?: "started" | "inherited";
 }): CastController {
   const [sdk, setSdk] = useState<CastSdk | null>(null);
   const [castState, setCastState] = useState("");
@@ -91,6 +106,26 @@ export function useCast({
   } | null>(null);
   const lastRemoteTime = useRef(0);
   const wasConnected = useRef(false);
+  const [mine, setMineState] = useState(ownCast !== "started");
+  const mineRef = useRef(mine);
+  const tracksOwnCast = ownCast !== undefined;
+  const setMine = useCallback(
+    (next: boolean) => {
+      if (!tracksOwnCast) return;
+      mineRef.current = next;
+      setMineState(next);
+    },
+    [tracksOwnCast],
+  );
+
+  // A player that owns its cast must not load it once closed.
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = tracksOwnCast;
+    };
+  }, [tracksOwnCast]);
 
   // Load the SDK only where it can work; anywhere else nothing is fetched.
   useEffect(() => {
@@ -119,18 +154,20 @@ export function useCast({
       setDevice(connected ? (context.getCurrentSession()?.getCastDevice().friendlyName ?? "") : "");
       // Casting ended: carry the receiver's position back to the local player,
       // the way a route change hands off position.
-      if (wasConnected.current && !connected) {
+      if (wasConnected.current && !connected && mineRef.current) {
         const video = videoRef.current;
         if (video && lastRemoteTime.current > 0) video.currentTime = lastRemoteTime.current;
         setRemote(IDLE_REMOTE);
       }
+      // A reconnect passes through CONNECTING and keeps the cast this player's.
+      if (!connected && state !== framework.CastState.CONNECTING) setMine(false);
       wasConnected.current = connected;
     };
     const onCastState = (event: { castState?: string }) =>
       readSession(event.castState ?? context.getCastState());
     const onRemoteChange = () => {
       const next = remoteStateOf(player);
-      if (next.loaded) lastRemoteTime.current = next.currentTime;
+      if (next.loaded && mineRef.current) lastRemoteTime.current = next.currentTime;
       setRemote(next);
     };
 
@@ -142,16 +179,15 @@ export function useCast({
       controller.removeEventListener(framework.RemotePlayerEventType.ANY_CHANGE, onRemoteChange);
       playerRef.current = null;
     };
-  }, [sdk, videoRef]);
+  }, [sdk, videoRef, setMine]);
 
   const start = useCallback(() => {
     if (!sdk) return;
     const context = configure(sdk);
     setStatus("starting");
     // requestSession must run inside the click, before any await.
-    const session = context.getCurrentSession()
-      ? Promise.resolve(null)
-      : Promise.resolve(context.requestSession());
+    const joined = !!context.getCurrentSession();
+    const session = joined ? Promise.resolve(null) : Promise.resolve(context.requestSession());
     void session
       .then(async (error) => {
         const live = context.getCurrentSession();
@@ -159,23 +195,41 @@ export function useCast({
           setStatus(!error || error === "cancel" ? "idle" : "failed");
           return;
         }
+        if (closed.current) {
+          if (!joined) context.endCurrentSession(true);
+          return;
+        }
+        if (!joined) setMine(true);
         const video = videoRef.current;
         const localSeconds = video?.currentTime ?? 0;
         video?.pause();
-        const info = await fetchCastPlaybackInfo(mediaID, live.getCastDevice()?.modelName);
+        const info = await fetchCastPlaybackInfo(
+          mediaID,
+          live.getCastDevice()?.modelName,
+          fetchInfo,
+        );
         const load = buildCastLoad(info, { origin: window.location.origin, title, localSeconds });
         if (load === "no-route") {
           setStatus("no-route");
           return;
         }
-        await live.loadMedia(toLoadRequest(sdk.chromeCast, load));
+        if (closed.current) return;
+        const wasMine = mineRef.current;
+        setMine(true); // before loading, so closing the player meanwhile stops it
+        try {
+          await live.loadMedia(toLoadRequest(sdk.chromeCast, load));
+        } catch (error) {
+          // The cast may have ended meanwhile; a dead one is nobody's.
+          setMine(wasMine && context.getCurrentSession() === live);
+          throw error;
+        }
         setStatus("idle");
       })
       .catch((error: unknown) => {
         // Closing the receiver picker rejects with "cancel"; that is not a failure.
         setStatus(error === "cancel" ? "idle" : "failed");
       });
-  }, [sdk, mediaID, title, videoRef]);
+  }, [sdk, mediaID, title, videoRef, fetchInfo, setMine]);
 
   const playOrPause = useCallback(() => playerRef.current?.controller.playOrPause(), []);
 
@@ -192,7 +246,7 @@ export function useCast({
     configure(sdk).endCurrentSession(true);
   }, [sdk]);
 
-  const connected = !!sdk && castState === sdk.framework.CastState.CONNECTED;
+  const connected = !!sdk && mine && castState === sdk.framework.CastState.CONNECTED;
   return {
     available: !!sdk,
     devicesFound:

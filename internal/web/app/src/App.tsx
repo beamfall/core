@@ -43,12 +43,23 @@ const PromotePage = lazyRoute(() =>
 const PartyGuestPage = lazyRoute(() =>
   import("@/areas/join").then((m) => ({ default: m.PartyGuestPage })),
 );
+// The page a guest link opens (CORE-5112): one item behind a password, for a
+// person with no account or device. main.tsx mounts it through GuestApp.
+const GuestLinkPage = lazyRoute(() =>
+  import("@/areas/viewer/guest/GuestLinkPage").then((m) => ({ default: m.GuestLinkPage })),
+);
+
+/** Whether a router path is a guest link, which must never start a device session. */
+export function isGuestLinkPath(pathname: string): boolean {
+  return /^\/guest\/[^/]+\/?$/.test(pathname);
+}
 
 // Resolves the area chunk the first URL will render, so the first render can
 // show it directly instead of committing the Suspense fallback (React 19 holds
 // resolved lazy content back ~300 ms after a fallback was shown). Never
 // rejects; a failed chunk falls through to the route's own error boundary.
 export function preloadInitialRoute(pathname: string): Promise<unknown> {
+  if (isGuestLinkPath(pathname)) return GuestLinkPage.preload().catch(() => {});
   // "party" (CORE-1662) is a Viewer route: matched here, it still resolves to ViewerArea.
   const area = /^\/(setup|enroll|promote|join|manage|console|party)(\/|$)/.exec(pathname)?.[1];
   const route =
@@ -87,6 +98,24 @@ function RouteFallback() {
 function Area({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   return <AreaErrorBoundary resetKey={pathname}>{children}</AreaErrorBoundary>;
+}
+
+// The whole app for a guest link: no session, pairing or saved preferences.
+export function GuestApp() {
+  return (
+    <Suspense fallback={<RouteFallback />}>
+      <Routes>
+        <Route
+          path="/guest/:link"
+          element={
+            <Area>
+              <GuestLinkPage />
+            </Area>
+          }
+        />
+      </Routes>
+    </Suspense>
+  );
 }
 
 export function App() {

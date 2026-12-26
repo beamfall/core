@@ -10,6 +10,7 @@ import {
   MoreHorizontal,
   PencilLine,
   SlidersHorizontal,
+  UserPlus,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -22,6 +23,7 @@ import { mediaPath } from "../lib/mediaAddress";
 import { useSubtitleSearchAvailable } from "../lib/subtitleSearch";
 import { AddToPlaylistDialog } from "./AddToPlaylistDialog";
 import { EditMediaDetailsDialog } from "./EditMediaDetailsDialog";
+import { GuestLinkDialog } from "./GuestLinkDialog";
 import { ReportItemProblemDialog } from "./ReportItemProblemDialog";
 import { SubtitleSearchDialog } from "./SubtitleSearchDialog";
 
@@ -36,17 +38,21 @@ const COPIED_RESET_MS = 2000;
 // viewer may use it (CORE-1690); a download calls onSubtitleAdded. Edit
 // details opens the metadata editor for the admin, the manager on the adult
 // Profile that Manage also requires (CORE-2905). Report a problem files
-// this Profile's problem report for the admins (CORE-4256).
+// this Profile's problem report for the admins (CORE-4256). Share with a guest
+// makes a password link for someone with no account (CORE-5112).
 export function MediaDetailMoreMenu({
   mediaID,
   title,
   artwork,
+  playable = false,
   onSubtitleAdded,
   onEdited,
 }: {
   mediaID: string;
   title: string;
   artwork?: Partial<Record<string, string>>;
+  /** Whether the server can play this Media, which a guest link needs. */
+  playable?: boolean;
   onSubtitleAdded?: () => void;
   onEdited?: () => void;
 }) {
@@ -58,6 +64,7 @@ export function MediaDetailMoreMenu({
   const [addOpen, setAddOpen] = useState(false);
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [guestOpen, setGuestOpen] = useState(false);
   const [opened, setOpened] = useState(false);
   const hide = useItemHide({ mediaID }, title, { enabled: opened });
   const subtitleSearch = useSubtitleSearchAvailable(opened);
@@ -148,6 +155,12 @@ export function MediaDetailMoreMenu({
                   {t("markersEdit")}
                 </Menu.Item>
               )}
+              {canEdit && playable && (
+                <Menu.Item className="bf-card-menu-item" onClick={() => setGuestOpen(true)}>
+                  <UserPlus aria-hidden="true" size={15} />
+                  {t("guestLinkMenu")}
+                </Menu.Item>
+              )}
               <Menu.Item className="bf-card-menu-item" onClick={() => setReportOpen(true)}>
                 <Flag aria-hidden="true" size={15} />
                 {t("itemReportMenu")}
@@ -181,6 +194,9 @@ export function MediaDetailMoreMenu({
           title={title}
           onClose={() => setReportOpen(false)}
         />
+      )}
+      {guestOpen && (
+        <GuestLinkDialog target={{ mediaID }} title={title} onClose={() => setGuestOpen(false)} />
       )}
       {editOpen && (
         <EditMediaDetailsDialog

@@ -20,6 +20,14 @@ unclassified — a new route cannot ship without a reviewed classification.
 | `admin-automation` | Admin/automation surface authorized by an admin API token. Core currently layers admin authorization onto the private-UI surface via scope rather than dedicated admin-only paths, so no route carries this class today; it exists so a future dedicated admin route is classified and audited deliberately. | Admin API token. |
 | `internal-only` | Unauthenticated ops / bootstrap / loopback: liveness, metrics, AGPL source offer, developer API reference (`/api/docs`), pre-enrollment first-run probe, published moderation contact, RFC 9116 security contact (`/.well-known/security.txt`), root redirect, loopback-only test-fault control. | None (exposes no library content, resolves no session). |
 
+## Guest link routes
+
+The `/api/guest/` routes are `private-ui` routes for the guest page. They take no Session. A guest
+opens a link with its password and gets a credential that only these routes accept, in the
+`X-Beamfall-Guest` header. Every other route refuses it. The page also names its link in
+`X-Beamfall-Guest-Link`, which the relay admission rule reads and which authorizes nothing. The
+admin routes under `/api/guest-links` need a current Admin Session.
+
 ## Privileged route audit
 
 Routes that act with admin or automation authority write `privileged operation`
@@ -28,7 +36,7 @@ A route is audited when it is:
 
 - in `adminAuditedRoutes`: the private-ui routes whose handler demands an admin
   or manager credential, or grants one (setup, promote, admin sign-in, sign-in
-  security, OIDC links, pairing codes and requests, subscription export,
+  security, OIDC links, pairing codes and requests, guest links, subscription export,
   artwork and media uploads);
 - classed `admin-automation` (none today);
 - a `/v1` automation mutation: any method but GET on a route that accepts a

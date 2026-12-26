@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -166,6 +167,92 @@ func TestSharedEncoderDetachSessionPromotesAndCleansUp(t *testing.T) {
 	}
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
+	}
+}
+
+// shareEncodeForTest adds a follower streaming from leaderKey's running encode.
+func shareEncodeForTest(t *testing.T, s *Sessions, leaderKey, followerKey SessionKey) *hlsSession {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	leader := s.sessions[leaderKey]
+	leader.profile = "prof-shared"
+	i := slices.IndexFunc(leader.rungs, func(r Rung) bool { return r.ID == leader.currentRung })
+	rung := leader.rungs[i]
+	s.registerSharedLeaderLocked(leader, rung)
+	follower := &hlsSession{
+		key: followerKey, profile: leader.profile, library: leader.library, src: leader.src,
+		dir: t.TempDir(), state: sessionRunning, sourceGeneration: leader.sourceGeneration, rungs: leader.rungs,
+		priority: leader.priority, lastAccess: leader.lastAccess, audioProfile: leader.audioProfile,
+		audioStreamIndex: leader.audioStreamIndex, encodePolicy: leader.encodePolicy, adjust: leader.adjust,
+		burnSubtitleIndex: leader.burnSubtitleIndex, composed: leader.composed,
+	}
+	s.sessions[followerKey] = follower
+	if s.attachSharedGroupLocked(follower, rung, -1) != leader {
+		t.Fatal("the second device did not share the encode")
+	}
+	return follower
+}
+
+func TestGuestsSharingAnEncodeYieldItsSlot(t *testing.T) {
+	t.Parallel()
+	guestA := SessionKey{SessionID: "guest", MediaID: "media-alpha", ProfileCapability: "a"}
+	guestB := SessionKey{SessionID: "guest", MediaID: "media-alpha", ProfileCapability: "b"}
+	setup := func(t *testing.T) (*Sessions, *hlsSession) {
+		sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+		t.Cleanup(func() { _ = sessions.Close() })
+		sessions.SetTranscodeCap(1)
+		if _, err := filePath720Priority(sessions, guestA, PriorityGuest, "720p/seg00000.m4s"); err != nil {
+			t.Fatal(err)
+		}
+		return sessions, shareEncodeForTest(t, sessions, guestA, guestB)
+	}
+	t.Run("viewer", func(t *testing.T) {
+		sessions, _ := setup(t)
+		viewer := SessionKey{SessionID: "viewer", MediaID: "media-alpha"}
+		if _, err := filePath720Priority(sessions, viewer, PriorityNormal, "720p/seg00000.m4s"); err != nil {
+			t.Fatal(err)
+		}
+		if used, _ := sessions.TranscodeLoad(); used != 1 {
+			t.Fatalf("load = %d, want 1", used)
+		}
+	})
+	t.Run("live TV", func(t *testing.T) {
+		sessions, _ := setup(t)
+		if !sessions.YieldGuestSlot(t.Context()) {
+			t.Fatal("the shared guest encode did not yield")
+		}
+		if used, _ := sessions.TranscodeLoad(); used != 0 {
+			t.Fatalf("load = %d, want 0", used)
+		}
+	})
+	t.Run("a viewer on the same encode keeps it", func(t *testing.T) {
+		sessions, follower := setup(t)
+		sessions.mu.Lock()
+		follower.priority = PriorityNormal
+		sessions.mu.Unlock()
+		if sessions.YieldGuestSlot(t.Context()) {
+			t.Fatal("ended an encode a viewer is watching")
+		}
+	})
+}
+
+func TestIdleSharedLeaderIsNotPreempted(t *testing.T) {
+	t.Parallel()
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	t.Cleanup(func() { _ = sessions.Close() })
+	sessions.SetTranscodeCap(1)
+	a := SessionKey{SessionID: "a", MediaID: "media-alpha"}
+	if _, err := filePath720Priority(sessions, a, PriorityNormal, "720p/seg00000.m4s"); err != nil {
+		t.Fatal(err)
+	}
+	shareEncodeForTest(t, sessions, a, SessionKey{SessionID: "b", MediaID: "media-alpha"})
+	sessions.mu.Lock()
+	sessions.sessions[a].lastAccess = sessions.now().Add(-2 * preemptIdleAfter)
+	sessions.mu.Unlock()
+	newcomer := SessionKey{SessionID: "c", MediaID: "media-alpha"}
+	if _, err := filePath720Priority(sessions, newcomer, PriorityNormal, "720p/seg00000.m4s"); !errors.Is(err, ErrTranscodeCapacity) {
+		t.Fatalf("err = %v, want ErrTranscodeCapacity", err)
 	}
 }
 

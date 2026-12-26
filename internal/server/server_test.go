@@ -109,6 +109,14 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodGet, Pattern: "/api/party/guest/search", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/party/guest/request", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/party/guest/cancel", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodGet, Pattern: "/api/guest-links", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/guest-links", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/guest-links/stop", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/guest/open", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodGet, Pattern: "/api/guest/view", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/guest/playback-info", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/guest/heartbeat", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodGet, Pattern: "/api/guest/artwork/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodPost, Pattern: "/api/moderation/report", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/moderation/block", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/moderation/blocks", RevealClass: reveal.ContentJSON},
@@ -937,6 +945,7 @@ func TestCORSExemptsOnlyOrdinaryAPIContentByteGETRoutes(t *testing.T) {
 		want := route.Pattern != "/api/pack/key/" &&
 			route.Pattern != "/api/media/artwork/" &&
 			route.Pattern != "/api/entity/artwork/" &&
+			route.Pattern != "/api/guest/artwork/" &&
 			route.Pattern != folderArtworkServePattern &&
 			route.Pattern != remoteArtworkPattern &&
 			route.Pattern != "/api/profiles/picture/{id}" &&

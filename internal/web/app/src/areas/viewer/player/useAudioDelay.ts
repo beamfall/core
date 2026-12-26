@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlaybackStream } from "../lib/playback";
+import { engineFor } from "./engine";
 import { AUDIO_DELAY_LIMIT, clampSync, readSync, writeSync } from "./playbackSync";
-import { engineFor } from "./usePlayer";
 
 // Audio delay for the web player (CORE-1671). The browser has no A/V offset
 // on a media element, so the element's sound is routed through a Web Audio

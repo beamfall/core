@@ -38,7 +38,7 @@ type PrewarmSpec struct {
 func (s *Sessions) activeRealTranscodesLocked() int {
 	total := 0
 	for owner, cost := range s.charges {
-		if owner != nil && owner.priority >= PriorityNormal {
+		if owner != nil && owner.priority > PrioritySpeculative {
 			total += cost
 		}
 	}
@@ -132,7 +132,7 @@ func (s *Sessions) PrewarmSession(ctx context.Context, spec PrewarmSpec) error {
 
 	s.mu.Lock()
 	if binding.session != nil {
-		if binding.session.state == sessionRunning && binding.session.priority >= PriorityNormal {
+		if binding.session.state == sessionRunning && binding.session.priority > PrioritySpeculative {
 			s.mu.Unlock()
 			return nil
 		}

@@ -13,7 +13,7 @@ import { registerServiceWorker } from "@/lib/pwa";
 import { RegisterProvider } from "@/lib/register";
 import { preloadSession, SessionProvider } from "@/lib/session";
 import { ThemePrefsSync } from "@/lib/theme/ThemePrefsSync";
-import { App, preloadInitialRoute } from "./App";
+import { App, GuestApp, isGuestLinkPath, preloadInitialRoute } from "./App";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("missing #root");
@@ -25,6 +25,10 @@ const basename = import.meta.env.BASE_URL.replace(/\/$/, "");
 // Wait briefly for the matched area chunk so a fast load renders it on the
 // first pass; on a slow network the route fallback shows after INITIAL_ROUTE_WAIT_MS.
 const INITIAL_ROUTE_WAIT_MS = 150;
+
+const pathname = window.location.pathname.slice(basename.length) || "/";
+// A guest link (CORE-5112) opens with no session: nothing here may ask for one.
+const guestLink = isGuestLinkPath(pathname);
 
 // I18nProvider sits outside the root error boundary so the boundary's own
 // panel is localized; the boundary wraps the router and every provider under
@@ -38,13 +42,17 @@ function render() {
           <ShellErrorBoundary>
             <BrowserRouter basename={basename}>
               <RegisterProvider>
-                <SessionProvider>
-                  <ThemePrefsSync />
-                  <LanguagePrefsSync />
-                  <AssignInterruptionNotice>
-                    <App />
-                  </AssignInterruptionNotice>
-                </SessionProvider>
+                {guestLink ? (
+                  <GuestApp />
+                ) : (
+                  <SessionProvider>
+                    <ThemePrefsSync />
+                    <LanguagePrefsSync />
+                    <AssignInterruptionNotice>
+                      <App />
+                    </AssignInterruptionNotice>
+                  </SessionProvider>
+                )}
               </RegisterProvider>
             </BrowserRouter>
           </ShellErrorBoundary>
@@ -61,8 +69,7 @@ const renderOnce = () => {
   render();
 };
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-const pathname = window.location.pathname.slice(basename.length) || "/";
-void preloadSession();
+if (!guestLink) void preloadSession();
 const firstScreen = Promise.race([
   preloadInitialRoute(pathname),
   new Promise((resolve) => setTimeout(resolve, INITIAL_ROUTE_WAIT_MS)),
@@ -75,5 +82,6 @@ const firstScreen = Promise.race([
 // The cold-load logo intro (CORE-2556) hands off to the first screen once both are done.
 void handOffSplash(firstScreen);
 
-// Install the shell-only service worker (ADR-0007 §1). No-op in dev.
-registerServiceWorker();
+// Install the shell-only service worker (ADR-0007 §1). No-op in dev. A guest
+// visits once, so nothing is installed in their browser.
+if (!guestLink) registerServiceWorker();

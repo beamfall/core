@@ -1337,6 +1337,10 @@ type Store struct {
 	// to child Entities (app-injected from the active plugins; nil means a
 	// direct Mute reaches only the Entity's own Media).
 	muteParentRelations func() []MuteTreeEdge
+	// guestParentRelations and guestContainerNests lead from a guest link's
+	// Entity to its nested Media (app-injected). Guarded by mu.
+	guestParentRelations []string
+	guestContainerNests  []ContainerNest
 	// encDerivativePurgers are the app-injected seams that remove a purged
 	// encrypted Library's regenerable derivative ciphertext (CORE-2057).
 	// Guarded by mu; called only with mu released.
@@ -2197,6 +2201,22 @@ func (s *Store) RecordAuthAttempt(ctx context.Context, attempt AuthAttempt) erro
 		return err
 	}
 	return s.insertAuthAttempt(ctx, attempt)
+}
+
+// ClearAuthAttempts forgets a lane's attempts after a success. It resets the
+// lane as a recorded success does, without leaving a row behind.
+func (s *Store) ClearAuthAttempts(ctx context.Context, action, key string) error {
+	if action == "" || key == "" {
+		return errors.New("auth attempt scope is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	_, writer := s.authAttemptDBs(action)
+	_, err := writer.ExecContext(ctx, "DELETE FROM auth_attempt WHERE action = ? AND key = ?", action, key)
+	return err
 }
 
 // Close flushes pending source observations and releases the durable store

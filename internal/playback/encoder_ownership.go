@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
@@ -121,6 +122,92 @@ func (s *Sessions) admitEncoderLocked(start *encoderStart, now time.Time) (*sess
 		return nil, nil
 	}
 	return nil, ErrTranscodeCapacity
+}
+
+// guestYieldTries bounds how often one start clears guests out of the way; a
+// guest that retries at once can win the freed slot in between.
+const guestYieldTries = 3
+
+// yieldGuestsLocked detaches the guest sessions a signed-in viewer's encode of
+// cost slots needs out of the way, longest-idle first. process says whether
+// the encode also counts against the process cap. It returns nil when the
+// encode already fits or would not fit even without the guests.
+func (s *Sessions) yieldGuestsLocked(cost int, process bool) []*sessionTeardown {
+	victims := s.guestsInTheWayLocked(cost, process)
+	teardowns := make([]*sessionTeardown, 0, len(victims))
+	for _, victim := range victims {
+		// Otherwise the encode would move to a follower and keep its slot.
+		s.detachFollowersLocked(victim)
+		teardowns = append(teardowns, s.transitionLocked(victim, detachSession{cleanupOnRelease: true}).teardown)
+	}
+	return teardowns
+}
+
+func (s *Sessions) guestsInTheWayLocked(cost int, process bool) []*hlsSession {
+	slots, processes := 0, 0
+	if cost > 0 {
+		// Like slotsFitLocked, an encode larger than the cap may run alone.
+		live := s.admittedCount()
+		slots = min(live, live+cost-s.cap)
+	}
+	if process && s.processCap > 0 {
+		processes = len(s.charges) + 1 - s.processCap
+	}
+	if slots <= 0 && processes <= 0 {
+		return nil
+	}
+	var guests []*hlsSession
+	for _, session := range s.sessions {
+		// A pending start may still be stopping the process it replaces.
+		if _, charged := s.charges[session]; charged && session.priority == PriorityGuest && session.proc != nil &&
+			session.start == nil && !session.leadsHigherRankLocked(PriorityGuest) {
+			guests = append(guests, session)
+		}
+	}
+	slices.SortFunc(guests, func(a, b *hlsSession) int { return a.lastAccess.Compare(b.lastAccess) })
+	var victims, light []*hlsSession
+	for _, guest := range guests {
+		if slots > 0 && s.charges[guest] > 0 {
+			slots -= s.charges[guest]
+			processes--
+			victims = append(victims, guest)
+		} else {
+			light = append(light, guest)
+		}
+	}
+	// Audio-only and copied-video encodes cost no slot but still hold a process.
+	for _, guest := range light {
+		if processes <= 0 {
+			break
+		}
+		processes--
+		victims = append(victims, guest)
+	}
+	if slots > 0 || processes > 0 {
+		return nil
+	}
+	return victims
+}
+
+// YieldGuestSlot ends guest conversions until an encode outside these sessions
+// has a free slot (ADR-0244 D4), and waits for them to stop. It reports false
+// when guests hold nothing that would help.
+func (s *Sessions) YieldGuestSlot(ctx context.Context) bool {
+	s.mu.Lock()
+	teardowns := s.yieldGuestsLocked(1, false)
+	s.mu.Unlock()
+	if len(teardowns) == 0 {
+		return false
+	}
+	go s.runTeardowns(teardowns)
+	for _, teardown := range teardowns {
+		select {
+		case <-teardown.run.reaped:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Sessions) permitEncoder(ctx context.Context, start *encoderStart) error {
@@ -340,7 +427,7 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 	var victim *sessionTeardown
 	var err error
 	var now time.Time
-	preempted := false
+	preempted, guestYields := false, 0
 reserve:
 	for {
 		var space scratchSpace
@@ -367,6 +454,19 @@ reserve:
 			if !s.profileAllowsLocked(start) {
 				s.mu.Unlock()
 				return nil, ErrTranscodeCapacity
+			}
+			if h.priority > PriorityGuest && guestYields < guestYieldTries {
+				if guests := s.yieldGuestsLocked(sessionSlotCost(h), !h.degraded); len(guests) > 0 {
+					guestYields++
+					s.mu.Unlock()
+					go s.runTeardowns(guests)
+					for _, guest := range guests {
+						if err := waitEncoderOwner(ctx, h, guest.run.reaped); err != nil {
+							return nil, err
+						}
+					}
+					continue reserve
+				}
 			}
 			reserved, reserveErr := s.reserveScratchLocked(h.scratch, h.rungs, space)
 			if reserveErr != nil {

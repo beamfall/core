@@ -1006,14 +1006,23 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 	ctx = s.compatDecisionContext(ctx, scope)
 	// The session Profile's playback policy (transcode gate + stream cap)
 	// applies to every rung decision below.
-	policy, err := s.decisionLookup.Profile(ctx, scope.ProfileID)
-	if err != nil {
-		return InfoResponse{}, err
+	policy := store.GuestPlaybackProfile(scope.ProfileID)
+	if scope.GuestLinkID == "" {
+		var err error
+		if policy, err = s.decisionLookup.Profile(ctx, scope.ProfileID); err != nil {
+			return InfoResponse{}, err
+		}
+	} else {
+		// A guest has no Profile and may name no other item (CORE-5112).
+		req.NextMediaID = ""
 	}
 	// A foreground/interactive playhead ranks PriorityForeground for admission
 	// control; an unset flag is PriorityNormal, unchanged.
 	priority := PriorityNormal
-	if req.Foreground {
+	switch {
+	case scope.GuestLinkID != "":
+		priority = PriorityGuest
+	case req.Foreground:
 		priority = PriorityForeground
 	}
 	// The device-quirk overlay is resolved ONCE per request, so the

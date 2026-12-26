@@ -482,10 +482,11 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 	// Unified Media Manager routes (smart upload plan + folder cover upload/serve)
 	// and the three speculative playback pre-warm routes (playback-prewarm +
 	// console prewarm-config GET/PUT), plus six notification routes (CORE-5170)
-	// for device targets and send, service grant GET/POST and the two public POSTs.
+	// for device targets and send, service grant GET/POST and the two public POSTs,
+	// and the eight guest link routes (CORE-5112).
 	// This constant is rebase-hidden coupling: git keeps it as common context,
 	// so every lane that adds a route must bump it explicitly.
-	if got, want := len(beamfall.Routes()), 122; got != want {
+	if got, want := len(beamfall.Routes()), 130; got != want {
 		t.Fatalf("len(Routes) = %d, want %d", got, want)
 	}
 	if got := len(beamfall.Surfaces().All()); got < 5 {
