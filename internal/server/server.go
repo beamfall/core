@@ -149,8 +149,14 @@ type Server struct {
 	deviceSurfaces     deviceSurfaceStore
 	deviceBuilds       deviceBuildStore
 	playerCommanded    playerCommandedMediaStore
-	prewarmConfigs     prewarmConfigStore
-	prewarmEnvMode     string
+
+	notificationServices notificationServiceStore
+	serviceSignupLimit   *fixedWindowLimiter
+	serviceSignupTotal   *fixedWindowLimiter
+	servicePublishLimit  *fixedWindowLimiter
+
+	prewarmConfigs prewarmConfigStore
+	prewarmEnvMode string
 	// eventStreams counts open /api/events and /v1/events streams for the
 	// per-principal cap and the open-streams gauge.
 	eventStreams eventStreamState
@@ -396,6 +402,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	if commanded, ok := jobStats.(playerCommandedMediaStore); ok {
 		s.playerCommanded = commanded
 	}
+	s.notificationServices, _ = jobStats.(notificationServiceStore)
 	if prewarmCfg, ok := jobStats.(prewarmConfigStore); ok {
 		s.prewarmConfigs = prewarmCfg
 	}
@@ -463,6 +470,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodPost, artworkUploadPattern, reveal.ContentJSON, s.uploadArtwork)
 	s.handle(http.MethodPost, folderArtworkUploadPattern, reveal.ContentJSON, s.uploadFolderArtwork)
 	s.handle(http.MethodGet, folderArtworkServePattern, reveal.ContentBytes, s.serveFolderArtwork)
+	s.registerNotificationServiceRoutes()
 	s.registerMediaUploadRoutes()
 	s.registerDeviceUploadGrantRoutes()
 	s.handle(http.MethodPost, profilePictureUploadPattern, reveal.ContentJSON, s.uploadProfilePicture)

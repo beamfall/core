@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Beamfall Developer API",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "description": "The Beamfall `/v1/` stable developer contract (ADR-0040). Every endpoint under `/v1/` is part of the stability promise: no breaking changes within this major version; a breaking change requires a new prefix (`/v2/`) with a minimum two-release deprecation window. Each operation lists the credentials it accepts in `x-credentials`. Automation operations accept a scoped developer API key (`Authorization: Bearer bfk_...`) carrying the single scope the operation declares in `x-required-scope`. Client operations accept an enrolled device Session (the `X-Beamfall-Session`, `X-Beamfall-Device` and `X-Beamfall-Device-Secret` headers together), which acts as that Session's Profile with its reveal state. The catalog reads accept either. Adding an operation, a response field or an optional request field is a minor version change, and clients must ignore response fields they do not know. All catalog and session reads are Reveal-filtered and Profile-bound to the key's binding (ADR-0004): a Profile-bound key never sees content or sessions outside its Profile, and restricted content it cannot Reveal never appears. The wire entity is `Media`; this surface is domain-agnostic (no plugin/domain vocabulary)."
   },
   "servers": [
@@ -10,6 +10,12 @@
   ],
   "components": {
     "securitySchemes": {
+      "notificationService": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "bfn_<64 lowercase hexadecimal digits>",
+        "description": "Generate 32 random bytes locally with a cryptographically secure generator. Prefix their lowercase hexadecimal encoding with bfn_ and retain the bearer in a secret store. Use HTTPS. The credential can request access and, after approval, send one event type to one destination. It grants no read, playback or administration access."
+      },
       "scopedKey": {
         "type": "http",
         "scheme": "bearer",
@@ -776,6 +782,69 @@
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "description": "Session not found, not active, outside the key's Profile binding, or not reveal-visible.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/v1/notification-services": {
+      "post": {
+        "operationId": "requestNotificationService",
+        "summary": "Request notification publishing access.",
+        "description": "Use a fresh notificationService bearer for each application. A successful response does not confirm recipient existence. Give the returned ID to the administrator through a trusted channel and verify it before approval. Pending requests expire in 24 hours. An approval lasts 90 days unless revoked earlier. Omit deviceID for the whole Profile. Signup is limited to five attempts per minute per source and 64 per hour per server.",
+        "x-credentials": ["notificationService"],
+        "security": [{ "notificationService": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Unverified service name, up to 80 UTF-8 bytes." },
+              "profileID": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "deviceID": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "eventType": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$" }
+            },
+            "required": ["name", "profileID", "eventType"]
+          } } }
+        },
+        "responses": {
+          "202": { "description": "Pending application ID for manual verification.", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } } } },
+          "400": { "description": "Invalid application." },
+          "401": { "description": "Missing or malformed credential." },
+          "403": { "description": "Wrong credential kind or unprotected remote transport." },
+          "413": { "description": "Body exceeds 16 KiB." },
+          "429": { "description": "Application quota reached or bearer already in use." },
+          "503": { "description": "Service unavailable." }
+        }
+      }
+    },
+    "/v1/notifications": {
+      "post": {
+        "operationId": "publishNotification",
+        "summary": "Publish a notification to the approved destination.",
+        "description": "Present the approved notificationService bearer and exact registered event type. Delivery follows recipient preferences. Only informational events are accepted. Reuse the same idempotency key and unchanged content on retries. Limit of 60 new items per service in 60 seconds and 240 attempts per source per minute. A successful response records acceptance, not push delivery or a read receipt.",
+        "x-credentials": ["notificationService"],
+        "security": [{ "notificationService": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "title": { "type": "string", "minLength": 1, "maxLength": 160, "description": "Up to 160 UTF-8 bytes." },
+              "body": { "type": "string", "maxLength": 2048, "description": "Up to 2048 UTF-8 bytes." },
+              "eventType": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$" },
+              "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "ttlSeconds": { "type": "integer", "minimum": 1, "maximum": 2592000, "default": 604800, "description": "Limited by the remaining lifetime of the service grant." }
+            },
+            "required": ["title", "eventType", "idempotencyKey"]
+          } } }
+        },
+        "responses": {
+          "202": { "description": "Inbox item ID, also returned for an identical retry.", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } } } },
+          "400": { "description": "Invalid request, idempotency conflict or unavailable destination." },
+          "401": { "description": "Missing or malformed credential." },
+          "403": { "description": "Inactive, absent or mismatched grant or unprotected remote transport." },
+          "413": { "description": "Body exceeds 16 KiB." },
+          "429": { "description": "Publish quota reached." },
+          "503": { "description": "Service unavailable." }
         }
       }
     },

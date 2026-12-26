@@ -120,6 +120,8 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodPost, Pattern: "/api/media/artwork/upload", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/media/folder-artwork/upload", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/media/folder-artwork/{libraryID}/{token}", RevealClass: reveal.ContentBytes},
+		{Method: http.MethodGet, Pattern: "/api/console/notification-services", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/console/notification-services", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/media/uploads", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/media/uploads/{id}", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPut, Pattern: "/api/media/uploads/{id}", RevealClass: reveal.ContentJSON},
@@ -189,6 +191,8 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodPut, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}/finalize", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodDelete, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/v1/notification-services", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/v1/notifications", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/v1/events", RevealClass: reveal.EventFanout},
 	}
 	if len(got) != len(want) {
