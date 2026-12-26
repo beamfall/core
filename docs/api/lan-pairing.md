@@ -245,3 +245,41 @@ joined from, next to the usual `device.enroll` entry.
 A server on a routed or VLAN-separated network, or one whose clients reach it through Docker's
 bridge NAT, sees clients outside its own subnets or as its gateway: those requests wait for
 approval as before.
+
+## Messages after pairing
+
+A private enrolled client can use its current Profile to send inbox messages. A player
+display, an ambient session and a developer API key cannot send through these routes.
+
+1. Call `GET /api/notifications/targets` with the enrolled session to obtain
+   `{"devices":[{"id":"device-mac","name":"Manager"}]}`. A destination needs an active
+   enrollment on the current Profile.
+2. Send a JSON object to `POST /api/notifications/send` with the same session and the
+   displayed Profile's `X-Beamfall-Profile` precondition. Browser clients use the usual
+   same-origin CSRF header.
+
+```json
+{
+  "deviceId": "device-mac",
+  "title": "Ready",
+  "body": "The room is ready.",
+  "eventType": "room.ready",
+  "idempotencyKey": "69cf30cb-6529-46ab-98a4-21a5b0436764",
+  "ttlSeconds": 900
+}
+```
+
+Omit `deviceId` to reach eligible clients across the Profile. Omit `eventType` for a
+plain message. An event carries the type in `ref` as inert text. It cannot execute
+a playback command. Use 1–160 UTF-8 bytes for the title, up to 2,048 for the optional
+body and 1–128 for the idempotency key. Event types match `^[a-z][a-z0-9_.-]{0,63}$`.
+A lifetime of 1–2,592,000 seconds is allowed. Zero or omission selects seven days.
+
+HTTP 200 with `{"id":"…"}` means the inbox accepted the item. Retry the same payload
+with the same key to obtain the original ID while that record exists. Changing the
+payload with the same key fails. A sender is limited to 60 messages per minute.
+After a 429 wait for the indicated retry interval.
+
+On `notification.created`, refresh the inbox. After receiving an opaque push, retrieve
+the item with `GET /api/push/notifications/{id}` in the active session. Private items
+stay hidden on other devices, including devices sharing the same Profile.

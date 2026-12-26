@@ -207,6 +207,12 @@ self.addEventListener("message", (event) => {
   }
 });
 
+const inboxPushTypes = new Set([
+  "access_request", "extension_request", "subscription-new", "watchlist-arrival",
+  "access-request", "extension-request", "watch-party-invite", "watch-party-request",
+  "system", "item-report", "message", "event",
+]);
+
 self.addEventListener("push", (event) => {
   let payload;
   try {
@@ -214,8 +220,8 @@ self.addEventListener("push", (event) => {
   } catch {
     return;
   }
-  if (payload?.type !== "subscription-new" || typeof payload.eventId !== "string" ||
-      !/^[A-Z2-7]{26}$/.test(payload.eventId)) return;
+  if (!inboxPushTypes.has(payload?.type) || typeof payload.eventId !== "string" ||
+      !/^[A-Z2-7]{26,64}$/.test(payload.eventId)) return;
   event.waitUntil(self.registration.showNotification("Beamfall", {
     tag: payload.eventId,
     data: { eventId: payload.eventId },
@@ -224,7 +230,7 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   const eventId = event.notification.data?.eventId;
-  if (typeof eventId !== "string" || !/^[A-Z2-7]{26}$/.test(eventId)) return;
+  if (typeof eventId !== "string" || !/^[A-Z2-7]{26,64}$/.test(eventId)) return;
   event.notification.close();
   const path = BASE + "notifications?eventId=" + encodeURIComponent(eventId);
   event.waitUntil(self.clients.openWindow(path));

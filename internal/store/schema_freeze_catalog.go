@@ -285,4 +285,6 @@ package store
 // report, off the entity-query hot path.
 // CORE-5153 adds 0199_library_follow_external_symlinks, one defaulted integer
 // column on library read with the Library list and once per scan; no index.
-const schemaFreezeCatalogMigrations = 190
+// CORE-5170 adds device messaging metadata and per-device retry work.
+// CORE-5170 adds 0201, an isolated notification-service grant table.
+const schemaFreezeCatalogMigrations = 192
