@@ -726,22 +726,32 @@ class Tasks:
         )
 
     def tickets_with_key(self, key):
-        """Return [(ticketId, status, title)] whose body carries `Ledger key: <key>` exactly."""
-        res = self.run([
-            "ticket", "search",
-            "--text", key,
-            "--limit", "all",
-            "--fields", "ticketId,status,title,record.body",
-        ])
-        if res.get("outcome") != "OK":
-            raise RuntimeError(f"ticket search {key}: {res.get('warnings')}")
+        """Find exact ledger markers and native keys, including closed tickets."""
         marker = f"Ledger key: {key}"
-        found = []
-        for item in res.get("items", []):
-            body = (item.get("record") or {}).get("body") or ""
-            if marker in body.splitlines():
-                found.append((item["ticketId"], item.get("status"), item.get("title")))
-        return found
+        found = {}
+        for flag in ("--text", "--key"):
+            res = self.run([
+                "ticket", "search", flag, key, "--limit", "all",
+                "--fields", "ticketId,status,title,record",
+            ])
+            if res.get("outcome") != "OK":
+                if flag == "--key" and is_unknown_ensure(res):
+                    continue  # Legacy search supports only the body marker.
+                raise RuntimeError(f"ticket search {key}: {res.get('warnings')}")
+            if (res.get("page") or {}).get("truncated"):
+                raise RuntimeError(f"ticket search {key}: incomplete result")
+            for item in res.get("items", []):
+                record = item.get("record") or {}
+                external = record.get("externalKey")
+                markers = {line for line in (record.get("body") or "").splitlines()
+                           if line.startswith("Ledger key: ")}
+                if marker not in markers and external != key:
+                    continue
+                if (external and external != key) or markers - {marker}:
+                    return None  # The marker and native key identify different work.
+                ticket_id = item["ticketId"]
+                found[ticket_id] = (ticket_id, item.get("status"), item.get("title"))
+        return list(found.values())
 
     def is_intake_ticket(self, ticket_id):
         res = self.run(["ticket", "show", ticket_id])
@@ -775,19 +785,12 @@ def ensure_one_ticket(tasks, key, payload, log):
 
     Returns dict `{fullTicketId, shortId, method, reused}` or `None` if held.
     """
-    res = tasks.ensure(key, payload)
-    if res.get("outcome") == "OK":
-        full_id, sid = extract_ticket_ids(res)
-        item = res["items"][0]
-        reused = bool(item.get("status") == "EXISTING" or item.get("reused")
-                      or item.get("replayed") or res.get("replayed"))
-        return {"fullTicketId": full_id, "shortId": sid, "method": "ensure", "reused": reused}
-
-    if not is_unknown_ensure(res):
-        raise RuntimeError(f"ticket ensure {key}: {res.get('codes')} {res.get('warnings')}")
-
-    # Fallback: parity-gap-tickets.py idempotent search + ticket create pattern.
+    # An interrupted legacy create leaves only a body marker. Native ensure
+    # cannot find that ticket by externalKey after an upgrade.
     existing = tasks.tickets_with_key(key)
+    if existing is None:
+        log(f"HOLD {key}: native key conflicts with a ledger marker")
+        return None
     if existing:
         if len(existing) != 1:
             log(f"HOLD {key}: multiple tickets carry this exact ledger key")
@@ -799,9 +802,20 @@ def ensure_one_ticket(tasks, key, payload, log):
         return {
             "fullTicketId": chosen,
             "shortId": short_id(chosen),
-            "method": "create-fallback",
+            "method": "lookup",
             "reused": True,
         }
+
+    res = tasks.ensure(key, payload)
+    if res.get("outcome") == "OK":
+        full_id, sid = extract_ticket_ids(res)
+        item = res["items"][0]
+        reused = bool(item.get("status") == "EXISTING" or item.get("reused")
+                      or item.get("replayed") or res.get("replayed"))
+        return {"fullTicketId": full_id, "shortId": sid, "method": "ensure", "reused": reused}
+
+    if not is_unknown_ensure(res):
+        raise RuntimeError(f"ticket ensure {key}: {res.get('codes')} {res.get('warnings')}")
 
     req_id = safe_request_id(key)
     create_res = tasks.create(req_id, payload)

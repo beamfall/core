@@ -87,8 +87,6 @@ class FakeTasks:
     def tickets_with_key(self, key):
         if key in self.existing:
             return self.existing[key]
-        if key in self._by_key:
-            return [(self._by_key[key], "OPEN", None)]
         return []
 
     def is_intake_ticket(self, ticket_id):
@@ -418,6 +416,51 @@ class YamlAndCliTest(unittest.TestCase):
             else:
                 self.assertIsNone(result)
                 self.assertTrue(logs[0].startswith("HOLD "))
+
+    def test_interruption_then_upgrade_reuses_closed_legacy_ticket(self):
+        tasks = FakeTasks(supports_ensure=False)
+        args = ["--id", "upgrade-demo", "--area", "manage", "--summary", "Upgrade.", "--apply", "--json"]
+        create = tasks.create
+
+        def lost_reply(*args, **kwargs):
+            create(*args, **kwargs)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(tasks, "create", lost_reply), self.assertRaises(KeyboardInterrupt):
+            self.run_cli(args, tasks=tasks)
+        self.assertEqual(self.reg.read_text(), REGISTRY)
+        key = "feature:upgrade-demo:server"
+        ticket, _, title = tasks.existing[key][0]
+        tasks.existing[key] = [(ticket, "CLOSED", title)]
+        tasks._by_key.clear()  # Legacy create did not set externalKey.
+        tasks.ensures.clear()
+        tasks.supports_ensure = True
+        code, out, err = self.run_cli(args, tasks=tasks)
+        self.assertEqual(code, 0, err)
+        results = json.loads(out)["tickets"]
+        self.assertEqual(results[0]["fullTicketId"], ticket)
+        self.assertEqual(results[0]["status"], "reused")
+        self.assertNotIn(key, [k for k, _ in tasks.ensures])
+        self.assertTrue(all(r["dependencies"][0]["ticketId"] == ticket for r in results[1:]))
+
+    def test_conflicting_external_key_and_marker_hold_without_writes(self):
+        key = "feature:upgrade-demo:server"
+        legacy = {"ticketId": "ticket:core:main:CORE-0001", "title": "Demo",
+                  "record": {"body": "Ledger key: " + key}}
+        native = {"ticketId": "ticket:core:main:CORE-0002", "title": "Demo",
+                  "record": {"externalKey": key}}
+        tasks = fi.Tasks(self.tmp.name)
+
+        def search(args, **kwargs):
+            self.assertEqual(args[:2], ["ticket", "search"])
+            return {"outcome": "OK", "items": [legacy] if "--text" in args else [native]}
+
+        with mock.patch.object(tasks, "run", search):
+            self.assertIsNone(fi.ensure_one_ticket(tasks, key, {"title": "Demo"}, lambda _: None))
+
+        legacy["record"]["externalKey"] = "feature:other:server"
+        with mock.patch.object(tasks, "run", search):
+            self.assertIsNone(fi.ensure_one_ticket(tasks, key, {"title": "Demo"}, lambda _: None))
 
     def test_competing_writers_lock_registry_directory_until_replace(self):
         start = threading.Barrier(2)
