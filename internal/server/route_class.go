@@ -122,6 +122,8 @@ var exactRouteClasses = map[string]AccessClass{
 	"POST /api/moderation/report":                       AccessPrivateUI,
 	"POST /api/moderation/block":                        AccessPrivateUI,
 	"GET /api/moderation/blocks":                        AccessPrivateUI,
+	"GET /api/notifications/targets":                    AccessPrivateUI,
+	"POST /api/notifications/send":                      AccessPrivateUI,
 	"GET /api/push/notifications/{id}":                  AccessPrivateUI,
 	"GET /api/media/direct/":                            AccessPrivateUI,
 	"GET /api/media/artwork-candidate/":                 AccessPrivateUI,

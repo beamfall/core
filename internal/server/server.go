@@ -451,6 +451,8 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodPost, "/api/moderation/block", reveal.ContentJSON, s.moderationBlock)
 	s.handle(http.MethodGet, "/api/moderation/blocks", reveal.ContentJSON, s.moderationBlocks)
 	s.handle(http.MethodGet, "/api/moderation/contact", "", s.moderationContact)
+	s.handle(http.MethodGet, "/api/notifications/targets", reveal.ContentJSON, s.notificationTargets)
+	s.handle(http.MethodPost, "/api/notifications/send", reveal.ContentJSON, s.sendNotification)
 	s.handle(http.MethodGet, "/api/push/notifications/{id}", reveal.ContentJSON, s.pushNotification)
 	s.handle(http.MethodGet, "/api/media/direct/", reveal.ContentBytes, s.media.Direct)
 	s.handle(http.MethodGet, "/api/media/artwork-candidate/", reveal.ContentBytes, s.media.ArtworkCandidate)
