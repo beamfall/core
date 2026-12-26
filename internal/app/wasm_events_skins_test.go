@@ -737,12 +737,12 @@ func TestWASMEventLoopGuardSuppressesSelfUpdateAndCapsChain(t *testing.T) {
 	pluginSeq1 := pluginEvents[len(pluginEvents)-1].Seq
 
 	// The queued user edit seq must NOT be suppressed even after the plugin wrote.
-	if writer, depth, ok := guard.claimSeqOrigin(userSeq, f.media.ID, time.Now().UTC()); ok || writer != "" || depth != 0 {
+	if writer, depth, ok := guard.claimSeqOrigin(userSeq, f.media.ID); ok || writer != "" || depth != 0 {
 		t.Fatalf("queued user seq %d should not be suppressed, got writer=%q depth=%d ok=%v", userSeq, writer, depth, ok)
 	}
 
 	// The plugin's own seq suppresses only the writer and advances chainDepth to 1.
-	writer, depth, ok := guard.claimSeqOrigin(pluginSeq1, f.media.ID, time.Now().UTC())
+	writer, depth, ok := guard.claimSeqOrigin(pluginSeq1, f.media.ID)
 	if !ok || writer != wasmTestPluginID || depth != 1 {
 		t.Fatalf("claimSeqOrigin(pluginSeq1) = (%q, %d, %v), want (%q, 1, true)", writer, depth, ok, wasmTestPluginID)
 	}
@@ -768,7 +768,7 @@ func TestWASMEventLoopGuardSuppressesSelfUpdateAndCapsChain(t *testing.T) {
 	if err != nil || len(pluginEvents2) == 0 {
 		t.Fatalf("ReadEventOutbox plugin edit 2: len=%d err=%v", len(pluginEvents2), err)
 	}
-	_, depth2, ok2 := guard.claimSeqOrigin(pluginEvents2[len(pluginEvents2)-1].Seq, f.media.ID, time.Now().UTC())
+	_, depth2, ok2 := guard.claimSeqOrigin(pluginEvents2[len(pluginEvents2)-1].Seq, f.media.ID)
 	if !ok2 || depth2 != 2 {
 		t.Fatalf("claimSeqOrigin(pluginSeq2) = (depth=%d, ok=%v), want (2, true)", depth2, ok2)
 	}
@@ -780,7 +780,7 @@ func TestWASMEventLoopGuardSuppressesSelfUpdateAndCapsChain(t *testing.T) {
 	}
 
 	// A fresh user edit arrives with a new seq (depth=0) and is allowed to write again.
-	_, freshDepth, freshOK := guard.claimSeqOrigin(pluginEvents2[len(pluginEvents2)-1].Seq+100, f.media.ID, time.Now().UTC())
+	_, freshDepth, freshOK := guard.claimSeqOrigin(pluginEvents2[len(pluginEvents2)-1].Seq+100, f.media.ID)
 	if freshOK || freshDepth != 0 {
 		t.Fatalf("fresh external seq should start at depth 0, got (%d, %v)", freshDepth, freshOK)
 	}

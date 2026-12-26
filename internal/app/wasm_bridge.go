@@ -899,7 +899,7 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 		writes.Add(1)
 	}
 	if guard != nil && len(batch.EventSeqs) > 0 {
-		guard.recordWrittenSeqs(pluginID, chainDepth+1, batch.EventSeqs, now)
+		guard.recordWrittenSeqs(pluginID, chainDepth+1, batch.EventSeqs)
 	}
 	return batch.ID, nil
 }
@@ -1462,15 +1462,14 @@ func wasmEventOriginFromContext(ctx context.Context) (sdk.ID, string, int, *atom
 }
 
 const (
-	wasmEventWriteChainLimit   = 2
-	wasmEventWriteLoopCooldown = 30 * time.Second
+	wasmEventWriteChainLimit     = 2
+	wasmEventLoopGuardMaxEntries = 4096
 )
 
 type wasmEventSeqOrigin struct {
 	writer     sdk.ID
 	mediaID    store.MediaID
 	chainDepth int
-	recordedAt time.Time
 }
 
 type wasmEventLoopGuard struct {
@@ -1482,15 +1481,22 @@ func newWASMEventLoopGuard() *wasmEventLoopGuard {
 	return &wasmEventLoopGuard{bySeq: map[int64]wasmEventSeqOrigin{}}
 }
 
-func (g *wasmEventLoopGuard) pruneLocked(now time.Time) {
-	for seq, rec := range g.bySeq {
-		if now.Sub(rec.recordedAt) >= wasmEventWriteLoopCooldown {
-			delete(g.bySeq, seq)
-		}
+func (g *wasmEventLoopGuard) pruneLocked() {
+	if len(g.bySeq) <= wasmEventLoopGuardMaxEntries {
+		return
+	}
+	seqs := make([]int64, 0, len(g.bySeq))
+	for seq := range g.bySeq {
+		seqs = append(seqs, seq)
+	}
+	slices.Sort(seqs)
+	excess := len(seqs) - wasmEventLoopGuardMaxEntries
+	for _, seq := range seqs[:excess] {
+		delete(g.bySeq, seq)
 	}
 }
 
-func (g *wasmEventLoopGuard) recordWrittenSeqs(writer sdk.ID, chainDepth int, seqs map[int64]store.MediaID, now time.Time) {
+func (g *wasmEventLoopGuard) recordWrittenSeqs(writer sdk.ID, chainDepth int, seqs map[int64]store.MediaID) {
 	if g == nil || len(seqs) == 0 {
 		return
 	}
@@ -1499,18 +1505,17 @@ func (g *wasmEventLoopGuard) recordWrittenSeqs(writer sdk.ID, chainDepth int, se
 	if g.bySeq == nil {
 		g.bySeq = map[int64]wasmEventSeqOrigin{}
 	}
-	g.pruneLocked(now)
 	for seq, mediaID := range seqs {
 		g.bySeq[seq] = wasmEventSeqOrigin{
 			writer:     writer,
 			mediaID:    mediaID,
 			chainDepth: chainDepth,
-			recordedAt: now,
 		}
 	}
+	g.pruneLocked()
 }
 
-func (g *wasmEventLoopGuard) claimSeqOrigin(seq int64, mediaID store.MediaID, now time.Time) (sdk.ID, int, bool) {
+func (g *wasmEventLoopGuard) claimSeqOrigin(seq int64, mediaID store.MediaID) (sdk.ID, int, bool) {
 	if g == nil || seq <= 0 || mediaID == "" {
 		return "", 0, false
 	}
@@ -1521,7 +1526,7 @@ func (g *wasmEventLoopGuard) claimSeqOrigin(seq int64, mediaID store.MediaID, no
 		return "", 0, false
 	}
 	delete(g.bySeq, seq)
-	if now.Sub(rec.recordedAt) >= wasmEventWriteLoopCooldown || rec.mediaID != mediaID {
+	if rec.mediaID != mediaID {
 		return "", 0, false
 	}
 	return rec.writer, rec.chainDepth, true
@@ -1614,7 +1619,7 @@ func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string,
 	)
 	if event == "media.updated" && mediaID != "" && d.loopGuard != nil {
 		if evSeq, hasSeq := wasmEventPayloadSeq(payload); hasSeq {
-			suppressedWriter, chainDepth, _ = d.loopGuard.claimSeqOrigin(evSeq, store.MediaID(mediaID), time.Now().UTC())
+			suppressedWriter, chainDepth, _ = d.loopGuard.claimSeqOrigin(evSeq, store.MediaID(mediaID))
 		}
 	}
 	for _, id := range subscribers {
