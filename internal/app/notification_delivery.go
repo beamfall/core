@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/beamfall/core/internal/push"
@@ -55,22 +57,48 @@ func runNotificationRetention(ctx context.Context, st *store.Store, logger *slog
 	}
 }
 
+const notificationConcurrency = 8
+
 func deliverNotifications(ctx context.Context, st *store.Store, dispatcher *push.Dispatcher, logger *slog.Logger) error {
-	for range 32 {
+	const batch = 32
+	var workers sync.WaitGroup
+	slots := make(chan struct{}, notificationConcurrency)
+	failures := make(chan error, batch)
+	// Keep claims serial. Reserve a worker before leasing so a slow provider
+	// cannot leave a checked destination sitting in a buffer behind it.
+	var claimErr error
+	for range batch {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			claimErr = ctx.Err()
+			break
+		}
 		d, ok, err := st.NextNotificationDelivery(ctx, time.Now())
 		if err != nil || !ok {
-			return err
+			claimErr = err
+			break
 		}
-		sendCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-		sendErr := dispatcher.SendTo(sendCtx, push.PushPlatform(d.Platform), d.Token, push.Payload{Type: string(d.Kind), EventID: d.ID})
-		cancel()
-		if sendErr != nil && ctx.Err() == nil {
-			// Provider errors can contain tokens or subscription URLs.
-			logger.Warn("notification delivery failed", "event", d.ID)
-		}
-		if err := st.FinishNotificationDelivery(ctx, d, sendErr == nil, time.Now()); err != nil {
-			return err
-		}
+		workers.Go(func() {
+			defer func() { <-slots }()
+			sendCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+			sendErr := dispatcher.SendTo(sendCtx, push.PushPlatform(d.Platform), d.Token, push.Payload{Type: string(d.Kind), EventID: d.ID})
+			cancel()
+			if sendErr != nil && ctx.Err() == nil {
+				// Provider errors can contain tokens or subscription URLs.
+				logger.Warn("notification delivery failed", "event", d.ID)
+			}
+			if err := st.FinishNotificationDelivery(ctx, d, sendErr == nil, time.Now()); err != nil {
+				failures <- err
+			}
+		})
 	}
-	return nil
+	workers.Wait()
+	close(failures)
+	for err := range failures {
+		claimErr = errors.Join(claimErr, err)
+	}
+	return claimErr
 }

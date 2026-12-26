@@ -209,9 +209,14 @@ describe("NotificationsPage", () => {
   });
 
   it("renders an authenticated event as inert text after a push click", async () => {
-    vi.mocked(fetchNotification).mockResolvedValue({ kind: "event", ref: "play.media" });
+    vi.mocked(fetchNotification).mockResolvedValue({
+      ...unreadNotification,
+      id: "opaque",
+      kind: "event",
+      ref: "play.media",
+    });
     vi.mocked(fetchNotifications).mockResolvedValue([
-      { ...unreadNotification, kind: "event", ref: "play.media" },
+      { ...unreadNotification, id: "opaque", kind: "event", ref: "play.media" },
     ]);
     renderNotificationsPage("/notifications?eventId=opaque");
     expect(await screen.findByText("play.media")).toBeVisible();
@@ -220,6 +225,38 @@ describe("NotificationsPage", () => {
       screen.queryByText("This notification is unavailable for your current profile."),
     ).toBeNull();
   });
+
+  it.each(["message", "event"])(
+    "opens an older %s outside the inbox page and rechecks visibility",
+    async (kind) => {
+      const user = userEvent.setup();
+      vi.mocked(fetchNotifications).mockResolvedValue(
+        Array.from({ length: 100 }, (_, i) => ({
+          ...unreadNotification,
+          id: String(i),
+          kind: "message",
+          read: true,
+        })),
+      );
+      vi.mocked(fetchNotification).mockResolvedValue({
+        ...unreadNotification,
+        id: "old",
+        kind,
+        title: "Older alert",
+        body: "Outside the page",
+        ref: kind === "event" ? "job.done" : "",
+      });
+      renderNotificationsPage("/notifications?eventId=old");
+      expect(await screen.findByText("Older alert")).toBeVisible();
+      expect(screen.getByText("Outside the page")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Mark read" }));
+      expect(markNotificationRead).toHaveBeenCalledWith("old");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Mark read" })).toBeNull());
+      vi.mocked(fetchNotification).mockResolvedValue(null);
+      fireEvent.focus(window);
+      await waitFor(() => expect(screen.queryByText("Older alert")).toBeNull());
+    },
+  );
 
   it("saves the Profile opt-in", async () => {
     const user = userEvent.setup();
@@ -242,6 +279,8 @@ describe("NotificationsPage", () => {
 
   it("opens Media only after resolving the opaque push event", async () => {
     vi.mocked(fetchNotification).mockResolvedValue({
+      ...unreadNotification,
+      id: "event-handle",
       kind: "subscription-new",
       ref: "media-new",
     });
@@ -253,6 +292,8 @@ describe("NotificationsPage", () => {
 
   it("opens the newest arrival from a watchlist-arrival push event", async () => {
     vi.mocked(fetchNotification).mockResolvedValue({
+      ...unreadNotification,
+      id: "event-arrival",
       kind: "watchlist-arrival",
       ref: "media-arrived",
     });

@@ -127,15 +127,6 @@ func (s *Store) SendNotification(ctx context.Context, r SendNotificationRequest)
 	if err != nil {
 		return "", err
 	}
-	if r.DeviceID != "" {
-		var eligible bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS ("+receivingDevices+" AND d.id = ?)", r.ProfileID, ms, r.DeviceID).Scan(&eligible); err != nil {
-			return "", err
-		}
-		if !eligible {
-			return "", ValidationError("destination unavailable")
-		}
-	}
 	raw, err := json.Marshal([]any{r.DeviceID, r.Title, r.Body, r.EventType, r.TTLSeconds})
 	if err != nil {
 		return "", err
@@ -153,6 +144,17 @@ func (s *Store) SendNotification(ctx context.Context, r SendNotificationRequest)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
+	}
+	// A replay returns the original acknowledgement even if the destination
+	// has since switched profiles. Only new sends require a live destination.
+	if r.DeviceID != "" {
+		var eligible bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS ("+receivingDevices+" AND d.id = ?)", r.ProfileID, ms, r.DeviceID).Scan(&eligible); err != nil {
+			return "", err
+		}
+		if !eligible {
+			return "", ValidationError("destination unavailable")
+		}
 	}
 	var recent int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM notification WHERE sender <> '' AND sender=? AND created_at_ms>?`, r.Source, ms-60000).Scan(&recent); err != nil {

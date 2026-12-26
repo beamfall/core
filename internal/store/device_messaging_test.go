@@ -242,3 +242,30 @@ func TestDeviceMessageExpiryDrainsBacklog(t *testing.T) {
 		t.Fatal(count, err)
 	}
 }
+
+func TestDeviceMessageReplayAfterDestinationSwitch(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	req := deviceMessage()
+	id, err := st.SendNotification(ctx, req)
+	if err != nil || id == "" {
+		t.Fatal(id, err)
+	}
+	if err := st.SetSessionProfile(ctx, "session-manager", "profile-managed"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.SendNotification(ctx, req); err != nil || got != id {
+		t.Fatal(got, err)
+	}
+	req.IdempotencyKey = "new"
+	if _, err := st.SendNotification(ctx, req); err == nil {
+		t.Fatal("new send to switched destination")
+	}
+	req.IdempotencyKey = "first"
+	if err := st.RevokeDevice(ctx, "device-tv"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SendNotification(ctx, req); err == nil {
+		t.Fatal("replay from revoked sender")
+	}
+}

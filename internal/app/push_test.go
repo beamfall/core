@@ -153,3 +153,58 @@ func TestDeviceMessageWorkerCancellation(t *testing.T) {
 		}
 	}
 }
+
+type blockingDelivery struct {
+	started  chan string
+	finished chan string
+}
+
+func (b blockingDelivery) Send(ctx context.Context, _ string, p push.Payload) error {
+	b.started <- p.EventID
+	<-ctx.Done()
+	b.finished <- p.EventID
+	return ctx.Err()
+}
+
+func TestDeviceMessageBoundedParallelDelivery(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st := storetest.Open(t)
+	const total = notificationConcurrency + 2
+	b := blockingDelivery{make(chan string, total), make(chan string, total)}
+	dispatcher := push.NewDispatcher(map[push.PushPlatform]push.Backend{push.PlatformAPNs: b})
+	for _, device := range []store.DeviceID{"device-tv", "device-mac"} {
+		if err := st.UpsertDevicePushToken(ctx, store.DevicePushToken{DeviceID: device, ProfileID: "profile-default", Platform: "apns", Token: string(device)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range total {
+		_, err := st.SendNotification(ctx, store.SendNotificationRequest{Source: "device:device-tv", SessionID: "session-default", ProfileID: "profile-default", DeviceID: []store.DeviceID{"device-tv", "device-mac"}[i%2], Title: "test", IdempotencyKey: rand.Text()})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- deliverNotifications(ctx, st, dispatcher, slog.Default()) }()
+	seen := map[string]bool{}
+	for range notificationConcurrency {
+		select {
+		case id := <-b.started:
+			if seen[id] {
+				t.Fatal("duplicate lease")
+			}
+			seen[id] = true
+		case <-time.After(3 * time.Second):
+			t.Fatal("slow provider blocked unrelated deliveries")
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil || len(b.started) != 0 || len(b.finished) != notificationConcurrency {
+			t.Fatalf("err=%v extra=%d completed=%d", err, len(b.started), len(b.finished))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("workers did not stop")
+	}
+}
