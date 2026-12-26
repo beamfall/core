@@ -9,6 +9,7 @@ import { fetchNotifications, markNotificationRead, respondExtension } from "@/li
 import { fetchNotification } from "@/lib/graphql/subscriptionNotifications";
 import type { ExtensionGrantOption, NotificationInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { NotificationComposer } from "../components/NotificationComposer";
 import {
   NotificationPreferences,
   notificationKindLabel,
@@ -40,31 +41,9 @@ export function NotificationsPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const eventID = params.get("eventId");
+  const [compose, setCompose] = useState<"closed" | "open" | "sent">("closed");
   const [missingEvent, setMissingEvent] = useState<string | null>(null);
-  useEffect(() => {
-    if (!eventID) return;
-    let live = true;
-    void fetchNotification(eventID).then(
-      (notification) => {
-        if (!live) return;
-        if (
-          (notification?.kind === "subscription-new" ||
-            notification?.kind === "watchlist-arrival") &&
-          notification.ref
-        ) {
-          navigate(mediaPath("media", notification.ref), { replace: true });
-        } else {
-          setMissingEvent(eventID);
-        }
-      },
-      () => {
-        if (live) setMissingEvent(eventID);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [eventID, navigate]);
+  const refreshID = useRef(0);
   const [notifications, setNotifications] = useState<NotificationInfo[]>([]);
   const [joiningID, setJoiningID] = useState("");
   const [loading, setLoading] = useState(true);
@@ -73,21 +52,45 @@ export function NotificationsPage() {
 
   const refreshNotifications = useCallback(
     async (showLoading = false) => {
+      const request = ++refreshID.current;
       setError(null);
       if (showLoading) setLoading(true);
       try {
-        setNotifications(await fetchNotifications({ limit: NOTIFICATION_INBOX_LIMIT }));
+        // A push can outlive the first inbox page. Reauthorize its detail on
+        // each refresh so a hidden or expired item never stays pinned.
+        const [page, selected] = await Promise.all([
+          fetchNotifications({ limit: NOTIFICATION_INBOX_LIMIT }),
+          eventID ? fetchNotification(eventID).catch(() => null) : null,
+        ]);
+        if (request !== refreshID.current) return;
+        const item = selected && selected.id === eventID ? selected : null;
+        setMissingEvent(item ? null : eventID);
+        if (
+          item &&
+          (item.kind === "subscription-new" || item.kind === "watchlist-arrival") &&
+          item.ref
+        ) {
+          navigate(mediaPath("media", item.ref), { replace: true });
+          return;
+        }
+        const rows = eventID ? page.filter((row) => row.id !== eventID) : page;
+        setNotifications(item ? [item, ...rows] : rows);
       } catch {
+        if (request !== refreshID.current) return;
+        setNotifications([]);
         setError(t("notificationsError"));
       } finally {
-        setLoading(false);
+        if (request === refreshID.current) setLoading(false);
       }
     },
-    [t],
+    [t, eventID, navigate],
   );
 
   useEffect(() => {
     void refreshNotifications(true);
+    return () => {
+      refreshID.current++;
+    };
   }, [refreshNotifications]);
 
   useEffect(() => {
@@ -197,7 +200,25 @@ export function NotificationsPage() {
   return (
     <AppShell actions={<ViewerActions />}>
       <PageContainer width="medium">
-        <PageHeader title={t("notificationsTitle")} subtitle={t("notificationsLead")} />
+        <PageHeader
+          title={t("notificationsTitle")}
+          subtitle={t("notificationsLead")}
+          actions={
+            compose !== "open" && (
+              <Button onClick={() => setCompose("open")}>{t("notificationCompose")}</Button>
+            )
+          }
+        />
+        {compose === "open" && (
+          <NotificationComposer
+            onCancel={() => setCompose("closed")}
+            onSent={() => {
+              setCompose("sent");
+              void refreshNotifications();
+            }}
+          />
+        )}
+        {compose === "sent" && <InlineAlert tone="success">{t("notificationSent")}</InlineAlert>}
 
         <SubscriptionNotificationSettings />
         <NotificationPreferences />
@@ -313,9 +334,12 @@ function NotificationRow({
             (notification.read ? "bg-transparent" : "bg-[var(--accent)]")
           }
         />
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--text-muted)]">
             {!newEntries && <span>{notificationKindLabel(notification.kind, t)}</span>}
+            {notification.kind === "event" && notification.ref && (
+              <span className="break-all">{notification.ref}</span>
+            )}
             {!notification.read && <span className="sr-only">{t("notificationsUnread")}</span>}
             <span aria-hidden>·</span>
             <span>{formatDateTime(notification.createdAt)}</span>

@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useParams } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as api from "@/lib/api";
 import { fetchNotifications, markNotificationRead, respondExtension } from "@/lib/graphql";
 import {
   fetchNotification,
@@ -140,6 +141,123 @@ beforeEach(() => {
 });
 
 describe("NotificationsPage", () => {
+  it("retries the same device event with the same key and retains the draft", async () => {
+    const user = userEvent.setup();
+    const targets = vi
+      .spyOn(api, "getJSON")
+      .mockResolvedValue({ devices: [{ id: "tv", name: "Living room" }] });
+    const send = vi
+      .spyOn(api, "postJSON")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({ id: "opaque" });
+    try {
+      renderNotificationsPage();
+      await user.click(screen.getByRole("button", { name: "New message" }));
+      await user.selectOptions(
+        screen.getByLabelText("To"),
+        await screen.findByRole("option", { name: "Living room" }),
+      );
+      await user.type(screen.getByLabelText("Title"), "Ready");
+      await user.type(screen.getByLabelText("Message"), "Open the library");
+      await user.type(screen.getByLabelText("Event type (optional)"), "download.ready");
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      expect(await screen.findByText(/Could not confirm delivery/)).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      expect(await screen.findByText("Notification sent.")).toBeVisible();
+      expect(targets).toHaveBeenCalledWith("/api/notifications/targets", expect.anything());
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls[0]).toEqual([
+        "/api/notifications/send",
+        {
+          deviceId: "tv",
+          title: "Ready",
+          body: "Open the library",
+          eventType: "download.ready",
+          idempotencyKey: expect.stringMatching(/^[a-f0-9]{32}$/),
+        },
+      ]);
+      expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    } finally {
+      targets.mockRestore();
+      send.mockRestore();
+    }
+  });
+
+  it("requires an explicit destination and omits the device on a profile message", async () => {
+    const user = userEvent.setup();
+    const targets = vi.spyOn(api, "getJSON").mockResolvedValue({ devices: [] });
+    const send = vi.spyOn(api, "postJSON").mockResolvedValue({ id: "opaque" });
+    try {
+      renderNotificationsPage();
+      await user.click(screen.getByRole("button", { name: "New message" }));
+      await user.type(screen.getByLabelText("Title"), "Hi");
+      expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+      await user.selectOptions(screen.getByLabelText("To"), "profile");
+      fireEvent.change(screen.getByLabelText("Title"), { target: { value: "é".repeat(81) } });
+      expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Hi" } });
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      expect(await screen.findByText("Notification sent.")).toBeVisible();
+      expect(JSON.parse(JSON.stringify(send.mock.calls[0]?.[1]))).toEqual({
+        title: "Hi",
+        idempotencyKey: expect.any(String),
+      });
+    } finally {
+      targets.mockRestore();
+      send.mockRestore();
+    }
+  });
+
+  it("renders an authenticated event as inert text after a push click", async () => {
+    vi.mocked(fetchNotification).mockResolvedValue({
+      ...unreadNotification,
+      id: "opaque",
+      kind: "event",
+      ref: "play.media",
+    });
+    vi.mocked(fetchNotifications).mockResolvedValue([
+      { ...unreadNotification, id: "opaque", kind: "event", ref: "play.media" },
+    ]);
+    renderNotificationsPage("/notifications?eventId=opaque");
+    expect(await screen.findByText("play.media")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "play.media" })).toBeNull();
+    expect(
+      screen.queryByText("This notification is unavailable for your current profile."),
+    ).toBeNull();
+  });
+
+  it.each(["message", "event"])(
+    "opens an older %s outside the inbox page and rechecks visibility",
+    async (kind) => {
+      const user = userEvent.setup();
+      vi.mocked(fetchNotifications).mockResolvedValue(
+        Array.from({ length: 100 }, (_, i) => ({
+          ...unreadNotification,
+          id: String(i),
+          kind: "message",
+          read: true,
+        })),
+      );
+      vi.mocked(fetchNotification).mockResolvedValue({
+        ...unreadNotification,
+        id: "old",
+        kind,
+        title: "Older alert",
+        body: "Outside the page",
+        ref: kind === "event" ? "job.done" : "",
+      });
+      renderNotificationsPage("/notifications?eventId=old");
+      expect(await screen.findByText("Older alert")).toBeVisible();
+      expect(screen.getByText("Outside the page")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Mark read" }));
+      expect(markNotificationRead).toHaveBeenCalledWith("old");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Mark read" })).toBeNull());
+      vi.mocked(fetchNotification).mockResolvedValue(null);
+      fireEvent.focus(window);
+      await waitFor(() => expect(screen.queryByText("Older alert")).toBeNull());
+    },
+  );
+
   it("saves the Profile opt-in", async () => {
     const user = userEvent.setup();
     vi.mocked(saveSubscriptionNotificationSettings).mockResolvedValue({
@@ -161,6 +279,8 @@ describe("NotificationsPage", () => {
 
   it("opens Media only after resolving the opaque push event", async () => {
     vi.mocked(fetchNotification).mockResolvedValue({
+      ...unreadNotification,
+      id: "event-handle",
       kind: "subscription-new",
       ref: "media-new",
     });
@@ -172,6 +292,8 @@ describe("NotificationsPage", () => {
 
   it("opens the newest arrival from a watchlist-arrival push event", async () => {
     vi.mocked(fetchNotification).mockResolvedValue({
+      ...unreadNotification,
+      id: "event-arrival",
       kind: "watchlist-arrival",
       ref: "media-arrived",
     });

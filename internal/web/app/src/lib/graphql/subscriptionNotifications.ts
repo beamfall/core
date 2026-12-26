@@ -72,8 +72,8 @@ export async function setFollowNotifications(subscriptionID: string, on: boolean
 }
 
 export async function fetchNotification(id: string) {
-  const data = await graphql<{ notification: Pick<NotificationInfo, "kind" | "ref"> | null }>(
-    "query Notification($id: String!) { notification(id: $id) { kind ref } }",
+  const data = await graphql<{ notification: NotificationInfo | null }>(
+    "query Notification($id: String!) { notification(id: $id) { id kind title body ref createdAt read mediaCount } }",
     { id },
   );
   return data.notification;

@@ -80,6 +80,7 @@ type Notification struct {
 	CreatedAt          time.Time
 	ReadAt             time.Time
 	MediaCount         int
+	SenderKind         string `json:"-"`
 }
 
 // CreateNotification inserts one inbox notification for a recipient Profile. It
@@ -146,7 +147,12 @@ func (s *Store) insertNotification(ctx context.Context, n Notification, legacyID
 	if !n.CreatedAt.IsZero() {
 		createdMS = n.CreatedAt.UTC().UnixMilli()
 	}
-	result, err := s.catalogW.ExecContext(ctx, `
+	tx, release, err := beginCatalogPolicyTx(ctx, s.catalogW)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO notification
 			(id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms)
 		SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL
@@ -170,6 +176,20 @@ func (s *Store) insertNotification(ctx context.Context, n Notification, legacyID
 	}
 	if count == 0 {
 		return false, nil
+	}
+	if n.Kind == NotificationWatchPartyInvite || n.Kind == NotificationWatchPartyRequest {
+		_, push, err := readNotificationDelivery(ctx, tx, n.RecipientProfileID, n.Kind)
+		if err != nil {
+			return false, err
+		}
+		if push {
+			if err := queueNotification(ctx, tx, n.ID, n.RecipientProfileID, "", createdMS); err != nil {
+				return false, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
 	}
 	if eventErr := s.appendNotificationEventLocked(ctx, n.RecipientProfileID, time.Now().UTC()); eventErr != nil {
 		slog.Warn("notification invalidation outbox event append failed", "profile", n.RecipientProfileID, "error", eventErr)
@@ -209,7 +229,7 @@ func (s *Store) ListNotifications(ctx context.Context, recipient ProfileID, filt
 	}
 	args = append(args, limit)
 	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms, media_count
+		SELECT `+notificationColumns+`
 		FROM notification
 		WHERE `+where+`
 		ORDER BY created_at_ms DESC, id DESC
@@ -250,7 +270,7 @@ func (s *Store) NotificationByID(ctx context.Context, id string, recipient Profi
 	}
 	args = append(args, id)
 	n, err := scanNotification(s.catalogR.QueryRowContext(ctx, `
-		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms, media_count
+		SELECT `+notificationColumns+`
 		FROM notification
 		WHERE `+where+` AND id = ?`, args...))
 	if err != nil {
@@ -319,7 +339,7 @@ func (s *Store) MarkNotificationRead(ctx context.Context, id string, recipient P
 	defer release()
 	var owner, libraryID string
 	err = tx.QueryRowContext(ctx,
-		`SELECT recipient_profile_id, library_id FROM notification WHERE id = ?`, id,
+		`SELECT recipient_profile_id, library_id FROM notification WHERE id = ? AND `+inboxAudience, id, filter.InboxDeviceID, filter.InboxDeviceID, time.Now().UnixMilli(),
 	).Scan(&owner, &libraryID)
 	if err != nil {
 		return false, nil // unknown id — not found, idempotent no-op
@@ -349,6 +369,10 @@ func (s *Store) MarkNotificationRead(ctx context.Context, id string, recipient P
 	return true, nil
 }
 
+// Newly sent profile messages require an enrolled device too. Existing system
+// notifications have no sender and preserve their established scope.
+const inboxAudience = `(sender='' OR (?<>'' AND (target_device_id='' OR target_device_id=?))) AND (expires_at_ms IS NULL OR expires_at_ms > ?)`
+
 // notificationVisibilityClause builds the shared WHERE fragment that scopes a
 // notification read to one recipient AND the caller's visible Libraries. It
 // mirrors ActivityEntries' clause: the recipient gate is an equality, the reveal
@@ -361,7 +385,7 @@ func (s *Store) notificationVisibilityClause(ctx context.Context, recipient Prof
 		return "", nil, err
 	}
 	clauses := []string{"library_id = ''"}
-	args := []any{string(recipient)}
+	args := []any{string(recipient), filter.InboxDeviceID, filter.InboxDeviceID, time.Now().UnixMilli()}
 	for _, library := range libraries {
 		if libraryVisible(library, filter) {
 			clauses = append(clauses, "library_id = ?")
@@ -369,7 +393,7 @@ func (s *Store) notificationVisibilityClause(ctx context.Context, recipient Prof
 		}
 	}
 	certification, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
-	where := "recipient_profile_id = ? AND (" + strings.Join(clauses, " OR ") + ")" + `
+	where := "recipient_profile_id = ? AND " + inboxAudience + " AND (" + strings.Join(clauses, " OR ") + ")" + `
 		AND (kind NOT IN ('subscription-new', 'watchlist-arrival') OR EXISTS (
 			SELECT 1 FROM media m WHERE m.id = notification.ref AND m.library_id = notification.library_id
 			  AND m.trashed_at_ms IS NULL` + certification + `
@@ -402,12 +426,16 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+// Only the trusted source class is needed for localized attribution.
+const notificationColumns = `id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms, media_count,
+    substr(sender, 1, instr(sender, ':') - 1)`
+
 func scanNotification(row rowScanner) (Notification, error) {
 	var n Notification
 	var recipient, kind, libraryID string
 	var createdMS int64
 	var readMS sql.NullInt64
-	if err := row.Scan(&n.ID, &recipient, &kind, &n.Title, &n.Body, &libraryID, &n.Ref, &createdMS, &readMS, &n.MediaCount); err != nil {
+	if err := row.Scan(&n.ID, &recipient, &kind, &n.Title, &n.Body, &libraryID, &n.Ref, &createdMS, &readMS, &n.MediaCount, &n.SenderKind); err != nil {
 		return Notification{}, err
 	}
 	n.RecipientProfileID = ProfileID(recipient)
