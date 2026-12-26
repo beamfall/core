@@ -13,6 +13,7 @@ import (
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // copyArtworkTools scales an image by copying its bytes, so an imported
@@ -99,7 +100,7 @@ func writeSettledFile(t *testing.T, root, name, content string) {
 func scanContainerArtwork(t *testing.T, root string) *artwork.Service {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}

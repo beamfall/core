@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 type failingCircleSessionCache struct {
@@ -22,6 +23,15 @@ func (f failingCircleSessionCache) CacheCircleSession(context.Context, store.Cir
 	return f.err
 }
 
+func openCirclePolicyStore(t *testing.T, ctx context.Context) *store.Store {
+	t.Helper()
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 func TestOpenSessionPropagatesCacheFailure(t *testing.T) {
 	cacheErr := errors.New("cache write failed")
 	service := NewCircleService(failingCircleSessionCache{err: cacheErr}, nil, nil, nil)
@@ -33,10 +43,7 @@ func TestOpenSessionPropagatesCacheFailure(t *testing.T) {
 
 func TestShadowPrincipalUsesLiveOwnerPolicyAndOwnerClock(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCirclePolicyStore(t, ctx)
 	defer st.Close()
 	if err := st.SetProfileOwner(ctx, "profile-default"); err != nil {
 		t.Fatal(err)
@@ -98,10 +105,7 @@ func TestCirclePolicyAccessWindowsAreServerLocal(t *testing.T) {
 	t.Cleanup(func() { time.Local = previous })
 
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCirclePolicyStore(t, ctx)
 	defer st.Close()
 	if err := st.SetProfileOwner(ctx, "profile-default"); err != nil {
 		t.Fatal(err)
@@ -149,10 +153,7 @@ func TestCirclePolicyAccessWindowsAreServerLocal(t *testing.T) {
 // "circle_service_test.go:123: owner authorization with guest clock +72h = circle policy denied".
 func TestCircleOwnerClockIgnoresSkewedGuestClock(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCirclePolicyStore(t, ctx)
 	defer st.Close()
 	if err := st.SetProfileOwner(ctx, "profile-default"); err != nil {
 		t.Fatal(err)
@@ -213,10 +214,7 @@ func TestCircleOwnerClockIgnoresSkewedGuestClock(t *testing.T) {
 
 func TestShadowPrincipalRevealAndRevocationDestroyAuthorization(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCirclePolicyStore(t, ctx)
 	defer st.Close()
 	if err := st.SetProfileOwner(ctx, "profile-default"); err != nil {
 		t.Fatal(err)

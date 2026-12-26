@@ -1240,7 +1240,7 @@ func TestRetentionSweepDeleteAfterPlayedRequiresAllFollowersAndSkipsFavorites(t 
 // trash.enabled toggle OFF, returning the store and its data dir.
 func openTrashDisabledStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(context.Background(), dataDir, store.Options{SeedDevelopmentData: true, TrashDisabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -4006,20 +4006,28 @@ func TestAppSchedulesMaintenanceWithoutBootHerd(t *testing.T) {
 	}
 }
 
-func TestScanScheduleSpecAbortsWhenSchedulerContextCanceled(t *testing.T) {
+func scanScheduleFixture(t *testing.T) (*store.Store, store.Library, string) {
+	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	defer st.Close()
+	t.Cleanup(func() { _ = st.Close() })
 	library, err := st.CreateLibrary(ctx, "Local", false, "", "profile-default")
 	if err != nil {
 		t.Fatalf("create library: %v", err)
 	}
-	if err := st.SetLibraryRoots(ctx, library.ID, []string{t.TempDir()}); err != nil {
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, library.ID, []string{root}); err != nil {
 		t.Fatalf("set library roots: %v", err)
 	}
+	return st, library, root
+}
+
+func TestScanScheduleSpecAbortsWhenSchedulerContextCanceled(t *testing.T) {
+	ctx := context.Background()
+	st, library, _ := scanScheduleFixture(t)
 	spec := scanScheduleSpec(st, library.ID)
 	canceledCtx, cancel := context.WithCancel(ctx)
 	cancel()
@@ -4034,19 +4042,7 @@ func TestScanScheduleSpecAbortsWhenSchedulerContextCanceled(t *testing.T) {
 
 func TestScanScheduleSpecBuildsSharedScanJob(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer st.Close()
-	library, err := st.CreateLibrary(ctx, "Local", false, "", "profile-default")
-	if err != nil {
-		t.Fatalf("create library: %v", err)
-	}
-	root := t.TempDir()
-	if err := st.SetLibraryRoots(ctx, library.ID, []string{root}); err != nil {
-		t.Fatalf("set library roots: %v", err)
-	}
+	st, library, root := scanScheduleFixture(t)
 	now := time.Now().UTC()
 	want, err := newScanJob(library.ID, root, now)
 	if err != nil {
