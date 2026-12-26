@@ -1602,6 +1602,23 @@ func TestMissingSiblingRootsSkipsReplacedLegacyRoot(t *testing.T) {
 	}
 }
 
+func TestRegistryMetadataKeySyntaxAndCRLF(t *testing.T) {
+	withScanJobs(t, decisionScanJobs)
+	for _, key := range []string{"targets", "fullParity", "id"} {
+		for _, quote := range []string{"'", `"`} {
+			registry := strings.Replace(decisionRegistry, key+":", quote+key+quote+":", 1)
+			if _, _, err := parseRegistry(writeRegistry(t, registry)); err == nil {
+				t.Errorf("accepted quoted %s key", key)
+			}
+		}
+	}
+	registry := strings.ReplaceAll(decisionRegistry, "\n", "\r\n")
+	_, parity, features, err := parseRegistryWithMeta(writeRegistry(t, registry))
+	if err != nil || len(parity) != 1 || parity[0] != "androidtv" || features[0].id != "watch-party" {
+		t.Fatalf("CRLF metadata: %v, %v", parity, err)
+	}
+}
+
 func TestMalformedRegistryDeclarations(t *testing.T) {
 	withScanJobs(t, decisionScanJobs)
 	for _, bad := range []string{"fullParity: [web,,androidtv]", "fullParity: [androidtv]junk", "fullParity : [web]", "targets: [web]", "  - id: bad id"} {

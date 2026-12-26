@@ -14,7 +14,12 @@ def parse_registry_meta(text):
     lists = {}
     ids = set()
     for line in text.splitlines():
-        if re.match(r"^\s*-\s+id\s*:", line):
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        # Only canonical keys and one feature per list item are supported. Skipping
+        # another YAML spelling could silently drop parity or duplicate-ID checks.
+        if stripped.startswith("-"):
             match = FEATURE_ID.fullmatch(line)
             if not match:
                 raise ValueError(f"invalid feature id declaration: {line}")
@@ -24,6 +29,10 @@ def parse_registry_meta(text):
             continue
         key = re.match(r"^\s*(targets|fullParity)\s*:", line)
         if not key:
+            if stripped.startswith(('"', "'")) or (
+                stripped == line and not re.fullmatch(r"schemaVersion:.*|features:(?:[ \t]+#.*)?[ \t]*", line)
+            ):
+                raise ValueError(f"unsupported registry declaration: {line}")
             continue
         name = key[1]
         match = re.fullmatch(name + r":[ \t]+\[([^\]]*)\](?:[ \t]+#.*)?[ \t]*", line)

@@ -346,6 +346,21 @@ class YamlAndCliTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 fi.parse_registry_meta(base + bad)
 
+    def test_unsupported_key_syntax_fails_before_ticket_creation(self):
+        for key in ("fullParity", "targets", "id"):
+            for quoted in (f'"{key}"', f"'{key}'"):
+                with self.subTest(key=quoted):
+                    text = REGISTRY.replace(key + ":", quoted + ":")
+                    self.reg.write_text(text)
+                    tasks = FakeTasks()
+                    code, _, _ = self.run_cli([
+                        "--id", "demo", "--area", "manage", "--summary", "Demo.", "--apply",
+                    ], tasks)
+                    self.assertEqual(code, 2)
+                    self.assertEqual(self.reg.read_text(), text)
+                    self.assertFalse(tasks.ensures)
+        self.assertEqual(fi.parse_registry_meta(REGISTRY.replace("\n", "\r\n")), fi.parse_registry_meta(REGISTRY))
+
     def test_partial_retry_with_new_server_dependency_held(self):
         args = ["--id", "demo", "--area", "photo-backup", "--summary", "Demo.", "--apply", "--json"]
         for supports in (True, False):

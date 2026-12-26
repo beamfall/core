@@ -81,9 +81,9 @@ var distributionChannels = map[string]bool{
 }
 
 var (
+	registryHeaderRE  = regexp.MustCompile(`^(?:schemaVersion:.*|features:(?:[ \t]+#.*)?)$`)
 	registryListKeyRE = regexp.MustCompile(`^(targets|fullParity)[ \t]*:`)
 	registryListRE    = regexp.MustCompile(`^(targets|fullParity):[ \t]+(\[[ \t]*(?:[a-z0-9]+(?:[ \t]*,[ \t]*[a-z0-9]+)*)?[ \t]*\])(?:[ \t]+#.*)?$`)
-	registryIDKeyRE   = regexp.MustCompile(`^-[ \t]+id[ \t]*:`)
 	registryIDRE      = regexp.MustCompile(`^  - id:[ \t]+([a-z0-9]+(?:-[a-z0-9]+)*)(?:[ \t]+#.*)?$`)
 	ticketRE          = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 	releaseRE         = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
@@ -1178,7 +1178,7 @@ func parseRegistryWithMeta(path string) (targets, fullParity []string, features 
 		return nil
 	}
 	for _, raw := range strings.Split(string(data), "\n") {
-		line := strings.TrimRight(raw, " \t")
+		line := strings.TrimRight(strings.TrimSuffix(raw, "\r"), " \t")
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
@@ -1229,6 +1229,9 @@ func parseRegistryWithMeta(path string) (targets, fullParity []string, features 
 			*list = append([]string{}, parseFlowList(fields[2])...)
 			continue
 		}
+		if (indent == 0 && !registryHeaderRE.MatchString(line)) || trimmed[0] == '"' || trimmed[0] == '\'' {
+			return nil, nil, nil, fmt.Errorf("unsupported registry declaration: %q", line)
+		}
 		if strings.HasPrefix(trimmed, "schemaVersion:") {
 			value := strings.TrimSpace(trimmed[len("schemaVersion:"):])
 			parsed, parseErr := strconv.Atoi(value)
@@ -1238,7 +1241,7 @@ func parseRegistryWithMeta(path string) (targets, fullParity []string, features 
 			schemaVersion = parsed
 			continue
 		}
-		if registryIDKeyRE.MatchString(trimmed) {
+		if strings.HasPrefix(trimmed, "-") {
 			if ferr := flush(); ferr != nil {
 				return nil, nil, nil, ferr
 			}
