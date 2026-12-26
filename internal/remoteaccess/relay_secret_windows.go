@@ -1,0 +1,104 @@
+package remoteaccess
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var errPrivateRelayToken = errors.New("relay token requires a private regular file with protected full control for the process user and Local System")
+
+func readRelaySecret(path string) ([]byte, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, errPrivateRelayToken
+	}
+	// Open the final component itself and keep the handle through validation
+	// and reading. Do not allow concurrent writes or replacement while open.
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, errPrivateRelayToken
+	}
+	file := os.NewFile(uintptr(handle), path)
+	defer file.Close()
+	if !privateRelayToken(handle) {
+		return nil, errPrivateRelayToken
+	}
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return nil, errors.New("relay token unreadable")
+	}
+	token := bytes.TrimSpace(data)
+	if len(token) == 0 {
+		return nil, errors.New("relay token is empty")
+	}
+	return token, nil
+}
+
+// Match the private-file policy in internal/store. For files Windows maps
+// GENERIC_ALL to FILE_ALL_ACCESS when persisting an ACL on NTFS.
+func privateRelayToken(handle windows.Handle) bool {
+	kind, err := windows.GetFileType(handle)
+	if err != nil || kind != windows.FILE_TYPE_DISK {
+		return false
+	}
+	var info windows.ByHandleFileInformation
+	if windows.GetFileInformationByHandle(handle, &info) != nil || info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DEVICE) != 0 {
+		return false
+	}
+	sd, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	return err == nil && privateRelayDescriptor(sd)
+}
+
+func privateRelayDescriptor(sd *windows.SECURITY_DESCRIPTOR) bool {
+	if sd == nil {
+		return false
+	}
+	control, _, err := sd.Control()
+	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
+		return false
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil || user == nil || user.User.Sid == nil {
+		return false
+	}
+	owner := user.User.Sid
+	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		return false
+	}
+	actualOwner, _, err := sd.Owner()
+	if err != nil || actualOwner == nil || (!actualOwner.Equals(owner) && !actualOwner.Equals(system)) {
+		return false
+	}
+	dacl, _, err := sd.DACL()
+	want := uint16(2)
+	if owner.Equals(system) {
+		want = 1
+	}
+	if err != nil || dacl == nil || dacl.AceCount != want {
+		return false
+	}
+	const fileAllAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
+	var seenOwner, seenSystem bool
+	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, i, &ace); err != nil || ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != 0 || (ace.Mask != fileAllAccess && ace.Mask != windows.GENERIC_ALL) {
+			return false
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		switch {
+		case sid.Equals(owner) && !seenOwner:
+			seenOwner = true
+		case sid.Equals(system) && !seenSystem:
+			seenSystem = true
+		default:
+			return false
+		}
+	}
+	return seenOwner && (seenSystem || owner.Equals(system))
+}

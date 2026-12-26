@@ -61,6 +61,7 @@ import (
 	"github.com/beamfall/core/internal/playback/subtitleingest"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/remoteaccess"
+	"github.com/beamfall/core/internal/remoteaccess/relaytest"
 	"github.com/beamfall/core/internal/reveal"
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/store"
@@ -3358,7 +3359,7 @@ func writeRelayToken(t *testing.T, dataDir, token string) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "relay-token"), []byte(token), 0o600); err != nil {
+	if err := relaytest.WriteToken(dir, token); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -3768,12 +3769,7 @@ func TestRunStopsRelayCarrierOnHTTPServerError(t *testing.T) {
 	cfg.RemoteAccess.Relay.Endpoint = relay.endpoint
 	cfg.RemoteAccess.Relay.PublicHost = "remote.example.com"
 	cfg.RemoteAccess.Relay.CAFile = relay.caFile
-	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "secrets"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cfg.DataDir, "secrets", "relay-token"), []byte("carrier-secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeRelayToken(t, cfg.DataDir, "carrier-secret")
 
 	beamfall, err := New(context.Background(), cfg, nil, nil)
 	if err != nil {
