@@ -201,7 +201,7 @@ func (s *Store) ReadEventOutboxFiltered(ctx context.Context, afterSeq int64, lim
 // are reveal-gated; everything else content-free passes.
 func (s *Store) workerEventPermitted(ctx context.Context, event OutboxEvent, filter LibraryFilter) (bool, error) {
 	switch event.AggregateType {
-	case OutboxAggregateSession, OutboxAggregateGroup, OutboxAggregateExtension, OutboxAggregateParty:
+	case OutboxAggregateSession, OutboxAggregateGroup, OutboxAggregateExtension, OutboxAggregateParty, OutboxAggregateNotification:
 		// Device-subscriber signals gated on a Profile/Session a worker does not carry.
 		return false, nil
 	case OutboxAggregateMedia:

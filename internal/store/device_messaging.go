@@ -29,6 +29,7 @@ type SendNotificationRequest struct {
 	DeviceID                               DeviceID
 	Title, Body, EventType, IdempotencyKey string
 	TTLSeconds                             int
+	AuthorizationExpiresAt                 time.Time
 	BeforeSend                             func(context.Context, *sql.Tx) error
 }
 
@@ -114,6 +115,13 @@ func (s *Store) SendNotification(ctx context.Context, r SendNotificationRequest)
 	defer release()
 	now := time.Now()
 	ms := now.UnixMilli()
+	expires := ms + int64(r.TTLSeconds)*1000
+	if strings.HasPrefix(r.Source, "service:") {
+		if !r.AuthorizationExpiresAt.After(now) {
+			return "", ValidationError("sender unavailable")
+		}
+		expires = min(expires, r.AuthorizationExpiresAt.UnixMilli())
+	}
 	name, err := r.sender(ctx, tx, ms)
 	if err != nil {
 		return "", err
@@ -168,7 +176,7 @@ func (s *Store) SendNotification(ctx context.Context, r SendNotificationRequest)
 	}, name)
 	_, err = tx.ExecContext(ctx, `INSERT INTO notification(id,recipient_profile_id,target_device_id,kind,title,body,ref,
         created_at_ms,expires_at_ms,sender,send_key,send_digest) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		id, r.ProfileID, r.DeviceID, kind, name+" · "+r.Title, r.Body, r.EventType, ms, ms+int64(r.TTLSeconds)*1000, r.Source, r.IdempotencyKey, digest[:])
+		id, r.ProfileID, r.DeviceID, kind, name+" · "+r.Title, r.Body, r.EventType, ms, expires, r.Source, r.IdempotencyKey, digest[:])
 	if err != nil {
 		return "", err
 	}
@@ -183,7 +191,7 @@ func (s *Store) SendNotification(ctx context.Context, r SendNotificationRequest)
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	if err := s.appendInboxHintLocked(ctx, NotificationEventPayload{ProfileID: r.ProfileID, DeviceID: r.DeviceID, ExpiresAtMS: ms + int64(r.TTLSeconds)*1000}, now); err != nil {
+	if err := s.appendInboxHintLocked(ctx, NotificationEventPayload{ProfileID: r.ProfileID, DeviceID: r.DeviceID, ExpiresAtMS: expires}, now); err != nil {
 		slog.Warn("message inbox invalidation unavailable")
 	}
 	return id, nil
