@@ -60,8 +60,8 @@ import (
 	"github.com/beamfall/core/internal/pairing"
 	"github.com/beamfall/core/internal/playback/subtitleingest"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/relaysecret"
 	"github.com/beamfall/core/internal/remoteaccess"
-	"github.com/beamfall/core/internal/remoteaccess/relaytest"
 	"github.com/beamfall/core/internal/reveal"
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/store"
@@ -3359,7 +3359,7 @@ func writeRelayToken(t *testing.T, dataDir, token string) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := relaytest.WriteToken(dir, token); err != nil {
+	if err := relaysecret.Write(filepath.Join(dir, "relay-token"), []byte(token)); err != nil {
 		t.Fatal(err)
 	}
 }

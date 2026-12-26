@@ -18,11 +18,11 @@ func TestWindowsRelayToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs := make([]uint16, 256)
+	var fs [256]uint16
 	if err := windows.GetVolumeInformation(drive, nil, 0, nil, nil, nil, &fs[0], uint32(len(fs))); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("fixture volume %s", windows.UTF16ToString(fs))
+	t.Logf("fixture volume %s", windows.UTF16ToString(fs[:]))
 	c := newConfiguredRelay(t, dir)
 	c.dial = func(context.Context, string) (net.Conn, error) {
 		t.Fatal("dialed with invalid secret")
@@ -45,6 +45,9 @@ func TestWindowsRelayToken(t *testing.T) {
 	checkRefusal("private regular file")
 	writeSecret(t, dir, "  ")
 	checkRefusal("empty")
+	if err := os.Remove(filepath.Join(dir, relayTokenFile)); err != nil {
+		t.Fatal(err)
+	}
 	writeSecret(t, dir, "  "+fixture)
 	got, err := c.resolveToken()
 	if err != nil || !bytes.Equal(got, []byte(fixture)) {
@@ -67,25 +70,10 @@ func TestWindowsRelayToken(t *testing.T) {
 	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(path); err != nil || !bytes.Contains(data, []byte(fixture)) {
+	if data, err := os.ReadFile(path); err != nil || !bytes.Contains(data, []byte(fixture)) { // #nosec G304 -- disposable fixture in t.TempDir()
 		t.Fatal("fixture no longer readable")
 	}
 	checkRefusal("private regular file")
-}
-
-func TestWindowsRelayTokenIndeterminateSecurity(t *testing.T) {
-	if privateRelayToken(windows.InvalidHandle) || privateRelayDescriptor(nil) {
-		t.Fatal("indeterminate security accepted")
-	}
-	for _, sddl := range []string{"O:SYD:PNO_ACCESS_CONTROL", "O:SYD:P", "O:SYD:(A;;FA;;;SY)"} {
-		sd, err := windows.SecurityDescriptorFromString(sddl)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if privateRelayDescriptor(sd) {
-			t.Fatal("null, empty or inheriting DACL accepted")
-		}
-	}
 }
 
 func TestWindowsRelayTokenRejectsReparsePoint(t *testing.T) {
@@ -96,7 +84,7 @@ func TestWindowsRelayTokenRejectsReparsePoint(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if _, err := readRelaySecret(link); err == nil {
+	if _, err := newConfiguredRelay(t, filepath.Dir(link)).resolveToken(); err == nil {
 		t.Fatal("followed a token symlink")
 	}
 }

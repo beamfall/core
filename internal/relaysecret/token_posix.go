@@ -1,6 +1,6 @@
 //go:build !windows
 
-package remoteaccess
+package relaysecret
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-func readRelaySecret(path string) ([]byte, error) {
+func ReadForDial(path string) ([]byte, error) {
 	info, err := os.Stat(path) // #nosec G703 -- path is the operator-configured secret dir/CA path, read as-is by design
 	if err != nil {
 		return nil, fmt.Errorf("relay token unavailable at %s (expected mode 0600)", path)
@@ -25,4 +25,12 @@ func readRelaySecret(path string) ([]byte, error) {
 		return nil, fmt.Errorf("relay token file %s is empty (expected mode 0600)", path)
 	}
 	return token, nil
+}
+
+func ReadSaved(path string) ([]byte, error) {
+	return os.ReadFile(path) // #nosec G304 G703 -- fixed name in the operator's data directory
+}
+
+func createToken(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 G703 -- fixed name in a new private directory
 }
