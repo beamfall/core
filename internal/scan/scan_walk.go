@@ -70,6 +70,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		containerArt:        map[store.EntityID]*containerArtChoice{},
 		localReleases:       map[localArtSlot]bool{},
 		localMatched:        map[localArtSlot]bool{},
+		relinkedCounted:     setOf(checkpoint.RelinkedPaths),
 		startedAt:           time.Now(),
 	}
 	minFileBytes, err := st.LibraryMinFileSize(ctx, req.LibraryID)

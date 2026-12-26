@@ -63,14 +63,12 @@ func sameBookTitle(a, b string) bool {
 
 // sameBookAuthor reports whether one of the names in stated is credited: its
 // surname is, and so is its first initial when both sides give a first name.
-// A name may be written "First Last" or "Last, First".
+// A name may be written "First Last" or "Last, First", including compound
+// surnames such as "Le Guin, Ursula K.".
 func sameBookAuthor(stated, credited string) bool {
 	for _, name := range bookAuthorNames(stated) {
 		for _, credit := range bookAuthorNames(credited) {
-			if name[len(name)-1] != credit[len(credit)-1] {
-				continue
-			}
-			if len(name) == 1 || len(credit) == 1 || firstRune(name[0]) == firstRune(credit[0]) {
+			if bookAuthorsMatch(name, credit) {
 				return true
 			}
 		}
@@ -78,20 +76,78 @@ func sameBookAuthor(stated, credited string) bool {
 	return false
 }
 
-// bookAuthorNames splits a credit into names, each as its words with the
-// surname last.
-func bookAuthorNames(credit string) [][]string {
-	var names [][]string
+// bookAuthor is either a normalized name (words, surname last) or an ambiguous
+// two-part comma form (given, surname) kept alongside its two-author split so
+// "Le Guin, Ursula K." matches "Ursula K. Le Guin" without letting
+// "Terry Pratchett, Neil Gaiman" match "Neil Pratchett".
+type bookAuthor struct {
+	words   []string
+	given   []string
+	surname []string
+}
+
+func bookAuthorsMatch(a, b bookAuthor) bool {
+	if len(a.surname) == 0 && len(b.surname) == 0 {
+		if a.words[len(a.words)-1] != b.words[len(b.words)-1] {
+			return false
+		}
+		return len(a.words) == 1 || len(b.words) == 1 || firstRune(a.words[0]) == firstRune(b.words[0])
+	}
+	if len(a.surname) > 0 && len(b.surname) > 0 {
+		return slices.Equal(a.surname, b.surname) && givenNamesMatch(a.given, b.given)
+	}
+	if len(b.surname) > 0 {
+		a, b = b, a
+	}
+	return len(b.words) > len(a.surname) &&
+		slices.Equal(b.words[len(b.words)-len(a.surname):], a.surname) &&
+		givenNamesMatch(a.given, b.words[:len(b.words)-len(a.surname)])
+}
+
+func givenNamesMatch(a, b []string) bool {
+	n := min(len(a), len(b))
+	if n == 0 {
+		return false
+	}
+	for i := range n {
+		if a[i] == b[i] {
+			continue
+		}
+		if (utf8.RuneCountInString(a[i]) == 1 || utf8.RuneCountInString(b[i]) == 1) && firstRune(a[i]) == firstRune(b[i]) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// bookAuthorNames splits a credit into candidate author names.
+func bookAuthorNames(credit string) []bookAuthor {
+	var names []bookAuthor
 	for _, person := range strings.FieldsFunc(strings.ReplaceAll(credit, " and ", ";"), func(r rune) bool {
 		return r == ';' || r == '&' || r == '/'
 	}) {
 		parts := strings.Split(person, ",")
-		if len(parts) == 2 && (len(lowerWords(parts[0])) == 1 || len(lowerWords(parts[1])) == 1) {
-			parts = []string{parts[1] + " " + parts[0]}
+		if len(parts) == 2 {
+			left, right := lowerWords(parts[0]), lowerWords(parts[1])
+			if len(left) == 1 || len(right) == 1 {
+				if words := append(right, left...); len(words) > 0 {
+					names = append(names, bookAuthor{words: words})
+				}
+				continue
+			}
+			if len(left) > 1 && len(right) > 1 {
+				names = append(names,
+					bookAuthor{words: left},
+					bookAuthor{words: right},
+					bookAuthor{given: right, surname: left},
+				)
+				continue
+			}
 		}
 		for _, part := range parts {
 			if words := lowerWords(part); len(words) > 0 {
-				names = append(names, words)
+				names = append(names, bookAuthor{words: words})
 			}
 		}
 	}

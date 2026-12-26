@@ -115,6 +115,9 @@ type scanWalkState struct {
 	// their new path: a resume finds that row, takes the fast path and never
 	// counts them (see resumeCheckpoint).
 	relinked map[string]bool
+	// relinkedCounted holds the tag-aware relinked paths carried in the resume
+	// checkpoint whose added count is already recorded (CORE-5164).
+	relinkedCounted map[string]bool
 	// held are the files completed while a part group was pending, which the
 	// resume point has not passed yet (see completeFirst).
 	held          []heldCompletion

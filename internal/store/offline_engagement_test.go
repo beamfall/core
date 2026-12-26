@@ -780,3 +780,111 @@ func TestOfflineEngagementFastClockNewDeviceID(t *testing.T) {
 	assertPlays(t, "different play", replayOffline(t, st, ev), 2, 0)
 	assertRebuildKeeps(t, st)
 }
+
+// CORE-5144: a version merge initializes an empty survivor's event time to the
+// merged row's T, so a pre-upgrade stale threshold report at T-10s is rejected
+// and must not hide a real offline finish at T+30s. An existing survivor keeps
+// its own event time.
+func TestOfflineEngagementVersionMergeEventTime(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		setup        func(t *testing.T, st *Store, base time.Time)
+		wantWatched  bool
+		wantPlayAdds bool
+	}{
+		{
+			name:         "empty survivor",
+			wantWatched:  true,
+			wantPlayAdds: true,
+		},
+		{
+			name: "existing survivor",
+			setup: func(t *testing.T, st *Store, base time.Time) {
+				onlineReport(t, st, "device-tv", 200, false, base.Add(-20*time.Second))
+			},
+			wantWatched:  false,
+			wantPlayAdds: false,
+		},
+		{
+			name: "existing import survivor",
+			setup: func(t *testing.T, st *Store, base time.Time) {
+				if err := st.ApplyImportedPlays(t.Context(), "profile-default", "media-alpha", 1, base.Add(-20*time.Second), EngagementProvenance{Source: "import", RunID: "run-1", ImporterID: "imp", MatchMethod: "exact"}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantWatched:  false,
+			wantPlayAdds: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := t.Context()
+			base := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+			// Loser row carries event_time_ms = T (base).
+			if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+				ProfileID: "profile-default", MediaID: "media-beta", DeviceID: "device-tv",
+				PositionSeconds: 300, DurationSeconds: 1000, EventTimeMS: base.UnixMilli(),
+			}, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.setup != nil {
+				tc.setup(t, st, base)
+			}
+			// Verified copy merge emits merge-version even when survivor already has a row.
+			tx, err := st.eventsW.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			events, err := versionMergeProgressEventsTx(ctx, tx, "media-beta", "media-alpha", true)
+			if err != nil {
+				_ = tx.Rollback()
+				t.Fatal(err)
+			}
+			if len(events) != 1 {
+				_ = tx.Rollback()
+				t.Fatalf("merge events = %d, want 1", len(events))
+			}
+			for _, event := range events {
+				if err := recordVersionMergeProgressTx(ctx, tx, event); err != nil {
+					_ = tx.Rollback()
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			// Online threshold report at T-10s: stale on an empty survivor (initialized at T),
+			// accepted on an existing survivor (still at T-20s or undated import).
+			onlineReport(t, st, "device-phone", 955, false, base.Add(-10*time.Second))
+			if tc.name == "empty survivor" {
+				result, err := st.eventsW.ExecContext(ctx, `UPDATE engagement_event SET payload=json_remove(payload,'$.uncountedFinish') WHERE json_extract(payload,'$.uncountedFinish')=1`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := result.RowsAffected(); n != 1 || err != nil {
+					t.Fatalf("legacy rows = %d, %v", n, err)
+				}
+			}
+			end := offlineEvent("profile-default", "evt-end", 1000, true, base.Add(30*time.Second))
+			outcome, err := st.ApplyOfflineEngagementEvent(ctx, end)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if outcome.BecameWatched != tc.wantPlayAdds {
+				t.Fatalf("outcome = %+v, want BecameWatched=%v", outcome, tc.wantPlayAdds)
+			}
+			got := mustProgress(t, st, "profile-default")
+			wantPlays := 1
+			if tc.name == "existing import survivor" {
+				wantPlays = 2
+			}
+			if got.PlayCount != wantPlays || !got.Watched {
+				t.Fatalf("got %+v, want PlayCount=%d Watched=true", got, wantPlays)
+			}
+			if tc.wantWatched && got.PositionSeconds != 0 {
+				t.Fatalf("empty survivor position = %d, want 0", got.PositionSeconds)
+			}
+			assertRebuildKeeps(t, st)
+		})
+	}
+}

@@ -41,6 +41,7 @@ func (s *scanWalkState) completeFirst() error {
 	}
 	s.result.FilesSeen++
 	tally := s.applyTally(completed.path)
+	delete(s.relinkedCounted, completed.path)
 	s.result.Files = append(s.result.Files, ImportedFile{
 		Path:               completed.path,
 		MediaID:            completed.mediaID,
@@ -308,7 +309,16 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 	}
 	for path := range s.relinked {
 		carry(path)
+		if s.tagHydrationMarker != "" && s.tallies[path].added && !recounted[path] {
+			checkpoint.RelinkedPaths = append(checkpoint.RelinkedPaths, path)
+		}
 	}
+	for path := range s.relinkedCounted {
+		if compareWalkOrder(s.req.Root, path, checkpoint.LastPath) > 0 && !slices.Contains(checkpoint.RelinkedPaths, path) {
+			checkpoint.RelinkedPaths = append(checkpoint.RelinkedPaths, path)
+		}
+	}
+	slices.Sort(checkpoint.RelinkedPaths)
 	return checkpoint
 }
 

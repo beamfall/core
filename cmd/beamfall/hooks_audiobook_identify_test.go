@@ -213,6 +213,15 @@ func TestAudiobookScanLeavesDoubtfulMatchesForReview(t *testing.T) {
 		{"a sequel", tags("Dune", "Frank Herbert"), "Dune Messiah", "Frank Herbert", false},
 		{"edition note", tags("Dune", "Frank Herbert"), "Dune (Unabridged)", "Frank Herbert", true},
 		{"surname first", tags("Dune", "Herbert, Frank"), "Dune", "Frank Herbert", true},
+		{"compound surname first", tags("A Wizard of Earthsea", "Le Guin, Ursula K."), "A Wizard of Earthsea", "Ursula K. Le Guin", true},
+		{"compound surname first reversed", tags("A Wizard of Earthsea", "Ursula K. Le Guin"), "A Wizard of Earthsea", "Le Guin, Ursula K.", true},
+		{"compound surname first initials", tags("A Wizard of Earthsea", "Le Guin, Ursula K."), "A Wizard of Earthsea", "U. K. Le Guin", true},
+		{"compound surname first without middle", tags("A Wizard of Earthsea", "Le Guin, Ursula K."), "A Wizard of Earthsea", "Ursula Le Guin", true},
+		{"compound surname first wrong first name", tags("A Wizard of Earthsea", "Le Guin, Ursula K."), "A Wizard of Earthsea", "Brian Le Guin", false},
+		{"compound surname first wrong middle initial", tags("A Wizard of Earthsea", "Le Guin, Ursula K."), "A Wizard of Earthsea", "Ursula M. Le Guin", false},
+		{"compound surname first wrong surname", tags("A Wizard of Earthsea", "Le Guin, Ursula K."), "A Wizard of Earthsea", "Ursula K. Smith", false},
+		{"multi-author with compound surname", tags("A Wizard of Earthsea", "Le Guin, Ursula K.; Neil Gaiman"), "A Wizard of Earthsea", "Ursula K. Le Guin", true},
+		{"multi-author comma mismatch crossed", tags("Good Omens", "Terry Pratchett, Neil Gaiman"), "Good Omens", "Neil Pratchett", false},
 		{"one of two authors", tags("Good Omens", "Terry Pratchett, Neil Gaiman"), "Good Omens", "Neil Gaiman & Terry Pratchett", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

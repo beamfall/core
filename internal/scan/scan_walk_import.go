@@ -176,7 +176,13 @@ func (s *scanWalkState) relinkMovedFile(task *workerTask) error {
 		return nil
 	}
 	task.relinkFrom = ""
-	relinked, err := s.st.RelinkMovedMediaFile(s.ctx, s.req.LibraryID, task.fingerprint, from, task.path, task.info.identity, now(), s.tagHydrationMarker != "")
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	// Once started, let the single-row relink finish without cancel so a
+	// committed move cannot return an error before s.relinked records it
+	// (CORE-5164).
+	relinked, err := s.st.RelinkMovedMediaFile(context.WithoutCancel(s.ctx), s.req.LibraryID, task.fingerprint, from, task.path, task.info.identity, now(), s.tagHydrationMarker != "")
 	if err != nil {
 		return err
 	}
@@ -558,9 +564,16 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		refresh = s.parserFieldRefresh(path, parseProbe, parsed, parsedOK, parsedFields, authoritative)
 	}
 	// The fast path took every file whose size and mtime are unchanged, so a
-	// file here is new to the catalog or changed on disk (CORE-2040).
+	// file here is new to the catalog or changed on disk (CORE-2040). A file
+	// relinked by an earlier tag-aware pass already carried its added count
+	// across the checkpoint while its cleared mtime forced this full read
+	// (CORE-5164).
+	relinkedCounted := s.relinkedCounted[path] && task.stored.OK && task.stored.ContentFingerprint == fingerprint && task.stored.ModTime.IsZero()
 	s.noteFile(path, func(t *fileTally) {
 		t.fingerprint = fingerprint
+		if relinkedCounted {
+			return
+		}
 		if task.stored.OK {
 			t.changed = true
 			if task.stored.ContentFingerprint != fingerprint && fingerprintScheme(task.stored.ContentFingerprint) == fingerprintScheme(fingerprint) {

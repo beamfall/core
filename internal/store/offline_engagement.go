@@ -245,6 +245,7 @@ func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProg
 	}
 	defer rows.Close()
 	var position playbackProjectionEvent
+	hasRow := false
 	for rows.Next() {
 		var payload []byte
 		var occurred int64
@@ -258,6 +259,10 @@ func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProg
 		}
 		switch event.Operation {
 		case playbackProjectionOperationMark:
+			if !event.Watched && !hasRow {
+				continue
+			}
+			hasRow = true
 			position.EventTimeMS = &event.UpdatedAtMS
 			position.Watched = event.Watched
 			position.PositionSeconds = 0
@@ -272,10 +277,22 @@ func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProg
 					continue
 				}
 				position = event
-			} else if event.EventTimeMS != nil {
+				hasRow = true
+			} else if event.EventTimeMS != nil && hasRow {
 				position = event
 				position.Watched = true
 			}
+		case playbackProjectionOperationImport, playbackProjectionOperationCombineParts:
+			hasRow = true
+			continue
+		case playbackProjectionOperationVersionMerge:
+			// A version merge initializes an empty survivor's position and
+			// event time, but leaves an existing survivor row unchanged.
+			if !hasRow {
+				position = event
+				hasRow = true
+			}
+			continue
 		default:
 			continue
 		}
