@@ -38,6 +38,11 @@ import subprocess
 import sys
 import time
 
+try:
+    from feature_registry import FEATURE_ID, parse_registry_meta, replace_registry
+except ModuleNotFoundError:  # Tests loaded by module name from the repository root.
+    from script.feature_registry import FEATURE_ID, parse_registry_meta, replace_registry
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "testing" / "features.yaml"
 PARKED = {"windows"}
@@ -80,7 +85,7 @@ def parse_gaps(text):
 def feature_summaries(registry_text):
     summaries, current = {}, None
     for line in registry_text.splitlines():
-        m = re.match(r"^  - id: (\S+)$", line)
+        m = FEATURE_ID.fullmatch(line)
         if m:
             current = m.group(1)
             continue
@@ -244,7 +249,7 @@ def record_tickets(registry_text, assignments, targets):
     out, i = [], 0
     order = {t: n for n, t in enumerate(targets)}
     while i < len(lines):
-        m = re.match(r"^  - id: (\S+)$", lines[i])
+        m = FEATURE_ID.fullmatch(lines[i])
         if not m or m.group(1) not in assignments:
             out.append(lines[i])
             i += 1
@@ -289,8 +294,7 @@ def _with_tickets(feature_lines, adds, order):
 
 
 def registry_targets(registry_text):
-    m = re.search(r"^targets: \[(.+)\]$", registry_text, re.M)
-    return [t.strip() for t in m.group(1).split(",")] if m else []
+    return parse_registry_meta(registry_text)[0]
 
 
 def main(argv=None):
@@ -301,6 +305,8 @@ def main(argv=None):
     ap.add_argument("--tasks-dir", default=str(ROOT), help="directory corvint-tasks runs in (holds .taskman)")
     args = ap.parse_args(argv)
 
+    registry_text = REGISTRY.read_text()
+    targets = registry_targets(registry_text)
     if args.gaps_file:
         gaps_text = pathlib.Path(args.gaps_file).read_text()
     else:
@@ -309,7 +315,6 @@ def main(argv=None):
         if proc.returncode != 0:
             sys.exit(f"featurecheck -gaps failed:\n{proc.stderr}")
         gaps_text = proc.stdout
-    registry_text = REGISTRY.read_text()
     summaries = feature_summaries(registry_text)
     groups = parse_gaps(gaps_text)
     if args.only:
@@ -334,7 +339,7 @@ def main(argv=None):
         for fid in ids:
             assignments.setdefault(fid, {})[surface] = ticket
     if assignments:
-        REGISTRY.write_text(record_tickets(registry_text, assignments, registry_targets(registry_text)))
+        replace_registry(REGISTRY, registry_text, record_tickets(registry_text, assignments, targets))
     return 1 if held else 0
 
 
