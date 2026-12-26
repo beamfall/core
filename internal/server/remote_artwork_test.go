@@ -6,10 +6,14 @@ import (
 	"testing"
 )
 
-type recordingRemoteArtwork struct{ key string }
+type recordingRemoteArtwork struct {
+	key  string
+	user string
+}
 
-func (r *recordingRemoteArtwork) Serve(w http.ResponseWriter, _ *http.Request, key string) {
+func (r *recordingRemoteArtwork) Serve(w http.ResponseWriter, _ *http.Request, key, user string) {
 	r.key = key
+	r.user = user
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -34,5 +38,8 @@ func TestRemoteArtworkRouteNeedsASessionAndAWiredProxy(t *testing.T) {
 	srv.SetRemoteArtwork(proxy)
 	if rec := get(true); rec.Code != http.StatusOK || proxy.key != "0123456789abcdef0123456789abcdef" {
 		t.Fatalf("wired: status %d key %q", rec.Code, proxy.key)
+	}
+	if proxy.user == "" {
+		t.Fatal("proxy did not receive the authenticated user for its rate limit")
 	}
 }

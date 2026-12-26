@@ -213,11 +213,10 @@ func (m BFPManifest) Validate() error {
 		for _, perm := range m.Permissions {
 			declaredPerms[perm.Kind] = true
 		}
-		requireDeclared := len(m.Permissions) > 0
-		if err := validateExtensionPoints(m.PluginID, m.Version, declaredPerms, requireDeclared, m.ExtensionPoints); err != nil {
+		if err := validateExtensionPoints(m.PluginID, m.Version, declaredPerms, true, m.ExtensionPoints); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
 		}
-		if err := validateExtensionBindings(m.PluginID, declaredPerms, requireDeclared, m.Extends); err != nil {
+		if err := validateExtensionBindings(m.PluginID, declaredPerms, true, m.Extends); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
 		}
 		if len(m.Schedules) > 0 {

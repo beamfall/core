@@ -66,6 +66,9 @@ type scanWalkState struct {
 	// durationless does the same for the Media this run found without a
 	// duration, which the first Version probed fills for them all.
 	durationless sync.Map
+	// rereadTextPaths are the files with damaged stored tag text that this
+	// scan parsed again from a probe, recorded once imported (CORE-5044).
+	rereadTextPaths map[string]struct{}
 	// localBackfill is whether unchanged video files are probed once on the
 	// fast path so local extractors can run on previously unextracted clips.
 	localBackfill bool
@@ -149,6 +152,16 @@ type scanWalkState struct {
 	// keepPresentFailed is set when a path the walk could not judge could
 	// not be kept present either, so the missing pass must not run.
 	keepPresentFailed atomic.Bool
+	// mounts holds the drives the Library's files are on (scan_mounts.go).
+	mounts *scanMounts
+	// ignores is the walk's view of the operator's ignore rules.
+	ignores scanIgnores
+	// pendingTouchPaths batches unchanged fast-path files for a single
+	// TouchMediaFilesLastSeen transaction instead of per-file ImportMediaFile.
+	pendingTouchPaths []string
+	// unparsedDirs holds the folders of catalogued files skipped because
+	// their parse failed.
+	unparsedDirs map[string]bool
 }
 
 func (s *scanWalkState) acquireBudget(ctx context.Context) error {
@@ -212,14 +225,17 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	if err != nil {
 		return nil, err
 	}
+	path = filepath.Clean(path)
 	if entry.IsDir() {
-		if s.checkpoint.LastPath != "" && subtreeBeforeCheckpoint(s.req.Root, filepath.Clean(path), s.checkpoint.LastPath) {
+		if s.checkpoint.LastPath != "" && subtreeBeforeCheckpoint(s.req.Root, path, s.checkpoint.LastPath) {
 			s.prunedBeforeCheckpoint = true
 			return nil, fs.SkipDir
 		}
+		if mount, _ := s.mounts.at(path); mount == path {
+			s.keepAbsentMount(path)
+		}
 		return nil, nil
 	}
-	path = filepath.Clean(path)
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
 	if !entry.Type().IsRegular() || titleFromPath(path) == "" || !mediaExtensions[ext] {
 		return nil, nil
@@ -242,7 +258,17 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	if s.imageRule.skips(path) {
 		return nil, nil
 	}
-	if !settledAt(info.ModTime()) {
+	identity := walkedIdentity(path, info)
+	if err := s.noteMount(path, identity.Device); err != nil {
+		return nil, err
+	}
+	s.mounts.noteWalked(path)
+	currentNow := now()
+	if info.ModTime().After(currentNow) {
+		slog.Warn("scan: file has future modification time (clock skew); checking stability",
+			"library", string(s.req.LibraryID), "path", path, "mtime", info.ModTime(), "now", currentNow)
+	}
+	if !settledFile(s.ctx, path, info, currentNow) {
 		// Still being written: a catalogued file stays present until a
 		// later scan sees it settle.
 		s.keepPresent(path)
@@ -254,9 +280,53 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 		path:         path,
 		scanRoot:     s.req.Root,
 		approvedDirs: s.approvedDirs,
-		info:         fileStat{size: info.Size(), modTime: mtime, identity: fileIdentityOf(info)},
+		info:         fileStat{size: info.Size(), modTime: mtime, identity: identity},
 		done:         make(chan struct{}),
 	}, nil
+}
+
+// clockAheadLimit is how far ahead of the clock a ctime may be and still come
+// from a share whose own clock runs fast. Beyond it the clock is simply wrong,
+// and waiting for it would keep a file out for days or years.
+const clockAheadLimit = 24 * time.Hour
+
+// lastWritten returns the time to tell a file's age by. An mtime ahead of the
+// clock tells nothing: a camera can have set it. The ctime then says when the
+// file last changed. A ctime that is ahead too comes from a share whose clock
+// runs fast, so the file can still be growing and has to wait until the clock
+// has passed it. ok is false when neither time tells, as on a system or file
+// system without a ctime.
+func lastWritten(path string, info fs.FileInfo, current time.Time) (written time.Time, ok bool) {
+	if !info.ModTime().After(current) {
+		return info.ModTime(), true
+	}
+	ctime := walkedIdentity(path, info).CtimeNS
+	written = time.Unix(0, ctime)
+	return written, ctime > 0 && written.Sub(current) <= clockAheadLimit
+}
+
+// futureMtimeStabilityWait is how long settledFile watches a file whose times
+// tell nothing.
+var futureMtimeStabilityWait = 100 * time.Millisecond
+
+// settledFile reports whether a file is no longer being written. The scan and
+// its preview both ask it, so they agree on the files they take.
+func settledFile(ctx context.Context, path string, initial fs.FileInfo, current time.Time) bool {
+	if written, ok := lastWritten(path, initial, current); ok {
+		return current.Sub(written) >= stabilityWindow
+	}
+	timer := time.NewTimer(futureMtimeStabilityWait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return false
+	}
+	second, err := os.Lstat(path)
+	if err != nil || !second.Mode().IsRegular() {
+		return false
+	}
+	return second.Size() == initial.Size() && second.ModTime().Equal(initial.ModTime())
 }
 
 func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
@@ -325,7 +395,15 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 		// probe of its own, or its path's parse would replace the original's.
 		legacy := s.parser != nil && !task.stored.FromCopy && foundThisRun(&s.legacyParsed, task.stored.MediaID, lacks.LegacyParserFields)
 		durationless := lacks.FillsDuration && foundThisRun(&s.durationless, task.stored.MediaID, lacks.Duration)
-		if s.prober != nil && (legacy || durationless || lacks.Streams || (s.localBackfill && lacks.LocalExtraction) || (stale && s.parserReadsTags)) {
+		if s.parser != nil && s.prober != nil && !task.stored.FromCopy && !imageClassForPath(task.path) {
+			damaged, err := s.st.MediaHasDamagedText(ctx, s.req.LibraryID, task.stored.MediaID, task.stored.ContentFingerprint)
+			if err != nil {
+				task.err = errors.Join(errCatalogLookup, err)
+				return
+			}
+			task.damagedText = damaged
+		}
+		if s.prober != nil && (legacy || durationless || task.damagedText || lacks.Streams || (s.localBackfill && lacks.LocalExtraction) || (stale && s.parserReadsTags)) {
 			task.probeFile(ctx, s.prober)
 		}
 		if lacks.PHash && imageClassForPath(task.path) {
@@ -403,8 +481,11 @@ func (s *scanWalkState) skipOrPropagate(path string, err error) error {
 	slog.Warn("scan: skipping unreadable or invalid file", "path", path, "error", err.Error())
 	// The path (a file, or a directory whose listing failed) is still on
 	// disk but unjudged: keep its catalogued files present rather than let
-	// the missing pass take them. A path that is gone is left to that pass.
-	if !errors.Is(err, fs.ErrNotExist) {
+	// the missing pass take them. A path that is gone is left to that pass,
+	// unless its whole drive went.
+	if errors.Is(err, fs.ErrNotExist) {
+		s.keepAbsentMount(path)
+	} else {
 		s.keepPresent(path)
 	}
 	return nil
@@ -414,14 +495,20 @@ func (s *scanWalkState) skipOrPropagate(path string, err error) error {
 // which this walk could not verify, so the missing pass leaves them alone
 // (CORE-0701). If that write fails the missing pass is skipped instead.
 func (s *scanWalkState) keepPresent(path string) {
-	seenAt := time.Now().UTC()
-	if seenAt.Before(s.scanStarted) {
-		seenAt = s.scanStarted
-	}
-	if err := s.st.KeepMediaFilesPresentUnder(s.ctx, s.req.LibraryID, path, seenAt); err != nil {
+	if err := s.st.KeepMediaFilesPresentUnder(s.ctx, s.req.LibraryID, path, s.seenAt()); err != nil {
 		slog.Warn("scan: could not keep unverified path present", "path", path, "error", err.Error())
 		s.keepPresentFailed.Store(true)
 	}
+}
+
+// seenAt is the last-seen time for files this scan keeps, never before the
+// scan's start.
+func (s *scanWalkState) seenAt() time.Time {
+	seenAt := time.Now().UTC()
+	if seenAt.Before(s.scanStarted) {
+		return s.scanStarted
+	}
+	return seenAt
 }
 
 // compareWalkOrder orders two paths under root the way filepath.WalkDir visits

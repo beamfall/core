@@ -134,7 +134,7 @@ func (s *scanWalkState) matchesChangedAnchor(anchor versionAnchor, key string) (
 	}
 	// Defer the sibling too. Importing it independently while the
 	// anchor is being written would permanently split labelled versions.
-	if !settledAt(info.ModTime()) {
+	if !settledFile(s.ctx, path, info, now()) {
 		return false, errUnstableSample
 	}
 	stored, err := s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, path)
@@ -145,8 +145,14 @@ func (s *scanWalkState) matchesChangedAnchor(anchor versionAnchor, key string) (
 		return false, err
 	}
 	task := workerTask{path: path}
-	task.probeFile(s.ctx, s.prober)
+	admitted, err := s.insideLibrary(path)
+	if err == nil && admitted {
+		task.probeFile(s.ctx, s.prober)
+	}
 	s.releaseBudget()
+	if err != nil {
+		return false, err
+	}
 	p := task.probe
 	// A transient probe failure must not split labelled versions, which
 	// cannot be merged by automatic split repair. Retain the catalogue
@@ -167,6 +173,23 @@ func (s *scanWalkState) matchesChangedAnchor(anchor versionAnchor, key string) (
 	}
 	parsed, ok, refused := s.parseFilename(path, ParseProbe{HasVideo: p.hasVideo, HasAudio: p.hasAudio, DurationSeconds: p.value.DurationSeconds, Tags: p.value.Tags})
 	return !refused && parsed.VersionLabel == anchor.label && s.versionGroupKey(store.ImportMediaFile{Path: path, Extra: isExtraPath(s.extrasRoot, path)}, parsed, ok) == key, nil
+}
+
+// insideLibrary reports whether path opens as a regular file below one of the
+// Library's roots, which can be another root than this scan's, or below a
+// linked folder this scan approved.
+func (s *scanWalkState) insideLibrary(path string) (bool, error) {
+	roots, err := libraryRootsWithFallback(s.ctx, s.st, s.req.LibraryID, s.req.Root)
+	if err != nil {
+		return false, err
+	}
+	f, err := openRegularScanFileInRoots(roots, s.approvedDirs, path)
+	if err != nil {
+		slog.Warn("scan: file refused outside the approved roots", "path", path, "error", err.Error())
+		return false, nil
+	}
+	_ = f.Close()
+	return true, nil
 }
 
 // noteVersion records path as a file of the Version Media mediaID. A Media's

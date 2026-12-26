@@ -2,6 +2,7 @@ package graph
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/beamfall/core/internal/graphquery"
@@ -26,6 +27,7 @@ type operationOccurrence struct {
 	canonical   string
 	responseKey string
 	input       map[string]any
+	selections  []graphquery.Selection
 }
 
 type operationPlan struct {
@@ -42,6 +44,7 @@ func prepareOperation(req request) (operationPlan, error) {
 	type mergedResponse struct {
 		occurrence operationOccurrence
 		included   bool
+		index      int // in plan.occurrences, once included
 	}
 	byResponseKey := map[string]*mergedResponse{}
 	for _, occurrence := range parsed.Occurrences {
@@ -62,18 +65,22 @@ func prepareOperation(req request) (operationPlan, error) {
 		if occurrence.Aliased {
 			responseKey = occurrence.ResponseKey
 		}
-		normalized := operationOccurrence{canonical: occurrence.Canonical, responseKey: responseKey, input: effectiveArguments(occurrence)}
+		normalized := operationOccurrence{canonical: occurrence.Canonical, responseKey: responseKey, input: effectiveArguments(occurrence), selections: occurrence.Selections}
 		if prior, exists := byResponseKey[responseKey]; exists {
 			if prior.occurrence.canonical != normalized.canonical || !graphquery.EquivalentInputs(prior.occurrence.input, normalized.input) {
 				return operationPlan{}, clientError(fmt.Sprintf("conflicting selections for response key %q", responseKey))
 			}
 			if occurrence.Included && !prior.included {
+				prior.index = len(plan.occurrences)
 				plan.occurrences = append(plan.occurrences, normalized)
 				prior.included = true
+			} else if occurrence.Included {
+				merged := &plan.occurrences[prior.index]
+				merged.selections = mergeSelections(merged.selections, normalized.selections)
 			}
 			continue
 		}
-		byResponseKey[responseKey] = &mergedResponse{occurrence: normalized, included: occurrence.Included}
+		byResponseKey[responseKey] = &mergedResponse{occurrence: normalized, included: occurrence.Included, index: len(plan.occurrences)}
 		if occurrence.Included {
 			plan.occurrences = append(plan.occurrences, normalized)
 		}
@@ -86,6 +93,26 @@ func prepareOperation(req request) (operationPlan, error) {
 		}
 	}
 	return plan, nil
+}
+
+// mergeSelections joins what two occurrences of one response key select. No
+// selection stands for the whole field, so it absorbs the other.
+func mergeSelections(a, b []graphquery.Selection) []graphquery.Selection {
+	if len(a) == 0 || len(b) == 0 {
+		return nil
+	}
+	return slices.Concat(a, b)
+}
+
+// selects reports whether selections name the nested field at path. A field
+// without a selection set counts as selecting everything below it.
+func selects(selections []graphquery.Selection, path ...string) bool {
+	if len(selections) == 0 || len(path) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(selections, func(s graphquery.Selection) bool {
+		return s.Name == path[0] && selects(s.Children, path[1:]...)
+	})
 }
 
 // argumentBoundFields resolve only the arguments the document binds on

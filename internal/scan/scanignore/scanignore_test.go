@@ -91,6 +91,44 @@ func FuzzParseRules(f *testing.F) {
 	})
 }
 
+// RulesSkip answers for paths that are gone, from the globs alone.
+func TestMatcherRulesSkip(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, RulesFileName), []byte("/nas/\n*.tmp\n/shows/old\n!keep.tmp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marked := filepath.Join(root, "marked")
+	if err := os.Mkdir(marked, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(marked, ".nomedia"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := New(root)
+	for _, tc := range []struct {
+		path  string
+		isDir bool
+		want  bool
+	}{
+		{"nas", true, true},
+		{"nas/show/e1.mp4", false, true},
+		{"nas", false, false},
+		{"shows/old/e1.mp4", false, true},
+		{"shows/new/e1.mp4", false, false},
+		{"shows/x.tmp", false, true},
+		{"shows/keep.tmp", false, false},
+		{"marked", true, false},
+		{"marked/e1.mp4", false, false},
+		{".", true, false},
+		{"..", true, false},
+		{"../nas/e1.mp4", false, false},
+	} {
+		if got := m.RulesSkip(filepath.Join(root, tc.path), tc.isDir); got != tc.want {
+			t.Errorf("RulesSkip(%q, %v) = %v, want %v", tc.path, tc.isDir, got, tc.want)
+		}
+	}
+}
+
 func TestMatcherRejectsSymlinkedRulesAndMarkers(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
@@ -121,5 +159,42 @@ func TestMatcherRejectsSymlinkedRulesAndMarkers(t *testing.T) {
 	}
 	if m.Skip(sub, true) {
 		t.Fatal("symlinked .nomedia marker should not be honored")
+	}
+}
+
+// The drive guard asks about files the catalog holds before the walk approves
+// the linked folder they are in.
+func TestAllowExternalDirDropsRulesCachedBelowIt(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(outside, "sub", "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, RulesFileName), []byte("*.sample.mkv\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	m := New(root)
+	paths := []string{
+		filepath.Join(link, "a.sample.mkv"),
+		filepath.Join(link, "sub", "a.sample.mkv"),
+		filepath.Join(link, "sub", "deep", "a.sample.mkv"),
+	}
+	for _, p := range paths {
+		if m.RulesSkip(p, false) {
+			t.Fatalf("RulesSkip(%q) read rules behind a link nobody approved", p)
+		}
+	}
+	real, err := filepath.EvalSymlinks(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.AllowExternalDir(link, real)
+	for _, p := range paths {
+		if !m.RulesSkip(p, false) || !m.Skip(p, false) {
+			t.Fatalf("%q is not skipped once the link is approved", p)
+		}
 	}
 }

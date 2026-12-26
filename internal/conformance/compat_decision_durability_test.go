@@ -305,11 +305,7 @@ func TestGenerationInvalidatedSubjectStaysRejectedAcrossRestart(t *testing.T) {
 	}
 
 	after := bootCompatDurabilityServer(t, dataDir)
-	restartedGrant, err := after.tokens.Verify(token, streamtoken.TargetMediaDirect, scope)
-	if err != nil {
-		t.Fatalf("verify unexpired legacy token after restart: %v", err)
-	}
-	if err := after.tokens.VerifyCompatDecision(ctx, restartedGrant); !errors.Is(err, streamtoken.ErrCompatDecisionInvalid) {
+	if _, err := after.tokens.Verify(token, streamtoken.TargetMediaDirect, scope); !errors.Is(err, streamtoken.ErrCompatDecisionInvalid) {
 		t.Fatalf("generation-invalid token after restart = %v, want ErrCompatDecisionInvalid", err)
 	}
 }

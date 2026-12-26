@@ -82,6 +82,7 @@ import (
 	"github.com/beamfall/core/internal/watcher"
 	"github.com/beamfall/core/internal/webhook"
 	"github.com/beamfall/core/internal/workflow/convert"
+	sdk "github.com/beamfall/plugin-sdk"
 	scrobble "github.com/beamfall/plugin-sdk/scrobble"
 	"golang.org/x/net/http2"
 )
@@ -1260,6 +1261,15 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	watcherService := newWatcherService(watcher.Options{
 		Debounce: 100 * time.Millisecond,
 		EnqueueScan: func(ctx context.Context, libraryID store.LibraryID, root string) {
+			job, err := newScanJob(libraryID, root, time.Now().UTC())
+			if err == nil {
+				_, err = enqueueAndWake(ctx, st, jobWake, job)
+			}
+			if err != nil {
+				logger.Warn("scan enqueue failed", "library", string(libraryID), "root", root, "error", err)
+			}
+		},
+		EnqueueRescan: func(ctx context.Context, libraryID store.LibraryID, root string) {
 			enqueueScanJob(ctx, st, logger, jobWake, libraryID, root)
 		},
 		Logger:   logger,
@@ -1423,7 +1433,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Precomputed renditions of an Unsealed Encrypted Library go through the
 	// same helper (CORE-1963). Set before any job worker runs; the precompute
 	// job closure reads the handler at call time.
-	precomputeHandler.Encrypted = encryptedPrecomputeGenerator{content: appLibEncryptDBCipher{manager: libEncryptManager}, runner: ffmpegRunner}
+	// Sweep the socket directories a crashed server left behind before any
+	// session can start.
+	sweepEncderivOrphans(logger)
+	precomputeHandler.Encrypted = newEncryptedPrecomputeGenerator(logger, appLibEncryptDBCipher{manager: libEncryptManager}, ffmpegRunner)
 	precomputeHandler.Sealed = sealedPredicate
 	precomputeSchedules.setSealed(sealedPredicate)
 	artworkService.SetSealed(sealedPredicate)
@@ -1769,6 +1782,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 		return edges
 	})
+	st.SetFileManagementResolver(fileManagementResolver(plugins, parsers, hooks.OwnsFolderFiles))
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
 	graphHandler.SetConfigChangeBus(configBus)
 	if cfg.DataDir != "" {
@@ -1901,6 +1915,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	offlinePackAuthority.SetIssueEnabled(!cfg.Role.Attached())
 	offlinePacks := offlinepack.NewService(st, offlinePackAuthority, readClock)
+	offlinePacks.SetStorageQuota(offlinepack.StorageQuota{
+		Global: cfg.OfflinePackGlobalBytes, PerProfile: cfg.OfflinePackProfileBytes,
+		PerDevice: cfg.OfflinePackDeviceBytes, MinFreeBytes: cfg.OfflinePackMinFreeBytes,
+	})
 	offlinePacks.SetPackRoot(filepath.Join(cfg.DataDir, store.OfflinePackDirName))
 	// Manifests carry each item's Player Spec without the user layer, for a
 	// client that asks (ADR-0246 §4.3).
@@ -1910,7 +1928,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if err := offlinePacks.SweepStaging(); err != nil {
 		logger.Warn("offline pack staging sweep failed", "error", err)
 	}
-	attestationVerifier, err := offlinePackAttestationVerifier(hooks.OfflinePackAttestationVerifier, logger)
+	attestChallenges := offlinepack.NewAttestationChallenges(readClock)
+	verifiedKeys := openVerifiedDeviceKeys(cfg.DataDir, logger)
+	attestationVerifier, err := offlinePackAttestationVerifier(hooks.OfflinePackAttestationVerifier, logger, attestChallenges, verifiedKeys, filepath.Join(cfg.DataDir, "attestation-status-cache.json"), cfg.DataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1982,7 +2002,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return jobs.Result{}, photoExport.RunJob(ctx, job.Payload)
 	})
 	packHandlers := offlinepack.NewHTTPHandlers(offlinePacks, authService)
+	packHandlers.SetAuditRecorder(offlinePackAuditRecorder{recorder: observability.NewAuditLogger(logger)})
+	packHandlers.SetAttestationChallenges(attestChallenges)
+	packHandlers.SetVerifiedDeviceKeyRegistry(verifiedKeys)
 	srv.SetPackHandlers(packHandlers.Authority, packHandlers.Manifest, packHandlers.Content, packHandlers.Key, packHandlers.Status)
+	srv.SetPackTransferHandlers(packHandlers.TransferMint, packHandlers.TransferContent, packHandlers.AttestationChallenge, packHandlers.RegisterDeviceKey)
 	graphHandler.SetOfflinePacks(offlinePacks)
 	srv.SetBuildMetadata("", cfg.SeedProfile, seedProfileVersion(cfg.SeedProfile))
 	srv.SetTestFaults(cfg.SeedProfile == string(store.SeedProfileAcceptance))
@@ -2134,7 +2158,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 			RedirectURL:           cfg.OIDC.RedirectURL,
 			Scopes:                cfg.OIDC.Scopes,
 			AllowInsecureLoopback: cfg.OIDC.AllowInsecureLoopback,
-		}, cfg.OIDC.ProviderName, st, oidc.NewHTTPClient(cfg.OIDC.AllowInsecureLoopback), nil)
+		}, cfg.OIDC.ProviderName, st, graphHandler.ReleaseRevokedDevice, oidc.NewHTTPClient(cfg.OIDC.AllowInsecureLoopback), nil)
 		if err != nil {
 			return nil, fmt.Errorf("configure OIDC: %w", err)
 		}
@@ -3960,6 +3984,7 @@ func rootContains(root, path string) bool {
 	return strings.HasPrefix(path, prefix)
 }
 
+// enqueueScanJob queues a scan that sees every change made before the call.
 func enqueueScanJob(ctx context.Context, st *store.Store, logger *slog.Logger, wake *jobWake, libraryID store.LibraryID, root string) {
 	job, err := newScanJob(libraryID, root, time.Now().UTC())
 	if err == nil {
@@ -3983,6 +4008,32 @@ func activeBundle(registry *plugin.Registry, id string) (plugin.Bundle, bool) {
 		return plugin.Bundle{}, false
 	}
 	return registry.Bundle(plugin.ID(id))
+}
+
+// fileManagementResolver looks up what a plugin contributes to file management.
+// The Store calls it with its lock held, so it has no Store to call. A sandboxed
+// parser is left out for the same reason: its host calls may reach the Store.
+func fileManagementResolver(registry *plugin.Registry, parsers map[string]scanpkg.FilenameParser, ownsFolderFiles map[string]func(map[string]string) bool) store.FileManagementResolver {
+	return func(pluginID string) store.FileManagementPlugin {
+		bundle, ok := activeBundle(registry, pluginID)
+		if !ok {
+			return store.FileManagementPlugin{}
+		}
+		owner := store.FileManagementPlugin{
+			Spec: bundle.FileManagement, InteractiveSidecars: bundle.InteractiveSidecars, OwnsFolderFiles: ownsFolderFiles[pluginID],
+		}
+		parser := parsers[pluginID]
+		if _, sandboxed := parser.(*wasmScanParser); parser == nil || sandboxed {
+			return owner
+		}
+		owner.ParsePath = func(path, familyScope string) (sdk.ParsedMedia, bool) {
+			if contextual, ok := parser.(scanpkg.ContextFilenameParser); ok {
+				return contextual.ParseWithContext(path, scanpkg.ParseProbe{}, scanpkg.ParseContext{FamilyScope: familyScope})
+			}
+			return parser.Parse(path, scanpkg.ParseProbe{})
+		}
+		return owner
+	}
 }
 
 func scanParsers(registry *plugin.Registry, supplied map[string]scanpkg.FilenameParser) map[string]scanpkg.FilenameParser {
@@ -4111,6 +4162,36 @@ func (t parserMediaTitles) ParsedMediaHints(ctx context.Context, mediaID store.M
 		return nil, nil
 	}
 	return scanpkg.SearchHints(parsed, nil, nil), nil
+}
+
+// ParsedMedia returns the plugin parser's ParsedMedia for the Media item's
+// primary file, so health remediation can re-run AutoIdentify with the
+// plugin-parsed class and hints rather than Core's media.Class.
+func (t parserMediaTitles) ParsedMedia(ctx context.Context, mediaID store.MediaID, pluginID string) (identify.ParsedMedia, bool, error) {
+	parser, ok := t.parsers[pluginID]
+	if !ok || parser == nil {
+		return identify.ParsedMedia{}, false, nil
+	}
+	file, err := t.store.PrimaryMediaFile(ctx, mediaID, metadataLibraryFilter)
+	if err != nil {
+		return identify.ParsedMedia{}, false, err
+	}
+	parsed, ok := parser.Parse(file.Path, scanpkg.ParseProbe{})
+	if !ok {
+		return identify.ParsedMedia{}, false, nil
+	}
+	return identify.ParsedMedia{
+		Title:           parsed.Title,
+		Class:           parsed.Class,
+		Year:            parsed.Year,
+		Sequence:        parsed.Sequence,
+		Index:           parsed.Index,
+		IndexEnd:        parsed.IndexEnd,
+		AbsoluteOrdinal: parsed.AbsoluteOrdinal,
+		ProviderIDs:     parsed.ProviderIDs,
+		HintSource:      parsed.HintSource,
+		Hints:           scanpkg.SearchHints(parsed, nil, nil),
+	}, true, nil
 }
 
 // scanIdentifier adapts identify.Service to scan.Identifier (PIPE-1, ADR-0003
@@ -5583,23 +5664,40 @@ const appleAttestAllowedAppIDsEnv = "BEAMFALL_APPLE_APP_ATTEST_APP_IDS"
 // build plus explicit opt-in.
 // Google's revocation list is fetched on the first verification and held in
 // memory.
-func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifier, logger *slog.Logger) (offlinepack.DeviceKeyAttestationVerifier, error) {
+func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifier, logger *slog.Logger, challenges *offlinepack.AttestationChallenges, verifiedKeys *offlinepack.VerifiedDeviceKeyRegistry, cachePath, cacheKeyDir string) (offlinepack.DeviceKeyAttestationVerifier, error) {
+	// Never fall back to replayable enrollment IDs in the server verifier.
+	if challenges == nil {
+		challenges = offlinepack.NewAttestationChallenges(nil)
+	}
+	if registering, ok := hook.(offlinepack.RegisteringDeviceKeyVerifier); ok {
+		return offlinepack.NewRegisteringAttestationVerifier(registering, verifiedKeys, challenges), nil
+	}
 	if hook != nil {
 		return hook, nil
 	}
-	status := &offlinepack.AttestationStatusSource{}
-	android, err := offlinepack.NewAndroidKeyAttestationVerifier(offlinepack.AndroidKeyAttestationOptions{
-		AllowSoftware: emulatorAttestationAllowed(capabilities.ReleaseVersion, logger),
-		Status:        status.Current,
-	})
+	var android offlinepack.DeviceKeyAttestationVerifier
+	if apps := androidAllowedApplications(logger); len(apps) != 0 {
+		status := &offlinepack.AttestationStatusSource{CachePath: cachePath, CacheKey: attestationStatusCacheKey(cacheKeyDir, logger)}
+		verifier, err := offlinepack.NewAndroidKeyAttestationVerifier(offlinepack.AndroidKeyAttestationOptions{
+			AllowSoftware:       emulatorAttestationAllowed(capabilities.ReleaseVersion, logger),
+			Status:              status.Current,
+			AllowedApplications: apps,
+			Challenges:          challenges,
+		})
+		if err != nil {
+			return nil, err
+		}
+		android = verifier
+	}
+	appleOpts := appleAppAttestOptions(logger)
+	appleOpts.Challenges = challenges
+	apple, err := offlinepack.NewAppleAppAttestVerifier(appleOpts)
 	if err != nil {
 		return nil, err
 	}
-	apple, err := offlinepack.NewAppleAppAttestVerifier(appleAppAttestOptions(logger))
-	if err != nil {
-		return nil, err
-	}
-	return offlinepack.NewMultiPlatformAttestationVerifier(android, apple), nil
+	multi := offlinepack.NewMultiPlatformAttestationVerifier(android, apple)
+	multi.SetVerifiedDeviceKeyRegistry(verifiedKeys)
+	return multi, nil
 }
 
 // appleAppAttestOptions is the verifier configuration the server builds from

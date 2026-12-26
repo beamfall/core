@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/beamfall/core/internal/scan/scanignore"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -65,6 +66,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		versionAnchors:      map[string]versionAnchor{},
 		versionDirsSeeded:   map[string]bool{},
 		splitVersionDirs:    map[string]bool{},
+		unparsedDirs:        map[string]bool{},
 		sidecars:            newSidecarDiscovery(interactiveSidecarExts),
 		pendingCompletions:  make([]*completedFile, 0, workers),
 		containerArt:        map[store.EntityID]*containerArtChoice{},
@@ -77,6 +79,10 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		return Result{}, err
 	}
 	state.minFileBytes = minFileBytes
+	state.ignores = newScanIgnores(req.Root)
+	for _, dir := range checkpoint.UnparsedDirs {
+		state.unparsedDirs[dir] = true
+	}
 	followExternalSymlinks := req.FollowExternalSymlinks
 	if !followExternalSymlinks {
 		libFollow, err := st.LibraryFollowExternalSymlinks(ctx, req.LibraryID)
@@ -140,6 +146,9 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			}
 		}
 	}
+	if err := state.loadMounts(); err != nil {
+		return Result{}, err
+	}
 	// An interrupted tag refresh leaves its marker unset. Replay must finish
 	// hydration even when the ordinary scan now sees an unchanged file.
 	state.hydrationBackfill = (req.Backfill || state.tagHydrationMarker != "") && state.metadataHydrator != nil && prober != nil
@@ -151,14 +160,19 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	state.legacyReservations = sync.OnceValues(func() (map[string][]store.StoredFingerprint, error) {
 		return st.MissingLegacyVersionFingerprints(ctx, req.LibraryID)
 	})
-	ignores := newScanIgnores(req.Root)
-	state.approvedDirs = ignores.approvedDirs
+	state.approvedDirs = state.ignores.approvedDirs
 	if state.result.totalFiles == 0 {
 		var unsettled []string
 		var unsettledTimes []time.Time
+		// The walk decides on a file whose times tell nothing; count it here.
+		counts := func(path string, info fs.FileInfo) (written time.Time, settled bool) {
+			current := now()
+			written, ok := lastWritten(path, info, current)
+			return written, !ok || current.Sub(written) >= stabilityWindow
+		}
 		// Only media-named regular files are stat'ed: on a slow share a stat
 		// of every sidecar and folder costs as much as the listing itself.
-		err := walkScanTreeWithIgnores(req.Root, followExternalSymlinks, &ignores, func(path string, entry fs.DirEntry, err error) error {
+		err := walkScanTreeWithIgnores(req.Root, followExternalSymlinks, &state.ignores, func(path string, entry fs.DirEntry, err error) error {
 			// The count lists the whole tree; a preempted scan must not
 			// finish it first (CORE-2430).
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -167,7 +181,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			if err != nil {
 				return nil
 			}
-			if skip, skipErr := ignores.skip(path, entry); skip {
+			if skip, skipErr := state.ignores.skip(path, entry); skip {
 				return skipErr
 			}
 			if !entry.Type().IsRegular() || !mediaExtensions[strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")] {
@@ -175,11 +189,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			}
 			info, err := entry.Info()
 			if err == nil && state.isSupportedMediaFile(path, info) {
-				if settledAt(info.ModTime()) {
+				if written, settled := counts(path, info); settled {
 					state.result.totalFiles++
 				} else {
 					unsettled = append(unsettled, path)
-					unsettledTimes = append(unsettledTimes, info.ModTime())
+					unsettledTimes = append(unsettledTimes, written)
 				}
 			}
 			return nil
@@ -198,9 +212,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 				if err := ctx.Err(); err != nil {
 					return Result{}, err
 				}
-				info, err := os.Stat(path)
-				if err == nil && state.isSupportedMediaFile(path, info) && settledAt(info.ModTime()) {
-					state.result.totalFiles++
+				info, err := statScanFileInRoot(req.Root, state.approvedDirs, path)
+				if err == nil && state.isSupportedMediaFile(path, info) {
+					if _, settled := counts(path, info); settled {
+						state.result.totalFiles++
+					}
 				}
 			}
 		}
@@ -211,9 +227,9 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	defer state.cancelDerivations()
 
 	if workers > 1 {
-		err = runScanPipelineWithSymlinks(ctx, req.Root, followExternalSymlinks, &ignores, workers, state.admitEntry, state.fill, state.consumeTask, state.skipOrPropagate)
+		err = runScanPipelineWithSymlinks(ctx, req.Root, followExternalSymlinks, &state.ignores, workers, state.admitEntry, state.fill, state.consumeTask, state.skipOrPropagate)
 	} else {
-		err = walkScanTreeWithIgnores(req.Root, followExternalSymlinks, &ignores, func(path string, entry fs.DirEntry, walkErr error) error {
+		err = walkScanTreeWithIgnores(req.Root, followExternalSymlinks, &state.ignores, func(path string, entry fs.DirEntry, walkErr error) error {
 			// Entries the walk skips (folders, sidecars, files at or before
 			// the resume checkpoint) reach no later context check, and a
 			// resumed scan lists the tree up to its checkpoint before any
@@ -222,7 +238,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 				return ctxErr
 			}
 			if walkErr == nil {
-				if skip, skipErr := ignores.skip(path, entry); skip {
+				if skip, skipErr := state.ignores.skip(path, entry); skip {
 					return skipErr
 				}
 			}
@@ -247,6 +263,9 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		if err := state.completeFirst(); err != nil {
 			return state.stopped(err)
 		}
+	}
+	if err := state.flushTouchMediaFiles(); err != nil {
+		return state.stopped(err)
 	}
 	// A walk that ended on skipped entries alone has not seen its
 	// cancellation yet; stop here rather than run the end-of-scan passes.
@@ -327,17 +346,14 @@ const (
 	missingRatioGuardMinPresent = 20
 )
 
-// markMissingIfPlausible runs the post-walk missing pass only when the walk
-// result is believable, after the caller has validated root readability.
-// A root that walked no media files while it still has present rows, or a
-// pass tripping the missing-ratio guard, skips marking with a warning. Paths
-// the walk could not verify were kept present as it went (keepPresent).
+// markMissingIfPlausible runs the post-walk missing pass only where the walk
+// result is believable, after the caller has validated root readability. Files
+// of an absent drive stay listed, and a root that walked no media files while
+// it still has present rows, or that trips a guard, skips marking with a
+// warning; planMissing decides both. Paths the walk could not verify were kept
+// present as it went (keepPresent).
 func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
-	if s.keepPresentFailed.Load() {
-		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", "an unverified path could not be kept present")
-		return nil
-	}
-	present, stale, err := s.presentFilesUnderRoot(scanStarted)
+	files, err := s.catalogedFiles()
 	if err != nil {
 		return err
 	}
@@ -345,14 +361,35 @@ func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
 	if s.prunedBeforeCheckpoint {
 		walked++
 	}
-	if reason := missingPassSkipReason(present, stale, walked); reason != "" {
-		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", reason, "present", present, "unseen", stale)
+	// Drives may have left since the walk.
+	if err := s.settleMounts(func() ([]catalogedFile, error) { return files, nil }); err != nil {
+		return err
+	}
+	if err := s.finishMounts(files); err != nil {
+		return err
+	}
+	plan := planMissing(filepath.Clean(s.req.Root), files, walked, s.mounts.recorded, s.mounts.away, s.ignores.matcher.RulesSkip)
+	folders, others := plan.keptFolders()
+	for _, folder := range folders {
+		slog.Warn("scan: keeping unseen files listed; to give them up, list them or their folder in "+scanignore.RulesFileName+" in the Library folder", "library", string(s.req.LibraryID), "root", s.req.Root, "folder", folder.path, "reason", folder.reason)
+	}
+	if others > 0 {
+		slog.Warn("scan: keeping unseen files listed under more folders", "library", string(s.req.LibraryID), "root", s.req.Root, "folders", others)
+	}
+	if s.keepPresentFailed.Load() {
+		plan.skip = "an unverified path could not be kept present"
+	}
+	if plan.skip != "" {
+		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", plan.skip, "unseen", len(plan.missing))
 		return nil
+	}
+	if err := s.st.TouchMediaFilesLastSeen(s.ctx, s.req.LibraryID, plan.kept, s.seenAt()); err != nil {
+		return err
 	}
 	if err := s.st.MarkMissingMediaFilesNotSeenSince(s.ctx, s.req.LibraryID, s.req.Root, scanStarted); err != nil {
 		return err
 	}
-	s.result.FilesMissing = stale
+	s.result.FilesMissing = len(plan.missing)
 	return nil
 }
 
@@ -370,43 +407,65 @@ func checkScanRootReadable(root string) error {
 	return nil
 }
 
-// presentFilesUnderRoot counts the library's present files under the scan
-// root and how many of them this scan has not refreshed (the rows the missing
-// pass would flip), using the same millisecond cut as the store. Unrefreshed
-// rows that are artwork companions, catalogued before CORE-1708, are left
-// out of both counts: the walk skips them on purpose, so they say nothing about
-// the root's health, and counting them would let a library with more artwork
-// than media trip the guard on every rescan and never drop them.
-func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time) (present, stale int, err error) {
-	root := filepath.Clean(s.req.Root)
-	prefix := rootPrefix(root)
-	cutoff := scanStarted.UnixMilli()
-	err = s.st.ForEachMediaFileForLibrary(s.ctx, s.req.LibraryID, func(file store.MediaFile) error {
-		if file.Path != root && !strings.HasPrefix(file.Path, prefix) {
-			return nil
-		}
-		unseen := file.LastSeenAt.IsZero() || file.LastSeenAt.UnixMilli() < cutoff
-		if unseen && s.imageRule.skips(file.Path) {
-			return nil
-		}
-		present++
-		if unseen {
-			stale++
-		}
-		return nil
-	})
-	return present, stale, err
+// catalogedFiles lists the Library's present files and which of them this scan
+// has not refreshed (under the scan root, the rows the missing pass would
+// flip), using the same millisecond cut as the store.
+func (s *scanWalkState) catalogedFiles() ([]catalogedFile, error) {
+	return listCataloged(s.ctx, s.st, s.req.LibraryID, s.imageRule, s.scanStarted, nil)
 }
 
-func missingPassSkipReason(present, stale, walkedMediaFiles int) string {
-	if present == 0 || stale == 0 {
+// listCataloged lists the Library's present files, further copies included, and
+// which of them no scan saw since then; all of them when since is zero. visit,
+// if any, gets each file's row. Unseen rows that are artwork companions,
+// catalogued before CORE-1708, are left out: the walk skips them on purpose, so
+// they say nothing about the root's health, and counting them would let a
+// library with more artwork than media trip the guard on every rescan and never
+// drop them.
+func listCataloged(ctx context.Context, st *store.Store, libraryID store.LibraryID, rule ImageRule, since time.Time, visit func(store.MediaFile)) ([]catalogedFile, error) {
+	var files []catalogedFile
+	add := func(file catalogedFile, lastSeen time.Time) {
+		file.unseen = since.IsZero() || lastSeen.IsZero() || lastSeen.UnixMilli() < since.UnixMilli()
+		if !file.unseen || !rule.skips(file.path) {
+			files = append(files, file)
+		}
+	}
+	if err := st.ForEachMediaFileForLibrary(ctx, libraryID, func(file store.MediaFile) error {
+		if visit != nil {
+			visit(file)
+		}
+		add(catalogedFile{path: file.Path, device: file.Device}, file.LastSeenAt)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	err := st.ForEachMediaFileCopyForLibrary(ctx, libraryID, func(path string, lastSeen time.Time) error {
+		add(catalogedFile{path: path, further: true}, lastSeen)
+		return nil
+	})
+	return files, err
+}
+
+// missingPassSkipReason says why a missing pass over a root's present files
+// would not be believable, "" when it is.
+func missingPassSkipReason(present, unseen, walkedMediaFiles int) string {
+	if present == 0 || unseen == 0 {
 		return ""
 	}
 	if walkedMediaFiles == 0 {
 		return "scan root walked no media files while the library still has present files"
 	}
-	if present >= missingRatioGuardMinPresent && float64(stale) > missingRatioGuardThreshold*float64(present) {
-		return fmt.Sprintf("missing-ratio guard: %d of %d present files would be marked missing (threshold %.0f%%)", stale, present, missingRatioGuardThreshold*100)
+	if reason := missingRatioReason(present, unseen); reason != "" {
+		return reason
+	}
+	if present >= 2 && unseen == present {
+		return fmt.Sprintf("empty-transition guard: all %d present files would be marked missing", present)
 	}
 	return ""
+}
+
+func missingRatioReason(present, unseen int) string {
+	if present < missingRatioGuardMinPresent || float64(unseen) <= missingRatioGuardThreshold*float64(present) {
+		return ""
+	}
+	return fmt.Sprintf("missing-ratio guard: %d of %d present files would be marked missing (threshold %.0f%%)", unseen, present, missingRatioGuardThreshold*100)
 }

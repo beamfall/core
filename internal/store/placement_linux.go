@@ -16,8 +16,13 @@ func platformDataDirFilesystem(dataDir string) (dataDirFilesystem, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return dataDirFilesystem{}, err
 	}
+	return filesystemAt(dataDir)
+}
+
+// filesystemAt describes the file system that holds path, which must exist.
+func filesystemAt(path string) (dataDirFilesystem, error) {
 	var stat unix.Statfs_t
-	if err := unix.Statfs(dataDir, &stat); err != nil {
+	if err := unix.Statfs(path, &stat); err != nil {
 		return dataDirFilesystem{}, err
 	}
 	return classifyDataDirFilesystem("", int64(stat.Type)), nil

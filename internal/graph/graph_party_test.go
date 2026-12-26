@@ -158,3 +158,21 @@ func TestPartyBasePathOf(t *testing.T) {
 		}
 	}
 }
+
+func TestPartyHostCannotRevealRestrictedMediaForGuests(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	h := newPartyEligibleHandler(t, st, dataDir)
+
+	var session PartySessionInfo
+	execGraph(t, h, authorizeRevealed, `mutation { partyStart(libraryIDs: ["library-local", "library-archive"]) { id libraryIDs } }`, nil, "partyStart", &session)
+	for _, id := range session.LibraryIDs {
+		if id == "library-archive" {
+			t.Fatalf("partyStart retained restricted library-archive when host was revealed: %v", session.LibraryIDs)
+		}
+	}
+	res := postGraphJSON(t, h, authorizeRevealed, `mutation { partyAdd(mediaID: "media-archive", participantName: "Host") { id } }`, nil)
+	if len(res.Errors) == 0 {
+		t.Fatal("partyAdd of restricted media-archive succeeded on revealed host, want refusal")
+	}
+}

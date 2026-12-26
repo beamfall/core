@@ -5,37 +5,48 @@
 //
 // What each format loses:
 //
-//   - JPEG: every APPn and COM segment except APP0 (JFIF), APP2 ICC_PROFILE
-//     and APP14 (Adobe). A non-default EXIF Orientation is re-emitted as a
-//     minimal Exif segment holding only that tag. Bytes after the primary
-//     image's EOI (MPF secondary images, gain maps) are dropped.
-//   - PNG: eXIf, tEXt, zTXt, iTXt and tIME chunks. A non-default orientation
-//     is re-emitted as a minimal eXIf chunk.
-//   - WebP: XMP and EXIF chunks (EXIF replaced by an orientation-only payload
-//     when the orientation is not the default); VP8X flags and the RIFF size
-//     are fixed up. ICCP is kept.
-//   - HEIF/HEIC/AVIF: the payloads of Exif items and XMP items are zeroed in
-//     place, so no box offset moves. Orientation (irot/imir) and colour (colr)
-//     are properties and stay.
-//   - TIFF and TIFF-based RAW: IFD0 and its chained IFDs, SubIFDs, ExifIFD and
-//     InteropIFD are walked with cycle and depth guards; GPS IFDs are emptied
-//     and XMP, IPTC, MakerNote, serials, owner/artist/copyright/software/host/
-//     description/comment and timestamp tags are zeroed in place. Make, Model,
-//     geometry, orientation and colour tags stay: RAW decoders need them.
-//   - QuickTime/MP4 movies (via StripMovie): clips opening with ftyp, styp,
-//     uuid, moof or a classic QuickTime top-level atom have moov/udta,
-//     moov/meta, moov/uuid, trak/udta, trak/meta, trak/uuid, moof/udta,
-//     moof/meta, moof/uuid, traf/udta, traf/meta, traf/uuid, top-level
-//     udta/meta and the top-level XMP uuid box renamed "free" and zeroed in
-//     place so no byte offset moves (CORE-4303, CORE-5045). Tracks whose
-//     handler or sample entry is outside the audio/video allowlist (including
-//     gpmd, camm, rtmd, priv, meta, mdta, mebx) and fragments (moof) without
-//     verified moov track definitions fail closed with ErrUnsupported.
+//   - JPEG: every APPn, COM and reserved segment except the fixed fields of
+//     APP0 (JFIF) and APP14 (Adobe) and a colour profile in APP2, and what
+//     follows the fields of a segment that decoding needs. A non-default EXIF
+//     Orientation is re-emitted as a minimal Exif segment holding only that
+//     tag. Bytes after the primary image's EOI (MPF secondary images, gain
+//     maps, motion clips) are dropped.
+//   - PNG: every ancillary chunk that does not affect rendering, so text, eXIf,
+//     tIME and private ones. A non-default orientation is re-emitted as a minimal
+//     eXIf chunk. An unknown critical chunk is refused.
+//   - WebP: every chunk, also inside animation frames, that is not picture data,
+//     animation or ICCP (EXIF is replaced by an orientation-only payload when the
+//     orientation is not the default); VP8X flags and the RIFF size are fixed up.
+//   - HEIF/HEIC/AVIF: the payloads of items that are not pictures (Exif, XMP and
+//     unknown ones) are zeroed in place, and pictures stored as JPEG are cleaned
+//     like the previews below. The rest of the file, including the tracks of an
+//     image sequence, is treated like a clip. Orientation (irot/imir) and colour
+//     (colr) are properties and stay.
+//   - TIFF and TIFF-based RAW: IFD0 and its chained IFDs, SubIFDs, ExifIFD,
+//     InteropIFD and Sony's SR2Private are walked with cycle and depth guards;
+//     GPS IFDs are emptied, and every value outside keptTags is zeroed in place.
+//     Embedded JPEGs (previews, strips, tiles) are cleaned in
+//     place, or zeroed when they do not parse and are not the main picture. So are
+//     JPEG XL tiles; a tile that is any other image file is refused.
+//     Make, Model, geometry, orientation and colour tags stay: RAW decoders need
+//     them. Bytes that no table refers to are not looked at.
+//   - QuickTime/MP4 movies (via StripMovie): every box outside isoKept is renamed
+//     "free" and zeroed in place, so no byte offset moves (CORE-4303,
+//     CORE-5045). So are tracks that are not picture or sound (timed metadata,
+//     telemetry, timecode, text), together with their samples and any media data
+//     that no remaining track uses. A clip is refused with ErrUnsupported when
+//     those samples cannot be located or overlap the picture, when it is
+//     fragmented and has such tracks, when a fragment (moof) lacks a track
+//     definition in the top-level moov, and when a picture or sound track has a
+//     sample entry outside the allowlists.
 //
-// Anything not handled returns (nil, nil) from Strip/StripMovie. Callers with
-// metadata stripping enabled must fail closed on both errors and nil views so
-// unstrippable formats (CR3, RAF, GIF, MKV/WebM/AVI, non-VP8X WebP trailing
-// chunks, EOI-less JPEG, unknown formats) are never passed through raw.
+// Known limits: H.264 and HEVC user data (SEI) inside the picture samples, the
+// segment boxes sidx, ssix and styp, codec configuration payloads and the comments
+// of a bare JPEG 2000 codestream are not looked into.
+//
+// Anything else (GIF, BMP, CR3, RAF, MKV/WebM/AVI, unknown bytes) is refused
+// with ErrUnsupported when stripping is requested; no input yields a nil View
+// without an error.
 package photometa
 
 import (
@@ -43,6 +54,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 )
 
@@ -51,10 +63,10 @@ import (
 // is on rather than serve it with its metadata.
 var ErrMalformed = errors.New("photometa: malformed image")
 
-// ErrUnsupported reports a format or track whose metadata cannot be safely
-// neutralised in place (for example non-AV timed metadata tracks or non-VP8X
-// WebP trailing chunks). Callers refuse to serve or export it while stripping
-// is on.
+// ErrUnsupported reports a container, format or track whose metadata cannot be
+// reliably neutralised (for example CR3, RAF, GIF, MKV/WebM/AVI, non-VP8X WebP
+// with trailing chunks, or a fragmented clip with timed telemetry tracks). Callers refuse
+// to serve or export it while stripping is on rather than leak its metadata.
 var ErrUnsupported = errors.New("photometa: unsupported format")
 
 func malformed(format string, args ...any) error {
@@ -78,8 +90,19 @@ type piece struct {
 type View struct {
 	src    io.ReaderAt
 	pieces []piece
+	starts []int64 // where each piece starts in the output
 	size   int64
 	pos    int64
+}
+
+func newView(src io.ReaderAt, p *plan) *View {
+	v := &View{src: src, pieces: p.pieces, starts: make([]int64, len(p.pieces)), size: p.size}
+	at := int64(0)
+	for i, pc := range p.pieces {
+		v.starts[i] = at
+		at += pc.size
+	}
+	return v
 }
 
 // Size is the exact length of the stripped image.
@@ -91,17 +114,13 @@ func (v *View) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	n := 0
-	start := int64(0)
-	for _, pc := range v.pieces {
-		end := start + pc.size
-		if v.pos >= end {
-			start = end
-			continue
-		}
-		if n == len(p) {
-			break
-		}
-		within := v.pos - start
+	first, found := slices.BinarySearch(v.starts, v.pos)
+	if !found {
+		first--
+	}
+	for i := first; i < len(v.pieces) && n < len(p); i++ {
+		pc := v.pieces[i]
+		within := v.pos - v.starts[i]
 		want := min(int64(len(p)-n), pc.size-within)
 		dst := p[n : n+int(want)]
 		switch {
@@ -121,7 +140,6 @@ func (v *View) Read(p []byte) (int, error) {
 		}
 		n += int(want)
 		v.pos += want
-		start = end
 	}
 	return n, nil
 }
@@ -175,42 +193,23 @@ func (p *plan) literal(b []byte) {
 }
 
 func (p *plan) zeros(n int64) {
-	if n > 0 {
-		p.pieces = append(p.pieces, piece{zero: true, size: n})
-		p.size += n
+	if n <= 0 {
+		return
 	}
+	p.size += n
+	if last := len(p.pieces) - 1; last >= 0 && p.pieces[last].zero {
+		p.pieces[last].size += n
+		return
+	}
+	p.pieces = append(p.pieces, piece{zero: true, size: n})
 }
 
-// zeroRanges builds a plan copying [0,size) with the given [lo,hi) ranges
-// zeroed. Ranges may overlap and arrive in any order.
-func zeroRanges(size int64, ranges [][2]int64) *plan {
-	for i := 1; i < len(ranges); i++ {
-		for j := i; j > 0 && ranges[j][0] < ranges[j-1][0]; j-- {
-			ranges[j], ranges[j-1] = ranges[j-1], ranges[j]
-		}
-	}
-	p := &plan{}
-	pos := int64(0)
-	for _, r := range ranges {
-		lo, hi := max(r[0], pos), min(r[1], size)
-		if hi <= lo {
-			continue
-		}
-		p.copyRange(pos, lo-pos)
-		p.zeros(hi - lo)
-		pos = hi
-	}
-	p.copyRange(pos, size-pos)
-	return p
-}
-
-// Strip inspects the image in src (size bytes) and returns a View with its
-// location and device metadata removed. It returns (nil, nil) when the bytes
-// are not a format it rewrites — callers with stripping enabled must refuse a
-// nil View rather than serve or export raw bytes. It returns an error wrapping
-// ErrMalformed when a recognised container does not parse, or ErrUnsupported
-// when its metadata cannot be safely neutralised in place.
-func Strip(src io.ReaderAt, size int64) (*View, error) {
+// Strip inspects the image in source (size bytes) and returns a View with its
+// location and device metadata removed. It returns ErrUnsupported when the
+// bytes are not a format it can reliably strip, and ErrMalformed when a
+// recognised container does not parse.
+func Strip(source io.ReaderAt, size int64) (*View, error) {
+	src := newBlockCache(source, size)
 	head := make([]byte, 16)
 	n, err := src.ReadAt(head, 0)
 	if err != nil && err != io.EOF {
@@ -230,12 +229,12 @@ func Strip(src io.ReaderAt, size int64) (*View, error) {
 	case isTIFF(head):
 		p, err = stripTIFF(src, size)
 	default:
-		return nil, nil
+		return nil, unsupported("unrecognised image format")
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &View{src: src, pieces: p.pieces, size: p.size}, nil
+	return src.view(p), nil
 }
 
 // SeekerReaderAt adapts an io.ReadSeeker (a decrypting stream) to io.ReaderAt

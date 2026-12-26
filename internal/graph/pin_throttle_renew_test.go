@@ -34,7 +34,7 @@ func TestProfileEntryThrottleSurvivesSessionRenewal(t *testing.T) {
 	h := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
 
-	setBody := `{"query":"mutation U($profileID: String!, $entryPIN: String!){ updateProfile(profileID:$profileID, entryPIN:$entryPIN){ id } }","variables":{"profileID":"profile-default","entryPIN":"2468"}}`
+	setBody := `{"query":"mutation U($profileID: String!, $entryPIN: String!){ updateProfile(profileID:$profileID, entryPIN:$entryPIN){ id } }","variables":{"profileID":"profile-default","entryPIN":"246824"}}`
 	if _, errs := post(t, h, setBody, authorizeManager); len(errs) != 0 {
 		t.Fatalf("set entry PIN errors = %#v", errs)
 	}
@@ -46,11 +46,11 @@ func TestProfileEntryThrottleSurvivesSessionRenewal(t *testing.T) {
 			t.Fatalf("wrong PIN %d errors = %#v", i, errs)
 		}
 	}
-	if _, errs := post(t, h, switchBody("2468"), authorizeManaged); len(errs) != 1 || errs[0].Message != "profile PIN attempts throttled" {
+	if _, errs := post(t, h, switchBody("246824"), authorizeManaged); len(errs) != 1 || errs[0].Message != "profile PIN attempts throttled" {
 		t.Fatalf("same-session errors = %#v, want throttled", errs)
 	}
 	renewed := renewTVSession(t, st, "session-renewed")
-	if _, errs := post(t, h, switchBody("2468"), renewed); len(errs) != 1 || errs[0].Message != "profile PIN attempts throttled" {
+	if _, errs := post(t, h, switchBody("246824"), renewed); len(errs) != 1 || errs[0].Message != "profile PIN attempts throttled" {
 		t.Fatalf("after renewal errors = %#v, want throttled", errs)
 	}
 }

@@ -85,7 +85,10 @@ func setupHealthIdentifyStore(t *testing.T) (*store.Store, *Handler, store.Libra
 		st,
 		registry,
 	)
-	handler.SetIdentify(identify.NewService(identifyTestEngine{}, registry, st))
+	ident := identify.NewService(identifyTestEngine{}, registry, st)
+	ident.RegisterScorer("demo", healthTestScorer{}, 0.75)
+	ident.SetAutoStores(st, st)
+	handler.SetIdentify(ident)
 	ctx := context.Background()
 	if err := st.SetAdminPassword(ctx, "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -96,6 +99,10 @@ func setupHealthIdentifyStore(t *testing.T) (*store.Store, *Handler, store.Libra
 	}
 	return st, handler, library.ID
 }
+
+type healthTestScorer struct{}
+
+func (healthTestScorer) Score(identify.Candidate, identify.ParsedMedia) float64 { return 0 }
 
 func healthCount(t *testing.T, handler *Handler, libraryID, dimension string) int {
 	t.Helper()

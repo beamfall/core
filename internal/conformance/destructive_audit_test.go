@@ -77,6 +77,9 @@ var destructiveGraphStoreMethods = map[string]destructiveAuditRequirement{
 	"TrashCollection":                        graphAudit("ActivityCollectionTrash"),
 	"TrashMedia":                             graphAudit("ActivityMediaTrash"),
 	"TrashSmartCollection":                   graphAudit("ActivitySmartCollectionDelete"),
+	"FilePlanApply":                          storeAudit("ActivityFilePlanApply", "FilePlanApply"),
+	"ParseFilenamesApply":                    storeAudit("ActivityFilePlanApply", "ParseFilenamesApply"),
+	"SetLibraryFileManagementPolicy":         storeAudit("ActivityFilePolicyUpdate", "SetLibraryFileManagementPolicy"),
 }
 
 type destructiveAuditFinding struct {

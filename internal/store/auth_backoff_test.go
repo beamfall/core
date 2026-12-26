@@ -213,14 +213,14 @@ func TestIntegrationSettlementPreservesLaterFailuresAtSameMillisecond(t *testing
 		t.Fatalf("reserve later failure: (%v, %v)", until, err)
 	}
 	session := Session{
-		ID: "integration-order", ProfileID: "profile-default", Kind: SessionKindIntegration,
+		ID: IntegrationSessionID(testIntegrationToken), ProfileID: "profile-default", Kind: SessionKindIntegration,
 		IntegrationScopes: []IntegrationScope{IntegrationScopeRead}, ExpiresAt: at.Add(time.Hour),
 	}
 	optIn := true
 	if _, err := st.UpdateProfileSettings(ctx, session.ProfileID, ProfileSettings{IntegrationSignIn: &optIn}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateIntegrationSession(ctx, session, true, first, time.Now); err != nil {
+	if err := st.CreateIntegrationSession(ctx, session, testIntegrationToken, true, first, time.Now); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range keys {
@@ -289,14 +289,14 @@ func TestIntegrationAttemptsSurviveCatalogUpgradeWithoutReplay(t *testing.T) {
 		t.Fatalf("reserve after upgraded lockout: locked until %v, error %v", until, err)
 	}
 	session := Session{
-		ID: "upgraded-integration", ProfileID: "profile-default", Kind: SessionKindIntegration,
+		ID: IntegrationSessionID(testIntegrationToken), ProfileID: "profile-default", Kind: SessionKindIntegration,
 		IntegrationScopes: []IntegrationScope{IntegrationScopeRead}, ExpiresAt: at.Add(time.Hour),
 	}
 	optIn := true
 	if _, err := st.UpdateProfileSettings(ctx, session.ProfileID, ProfileSettings{IntegrationSignIn: &optIn}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateIntegrationSession(ctx, session, true, reservation, time.Now); err != nil {
+	if err := st.CreateIntegrationSession(ctx, session, testIntegrationToken, true, reservation, time.Now); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Close(); err != nil {

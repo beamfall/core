@@ -18,6 +18,7 @@ const (
 	// RevocationsURL is the default signed author-key revocation list endpoint.
 	RevocationsURL            = "https://registry.beamfall.com/revocations.json"
 	revocationResponseMaxSize = 1 << 20
+	revocationMaxStaleAge     = 24 * time.Hour
 )
 
 var (
@@ -122,6 +123,7 @@ type RevocationConsumer struct {
 	cachePath string
 	roots     PluginTrustRoots
 	client    *http.Client
+	now       func() time.Time
 }
 
 // NewRevocationConsumer builds a RevocationConsumer targeting revocationsURL
@@ -140,7 +142,23 @@ func NewRevocationConsumer(revocationsURL, cachePath string, roots PluginTrustRo
 		cachePath: cachePath,
 		roots:     roots,
 		client:    newSafeRegistryHTTPClient(10 * time.Second),
+		now:       time.Now,
 	}, nil
+}
+
+func (c *RevocationConsumer) currentTime() time.Time {
+	if c != nil && c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *RevocationConsumer) cacheWithinGrace(modTime time.Time) bool {
+	if modTime.IsZero() {
+		return false
+	}
+	age := c.currentTime().Sub(modTime)
+	return age >= 0 && age <= revocationMaxStaleAge
 }
 
 // URL returns the configured revocation list endpoint URL.
@@ -150,32 +168,56 @@ func (c *RevocationConsumer) URL() string {
 
 // Check fetches the latest revocation list, verifies its signature and version
 // monotonicity against the cached copy, updates the atomic cache on version
-// advance, and falls back to the verified cache (marked Stale) on offline,
-// corrupt, or rollback responses.
+// advance, and fails closed on rollback, corrupt/unverified signatures, or
+// same-version byte mismatches. A verified cached copy is used (marked Stale)
+// for up to 24 hours only on plain network/availability outages.
 func (c *RevocationConsumer) Check(ctx context.Context) (RevocationStatus, error) {
 	candidateRaw, err := c.fetch(ctx)
 	lock := registryCacheLock(c.cachePath)
 	lock.Lock()
 	defer lock.Unlock()
-	floor, cached, cacheErr := c.loadCache()
+	floor, cached, cachedRaw, cachedModTime, cacheErr := c.loadCache()
 	if err != nil {
-		if cacheErr == nil && cached.Version == 0 {
-			return RevocationStatus{}, err
+		isPlainOutage := errors.Is(err, ErrRevocationUnavailable) &&
+			!errors.Is(err, errRevocationNotFound) &&
+			!errors.Is(err, ErrRevocationCorrupt)
+		if isPlainOutage && cacheErr == nil && cached.Version != 0 && c.cacheWithinGrace(cachedModTime) {
+			return RevocationStatus{List: cached, Stale: true}, err
 		}
-		return RevocationStatus{List: cached, Stale: cached.Version != 0}, errors.Join(cacheErr, err)
+		if cacheErr != nil {
+			return RevocationStatus{}, errors.Join(cacheErr, err)
+		}
+		if errors.Is(err, errRevocationNotFound) && cached.Version != 0 {
+			// The endpoint has published a list before, so it is no longer
+			// optional: the joined error keeps installs from treating it so.
+			return RevocationStatus{List: cached, Stale: true},
+				errors.Join(fmt.Errorf("%w: previously published revocation list disappeared", ErrRevocationUnavailable), err)
+		}
+		return RevocationStatus{}, err
 	}
 	candidate, err := ParseAndVerifyRevocationList(candidateRaw, c.roots)
 	if err != nil {
-		return RevocationStatus{List: cached, Stale: cached.Version != 0}, errors.Join(cacheErr, err)
+		if cacheErr != nil {
+			return RevocationStatus{}, errors.Join(cacheErr, err)
+		}
+		return RevocationStatus{}, err
 	}
 	if candidate.Version < floor {
-		return RevocationStatus{List: cached, Stale: cached.Version != 0}, ErrRevocationRollback
+		return RevocationStatus{}, ErrRevocationRollback
 	}
 	if candidate.Version == cached.Version {
+		if cacheErr == nil && len(cachedRaw) > 0 && !bytes.Equal(candidateRaw, cachedRaw) {
+			return RevocationStatus{}, fmt.Errorf("%w: same-version byte mismatch (version %d)", ErrRevocationCorrupt, candidate.Version)
+		}
+		now := c.currentTime()
+		_ = os.Chtimes(c.cachePath, now, now)
 		return RevocationStatus{List: cached, Stale: false}, cacheErr
 	}
 	if err := writeStateFile(c.cachePath, candidateRaw); err != nil {
-		return RevocationStatus{List: cached, Stale: cached.Version != 0}, errors.Join(cacheErr, fmt.Errorf("cache plugin revocations: %w", err))
+		if cacheErr != nil {
+			return RevocationStatus{}, errors.Join(cacheErr, fmt.Errorf("cache plugin revocations: %w", err))
+		}
+		return RevocationStatus{}, fmt.Errorf("cache plugin revocations: %w", err)
 	}
 	if floor != 0 && cached.Version == 0 {
 		cacheErr = nil // The paired response replaced the pre-pairing cache.
@@ -183,19 +225,36 @@ func (c *RevocationConsumer) Check(ctx context.Context) (RevocationStatus, error
 	return RevocationStatus{List: candidate, Stale: false}, cacheErr
 }
 
-// CachedOnly returns the locally cached verified revocation list without network I/O.
+// CachedOnly returns the locally cached verified revocation list without network I/O,
+// enforcing the 24-hour maximum cache age.
 func (c *RevocationConsumer) CachedOnly() (RevocationStatus, error) {
-	_, cached, cacheErr := c.loadCache()
-	return RevocationStatus{List: cached, Stale: cached.Version != 0}, cacheErr
+	lock := registryCacheLock(c.cachePath)
+	lock.Lock()
+	defer lock.Unlock()
+	_, cached, _, cachedModTime, cacheErr := c.loadCache()
+	if cacheErr != nil || cached.Version == 0 {
+		return RevocationStatus{}, cacheErr
+	}
+	if !c.cacheWithinGrace(cachedModTime) {
+		return RevocationStatus{}, fmt.Errorf("%w: cached revocation list exceeded %s max age", ErrRevocationUnavailable, revocationMaxStaleAge)
+	}
+	return RevocationStatus{List: cached, Stale: true}, nil
 }
 
-func (c *RevocationConsumer) loadCache() (int, RevocationList, error) {
+func (c *RevocationConsumer) loadCache() (int, RevocationList, []byte, time.Time, error) {
+	info, statErr := os.Stat(c.cachePath)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return 0, RevocationList{}, nil, time.Time{}, nil
+	}
+	if statErr != nil {
+		return 0, RevocationList{}, nil, time.Time{}, fmt.Errorf("read plugin revocation cache: %w", statErr)
+	}
 	raw, err := os.ReadFile(c.cachePath)
 	if errors.Is(err, os.ErrNotExist) {
-		return 0, RevocationList{}, nil
+		return 0, RevocationList{}, nil, time.Time{}, nil
 	}
 	if err != nil {
-		return 0, RevocationList{}, fmt.Errorf("read plugin revocation cache: %w", err)
+		return 0, RevocationList{}, nil, time.Time{}, fmt.Errorf("read plugin revocation cache: %w", err)
 	}
 	list, err := ParseAndVerifyRevocationList(raw, c.roots)
 	if err != nil {
@@ -210,9 +269,9 @@ func (c *RevocationConsumer) loadCache() (int, RevocationList, error) {
 				floor = legacy.Version
 			}
 		}
-		return floor, RevocationList{}, fmt.Errorf("cached revocation list: %w", err)
+		return floor, RevocationList{}, nil, time.Time{}, fmt.Errorf("cached revocation list: %w", err)
 	}
-	return list.Version, list, nil
+	return list.Version, list, raw, info.ModTime(), nil
 }
 
 func (c *RevocationConsumer) fetch(ctx context.Context) ([]byte, error) {

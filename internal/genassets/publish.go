@@ -35,7 +35,8 @@ type assetPublication struct {
 	// encrypted, when set, routes the publication into an Encrypted Library's
 	// protected plane: staged files are written as ciphertext and content
 	// identity is the hash of the decrypted bytes.
-	encrypted *encryptedTarget
+	encrypted    *encryptedTarget
+	stagedHashes map[string][sha256.Size]byte
 }
 
 // encryptedTarget names the Encrypted Library a publication belongs to and the
@@ -182,10 +183,28 @@ func (s *Service) readAsset(libraryID store.LibraryID, fingerprint, name string)
 func (p *assetPublication) writeStaged(name string, data []byte) error {
 	stagePath := filepath.Join(p.stageDir, name)
 	if p.encrypted == nil {
-		return p.root.WriteFile(stagePath, data, 0o600)
+		if err := p.root.WriteFile(stagePath, data, 0o600); err != nil {
+			return err
+		}
+		if p.stagedHashes == nil {
+			p.stagedHashes = make(map[string][sha256.Size]byte)
+		}
+		p.stagedHashes[stagePath] = sha256.Sum256(data)
+		return nil
 	}
-	return p.encrypted.objects.EncryptObject(p.encrypted.libraryID, bytes.NewReader(data),
-		filepath.Join(p.root.Name(), stagePath), encryptedClassGeneratedAsset, generatedAssetObjectID(p.source, name))
+	hash := sha256.New()
+	reader := io.TeeReader(bytes.NewReader(data), hash)
+	if err := p.encrypted.objects.EncryptObject(p.encrypted.libraryID, reader,
+		filepath.Join(p.root.Name(), stagePath), encryptedClassGeneratedAsset, generatedAssetObjectID(p.source, name)); err != nil {
+		return err
+	}
+	var sum [sha256.Size]byte
+	copy(sum[:], hash.Sum(nil))
+	if p.stagedHashes == nil {
+		p.stagedHashes = make(map[string][sha256.Size]byte)
+	}
+	p.stagedHashes[stagePath] = sum
+	return nil
 }
 
 // Encrypted-object contexts for the objects genassets reads and writes. They
@@ -241,9 +260,14 @@ func (p *assetPublication) commit(stageName, publicName string) error {
 			return err
 		}
 	}
-	contentHash, err := p.contentHash(stagePath, publicName)
-	if err != nil {
-		return err
+	var contentHash [sha256.Size]byte
+	if cached, ok := p.stagedHashes[stagePath]; ok {
+		contentHash = cached
+	} else {
+		contentHash, err = p.contentHash(stagePath, publicName)
+		if err != nil {
+			return err
+		}
 	}
 	contentID := fmt.Sprintf("%x", contentHash[:])
 	generationName := publicationDigest(p.owner, p.source, p.contract, publicName, contentID)
@@ -399,7 +423,8 @@ func (s *Service) SweepPublicationResidue() (int, error) {
 }
 
 func collectUnreferencedGenerations(root *os.Root) (int, error) {
-	publicInfos := []fs.FileInfo{}
+	publicIDs := make(map[fileID]struct{})
+	var fallbackInfos []fs.FileInfo
 	err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -415,7 +440,11 @@ func collectUnreferencedGenerations(root *os.Root) (int, error) {
 			return err
 		}
 		if info.Mode().IsRegular() {
-			publicInfos = append(publicInfos, info)
+			if id, ok := fileIdentity(info); ok {
+				publicIDs[id] = struct{}{}
+			} else {
+				fallbackInfos = append(fallbackInfos, info)
+			}
 		}
 		return nil
 	})
@@ -437,10 +466,15 @@ func collectUnreferencedGenerations(root *os.Root) (int, error) {
 			return removed, err
 		}
 		referenced := false
-		for _, publicInfo := range publicInfos {
-			if os.SameFile(info, publicInfo) {
-				referenced = true
-				break
+		if id, ok := fileIdentity(info); ok {
+			_, referenced = publicIDs[id]
+		}
+		if !referenced && len(fallbackInfos) > 0 {
+			for _, publicInfo := range fallbackInfos {
+				if os.SameFile(info, publicInfo) {
+					referenced = true
+					break
+				}
 			}
 		}
 		if referenced {

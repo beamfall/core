@@ -75,7 +75,7 @@ func TestJellyfinSystemInfo(t *testing.T) {
 		SetupRequired: func() bool { return false },
 	}, service)
 	token := loginIntegration(t, handler)
-	if err := st.SetSessionRevealed(t.Context(), store.SessionID(token), true); err != nil {
+	if err := st.SetSessionRevealed(t.Context(), store.IntegrationSessionID(token), true); err != nil {
 		t.Fatal(err)
 	}
 	restricted := restrictedFixture(t, st)

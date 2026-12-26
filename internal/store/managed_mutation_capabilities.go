@@ -25,6 +25,8 @@ const (
 
 type managedMove struct {
 	strategy managedMoveStrategy
+	// caseOnly marks a rename between two spellings of one entry, by case or
+	// by Unicode normalisation.
 	caseOnly bool
 	// source, when set, is the identity the moved file must have. A verified
 	// copy compares the file it opens against it, so a source name redirected
@@ -79,8 +81,10 @@ func prepareManagedMoveForCapabilities(
 		))
 	}
 
-	caseOnly := sourceCaps.CaseSensitive == CapabilityUnsupported &&
-		strings.EqualFold(filepath.Clean(source), filepath.Clean(target))
+	foldCase := sourceCaps.CaseSensitive == CapabilityUnsupported
+	foldUnicode := sourceCaps.UnicodeSensitive == CapabilityUnsupported
+	caseOnly := (foldCase || foldUnicode) &&
+		nameKey(source, foldCase, foldUnicode) == nameKey(target, foldCase, foldUnicode)
 	if info.Mode().IsRegular() && !caseOnly && sourceCaps.Hardlinks == CapabilitySupported {
 		return managedMove{strategy: managedMoveHardlink}, nil
 	}

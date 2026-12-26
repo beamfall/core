@@ -230,7 +230,7 @@ import sys
 
 gate = Path(sys.argv[1]).read_text()
 start = gate.index("gate_signal_group() {")
-end = gate.index("\nrun_parallel_step() {", start)
+end = gate.index("\nstart_parallel_step() {", start)
 Path(sys.argv[2]).write_text(
     "#!/usr/bin/env bash\nset -euo pipefail\n"
     + gate[start:end]
@@ -432,7 +432,7 @@ assert_parallel_detached_cleanup() {
   set -e
   [ "$rc" -eq 1 ] \
     || { echo "parallel detached gate fixture $mode returned $rc, want 1" >&2; return 1; }
-  grep -q 'parallel gate lane left a residual process group' "$output"
+  grep -q 'gate step left a residual process group' "$output"
   if kill -0 "$child" 2>/dev/null; then
     echo "parallel detached gate fixture $mode orphaned helper $child" >&2
     return 1
@@ -453,7 +453,7 @@ if grep -Eq '^\[[0-9]+\].*(Done|Terminated|Killed)' "$TMP/cleanup-success.out"; 
 fi
 
 # Parallel gate lanes must make their visible wrapper the process-group leader.
-# Their nested run_step commands and TERM-time forks stay in that same group, so
+# Their commands and TERM-time forks stay in that same group, so
 # replacing the coordinator cannot leave either lane's descendants behind.
 python3 - "$ROOT/tools/gate/gate.sh" "$TMP/parallel-cleanup-test.sh" <<'PY'
 from pathlib import Path
@@ -597,7 +597,7 @@ gate = Path(sys.argv[1]).read_text()
 sentinel = re.search(r"^GATE_EXIT_OK=0$", gate, re.M)
 assert sentinel, "gate.sh lost its GATE_EXIT_OK=0 sentinel"
 start = gate.index("gate_signal_group() {")
-end = gate.index("\nrun_parallel_step() {", start)
+end = gate.index("\nstart_parallel_step() {", start)
 Path(sys.argv[2]).write_text(
     "#!/usr/bin/env bash\nset -euo pipefail\n"
     + sentinel.group(0) + "\n"
@@ -651,7 +651,7 @@ import sys
 
 gate = Path(sys.argv[1]).read_text()
 start = gate.index("gate_signal_group() {")
-end = gate.index("\nrun_parallel_step() {", start)
+end = gate.index("\nstart_parallel_step() {", start)
 Path(sys.argv[2]).write_text(
     "#!/usr/bin/env bash\nset -euo pipefail\n"
     + gate[start:end]

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/beamfall/core/internal/app"
 	"github.com/beamfall/core/internal/store"
 	tagFolderPlugin "github.com/beamfall/plugin-audiobook"
@@ -95,7 +97,9 @@ func (relationHydrationMapper) MapSidecar(path string) *app.HydrationLocal {
 		Signature: sidecar.Signature,
 	}
 	for _, field := range sidecar.MediaFields {
-		local.MediaFields = append(local.MediaFields, store.MediaField{Name: field.Name, Type: store.EntityFieldText, Text: field.Text})
+		if value, ok := audiobookSidecarField(field.Name, field.Text); ok {
+			local.MediaFields = append(local.MediaFields, value)
+		}
 	}
 	for _, relation := range sidecar.Relations {
 		local.Relations = append(local.Relations, app.HydrationRelation{
@@ -109,4 +113,23 @@ func (relationHydrationMapper) MapSidecar(path string) *app.HydrationLocal {
 		local.OwnedRelations = append(local.OwnedRelations, store.WrittenRelation{Kind: owned.FromKind, Name: owned.Name})
 	}
 	return local
+}
+
+// The plugin supplies canonical text even for flag and date fields.
+func audiobookSidecarField(name, text string) (store.MediaField, bool) {
+	switch name {
+	case "abridged":
+		if text != "true" && text != "false" {
+			return store.MediaField{}, false
+		}
+		return store.MediaField{Name: name, Type: store.EntityFieldFlag, Flag: text == "true"}, true
+	case "release-date":
+		date, err := time.Parse(time.DateOnly, text)
+		if err != nil {
+			return store.MediaField{}, false
+		}
+		return store.MediaField{Name: name, Type: store.EntityFieldDate, Date: date}, true
+	default:
+		return store.MediaField{Name: name, Type: store.EntityFieldText, Text: text}, true
+	}
 }

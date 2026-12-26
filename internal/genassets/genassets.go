@@ -166,6 +166,8 @@ type Service struct {
 	// (EnsureWaveform), keyed by content fingerprint, and the slots that bound
 	// how many run at once.
 	waveformDemand waveformDemand
+	flight         assetFlight
+	failures       failureCache
 	// sonicDecoder and sonicAnalyzer drive sonic analysis (sonic.go); both
 	// nil leaves it inactive.
 	sonicDecoder  ExcerptDecoder
@@ -616,8 +618,17 @@ func (s *Service) GenerateTrickplay(ctx context.Context, id store.MediaID) error
 	if media.DurationSeconds < defaultIntervalSeconds || discImageSource(file.Path, media.Container) {
 		return nil
 	}
+	return s.generateFrom(ctx, file.ContentFingerprint, ManifestName, func() error {
+		return s.generateTrickplay(ctx, id, media, file)
+	})
+}
+
+func (s *Service) generateTrickplay(ctx context.Context, id store.MediaID, media store.Media, file store.MediaFile) error {
 	s.trickplay.Lock()
 	defer s.trickplay.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	manifestPath := s.ManifestPath(file.ContentFingerprint)
 	if regularFileExists(manifestPath) {
 		return nil
@@ -787,26 +798,28 @@ func (s *Service) GeneratePreviewClip(ctx context.Context, id store.MediaID) err
 	if !enabled {
 		return nil
 	}
-	dst := s.PreviewClipPath(file.ContentFingerprint)
-	if regularFileExists(dst) {
-		return nil
-	}
-	if previewClipTimeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, previewClipTimeout)
-		defer cancel()
-	}
-	offsets, segmentSeconds := previewOffsets(media.DurationSeconds)
-	contract := fmt.Sprintf("preview:v1:width=%d:fps=%d:segments=%d", previewWidth, previewMaxFPS, previewSegments)
-	if src, target, encrypted := s.encryptedPlane(media, file); encrypted {
-		clip, err := s.encGen.SampleClip(ctx, src, offsets, segmentSeconds, previewWidth, previewMaxFPS)
-		if err != nil {
-			return err
+	return s.generateFrom(ctx, file.ContentFingerprint, PreviewClipName, func() error {
+		dst := s.PreviewClipPath(file.ContentFingerprint)
+		if regularFileExists(dst) {
+			return nil
 		}
-		return s.publishData(target, string(id), file.ContentFingerprint, contract, PreviewClipName, clip)
-	}
-	return s.publishGeneratedFile(string(id), file.ContentFingerprint, contract, PreviewClipName, func(path string) error {
-		return s.gen.SampleClip(ctx, file.Path, offsets, segmentSeconds, previewWidth, previewMaxFPS, path)
+		if previewClipTimeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, previewClipTimeout)
+			defer cancel()
+		}
+		offsets, segmentSeconds := previewOffsets(media.DurationSeconds)
+		contract := fmt.Sprintf("preview:v1:width=%d:fps=%d:segments=%d", previewWidth, previewMaxFPS, previewSegments)
+		if src, target, encrypted := s.encryptedPlane(media, file); encrypted {
+			clip, err := s.encGen.SampleClip(ctx, src, offsets, segmentSeconds, previewWidth, previewMaxFPS)
+			if err != nil {
+				return err
+			}
+			return s.publishData(target, string(id), file.ContentFingerprint, contract, PreviewClipName, clip)
+		}
+		return s.publishGeneratedFile(string(id), file.ContentFingerprint, contract, PreviewClipName, func(path string) error {
+			return s.gen.SampleClip(ctx, file.Path, offsets, segmentSeconds, previewWidth, previewMaxFPS, path)
+		})
 	})
 }
 
@@ -822,53 +835,57 @@ func (s *Service) GenerateMarkerThumbs(ctx context.Context, id store.MediaID) er
 	if err != nil || !ok {
 		return err
 	}
-	src, target, encrypted := s.encryptedPlane(media, file)
-	markers, err := s.store.MarkersForMedia(ctx, id, serverFilter)
-	if err != nil {
-		return err
-	}
-	// The keep-set covers every live Marker before any (cancelable) grab
-	// runs, so an interrupted pass never treats an unvisited Marker's
-	// thumbnail as an orphan.
-	expected := make(map[string]bool, len(markers))
-	for _, marker := range markers {
-		expected[MarkerThumbName(marker.StartSeconds)] = true
-	}
-	var errs []error
-	for _, marker := range markers {
-		if ctx.Err() != nil {
-			break
+	return s.generateFrom(ctx, file.ContentFingerprint, "marker-thumbs", func() error {
+		src, target, encrypted := s.encryptedPlane(media, file)
+		markers, err := s.store.MarkersForMedia(ctx, id, serverFilter)
+		if err != nil {
+			return err
 		}
-		name := MarkerThumbName(marker.StartSeconds)
-		dst := filepath.Join(s.assetDir(file.ContentFingerprint), name)
-		if regularFileExists(dst) {
-			continue
+		// The keep-set covers every live Marker before any (cancelable) grab
+		// runs, so an interrupted pass never treats an unvisited Marker's
+		// thumbnail as an orphan.
+		expected := make(map[string]bool, len(markers))
+		for _, marker := range markers {
+			expected[MarkerThumbName(marker.StartSeconds)] = true
 		}
-		contract := fmt.Sprintf("marker-thumb:v1:width=%d:millis=%d", markerThumbWidth, int64(math.Round(marker.StartSeconds*1000)))
-		if encrypted {
-			thumb, err := s.encGen.FrameGrab(ctx, src, marker.StartSeconds, markerThumbWidth)
-			if err == nil {
-				err = s.publishData(target, string(id), file.ContentFingerprint, contract, name, thumb)
+		var errs []error
+		for _, marker := range markers {
+			if ctx.Err() != nil {
+				break
 			}
-			if err != nil {
+			name := MarkerThumbName(marker.StartSeconds)
+			dst := filepath.Join(s.assetDir(file.ContentFingerprint), name)
+			if regularFileExists(dst) {
+				continue
+			}
+			contract := fmt.Sprintf("marker-thumb:v1:width=%d:millis=%d", markerThumbWidth, int64(math.Round(marker.StartSeconds*1000)))
+			if encrypted {
+				thumb, err := s.encGen.FrameGrab(ctx, src, marker.StartSeconds, markerThumbWidth)
+				if err == nil {
+					err = s.publishData(target, string(id), file.ContentFingerprint, contract, name, thumb)
+				}
+				if err != nil {
+					errs = append(errs, fmt.Errorf("marker %s: %w", marker.ID, err))
+				}
+				continue
+			}
+			if err := s.publishGeneratedFile(string(id), file.ContentFingerprint, contract, name, func(path string) error {
+				return s.gen.FrameGrab(ctx, file.Path, marker.StartSeconds, markerThumbWidth, path)
+			}); err != nil {
 				errs = append(errs, fmt.Errorf("marker %s: %w", marker.ID, err))
 			}
-			continue
 		}
-		if err := s.publishGeneratedFile(string(id), file.ContentFingerprint, contract, name, func(path string) error {
-			return s.gen.FrameGrab(ctx, file.Path, marker.StartSeconds, markerThumbWidth, path)
-		}); err != nil {
-			errs = append(errs, fmt.Errorf("marker %s: %w", marker.ID, err))
+		if err := ctx.Err(); err != nil {
+			// Incomplete pass: skip orphan cleanup and leave it to a full one,
+			// and report it even when no grab failed so that callers waiting on
+			// this flight do not take it as done.
+			return errors.Join(append(errs, err)...)
 		}
-	}
-	if ctx.Err() != nil {
-		// Incomplete pass: skip orphan cleanup and leave it to a full one.
+		if err := s.removeOrphanMarkerThumbs(file.ContentFingerprint, expected); err != nil {
+			errs = append(errs, err)
+		}
 		return errors.Join(errs...)
-	}
-	if err := s.removeOrphanMarkerThumbs(file.ContentFingerprint, expected); err != nil {
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
+	})
 }
 
 func (s *Service) removeOrphanMarkerThumbs(fingerprint string, expected map[string]bool) error {

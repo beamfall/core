@@ -144,6 +144,7 @@ func TestProbeSiblingsAndHydrateUnchangedRefuseSwappedSymlink(t *testing.T) {
 	prober := &pathProber{probes: map[string]ffmpeg.Probe{escaped: {HasVideo: true, Container: "mp4"}}}
 	s := &scanWalkState{
 		ctx:              ctx,
+		st:               storetest.Open(t),
 		req:              Request{LibraryID: "library-local", Root: root},
 		approvedDirs:     newApprovedScanDirs(),
 		prober:           prober,
@@ -162,6 +163,49 @@ func TestProbeSiblingsAndHydrateUnchangedRefuseSwappedSymlink(t *testing.T) {
 	}
 	if len(prober.calls) != 0 {
 		t.Fatalf("hydrateUnchanged probed swapped symlink %v, want none", prober.calls)
+	}
+}
+
+// The probe of a changed Version anchor reads a file the walk has not reached,
+// so it checks the approved roots itself.
+func TestChangedAnchorProbeRefusesSwappedSymlink(t *testing.T) {
+	ctx := t.Context()
+	root, outside := t.TempDir(), t.TempDir()
+	dir := filepath.Join(root, "shows")
+	path := writeScanFile(t, dir, "Anchor.mp4", []byte("anchor bytes"))
+	st := storetest.Open(t)
+	const libraryID = "library-local"
+	if err := st.SetLibraryRoots(ctx, libraryID, []string{t.TempDir(), root}); err != nil {
+		t.Fatal(err)
+	}
+	probe := ffmpeg.Probe{Container: "mp4", AudioCodec: "aac", DurationSeconds: 145}
+	if _, err := Scan(ctx, st, fakeProber{probe: probe}, nil, nil, nil, nil, Request{LibraryID: libraryID, Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	stored := copyAtPath(t, st, libraryID, path)
+	prober := &pathProber{probes: map[string]ffmpeg.Probe{path: probe}}
+	s := &scanWalkState{
+		ctx:          ctx,
+		st:           st,
+		req:          Request{LibraryID: libraryID, Root: t.TempDir()},
+		approvedDirs: newApprovedScanDirs(),
+		parser:       tagTitleParser{},
+		prober:       prober,
+		workBudget:   make(chan struct{}, 1),
+	}
+	anchor := versionAnchor{seedPath: path, mediaID: stored.MediaID, fingerprint: stored.ContentFingerprint}
+
+	if _, err := s.matchesChangedAnchor(anchor, "key"); err != nil || len(prober.calls) != 1 {
+		t.Fatalf("anchor below another Library root: err = %v, probes = %v; want one probe", err, prober.calls)
+	}
+	if err := os.Rename(dir, filepath.Join(outside, "shows")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "shows"), dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.matchesChangedAnchor(anchor, "key"); err != nil || len(prober.calls) != 1 {
+		t.Fatalf("anchor behind a swapped folder: err = %v, probes = %v; want no further probe", err, prober.calls)
 	}
 }
 

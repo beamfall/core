@@ -11,9 +11,13 @@ import (
 )
 
 const (
-	maxLogEntries     = 64
-	maxLatencySamples = 64
-	maxErrorRunes     = 512
+	maxLogEntries           = 64
+	maxLatencySamples       = 64
+	maxErrorRunes           = 512
+	healthWindowSize        = 16
+	unhealthyErrorThreshold = 3
+	baseHealthBackoff       = 5 * time.Second
+	maxHealthBackoff        = 5 * time.Minute
 )
 
 // DiagnosticEntry captures one bounded, sanitized structured log emitted by a WASM plugin.
@@ -28,6 +32,7 @@ type DiagnosticEntry struct {
 type PluginDiagnostics struct {
 	PluginID       sdk.ID            `json:"pluginID"`
 	Loaded         bool              `json:"loaded"`
+	Healthy        bool              `json:"healthy"`
 	Capabilities   []string          `json:"capabilities,omitempty"`
 	TotalCalls     int64             `json:"totalCalls"`
 	ErrorCalls     int64             `json:"errorCalls"`
@@ -64,6 +69,20 @@ type pluginTelemetry struct {
 	logRing   [maxLogEntries]DiagnosticEntry
 	logHead   int
 	logCount  int
+
+	consecutiveErrors int
+	backoffUntil      time.Time
+	outcomes          [healthWindowSize]bool
+	outcomeHead       int
+	outcomeCount      int
+	now               func() time.Time
+}
+
+func (p *pluginTelemetry) currentTime() time.Time {
+	if p != nil && p.now != nil {
+		return p.now()
+	}
+	return time.Now().UTC()
 }
 
 func (p *pluginTelemetry) recordInvocation(duration time.Duration, err error) {
@@ -71,7 +90,7 @@ func (p *pluginTelemetry) recordInvocation(duration time.Duration, err error) {
 	if ms < 0 {
 		ms = 0
 	}
-	now := time.Now().UTC()
+	now := p.currentTime()
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -83,10 +102,48 @@ func (p *pluginTelemetry) recordInvocation(duration time.Duration, err error) {
 	if p.latCount < maxLatencySamples {
 		p.latCount++
 	}
+	p.outcomes[p.outcomeHead] = err == nil
+	p.outcomeHead = (p.outcomeHead + 1) % healthWindowSize
+	if p.outcomeCount < healthWindowSize {
+		p.outcomeCount++
+	}
 	if err != nil {
 		p.errorCalls++
+		p.consecutiveErrors++
 		p.lastError = boundDiagnosticString(err.Error(), maxErrorRunes)
+		failures := 0
+		for i := range p.outcomeCount {
+			if !p.outcomes[i] {
+				failures++
+			}
+		}
+		if p.consecutiveErrors >= unhealthyErrorThreshold || (p.outcomeCount >= 5 && failures*2 > p.outcomeCount) {
+			shift := p.consecutiveErrors - unhealthyErrorThreshold
+			if shift < 0 {
+				shift = 0
+			}
+			if shift > 6 {
+				shift = 6
+			}
+			backoff := baseHealthBackoff << shift
+			if backoff > maxHealthBackoff {
+				backoff = maxHealthBackoff
+			}
+			p.backoffUntil = now.Add(backoff)
+		}
+	} else {
+		p.consecutiveErrors = 0
+		p.backoffUntil = time.Time{}
 	}
+}
+
+func (p *pluginTelemetry) isHealthy(now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.backoffUntil.IsZero() {
+		return true
+	}
+	return !now.Before(p.backoffUntil)
 }
 
 func (p *pluginTelemetry) recordLog(entry DiagnosticEntry) {
@@ -187,9 +244,12 @@ func (p *pluginTelemetry) snapshot(pluginID sdk.ID, loaded bool, caps []string) 
 		lastCallCopy = &ts
 	}
 
+	healthy := p.backoffUntil.IsZero() || !p.currentTime().Before(p.backoffUntil)
+
 	return PluginDiagnostics{
 		PluginID:       pluginID,
 		Loaded:         loaded,
+		Healthy:        healthy,
 		Capabilities:   append([]string(nil), caps...),
 		TotalCalls:     p.totalCalls,
 		ErrorCalls:     p.errorCalls,
@@ -248,6 +308,17 @@ func (s *telemetryStore) recordInvocation(pluginID sdk.ID, duration time.Duratio
 		return
 	}
 	s.getOrCreate(pluginID).recordInvocation(duration, err)
+}
+
+func (s *telemetryStore) isHealthy(pluginID sdk.ID) bool {
+	if s == nil || pluginID == "" {
+		return true
+	}
+	rec, ok := s.get(pluginID)
+	if !ok || rec == nil {
+		return true
+	}
+	return rec.isHealthy(rec.currentTime())
 }
 
 func (s *telemetryStore) recordLog(pluginID sdk.ID, entry DiagnosticEntry) {
@@ -313,6 +384,7 @@ func (h *Host) Diagnostics(pluginID sdk.ID) (PluginDiagnostics, bool) {
 		return PluginDiagnostics{
 			PluginID:     pluginID,
 			Loaded:       loaded,
+			Healthy:      true,
 			Capabilities: caps,
 		}, true
 	}
@@ -357,6 +429,7 @@ func (h *Host) AllDiagnostics() []PluginDiagnostics {
 			out = append(out, PluginDiagnostics{
 				PluginID:     id,
 				Loaded:       loaded,
+				Healthy:      true,
 				Capabilities: caps,
 			})
 		}

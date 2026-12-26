@@ -287,4 +287,17 @@ package store
 // column on library read with the Library list and once per scan; no index.
 // CORE-5170 adds device messaging metadata and per-device retry work.
 // CORE-5170 adds 0201, an isolated notification-service grant table.
-const schemaFreezeCatalogMigrations = 192
+// CORE-5068 adds 0202_device_oidc_subject_key on device for OIDC unlink
+// revocation, off the entity-query hot path.
+// CORE-5068 adds 0203_integration_session_hash, verified by session primary
+// key only during compatibility authentication, outside entity queries.
+// CORE-5068 adds 0204_revoke_unattributed_oidc_devices, a one-time data
+// revocation with no schema or query change.
+// ADR-0258 adds 0205_file_management: library_file_policy, op_batch_path_item,
+// and two defaulted tag-writeback tracking columns on media_file, all off the
+// entity-query hot path.
+// CORE-5053 adds 0206_offline_pack_lease_meter on download grants only,
+// outside entity queries.
+// CORE-5048 adds 0207_media_fts_update_when, adding WHEN old.title <> new.title
+// to the media_fts_update trigger so unchanged title updates skip FTS5 rewrites.
+const schemaFreezeCatalogMigrations = 198

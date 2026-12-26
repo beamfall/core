@@ -1220,7 +1220,8 @@ func TestMinRequestIntervalSpacesRequests(t *testing.T) {
 	}
 }
 
-// The rate-limit anchor is per scraper ID — one slow source never throttles
+// The rate-limit anchor is per endpoint origin — two scrapers on the same
+// upstream origin share the limit, one on a different origin never throttles
 // another — and a cancelled context ends the wait instead of sleeping it out.
 func TestMinRequestIntervalPerIDAndContextCancel(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1228,9 +1229,14 @@ func TestMinRequestIntervalPerIDAndContextCancel(t *testing.T) {
 	}))
 	defer server.Close()
 
-	spec := func(id string) plugin.ScraperSpec {
+	otherServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"name": "Other Origin"}`)
+	}))
+	defer otherServer.Close()
+
+	spec := func(id, endpoint string) plugin.ScraperSpec {
 		return plugin.ScraperSpec{
-			ID: id, Kind: "http-json", Endpoint: server.URL, LookupTemplate: "/{id}",
+			ID: id, Kind: "http-json", Endpoint: endpoint, LookupTemplate: "/{id}",
 			FieldMap:             map[string]string{"title": "name"},
 			MinRequestIntervalMS: 5000, // long enough that any wait here would fail the test
 		}
@@ -1238,21 +1244,22 @@ func TestMinRequestIntervalPerIDAndContextCancel(t *testing.T) {
 	clock := newManualClock()
 	engine := New(WithInsecureLoopback())
 	engine.clock = clock
-	if _, err := engine.Lookup(context.Background(), spec("slowsource"), "1"); err != nil {
+	if _, err := engine.Lookup(context.Background(), spec("slowsource", server.URL), "1"); err != nil {
 		t.Fatal(err)
 	}
-	// A different scraper ID has its own anchor: no wait, well inside 1s.
+	// A different endpoint origin has its own anchor: no wait, well inside 1s.
 	otherCtx, cancelOther := context.WithTimeout(context.Background(), time.Second)
 	defer cancelOther()
-	if _, err := engine.Lookup(otherCtx, spec("othersource"), "1"); err != nil {
-		t.Fatalf("different scraper ID was throttled: %v", err)
+	if _, err := engine.Lookup(otherCtx, spec("othersource", otherServer.URL), "1"); err != nil {
+		t.Fatalf("different origin was throttled: %v", err)
 	}
-	// The same ID inside its interval waits — and honors cancellation.
+	// A different scraper ID on the SAME origin shares the anchor and waits —
+	// and honors cancellation.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Lookup(ctx, spec("slowsource"), "1")
+		_, err := engine.Lookup(ctx, spec("sameserver", server.URL), "1")
 		done <- err
 	}()
 	<-clock.waitCreated
@@ -1956,8 +1963,8 @@ func TestLookupRetries503OnlyWithRetryAfter(t *testing.T) {
 			if requests != tc.wantRequests {
 				t.Fatalf("requests = %d, want %d", requests, tc.wantRequests)
 			}
-			if tc.wantRequests > 1 && !engine.lastRequest["retrysource"].Equal(clock.Now()) {
-				t.Fatalf("rate-limit anchor = %v, want the retry time %v", engine.lastRequest["retrysource"], clock.Now())
+			if tc.wantRequests > 1 && !engine.lastRequest[server.URL].Equal(clock.Now()) {
+				t.Fatalf("rate-limit anchor = %v, want the retry time %v", engine.lastRequest[server.URL], clock.Now())
 			}
 		})
 	}

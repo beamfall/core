@@ -38,7 +38,9 @@ fi
 
 rev="$(git rev-parse HEAD)"
 # Corvint refuses an output path with a symlinked component (macOS /var -> /private/var).
-tmp="$(cd "$(mktemp -d)" && pwd -P)"
+# Two steps: `cd ""` after a failed mktemp stays here, and the trap would delete the checkout.
+tmp="$(mktemp -d)"
+tmp="$(cd "${tmp:?}" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 build_map() {

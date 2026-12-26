@@ -16,12 +16,6 @@ func (h *Handler) SetCompatDecisionResolver(resolver streamtoken.DecisionResolve
 }
 
 func (h *Handler) verifyCompatDecision(ctx context.Context, authenticated streamtoken.AuthenticatedGrant, scope auth.Scope) (streamtoken.Grant, error) {
-	grant, err := h.tokens.VerifyAuthenticated(ctx, authenticated, scope)
-	if err != nil {
-		return streamtoken.Grant{}, err
-	}
-	if err := h.tokens.VerifyCompatDecision(ctx, grant); err != nil {
-		return streamtoken.Grant{}, err
-	}
-	return grant, nil
+	// VerifyAuthenticated already enforces the compat decision.
+	return h.tokens.VerifyAuthenticated(ctx, authenticated, scope)
 }

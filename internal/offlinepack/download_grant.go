@@ -6,7 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
@@ -15,9 +19,17 @@ import (
 
 const (
 	DownloadGrantHeader         = "X-Beamfall-Pack-Download-Grant"
-	downloadGrantLifetime       = 3 * time.Minute
+	downloadGrantLifetime       = 20 * time.Minute
 	downloadGrantAuditOperation = "http:GET /api/pack/content/ download grant"
-	downloadGrantIssueBurst     = 8
+	// downloadLeaseIssueOperation and downloadLeaseCompleteOperation bracket a
+	// lease: issue at POST /api/pack/transfer, complete when the final byte of
+	// the Part has been delivered.
+	downloadLeaseIssueOperation    = "http:POST /api/pack/transfer lease issue"
+	downloadLeaseCompleteOperation = "http:GET /api/pack/content/ lease complete"
+	// downloadLeaseByteCapFactor bounds the bytes one lease may deliver to a
+	// multiple of the Part's size, which covers resumes that overlap.
+	downloadLeaseByteCapFactor = 2
+	downloadGrantIssueBurst    = 8
 )
 
 // The Session cap in the catalog bounds outstanding credentials across
@@ -106,10 +118,18 @@ func (h *HTTPHandlers) authorizeDownload(w http.ResponseWriter, r *http.Request,
 		http.Error(w, message, status)
 		return downloadAuthorization{}, false
 	}
-	if len(values) != 1 || len(values[0]) != base64.RawURLEncoding.EncodedLen(32) || h.auth == nil {
+	if len(values) != 1 || h.auth == nil {
 		return deny(http.StatusUnauthorized, "invalid offline pack grant")
 	}
-	secret, err := decodeCanonicalRawURL(values[0])
+	credential := values[0]
+	if len(credential) != downloadGrantSecretLength {
+		short, bound, ok := parseTransferGrant(credential)
+		if !ok || bound != target {
+			return deny(http.StatusUnauthorized, "invalid offline pack grant")
+		}
+		credential = short
+	}
+	secret, err := decodeCanonicalRawURL(credential)
 	if err != nil {
 		return deny(http.StatusUnauthorized, "invalid offline pack grant")
 	}
@@ -148,7 +168,8 @@ func (h *HTTPHandlers) authorizeDownload(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return deny(http.StatusInternalServerError, "offline pack unavailable")
 	}
-	if !h.svc.servable(pack) || pack.ManifestRevision != binding.ManifestRevision {
+	if !h.svc.servable(pack) || pack.ManifestRevision != binding.ManifestRevision ||
+		!pack.DeviceAttested || pack.DeviceEnrollmentID != string(scope.DeviceID) {
 		return deny(http.StatusUnauthorized, "invalid offline pack grant")
 	}
 	content, err := h.svc.livePackItems(ctx, pack, scope)
@@ -159,28 +180,192 @@ func (h *HTTPHandlers) authorizeDownload(w http.ResponseWriter, r *http.Request,
 	return downloadAuthorization{pack: pack, items: content.items, binding: binding, hash: hash}, true
 }
 
-func (h *HTTPHandlers) consumeDownload(w http.ResponseWriter, r *http.Request, download downloadAuthorization) bool {
-	ctx := r.Context()
-	binding := download.binding
-	consumed, err := h.svc.store.ConsumeOfflinePackDownloadGrant(ctx, download.hash, binding, h.svc.now())
-	if err != nil {
-		http.Error(w, "offline pack unavailable", http.StatusInternalServerError)
-		return false
+// Only audit deduplication is local. The catalog owns the meter and coverage.
+type downloadLease struct {
+	mu      sync.Mutex
+	started bool
+	seen    time.Time
+}
+
+type downloadLeases struct {
+	mu     sync.Mutex
+	leases map[[sha256.Size]byte]*downloadLease
+}
+
+func (l *downloadLeases) lease(hash [sha256.Size]byte, now time.Time) *downloadLease {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.leases == nil {
+		l.leases = map[[sha256.Size]byte]*downloadLease{}
 	}
-	if !consumed {
-		http.Error(w, "invalid offline pack grant", http.StatusUnauthorized)
-		return false
+	for key, lease := range l.leases {
+		if now.Sub(lease.seen) > downloadGrantLifetime+time.Minute {
+			delete(l.leases, key)
+		}
 	}
-	// The credential is spent even if audit or the transfer fails. Auditing
-	// precedes the first byte and carries only stable actor and pack identifiers.
-	if err := h.audit.RecordAudit(ctx, AuditRecord{
-		Actor:     AuditActor{Authenticated: true, DeviceID: string(binding.DeviceID), ProfileID: string(binding.ProfileID)},
-		Operation: downloadGrantAuditOperation,
-		Outcome:   AuditSuccess,
+	lease := l.leases[hash]
+	if lease == nil {
+		lease = &downloadLease{seen: now}
+		l.leases[hash] = lease
+	}
+	return lease
+}
+
+func (l *downloadLeases) drop(hash [sha256.Size]byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.leases, hash)
+}
+
+// begin audits the lease's first byte request, once, before any byte is sent.
+// An audit failure leaves the lease unstarted so a retry audits again.
+func (h *HTTPHandlers) beginLease(ctx context.Context, lease *downloadLease, binding store.OfflinePackDownloadBinding) error {
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	if lease.started {
+		return nil
+	}
+	if err := h.recordLeaseAudit(ctx, binding, downloadGrantAuditOperation, AuditSuccess); err != nil {
+		return err
+	}
+	lease.started = true
+	return nil
+}
+
+func (h *HTTPHandlers) recordLeaseAudit(ctx context.Context, binding store.OfflinePackDownloadBinding, operation string, outcome AuditOutcome) error {
+	return h.audit.RecordAudit(ctx, AuditRecord{
+		Actor: AuditActor{
+			Authenticated: true, SessionID: string(binding.SessionID),
+			DeviceID: string(binding.DeviceID), ProfileID: string(binding.ProfileID),
+		},
+		Operation: operation,
+		Outcome:   outcome,
 		PackID:    string(binding.PackID),
-	}); err != nil {
-		http.Error(w, "offline pack unavailable", http.StatusServiceUnavailable)
-		return false
+		At:        h.svc.now(),
+	})
+}
+
+// Reserve the exact response selected by ServeContent, including If-Range
+// fallback, before committing headers. Failure never releases ciphertext.
+type leaseWriter struct {
+	http.ResponseWriter
+	reserve  func(int64) (bool, error)
+	reserved int64
+	status   int
+	written  int64
+	denied   bool
+}
+
+func (w *leaseWriter) WriteHeader(status int) {
+	if w.status != 0 {
+		return
 	}
-	return true
+	w.status = status
+	if status == http.StatusOK || status == http.StatusPartialContent {
+		length, err := strconv.ParseInt(w.Header().Get("Content-Length"), 10, 64)
+		var ok bool
+		if err == nil && length > 0 {
+			ok, err = w.reserve(length)
+		}
+		if !ok || err != nil {
+			w.denied = true
+			w.Header().Del("Content-Range")
+			w.Header().Del("Content-Type")
+			w.Header().Del("Content-Length")
+			if err != nil {
+				http.Error(w.ResponseWriter, "offline pack unavailable", http.StatusServiceUnavailable)
+			} else {
+				http.Error(w.ResponseWriter, errLeaseByteCap.Error(), http.StatusForbidden)
+			}
+			return
+		}
+		w.reserved = length
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *leaseWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.denied || (w.reserved > 0 && int64(len(p)) > w.reserved-w.written) {
+		return 0, errLeaseByteCap
+	}
+	n, err := w.ResponseWriter.Write(p)
+	w.written += int64(n)
+	return n, err
+}
+
+func (w *leaseWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *leaseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+var errLeaseByteCap = errors.New("offline pack lease byte cap reached")
+
+func (h *HTTPHandlers) finishLease(ctx context.Context, download downloadAuthorization, w *leaseWriter, size int64) {
+	if w.reserved == 0 {
+		return
+	}
+	var first, last, total int64
+	if w.status == http.StatusPartialContent {
+		if _, err := fmt.Sscanf(w.Header().Get("Content-Range"), "bytes %d-%d/%d", &first, &last, &total); err != nil ||
+			total != size || last-first+1 != w.reserved {
+			return // Multipart framing is charged but never proves full delivery.
+		}
+	}
+	ctx = context.WithoutCancel(ctx)
+	complete, err := h.svc.store.FinishOfflinePackDownload(ctx, download.hash, first, first+w.written, size, w.reserved-w.written)
+	if err != nil || !complete {
+		return
+	}
+	_ = h.recordLeaseAudit(ctx, download.binding, downloadLeaseCompleteOperation, AuditSuccess)
+	if consumed, err := h.svc.store.ConsumeOfflinePackDownloadGrant(ctx, download.hash, download.binding, h.svc.now()); err == nil && consumed {
+		h.leases.drop(download.hash)
+	}
+}
+
+// IssueTransferGrant mints a download grant for target and returns it in the
+// self-describing form served at GET /api/pack/transfer/<grant>: the 43
+// character secret followed by the base64url target. The secret alone is the
+// credential; the suffix only names which Part it was minted for, and the
+// store still binds the secret to that exact Part.
+func (s *Service) IssueTransferGrant(ctx context.Context, scope auth.Scope, target store.OfflinePackDownloadTarget) (string, time.Time, error) {
+	secret, expires, err := s.IssueDownloadGrant(ctx, scope, target)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return secret + encodeTransferTarget(target), expires, nil
+}
+
+func encodeTransferTarget(target store.OfflinePackDownloadTarget) string {
+	text := fmt.Sprintf("%s\x00%s\x00%d", target.PackID, target.MediaID, target.PartOrdinal)
+	return base64.RawURLEncoding.EncodeToString([]byte(text))
+}
+
+const downloadGrantSecretLength = 43 // base64.RawURLEncoding.EncodedLen(32)
+
+// parseTransferGrant splits a transfer grant into its secret and target.
+func parseTransferGrant(grant string) (string, store.OfflinePackDownloadTarget, bool) {
+	if len(grant) <= downloadGrantSecretLength || len(grant) > 512 {
+		return "", store.OfflinePackDownloadTarget{}, false
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(grant[downloadGrantSecretLength:])
+	if err != nil {
+		return "", store.OfflinePackDownloadTarget{}, false
+	}
+	parts := strings.Split(string(raw), "\x00")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" {
+		return "", store.OfflinePackDownloadTarget{}, false
+	}
+	ordinal, err := strconv.Atoi(parts[2])
+	if err != nil || ordinal < 0 || strconv.Itoa(ordinal) != parts[2] {
+		return "", store.OfflinePackDownloadTarget{}, false
+	}
+	return grant[:downloadGrantSecretLength], store.OfflinePackDownloadTarget{
+		PackID: store.OfflinePackID(parts[0]), MediaID: store.MediaID(parts[1]), PartOrdinal: ordinal,
+	}, true
 }

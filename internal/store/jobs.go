@@ -176,10 +176,11 @@ func (s *Store) EnqueueJob(ctx context.Context, job Job) (Job, error) {
 }
 
 // EnqueueJobForChange is EnqueueJob for a caller whose job must see a change
-// made just before the call, such as a new file under a scanned folder. An
-// equal job still queued will see it. One already claimed may have passed it,
-// so that job is marked to be queued once more when it completes; any number of
-// changes during one job cost one more run.
+// made just before the call, such as a new file under a scanned folder. When
+// the job sharing its dedupe key is running or resumes part-way, it may have
+// passed the change, so that job is marked and finishing it queues one fresh
+// job under the same key. Any number of changes during one job cost one more
+// run. A canceled job queues none.
 func (s *Store) EnqueueJobForChange(ctx context.Context, job Job) (Job, error) {
 	normalized, err := normalizeNewJob(job)
 	if err != nil {
@@ -201,10 +202,14 @@ func (s *Store) EnqueueJobForChange(ctx context.Context, job Job) (Job, error) {
 		return Job{}, err
 	}
 	if active.ID != normalized.ID {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE job SET payload_json = json_set(payload_json, '`+jobRunAgainPath+`', json('true'))
-			WHERE id = ? AND status IN ('running', 'yielded')
-		`, active.ID); err != nil {
+		// Interruption and refusal leave a job yielded, and a retry queues one
+		// with its old checkpoint, so status alone does not tell whether the
+		// next claim starts over: an empty checkpoint does.
+		if _, err := tx.ExecContext(ctx, `UPDATE job SET payload_json = json_set(payload_json, '`+jobRunAgainPath+`', json('true'))
+			WHERE id = ? AND json_extract(payload_json, '`+jobRunAgainPath+`') IS NULL
+			AND (status = 'running' OR EXISTS(
+				SELECT 1 FROM job_checkpoint c WHERE c.job_id = job.id AND c.checkpoint_json NOT IN ('', '{}')))`,
+			active.ID); err != nil {
 			return Job{}, err
 		}
 	}
@@ -215,19 +220,27 @@ func (s *Store) EnqueueJobForChange(ctx context.Context, job Job) (Job, error) {
 	return active, nil
 }
 
-// jobRunAgainPath marks, in a claimed job's payload, that an equal job must be
-// queued when this one completes (EnqueueJobForChange).
-const jobRunAgainPath = "$.runAgain"
+// jobRunAgainPath is the payload key EnqueueJobForChange sets on an active job.
+// Handlers decode their own keys and ignore it. A prerelease build set
+// jobRunAgainOldPath instead, which a job it left behind may still carry.
+const (
+	jobRunAgainPath    = "$.runAgain"
+	jobRunAgainOldPath = "$.store_rerun_requested"
+)
 
-// runAgainJobTx returns the job to queue after a completed job that was marked
-// to run again. ok is false for a job that was not.
-func runAgainJobTx(ctx context.Context, tx *sql.Tx, id JobID, now time.Time) (next Job, ok bool, err error) {
+// takeRunAgainTx returns the follow-up EnqueueJobForChange asked a job for, if
+// any. It takes the mark off the job, so retrying that job does not ask again.
+// The caller enqueues the follow-up once the job is terminal and its dedupe key
+// is free.
+func takeRunAgainTx(ctx context.Context, tx *sql.Tx, id JobID, now time.Time) (next Job, ok bool, err error) {
 	next.CreatedAt = now
 	var dedupe sql.NullString
 	err = tx.QueryRowContext(ctx, `
-		SELECT kind, class, priority, dedupe_key, json_remove(payload_json, '`+jobRunAgainPath+`')
-		FROM job WHERE id = ? AND json_extract(payload_json, '`+jobRunAgainPath+`') = 1
-	`, id).Scan(&next.Kind, &next.Class, &next.Priority, &dedupe, &next.Payload)
+		UPDATE job SET payload_json = json_remove(payload_json, '`+jobRunAgainPath+`', '`+jobRunAgainOldPath+`')
+		WHERE id = ? AND coalesce(json_extract(payload_json, '`+jobRunAgainPath+`'),
+			json_extract(payload_json, '`+jobRunAgainOldPath+`')) IS NOT NULL
+		RETURNING kind, class, priority, dedupe_key, payload_json`, id).
+		Scan(&next.Kind, &next.Class, &next.Priority, &dedupe, &next.Payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, false, nil
 	}
@@ -1273,9 +1286,9 @@ func (s *Store) finishJobSQL(ctx context.Context, id JobID, leaseOwner string, s
 		return err
 	}
 	again := false
-	if status == JobStatusCompleted {
+	if status != JobStatusYielded {
 		var next Job
-		if next, again, err = runAgainJobTx(ctx, tx, id, now); err != nil {
+		if next, again, err = takeRunAgainTx(ctx, tx, id, now); err != nil {
 			return err
 		}
 		if again {

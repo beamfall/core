@@ -6,7 +6,12 @@ import (
 	"strings"
 
 	"github.com/beamfall/core/internal/store"
+	"golang.org/x/text/unicode/norm"
 )
+
+func normalizedStem(s string) string {
+	return strings.ToLower(norm.NFC.String(s))
+}
 
 // sidecarCaptionExts is the closed sidecar caption format vocabulary (FEAT-4 /
 // ADR-0005 §4, widened by ADR-0194 §5): the lowercase extension maps to the
@@ -80,7 +85,7 @@ func (d *sidecarDiscovery) discover(mediaPath string) []store.MediaFileSidecarCa
 	if len(entries) == 0 {
 		return out
 	}
-	mediaStem := strings.ToLower(titleFromPath(mediaPath))
+	mediaStem := normalizedStem(titleFromPath(mediaPath))
 	if mediaStem == "" {
 		return out
 	}
@@ -97,7 +102,7 @@ func (d *sidecarDiscovery) discover(mediaPath string) []store.MediaFileSidecarCa
 		if !isCaption && !d.interactive[ext] {
 			continue
 		}
-		stem := strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))
+		stem := normalizedStem(strings.TrimSuffix(name, filepath.Ext(name)))
 		// The sidecar belongs to this media file when its stem is the media stem
 		// optionally followed by dot-separated hint segments ("title" itself, or
 		// "title.en.forced"). A stem that merely shares a prefix without the dot

@@ -125,7 +125,7 @@ func TestMigrationScrobbleImportMatchesByMetadataAppliesPlaysAndIsRerunnable(t *
 	source := scrobbleSource{
 		scrobbles: []migrate.Scrobble{
 			{Present: true, Artist: "Boards of Canada", Track: "Roygbiv", Album: "Music Has the Right to Children", PlayedAt: t1},
-			{Present: true, Artist: "Boards of Canada", Track: "Roygbiv", PlayedAt: t3},
+			{Present: true, Artist: "Boards of Canada", Track: "Roygbiv", PlayedAt: t3, PlayCount: 100001},
 			{Present: true, Artist: "Boards of Canada", Track: "Roygbiv", PlayedAt: t2},
 			{Present: true, Artist: "Aphex Twin", Track: "Xtal", PlayedAt: t1},
 			// No Media for this artist/track: reported unmatched, never created.
@@ -147,14 +147,14 @@ func TestMigrationScrobbleImportMatchesByMetadataAppliesPlaysAndIsRerunnable(t *
 		t.Fatalf("match-rate = %d of %d, want 4 of 5", done.Progress.Current, done.Progress.Total)
 	}
 
-	// Roygbiv: three plays, last-played the latest scrobble (t3), import
+	// Roygbiv: an aggregate and two legacy plays, latest scrobble (t3), import
 	// provenance, recency key NOT backdated.
 	roy, ok, err := st.PlaybackProgressFor(ctx, profileID, roygbiv)
 	if err != nil || !ok {
 		t.Fatalf("roygbiv progress: ok=%v err=%v", ok, err)
 	}
-	if roy.PlayCount != 3 {
-		t.Fatalf("roygbiv play count = %d, want 3", roy.PlayCount)
+	if roy.PlayCount != 100003 {
+		t.Fatalf("roygbiv play count = %d, want 100003", roy.PlayCount)
 	}
 	if roy.Provenance != "import:music" {
 		t.Fatalf("roygbiv provenance = %q, want import:music", roy.Provenance)
@@ -194,8 +194,8 @@ func TestMigrationScrobbleImportMatchesByMetadataAppliesPlaysAndIsRerunnable(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if royAfter.PlayCount != 3 {
-		t.Fatalf("re-run double-applied: roygbiv play count %d, want 3 (additive)", royAfter.PlayCount)
+	if royAfter.PlayCount != 100003 || royAfter.ImportRunID != string(done.ID) {
+		t.Fatalf("re-run changed the projection: %+v", royAfter)
 	}
 }
 

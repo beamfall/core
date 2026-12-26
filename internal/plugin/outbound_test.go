@@ -166,6 +166,15 @@ func TestOutboundPolicyLocalOriginsAndForbiddenIPs(t *testing.T) {
 		t.Fatal("revoked local origin stayed allowed")
 	}
 
+	for _, bad := range []string{
+		"http://[fd00:ec2::254]",
+		"https://[fd00:ec2::1]:8443",
+	} {
+		if _, err := NormalizeLocalOutboundOrigin(bad); err == nil {
+			t.Fatalf("NormalizeLocalOutboundOrigin(%q) accepted forbidden EC2 metadata IPv6 origin", bad)
+		}
+	}
+
 	for _, forbidden := range []string{
 		"fd00:ec2::254",
 		"0.1.2.3",

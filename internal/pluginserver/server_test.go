@@ -106,6 +106,49 @@ func buildSignedRevocations(t *testing.T, priv ed25519.PrivateKey, keyID string,
 	return raw
 }
 
+func buildSignedSidecar(t *testing.T, priv ed25519.PrivateKey, keyID, pluginID, version, artifactHex string) []byte {
+	t.Helper()
+	issuedAt := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
+	manifestMap := map[string]any{
+		"artifact_sha256": artifactHex,
+		"author_key_id":   "author-1",
+		"issued_at":       issuedAt,
+		"plugin_id":       pluginID,
+		"version":         version,
+	}
+	manifestBytes, err := json.Marshal(manifestMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var genericManifest any
+	if err := json.Unmarshal(manifestBytes, &genericManifest); err != nil {
+		t.Fatal(err)
+	}
+	authorSig := base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, manifestBytes))
+	payload, err := json.Marshal(map[string]any{
+		"author_signature": authorSig,
+		"manifest":         genericManifest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	regSig := base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, payload))
+	doc := map[string]any{
+		"author_signed": map[string]any{
+			"manifest":         genericManifest,
+			"author_signature": authorSig,
+		},
+		"checks_version":            "1",
+		"registry_key_id":           keyID,
+		"registry_countersignature": regSig,
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func TestServerServesCatalogRevocationsKeysArtifactsAndSidecars(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -123,7 +166,7 @@ func TestServerServesCatalogRevocationsKeysArtifactsAndSidecars(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(artifactsDir, deliveryRef), artifactBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sigDoc := []byte(`{"author_signed":{"manifest":{"plugin_id":"filmtv","version":"1.0.0","artifact_sha256":"` + artifactHex + `"}},"registry_key_id":"reg-1"}`)
+	sigDoc := buildSignedSidecar(t, priv, "reg-1", "filmtv", "1.0.0", artifactHex)
 	if err := os.WriteFile(filepath.Join(artifactsDir, deliveryRef+".sig.json"), sigDoc, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +450,7 @@ func TestServerAllowThirdPartyHostsCommunityPluginsAndRejectsByDefault(t *testin
 	}
 
 	// Writing a valid countersigned sidecar switches .sig.json from 404 to 200.
-	sigDoc := []byte(`{"author_signed":{"manifest":{"plugin_id":"community-comics","version":"1.0.0","artifact_sha256":"` + unsignedHex + `"}},"registry_key_id":"comm-1"}`)
+	sigDoc := buildSignedSidecar(t, priv, "comm-1", "community-comics", "1.0.0", unsignedHex)
 	if err := os.WriteFile(filepath.Join(artifactsDir, deliveryRef+".sig.json"), sigDoc, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -415,5 +458,38 @@ func TestServerAllowThirdPartyHostsCommunityPluginsAndRejectsByDefault(t *testin
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/artifacts/"+deliveryRef+".sig.json", nil))
 	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), sigDoc) {
 		t.Fatalf("GET present .sig.json = %d", rec.Code)
+	}
+
+	// Forged signature bytes in .sig.json must be rejected with 500.
+	forgedDoc := bytes.Replace(sigDoc, []byte(`"checks_version":"1"`), []byte(`"checks_version":"1"`), 1)
+	var parsed map[string]any
+	if err := json.Unmarshal(forgedDoc, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	parsed["registry_countersignature"] = base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
+	forgedBytes, err := json.Marshal(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artifactsDir, deliveryRef+".sig.json"), forgedBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/artifacts/"+deliveryRef+".sig.json", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("GET forged .sig.json = %d, want 500", rec.Code)
+	}
+
+	// Second GET on artifact uses verified digest cache; cache stays bounded.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/artifacts/"+deliveryRef, nil))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), unsignedBytes) {
+		t.Fatalf("GET cached artifact = %d", rec.Code)
+	}
+	srv.digestCacheMu.RLock()
+	cachedLen := len(srv.digestCache)
+	srv.digestCacheMu.RUnlock()
+	if cachedLen != 1 {
+		t.Fatalf("digestCache len = %d, want 1", cachedLen)
 	}
 }

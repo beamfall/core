@@ -45,3 +45,34 @@ func TestImportEntityArtworkSlots(t *testing.T) {
 		t.Fatal("ImportEntityArtwork accepted an unknown slot")
 	}
 }
+
+func TestEncryptedEntitySlotObjectIDIsBucketless(t *testing.T) {
+	got := EncryptedEntitySlotObjectID("entity-1", SlotPoster)
+	want := "artwork/entity/entity-1/poster/original"
+	if got != want {
+		t.Fatalf("EncryptedEntitySlotObjectID = %q, want %q", got, want)
+	}
+}
+
+func TestWithEntityArtworkDerivativeEncryptedSkipsScaling(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(storetest.Open(t), &fakeScaler{}, t.TempDir())
+	poster := svc.EntityPosterPath("entity-enc")
+	if err := os.MkdirAll(filepath.Dir(poster), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(poster, []byte("sealed-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var gotSlot, gotPath string
+	err := svc.WithEntityArtworkDerivative(ctx, "entity-enc", true, SlotPoster, "w320", func(slot, path string) error {
+		gotSlot, gotPath = slot, path
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WithEntityArtworkDerivative = %v", err)
+	}
+	if gotSlot != SlotPoster || gotPath != poster {
+		t.Fatalf("got (%q, %q), want (%q, %q)", gotSlot, gotPath, SlotPoster, poster)
+	}
+}

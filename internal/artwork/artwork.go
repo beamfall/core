@@ -140,12 +140,34 @@ type Service struct {
 	// normalizeSlots bounds concurrent FFmpeg normalizations. Normalization
 	// runs outside every artwork lock (CORE-3748), so without it a Manager
 	// could start one FFmpeg process per request.
-	normalizeSlots chan struct{}
+	normalizeSlots  chan struct{}
+	ffmpegSlotsOnce sync.Once
+	ffmpegSlots     chan struct{}
 }
 
 // maxConcurrentNormalizations is how many artwork normalizations may run
 // FFmpeg at once.
 const maxConcurrentNormalizations = 2
+
+// maxConcurrentFFmpeg bounds concurrent FFmpeg derivative/poster/derive jobs.
+const maxConcurrentFFmpeg = 2
+
+func (s *Service) acquireFFmpegSlot(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.ffmpegSlotsOnce.Do(func() {
+		if s.ffmpegSlots == nil {
+			s.ffmpegSlots = make(chan struct{}, maxConcurrentFFmpeg)
+		}
+	})
+	select {
+	case s.ffmpegSlots <- struct{}{}:
+		return func() { <-s.ffmpegSlots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 type derivativeLock struct {
 	once sync.Once
@@ -175,6 +197,7 @@ func NewService(st *store.Store, grabber FrameGrabber, dataDir string) *Service 
 		grabber:        grabber,
 		dir:            filepath.Join(dataDir, "artwork"),
 		normalizeSlots: make(chan struct{}, maxConcurrentNormalizations),
+		ffmpegSlots:    make(chan struct{}, maxConcurrentFFmpeg),
 	}
 	if scaler, ok := grabber.(ImageScaler); ok {
 		s.scaler = scaler
@@ -920,6 +943,34 @@ func (s *Service) EntityPosterDerivative(ctx context.Context, id store.EntityID,
 	return s.EntityArtworkDerivative(ctx, id, SlotPoster, bucket)
 }
 
+// WithEntityArtworkDerivative resolves and acquires an Entity artwork member
+// under the derivative lock. An Encrypted Library keeps only the sealed
+// original of each slot, so every bucket is served from it, bound to
+// EncryptedEntitySlotObjectID.
+func (s *Service) WithEntityArtworkDerivative(ctx context.Context, id store.EntityID, encrypted bool, slot, bucket string, use func(slot, path string) error) error {
+	if !ValidSlot(slot) || !ValidBucket(bucket) {
+		return os.ErrNotExist
+	}
+	unlock, err := s.lockDerivative(ctx, filepath.Dir(s.EntityArtworkPath(id, slot)))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	resolved, ok := s.ResolveEntitySlot(id, slot)
+	if !ok {
+		return os.ErrNotExist
+	}
+	original := storedSlotPath(s.EntityArtworkPath(id, resolved))
+	if encrypted {
+		return use(resolved, original)
+	}
+	path, err := s.derivativeLocked(ctx, original, string(id), resolved, bucket, s.entityArtworkGuard(ctx, id))
+	if err != nil {
+		return err
+	}
+	return use(resolved, path)
+}
+
 // EntityArtworkDerivative is ArtworkDerivative for an Entity artwork slot.
 func (s *Service) EntityArtworkDerivative(ctx context.Context, id store.EntityID, slot, bucket string) (string, error) {
 	if !ValidSlot(slot) {
@@ -986,7 +1037,12 @@ func (s *Service) derivativeLocked(ctx context.Context, original, owner, slot, b
 	if s.scaler == nil || s.failed.failed(failureKey) {
 		return original, nil
 	}
+	release, err := s.acquireFFmpegSlot(ctx)
+	if err != nil {
+		return original, nil
+	}
 	data, err := s.scaler.ScaleArtwork(ctx, original, width, filepath.Ext(dst) == ".png")
+	release()
 	if err != nil {
 		// A cancelled request says nothing about the original; anything else
 		// is remembered for this exact file version so the scaler is not
@@ -1086,7 +1142,12 @@ func (s *Service) DeriveImage(ctx context.Context, id store.MediaID, path, finge
 			buckets = missing
 		}
 	} else {
+		release, err := s.acquireFFmpegSlot(ctx)
+		if err != nil {
+			return err
+		}
 		data, err := s.scaler.ScaleArtwork(ffmpeg.WithQuarterTurns(ctx, turns), path, posterWidth, false)
+		release()
 		if err != nil {
 			_ = s.setPreviewUnavailable(ctx, id, true)
 			return fmt.Errorf("decoding image preview for %s: %w", id, err)
@@ -1100,7 +1161,12 @@ func (s *Service) DeriveImage(ctx context.Context, id store.MediaID, path, finge
 		bucketCtx = ffmpeg.WithQuarterTurns(ctx, turns)
 	}
 	for _, bucket := range buckets {
+		release, err := s.acquireFFmpegSlot(ctx)
+		if err != nil {
+			return err
+		}
 		data, err := s.scaler.ScaleArtwork(bucketCtx, bucketSource, bucketWidths[bucket], false)
+		release()
 		if err != nil {
 			_ = s.setPreviewUnavailable(ctx, id, true)
 			return fmt.Errorf("generating image derivative %s for %s: %w", bucket, id, err)
@@ -1304,7 +1370,12 @@ func (s *Service) GeneratePoster(ctx context.Context, id store.MediaID) error {
 		if turnsErr != nil {
 			return turnsErr
 		}
+		release, slotErr := s.acquireFFmpegSlot(ctx)
+		if slotErr != nil {
+			return slotErr
+		}
 		data, err = s.scaler.ScaleArtwork(ffmpeg.WithQuarterTurns(ctx, turns), file.Path, posterWidth, false)
+		release()
 		_ = s.setPreviewUnavailable(ctx, id, err != nil)
 		if err != nil {
 			return fmt.Errorf("decoding image preview for %s: %w", id, err)
@@ -1315,7 +1386,12 @@ func (s *Service) GeneratePoster(ctx context.Context, id store.MediaID) error {
 		if atSeconds < 1 {
 			atSeconds = 0
 		}
+		release, slotErr := s.acquireFFmpegSlot(ctx)
+		if slotErr != nil {
+			return slotErr
+		}
 		data, err = s.grabber.FrameArtwork(ctx, file.Path, atSeconds, posterWidth)
+		release()
 		if err != nil {
 			return err
 		}
@@ -1803,9 +1879,13 @@ func (s *Service) ImportEntityPoster(ctx context.Context, id store.EntityID, dat
 	if s.entityProtected(ctx, id) {
 		return nil
 	}
+	dst := s.EntityPosterPath(id)
+	normalized, err := s.normalizeArtwork(ctx, dst, string(id), data)
+	if err != nil {
+		return err
+	}
 	s.entityPosterMu.Lock()
 	defer s.entityPosterMu.Unlock()
-	dst := s.EntityPosterPath(id)
 	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
 	if err != nil {
 		return err
@@ -1814,17 +1894,15 @@ func (s *Service) ImportEntityPoster(ctx context.Context, id store.EntityID, dat
 	if lock, locked := readSlotLock(dst); locked {
 		return &SlotLockedError{Slot: SlotPoster, Source: lock.Source}
 	}
-	err = s.stageArtwork(ctx, dst, string(id), data, func(staged []byte) error {
-		return s.entityArtworkGuard(ctx, id)(func() error {
-			if err := s.publishArtwork(staged, dst, SlotPoster); err != nil {
-				return err
-			}
-			s.recordDominantColor(dst, SlotPoster)
-			if err := os.Remove(inheritedMarkerPath(dst)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			return nil
-		})
+	err = s.entityArtworkGuard(ctx, id)(func() error {
+		if err := s.publishArtwork(normalized, dst, SlotPoster); err != nil {
+			return err
+		}
+		s.recordDominantColor(dst, SlotPoster)
+		if err := os.Remove(inheritedMarkerPath(dst)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
 	})
 	if errors.Is(err, store.ErrArtworkProtected) {
 		return nil

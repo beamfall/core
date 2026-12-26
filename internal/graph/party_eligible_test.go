@@ -47,8 +47,12 @@ func TestPartyStartRefusesIneligibleLibrary(t *testing.T) {
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	h := newPartyHandlerWithArchivePlugin(t, st, dataDir, "plain-plugin")
+	ineligibleLib, err := st.CreateLibrary(t.Context(), "Ineligible", false, "plain-plugin", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	refused := postGraphJSON(t, h, authorizeRevealed, `mutation { partyStart(libraryIDs: ["library-local", "library-archive"]) { id } }`, nil)
+	refused := postGraphJSON(t, h, authorizeRevealed, `mutation { partyStart(libraryIDs: ["library-local", "`+string(ineligibleLib.ID)+`"]) { id } }`, nil)
 	if len(refused.Errors) == 0 {
 		t.Fatal("partyStart over an ineligible Library succeeded, want refusal")
 	}

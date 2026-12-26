@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // offlineConfigDataDir returns a fresh data directory with the store's schema
@@ -18,7 +19,7 @@ import (
 // server's first start.
 func offlineConfigDataDir(t *testing.T) string {
 	t.Helper()
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(context.Background(), dataDir, store.Options{})
 	if err != nil {
 		t.Fatal(err)

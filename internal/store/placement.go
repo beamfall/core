@@ -14,6 +14,25 @@ type dataDirFilesystem struct {
 	Network bool
 }
 
+// keepsCreationDate reports whether the file system stores when its top folder
+// was made. Others may leave the date out or make one up that changes, as a
+// Samba share does, so only those known to store it count.
+func (fs dataDirFilesystem) keepsCreationDate() bool {
+	switch fs.Name {
+	case "apfs", "hfs":
+		return true
+	}
+	switch fs.Magic {
+	case 0xEF53, // ext4
+		0x58465342, // XFS
+		0x9123683E, // Btrfs
+		0x2FC12FC1, // ZFS
+		0xF2F52010: // F2FS
+		return true
+	}
+	return false
+}
+
 func guardDataDirPlacement(dataDir string, allowNetwork bool) error {
 	fs, err := detectDataDirFilesystem(dataDir)
 	if err != nil {

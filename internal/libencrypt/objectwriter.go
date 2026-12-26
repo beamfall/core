@@ -25,6 +25,37 @@ import (
 // the same library, while seal, unseal and rewrap still exclude it, so an object
 // can never be written under a key generation that is being retired.
 func (m *Manager) EncryptObjectFrom(libraryID string, src io.Reader, ciphertextPath string, obj ObjectContext) error {
+	return m.encryptObjectFrom(libraryID, src, ciphertextPath, obj, true)
+}
+
+// EncryptObjectFromDeferredSync is EncryptObjectFrom for a producer writing
+// many objects into a few directories, such as a precompute generation's
+// segments. The object's own bytes are still fsynced and renamed into place
+// atomically, but the containing directory is not synced: the caller calls
+// SyncObjectDirs once after the batch, and before anything that must not
+// become durable ahead of the objects (a completion marker). A crash before
+// that sync can lose renamed entries, never leave a torn object.
+func (m *Manager) EncryptObjectFromDeferredSync(libraryID string, src io.Reader, ciphertextPath string, obj ObjectContext) error {
+	return m.encryptObjectFrom(libraryID, src, ciphertextPath, obj, false)
+}
+
+// SyncObjectDirs syncs each directory, making the renames of the objects
+// written there with EncryptObjectFromDeferredSync durable. Duplicates are
+// synced once.
+func SyncObjectDirs(dirs ...string) error {
+	seen := make(map[string]bool, len(dirs))
+	unique := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		dir = filepath.Clean(dir)
+		if !seen[dir] {
+			seen[dir] = true
+			unique = append(unique, dir)
+		}
+	}
+	return syncDirs(unique)
+}
+
+func (m *Manager) encryptObjectFrom(libraryID string, src io.Reader, ciphertextPath string, obj ObjectContext, syncDir bool) error {
 	if src == nil {
 		return errors.New("libencrypt: nil object source")
 	}
@@ -45,6 +76,9 @@ func (m *Manager) EncryptObjectFrom(libraryID string, src io.Reader, ciphertextP
 		return EncryptStream(w, src, dek)
 	}); err != nil {
 		return err
+	}
+	if !syncDir {
+		return nil
 	}
 	return syncDirs([]string{filepath.Dir(ciphertextPath)})
 }

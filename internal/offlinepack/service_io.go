@@ -3,6 +3,7 @@ package offlinepack
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -49,7 +50,13 @@ func (s *Service) SweepStaging() error {
 	if err := encderiv.SweepStaging(s.packRoot); err != nil {
 		return err
 	}
-	return s.sweepStageDirs()
+	if err := s.sweepStageDirs(); err != nil {
+		return err
+	}
+	if s.store == nil {
+		return nil
+	}
+	return s.sweepTerminalPackFiles(context.Background())
 }
 
 // stageDirPrefix names a build attempt's private staging directory under the
@@ -89,8 +96,17 @@ func (s *Service) sweepStageDirs() error {
 	return errors.Join(errs...)
 }
 
+// orphanPackDirGrace is how long a pack directory with no catalog row and no
+// live build job must sit untouched before the sweep treats it as an orphan.
+// It covers the window between a build creating its directory and sealing the
+// row, so a slow sync build is never swept from under itself.
+const orphanPackDirGrace = 24 * time.Hour
+
 // sweepTerminalPackFiles retries reclamation for every expired or revoked
-// pack still on disk. A directory with no catalog row may belong to an
+// pack still on disk, finishes the directory removals owed to erased
+// Profiles, and reclaims stale orphans: a directory with no pack row, no
+// pending build row and no live build job that has not been touched for
+// orphanPackDirGrace. A younger uncataloged directory may belong to an
 // in-flight build and is left alone.
 func (s *Service) sweepTerminalPackFiles(ctx context.Context) error {
 	if s.packRoot == "" {
@@ -104,24 +120,29 @@ func (s *Service) sweepTerminalPackFiles(ctx context.Context) error {
 		return err
 	}
 	defer root.Close()
+	cleanupErr := s.sweepPendingPackRemovals(ctx, root)
 	dir, err := root.Open(".")
 	if err != nil {
-		return err
+		return errors.Join(cleanupErr, err)
 	}
 	defer dir.Close()
 
 	const cleanupBatch = 256
-	var cleanupErr error
+	var live map[store.OfflinePackID]bool
 	for {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(cleanupErr, err)
 		}
 		entries, readErr := dir.ReadDir(cleanupBatch)
 		ids := make([]store.OfflinePackID, 0, len(entries))
+		modified := make(map[store.OfflinePackID]time.Time, len(entries))
 		for _, entry := range entries {
 			id := store.OfflinePackID(entry.Name())
 			if entry.IsDir() && ValidPackID(id) {
 				ids = append(ids, id)
+				if info, infoErr := entry.Info(); infoErr == nil {
+					modified[id] = info.ModTime()
+				}
 			}
 		}
 		terminal, err := s.store.TerminalOfflinePackIDs(ctx, ids)
@@ -133,6 +154,27 @@ func (s *Service) sweepTerminalPackFiles(ctx context.Context) error {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("reclaim offline pack %s: %w", id, err))
 			}
 		}
+		uncataloged, err := s.store.UncatalogedOfflinePackIDs(ctx, ids)
+		if err != nil {
+			return errors.Join(cleanupErr, err)
+		}
+		for _, id := range uncataloged {
+			touched, ok := modified[id]
+			if !ok || s.now().Sub(touched) < orphanPackDirGrace {
+				continue
+			}
+			if live == nil {
+				if live, err = s.liveBuildPackIDs(ctx); err != nil {
+					return errors.Join(cleanupErr, err)
+				}
+			}
+			if live[id] {
+				continue
+			}
+			if err := root.RemoveAll(string(id)); err != nil {
+				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("reclaim orphan offline pack %s: %w", id, err))
+			}
+		}
 		if errors.Is(readErr, io.EOF) {
 			return cleanupErr
 		}
@@ -140,6 +182,53 @@ func (s *Service) sweepTerminalPackFiles(ctx context.Context) error {
 			return errors.Join(cleanupErr, readErr)
 		}
 	}
+}
+
+// sweepPendingPackRemovals removes the directories of packs whose Profile was
+// erased. The store queued each ID in the erasing transaction; a row is
+// cleared only after its directory is gone, so a failure retries next sweep.
+func (s *Service) sweepPendingPackRemovals(ctx context.Context, root *os.Root) error {
+	pending, err := s.store.PendingOfflinePackRemovals(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	done := make([]store.OfflinePackID, 0, len(pending))
+	for _, id := range pending {
+		if ValidPackID(id) {
+			if err := root.RemoveAll(string(id)); err != nil {
+				errs = append(errs, fmt.Errorf("remove erased offline pack %s: %w", id, err))
+				continue
+			}
+		}
+		done = append(done, id)
+	}
+	if err := s.store.ClearOfflinePackRemovals(ctx, done); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// liveBuildPackIDs names every pack ID a queued, running or yielded build job
+// may still write under.
+func (s *Service) liveBuildPackIDs(ctx context.Context) (map[store.OfflinePackID]bool, error) {
+	liveJobs, err := s.store.ListJobs(ctx, store.JobStatusQueued, store.JobStatusRunning, store.JobStatusYielded)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[store.OfflinePackID]bool)
+	for _, job := range liveJobs {
+		if job.Kind != BuildJobKind {
+			continue
+		}
+		var payload BuildJobPayload
+		if json.Unmarshal(job.Payload, &payload) != nil {
+			continue
+		}
+		live[payload.PackID] = true
+		live[payload.ResultPackID] = true
+	}
+	return live, nil
 }
 
 // SetBuildByteBudget sets the maximum cumulative plaintext bytes in one pack.

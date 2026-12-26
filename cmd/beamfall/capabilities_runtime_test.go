@@ -44,7 +44,7 @@ func TestRunCapabilitiesCommandReportsDefaultSet(t *testing.T) {
 // into the store, then runs the CLI against the same data dir and asserts the
 // flip is reflected in both the flat list and the per-capability state.
 func TestCapabilitiesCommandReflectsPersistedFlip(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	t.Setenv("BEAMFALL_DATA_DIR", dataDir)
 
 	st, err := store.Open(context.Background(), dataDir, store.Options{})

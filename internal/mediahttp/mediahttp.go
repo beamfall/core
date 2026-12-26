@@ -1636,6 +1636,10 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if scope.IsScopedKey() {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	if scope.IsPlayerBound() {
 		if !scope.HasClientCapability(playerDisplayCapability) {
 			http.Error(w, "update required", http.StatusForbidden)
@@ -1769,6 +1773,10 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if scope.IsScopedKey() {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	if scope.IsPlayerBound() {
 		if !scope.HasClientCapability(playerDisplayCapability) {
 			http.Error(w, "update required", http.StatusForbidden)
@@ -1821,33 +1829,40 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	path, err := h.artwork.EntityArtworkDerivative(r.Context(), store.EntityID(entityID), served, bucket)
+	var encryptedObjectID string
+	var opened openedArtwork
+	err = h.artwork.WithEntityArtworkDerivative(r.Context(), store.EntityID(entityID), library.Encrypted, slot, bucket, func(resolvedSlot, path string) error {
+		served = resolvedSlot
+		version, versionOK = h.artwork.EntityArtworkVersion(store.EntityID(entityID), served)
+		encryptedObjectID = artwork.EncryptedEntitySlotObjectID(store.EntityID(entityID), served)
+		var err error
+		opened, err = openArtwork(path)
+		return err
+	})
 	if err != nil {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	if nonCacheable {
-		w.Header().Set("Cache-Control", "no-store")
-		if library.Encrypted {
-			h.serveArtworkFile(w, r, library, path, "artwork/entity/"+entityID+"/"+served+"/"+bucket)
+	defer opened.file.Close()
+	if library.Encrypted {
+		decryptor, ok := h.encryptedBytes.(EncryptedFileDecryptor)
+		if !ok {
+			http.Error(w, "unknown artwork", http.StatusNotFound)
 			return
 		}
-		opened, err := openArtwork(path)
+		plain, err := decryptor.DecryptFileBytes(library.ID, opened.file, encryptedClassGeneratedAsset, encryptedObjectID)
 		if err != nil {
 			http.Error(w, "unknown artwork", http.StatusNotFound)
 			return
 		}
-		defer opened.file.Close()
+		opened.reader = bytes.NewReader(plain)
+	}
+	if nonCacheable {
+		w.Header().Set("Cache-Control", "no-store")
 		opened.serve(w, r)
 		return
 	}
 	if !artworkNotModified(w, r, version, versionOK) {
-		opened, err := openArtwork(path)
-		if err != nil {
-			http.Error(w, "unknown artwork", http.StatusNotFound)
-			return
-		}
-		defer opened.file.Close()
 		h.serveAndCacheArtwork(w, r, "entity", entityID, served, bucket, version, versionOK, opened)
 	}
 }

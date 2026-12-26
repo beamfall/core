@@ -18,6 +18,11 @@ import (
 func layTailProbeTable(t *testing.T, ctx context.Context, db *sql.DB) int64 {
 	t.Helper()
 	var pageSize, pagesBefore int64
+	// The schema row is written before the pages are counted, so only the
+	// probe's rows land past the offset whatever size the schema is.
+	if _, err := db.ExecContext(ctx, `CREATE TABLE corruption_probe (id INTEGER PRIMARY KEY, v TEXT)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.ExecContext(ctx, "VACUUM"); err != nil {
 		t.Fatal(err)
 	}
@@ -25,9 +30,6 @@ func layTailProbeTable(t *testing.T, ctx context.Context, db *sql.DB) int64 {
 		t.Fatal(err)
 	}
 	if err := db.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pagesBefore); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `CREATE TABLE corruption_probe (id INTEGER PRIMARY KEY, v TEXT)`); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 400; i++ {
