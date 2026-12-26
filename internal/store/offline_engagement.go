@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -161,7 +162,7 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	if event.Watched && hasPrior {
 		// Another Device can set a resume point between the watched threshold
 		// and the end. Even a newer end can therefore be a known finish.
-		known, err := offlineFinishKnownTx(ctx, tx, progress, sentAt, playedAt)
+		known, err := offlineFinishKnownTx(ctx, tx, progress, sentAt)
 		if err != nil {
 			return OfflineEngagementOutcome{}, err
 		}
@@ -216,51 +217,96 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	return OfflineEngagementOutcome{BecameWatched: event.Watched}, nil
 }
 
-// offlineFinishKnownTx reports whether the server already holds the play an
-// offline finish at playedAt belongs to, for Media that is watched. Offline
-// finishes are separate plays of their own, in whatever order Devices deliver
-// them, except one at the same instant: that is one play resent by a Device
-// that came back under another ID. A finish the same Device played online, or one
-// marked by hand, at or after playedAt may be this very play (the report arrived
-// but its answer did not, or the viewer marked it before the Device synced), so
-// it is not counted again. Another Device's dated finish is a play of its own.
-// Imports log finishes without a play here, so they never count. An online finish is dated by the event time its client sent, since the
-// report can arrive long after the play, but never later than its arrival.
-// sentAt is the Device's own time and playedAt that time held to the server's
-// clock; when they differ an equal instant is meaningless.
+// offlineFinishKnownTx reports whether an offline finish is already counted.
+// An equal device timestamp identifies a resend even after a device ID change.
+// Never compare two clamped times, since separate plays may share a receipt
+// time. A later online report from the same device (or a manual mark) can
+// acknowledge a lost answer, but another device's later play is independent.
+// Imports do not establish native plays.
 //
 // A watched report from the same Device within a quarter of the Media's length
 // is the same play too: it passed the threshold there and ended here, and no
 // second viewing fits between them. Both times are the Device's own, so a clock
 // that is off does not matter.
-func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProgress, sentAt, playedAt int64) (bool, error) {
-	var known bool
-	err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM engagement_event e
-			LEFT JOIN offline_engagement_event o
-			  ON o.profile_id = e.profile_id AND o.media_id = e.media_id
-			  AND o.device_id = COALESCE(json_extract(e.payload, '$.deviceId'), '')
-			  AND o.event_id = json_extract(e.payload, '$.playbackId')
-			WHERE e.profile_id = ? AND e.media_id = ? AND e.kind = ?
-			  AND json_extract(e.payload, '$.operation') IN (?, ?)
-			  AND json_extract(e.payload, '$.watched') = 1
-			  AND COALESCE(json_extract(e.payload, '$.uncountedFinish'), 0) = 0
-			  AND COALESCE(json_extract(e.payload, '$.provenance'), '') = ''
-			  AND (CASE WHEN o.event_id IS NULL
-			      THEN MIN(COALESCE(json_extract(e.payload, '$.eventTimeMs'), e.occurred_at_ms), e.occurred_at_ms) >= ?
-			        AND (json_extract(e.payload, '$.eventTimeMs') = ? OR json_extract(e.payload, '$.eventTimeMs') IS NULL
-			          OR COALESCE(json_extract(e.payload, '$.deviceId'), '') IN ('', ?))
-			      ELSE NOT ? AND o.played_at_ms = ? END
-			    OR (json_extract(e.payload, '$.operation') = ?
-			      AND COALESCE(json_extract(e.payload, '$.deviceId'), '') = ?
-			      AND ABS(COALESCE(o.played_at_ms, json_extract(e.payload, '$.eventTimeMs'), e.occurred_at_ms) - ?) < ?))
-		)
-	`, progress.ProfileID, progress.MediaID, playbackProjectionEventKind,
-		playbackProjectionOperationProgress, playbackProjectionOperationMark,
-		playedAt, sentAt, string(progress.DeviceID), sentAt != playedAt, playedAt,
-		playbackProjectionOperationProgress, string(progress.DeviceID), sentAt, int64(progress.DurationSeconds)*1000/4).Scan(&known)
-	return known, err
+func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProgress, sentAt int64) (bool, error) {
+	// Reports predating UncountedFinish include stale online thresholds. Read
+	// this title in projection order so such a report cannot acknowledge a play.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT e.payload, e.occurred_at_ms, o.played_at_ms
+		FROM engagement_event e
+		LEFT JOIN offline_engagement_event o
+		  ON o.profile_id = e.profile_id AND o.media_id = e.media_id
+		  AND o.device_id = COALESCE(json_extract(e.payload, '$.deviceId'), '')
+		  AND o.event_id = json_extract(e.payload, '$.playbackId')
+		WHERE e.profile_id = ? AND e.media_id = ? AND e.kind = ?
+		ORDER BY e.rowid`, progress.ProfileID, progress.MediaID, playbackProjectionEventKind)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var position playbackProjectionEvent
+	for rows.Next() {
+		var payload []byte
+		var occurred int64
+		var offline sql.NullInt64
+		if err := rows.Scan(&payload, &occurred, &offline); err != nil {
+			return false, err
+		}
+		var event playbackProjectionEvent
+		if err := json.Unmarshal(payload, &event); err != nil {
+			return false, err
+		}
+		switch event.Operation {
+		case playbackProjectionOperationMark:
+			position.EventTimeMS = &event.UpdatedAtMS
+			position.Watched = event.Watched
+			position.PositionSeconds = 0
+		case playbackProjectionOperationProgress:
+			if !event.Rewatch {
+				// Mirror progressAdvancedPredicate, including channel grazes and
+				// legacy untimed reports that clear the event-time guard.
+				if event.ChannelContext && !event.Watched && !position.ChannelContext && !position.Watched && position.PositionSeconds > 0 {
+					continue
+				}
+				if position.EventTimeMS != nil && event.EventTimeMS != nil && *event.EventTimeMS < *position.EventTimeMS {
+					continue
+				}
+				position = event
+			} else if event.EventTimeMS != nil {
+				position = event
+				position.Watched = true
+			}
+		default:
+			continue
+		}
+		if !event.Watched || event.UncountedFinish || event.Provenance != "" {
+			continue
+		}
+		if sameOfflineFinish(event, occurred, offline, progress, sentAt) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func sameOfflineFinish(event playbackProjectionEvent, occurred int64, offline sql.NullInt64, progress PlaybackProgress, sentAt int64) bool {
+	instant := occurred
+	if event.EventTimeMS != nil {
+		instant = *event.EventTimeMS
+	}
+	sameDevice := event.DeviceID == string(progress.DeviceID)
+	if offline.Valid {
+		instant = offline.Int64
+		if instant == sentAt {
+			return true
+		}
+	} else if event.EventTimeMS != nil && instant == sentAt {
+		return true
+	} else if min(instant, occurred) >= sentAt && (event.EventTimeMS == nil || event.DeviceID == "" || sameDevice) {
+		return true
+	}
+	window := int64(progress.DurationSeconds) * 1000 / 4
+	return event.Operation == playbackProjectionOperationProgress && sameDevice && max(instant, sentAt)-min(instant, sentAt) < window
 }
 
 // priorPositionTimeMS is when the stored position was set: its event time, or,

@@ -232,7 +232,8 @@ func TestAudiobookScanLeavesDoubtfulMatchesForReview(t *testing.T) {
 func TestAudiobookScanResolvesISBNAndASIN(t *testing.T) {
 	const isbn, asin = "9780547722023", "B008FRJ1ZY"
 	const isbnWork, asinWork = "/works/OL1W", "/works/OL2W"
-	works := map[string]string{"isbn:" + isbn: isbnWork, "id_amazon:" + asin: asinWork}
+	works := map[string]string{"isbn:" + isbn: isbnWork, "id_amazon:" + asin: asinWork,
+		"isbn:9780140328721": "/works/OL3W", "id_amazon:B001ABCDE2": "/works/OL4W"}
 	withTag := func(name, value string) map[string]string {
 		return map[string]string{"album": "A Wizard of Earthsea", "album_artist": "Ursula K. Le Guin", name: value}
 	}
@@ -247,6 +248,10 @@ func TestAudiobookScanResolvesISBNAndASIN(t *testing.T) {
 		{"ISBN sidecar", plain, `{"isbn":"` + isbn + `"}`, earthseaTags, "Work OL1W", "hint:sidecar"},
 		{"ASIN sidecar", plain, `{"asin":"` + asin + `"}`, earthseaTags, "Work OL2W", "hint:sidecar"},
 		{"sidecar before tag", plain, `{"asin":"` + asin + `"}`, withTag("isbn", isbn), "Work OL2W", "hint:sidecar"},
+		{"ISBN tag before folder", plain + " [9780140328721]", "", withTag("isbn", isbn), "Work OL1W", "hint:tag"},
+		{"ASIN tag before folder", plain + " [B001ABCDE2]", "", withTag("asin", asin), "Work OL2W", "hint:tag"},
+		{"ISBN sidecar before tag and folder", plain + " [9780140328721]", `{"isbn":"` + isbn + `"}`, withTag("isbn", "9780140328721"), "Work OL1W", "hint:sidecar"},
+		{"ASIN folder", plain + " [B001ABCDE2]", "", earthseaTags, "Work OL4W", "hint:filename"},
 		{"ISBN folder", plain + " [" + isbn + "]", "", earthseaTags, "Work OL1W", "hint:filename"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -285,4 +290,15 @@ func TestAudiobookScanParserReadsTagsOnRetry(t *testing.T) {
 	if _, ok := firstPartyHooks().Parsers[books.PluginID].(interface{ ReadsEmbeddedTags() }); !ok {
 		t.Fatal("a rescan would retry a book without its embedded tags")
 	}
+}
+
+func TestAudiobookDirectLookupDifferentTagAndFolder(t *testing.T) {
+	parsed := identify.ParsedMedia{Hints: map[string]string{"isbn": "9780547722023", "asin": "B008FRJ1ZY"}, ProviderIDs: map[string]string{"isbn": "9780140328721", "asin": "B001ABCDE2"}}
+	sources := bookProviderIDs(filepath.Join(t.TempDir(), "book.m4b"), parsed)
+	for _, source := range sources {
+		if source.Source == "tag" && source.IDs["isbn"] == parsed.Hints["isbn"] && source.IDs["asin"] == parsed.Hints["asin"] {
+			return
+		}
+	}
+	t.Fatalf("missing embedded IDs: %+v", sources)
 }

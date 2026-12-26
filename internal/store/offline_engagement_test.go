@@ -251,6 +251,10 @@ func TestOfflineEngagementKnownFinishIsNotCountedAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			st := openSeeded(t)
 			known(t, st)
+			// A fast clock can clamp a later finish to exactly the timestamp
+			// of the earlier online report. The two plays are still distinct.
+			now := mustProgress(t, st, "profile-default").UpdatedAt
+			st.now = func() time.Time { return now }
 			out, err := st.ApplyOfflineEngagementEvent(t.Context(), finish)
 			if err != nil || out.Duplicate || out.BecameWatched {
 				t.Fatalf("known finish = %+v, %v; want applied with no play", out, err)
@@ -720,4 +724,59 @@ func TestOfflineEngagementOrphanLedgerIsSwept(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("orphan ledger rows left = %d, want 0", n)
 	}
+}
+
+func TestOfflineEngagementLegacyThreshold(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		st := openSeeded(t)
+		start := time.Now().Add(-time.Hour)
+		if stale {
+			onlineReport(t, st, "device-tv", 200, false, start.Add(10*time.Second))
+		}
+		onlineReport(t, st, "device-phone", 955, false, start)
+		if stale {
+			// Emulate a pre-upgrade stale report. Verify the fixture really lost its marker.
+			result, err := st.eventsW.ExecContext(t.Context(), `UPDATE engagement_event SET payload=json_remove(payload,'$.uncountedFinish') WHERE json_extract(payload,'$.uncountedFinish')=1`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := result.RowsAffected(); n != 1 || err != nil {
+				t.Fatalf("legacy rows = %d, %v", n, err)
+			}
+		} else {
+			onlineReport(t, st, "device-tv", 200, false, start.Add(10*time.Second))
+		}
+		end := offlineEvent("profile-default", "evt-end", 1000, true, start.Add(45*time.Second))
+		outcome, err := st.ApplyOfflineEngagementEvent(t.Context(), end)
+		if err != nil || outcome.BecameWatched != stale {
+			t.Fatalf("stale=%v, outcome=%+v, error=%v", stale, outcome, err)
+		}
+		got := mustProgress(t, st, "profile-default")
+		if got.PlayCount != 1 || got.Watched != stale || (!stale && got.PositionSeconds != 200) {
+			t.Fatalf("stale=%v, got %+v", stale, got)
+		}
+		assertRebuildKeeps(t, st)
+	}
+}
+
+func TestOfflineEngagementFastClockNewDeviceID(t *testing.T) {
+	st := openSeeded(t)
+	ev := offlineEvent("profile-default", "evt-first", 1000, true, time.Now().Add(2*time.Hour))
+	before := replayOffline(t, st, ev)
+	if before.EventTimeMS > time.Now().UnixMilli() {
+		t.Fatal("future position not clamped")
+	}
+	ev.Progress.DeviceID = "device-tv"
+	ev.EventID = "evt-second"
+	outcome, err := st.ApplyOfflineEngagementEvent(t.Context(), ev)
+	if err != nil || outcome.BecameWatched {
+		t.Fatalf("resend outcome=%+v, error=%v", outcome, err)
+	}
+	if got := mustProgress(t, st, "profile-default"); got != before {
+		t.Fatalf("resend changed playback from %+v to %+v", before, got)
+	}
+	ev.EventID = "evt-different"
+	ev.PlayedAt = ev.PlayedAt.Add(time.Hour)
+	assertPlays(t, "different play", replayOffline(t, st, ev), 2, 0)
+	assertRebuildKeeps(t, st)
 }

@@ -1208,3 +1208,72 @@ func sweepScanCancels(t *testing.T, stride int64, parser FilenameParser, files m
 		})
 	}
 }
+
+type scanInterrupted struct{}
+
+func (scanInterrupted) Error() string { return "interrupted (9)" }
+func (scanInterrupted) Code() int     { return 9 }
+
+type interruptedCompletionStore struct {
+	failAt int
+	calls  int
+	cancel func()
+	err    error
+}
+
+func (s *interruptedCompletionStore) write() error {
+	s.calls++
+	if s.calls != s.failAt {
+		return nil
+	}
+	s.cancel()
+	return s.err
+}
+func (s *interruptedCompletionStore) AppendJobEvent(context.Context, store.JobID, string, []byte, time.Time) error {
+	return s.write()
+}
+func (s *interruptedCompletionStore) UpdateJobCheckpoint(context.Context, store.JobID, string, []byte, store.JobProgress, time.Time) error {
+	return s.write()
+}
+
+func TestScanFinalWritesPreserveCompletedCheckpoint(t *testing.T) {
+	interrupted := fmt.Errorf("write: %w", scanInterrupted{})
+	disk := errors.New("disk full")
+	for _, tc := range []struct {
+		name   string
+		err    error
+		cancel bool
+		want   error
+	}{
+		{"driver interrupt", interrupted, true, jobs.ErrYielded},
+		{"driver error without cancellation", interrupted, false, interrupted},
+		{"context", context.Canceled, true, jobs.ErrYielded},
+		{"lost lease", jobs.ErrLeaseLost, true, jobs.ErrLeaseLost},
+		{"disk failure", disk, true, disk},
+	} {
+		for _, at := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/write%d", tc.name, at), func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				st := &interruptedCompletionStore{failAt: at, cancel: func() {
+					if tc.cancel {
+						cancel()
+					}
+				}, err: tc.err}
+				got, err := finishScanJob(ctx, st, store.Job{}, "books", Result{FilesSeen: 4, FilesAdded: 3}, nil)
+				if st.calls != at || (ctx.Err() != nil) != tc.cancel {
+					t.Fatalf("injection calls=%d, context=%v", st.calls, ctx.Err())
+				}
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("got %v, want %v", err, tc.want)
+				}
+				if tc.want == jobs.ErrYielded {
+					checkpoint, err := checkpointFromJob(got.Checkpoint)
+					if err != nil || checkpoint.Stage != "complete" || checkpoint.FilesSeen != 4 || checkpoint.FilesAdded != 3 {
+						t.Fatalf("checkpoint=%+v err=%v", checkpoint, err)
+					}
+				}
+			})
+		}
+	}
+}

@@ -133,7 +133,7 @@ func bookProviderIDs(path string, parsed identify.ParsedMedia) []identify.Provid
 	}
 	tags := map[string]string{}
 	for _, provider := range bookIDProviders {
-		if id := compactBookID(parsed.Hints[provider]); id != "" && parsed.ProviderIDs[provider] == "" {
+		if id := compactBookID(parsed.Hints[provider]); id != "" && id != compactBookID(parsed.ProviderIDs[provider]) {
 			tags[provider] = id
 		}
 	}

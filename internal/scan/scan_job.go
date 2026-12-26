@@ -290,6 +290,15 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 		return jobs.Result{}, err
 	}
 	result.Unidentified = tally.snapshot()
+	return finishScanJob(ctx, st, job, req.LibraryID, result, identifier)
+}
+
+type scanCompletionStore interface {
+	AppendJobEvent(context.Context, store.JobID, string, []byte, time.Time) error
+	UpdateJobCheckpoint(context.Context, store.JobID, string, []byte, store.JobProgress, time.Time) error
+}
+
+func finishScanJob(ctx context.Context, st scanCompletionStore, job store.Job, libraryID store.LibraryID, result Result, identifier Identifier) (jobs.Result, error) {
 	complete := result.checkpoint("complete")
 	complete.Unidentified = result.Unidentified
 	data, err := marshalScanCheckpoint(complete)
@@ -297,15 +306,32 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 		return jobs.Result{}, err
 	}
 	if err := appendScanSummary(ctx, st, job.ID, result); err != nil {
-		return jobs.Result{Checkpoint: data}, err
+		return scanCompletionError(ctx, data, err)
 	}
-	logIdentifyOutcomes(ctx, req.LibraryID, result.Unidentified)
-	return jobs.Result{}, st.UpdateJobCheckpoint(ctx, job.ID, job.LeaseOwner, data, store.JobProgress{
+	logIdentifyOutcomes(ctx, libraryID, result.Unidentified)
+	err = st.UpdateJobCheckpoint(ctx, job.ID, job.LeaseOwner, data, store.JobProgress{
 		Current: int64(result.FilesSeen),
 		Total:   int64(result.totalFiles),
 		Unit:    "files",
 		Message: missingCredentialsMessage(result.MissingCredentials, identifier) + unidentifiableMessage(result.Unidentified),
 	}, time.Now().UTC())
+	if err != nil {
+		return scanCompletionError(ctx, data, err)
+	}
+	return jobs.Result{}, nil
+}
+
+// A canceled SQLite write may return SQLITE_INTERRUPT instead of ctx.Err().
+// Yield the completed walk for either final write, without masking lease loss
+// or unrelated errors that happened to coincide with cancellation.
+func scanCompletionError(ctx context.Context, data []byte, err error) (jobs.Result, error) {
+	const sqliteInterrupt = 9
+	var driver interface{ Code() int }
+	if ctx.Err() != nil && !errors.Is(err, jobs.ErrLeaseLost) &&
+		(errors.Is(err, ctx.Err()) || (errors.As(err, &driver) && driver.Code() == sqliteInterrupt)) {
+		return jobs.Result{Checkpoint: data}, jobs.ErrYielded
+	}
+	return jobs.Result{Checkpoint: data}, err
 }
 
 // ScanRootUnavailableEvent is the job event type a scan job records when its
@@ -356,7 +382,7 @@ type ScanSummary struct {
 	Dropped int `json:"dropped,omitempty"`
 }
 
-func appendScanSummary(ctx context.Context, st *store.Store, id store.JobID, result Result) error {
+func appendScanSummary(ctx context.Context, st scanCompletionStore, id store.JobID, result Result) error {
 	payload, err := json.Marshal(ScanSummary{
 		FilesChecked:    result.FilesSeen,
 		Added:           result.FilesAdded,
