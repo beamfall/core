@@ -27,9 +27,9 @@
     {
       "boundary": "client-core-wire",
       "producer": "beamfall",
-      "artifact": "internal/conformance/wire-contract-v3.60.0.json",
-      "version": "3.60.0",
-      "activeArtifactVersion": "3.60.0",
+      "artifact": "internal/conformance/wire-contract-v3.61.0.json",
+      "version": "3.61.0",
+      "activeArtifactVersion": "3.61.0",
       "license": "AGPL",
       "consumers": ["beamfall-web", "beamfall-apple", "beamfall-android", "beamfall-windows"],
       "conformanceTest": "internal/conformance/wire_contract_test.go",

@@ -1,6 +1,6 @@
 {
   "snapshotVersion": "1",
-  "contractVersion": "3.60.0",
+  "contractVersion": "3.61.0",
   "fields": [
     {
       "field": "acceptpendingaitag",
@@ -94161,6 +94161,125 @@
         "revealClass": "content-json"
       },
       {
+        "operationID": "requestNotificationService",
+        "method": "POST",
+        "pattern": "/v1/notification-services",
+        "credentials": [
+          "notificationService"
+        ],
+        "revealClass": "content-json",
+        "request": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "name",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "profileID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "deviceID",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "eventType",
+                "shape": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        },
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "shape": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "operationID": "publishNotification",
+        "method": "POST",
+        "pattern": "/v1/notifications",
+        "credentials": [
+          "notificationService"
+        ],
+        "revealClass": "content-json",
+        "request": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "title",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "body",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "eventType",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "idempotencyKey",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "ttlSeconds",
+                "shape": {
+                  "type": "integer"
+                },
+                "omitempty": true
+              }
+            ]
+          }
+        },
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "shape": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
         "operationID": "subscribeEvents",
         "method": "GET",
         "pattern": "/v1/events",
@@ -94994,6 +95113,18 @@
       }
     ],
     "managementRoutes": [
+      {
+        "method": "GET",
+        "pattern": "/api/console/notification-services",
+        "note": "List notification service grants (admin)",
+        "authorization": "manager-admin-session"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/console/notification-services",
+        "note": "Decide a notification service grant (admin)",
+        "authorization": "manager-admin-session"
+      },
       {
         "method": "POST",
         "pattern": "/api/setup",

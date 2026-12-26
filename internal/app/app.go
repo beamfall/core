@@ -132,7 +132,8 @@ type App struct {
 	webhook *webhook.Manager
 	// watchlistArrivals runs one watchlist-arrival pass and pushes what it
 	// recorded (CORE-4257). Run drives it on a ticker.
-	watchlistArrivals func(context.Context)
+	watchlistArrivals    func(context.Context)
+	notificationDelivery func(context.Context)
 	// scrobble is the Scrobble Integration Plugin dispatcher, nil when
 	// no adapters are configured (the plugin is dormant — opt-in, ADR-0003). When
 	// non-nil, Run drives its queue-drain goroutine and the graph playback path
@@ -1507,8 +1508,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		pushDispatcher, webPush, webPushPublicKey = configuredPush(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger, activePushBackends(executablePlugins, hooks.PushBackends)...)
 	}
 	graphPushRegistrar := pushRegistrarAdapter{
-		registrar: newPushRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled, pushDispatcher),
-		webPush:   webPush,
+		dispatcher: pushDispatcher,
+		registrar:  newPushRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled, pushDispatcher),
+		webPush:    webPush,
 	}
 	subscriptionPoller.SetNewEntryNotifier(func(ctx context.Context, notifications []store.Notification) {
 		sendSubscriptionNotifications(ctx, st, pushDispatcher, logger, notifications)
@@ -2184,6 +2186,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		liveTune:               liveTune,
 		feedPreviews:           previewer,
 		webhook:                webhookManager,
+		notificationDelivery:   notificationDeliveryWorker(st, pushDispatcher, conductorRegistry, logger),
 		watchlistArrivals:      watchlistArrivalPass(graphHandler, st, pushDispatcher, logger),
 		scrobble:               scrobbleDispatcher,
 		integration:            integrationMgr,
@@ -2752,6 +2755,13 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 				case <-ticker.C:
 				}
 			}
+		}()
+	}
+	if a.notificationDelivery != nil {
+		jobsDone.Add(1)
+		go func() {
+			defer jobsDone.Done()
+			a.notificationDelivery(jobsCtx)
 		}()
 	}
 	if a.watchlistArrivals != nil {
@@ -4844,11 +4854,15 @@ func (s pushTokenStore) UpsertDevicePushToken(ctx context.Context, t push.TokenR
 // (deviceID, profileID, platform, token) argument shape into a push.Registration;
 // the default-off gate and the validation live in the registrar.
 type pushRegistrarAdapter struct {
-	registrar *push.Registrar
-	webPush   *push.ProtectedWebPush
+	dispatcher *push.Dispatcher
+	registrar  *push.Registrar
+	webPush    *push.ProtectedWebPush
 }
 
 func (a pushRegistrarAdapter) Register(ctx context.Context, deviceID, profileID, platform, token string) error {
+	if !a.dispatcher.Supports(push.PushPlatform(platform)) {
+		return push.ErrPushNotConfigured{Platform: push.PushPlatform(platform)}
+	}
 	if platform == string(push.PlatformWebPush) {
 		if a.webPush == nil {
 			return push.ErrPushNotConfigured{Platform: push.PlatformWebPush}

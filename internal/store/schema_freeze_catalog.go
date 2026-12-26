@@ -285,7 +285,9 @@ package store
 // report, off the entity-query hot path.
 // CORE-5153 adds 0199_library_follow_external_symlinks, one defaulted integer
 // column on library read with the Library list and once per scan; no index.
-// CORE-5112 adds 0206_guest_link, two standalone tables for guest links and
+// CORE-5170 adds device messaging metadata and per-device retry work.
+// CORE-5170 adds 0201, an isolated notification-service grant table.
+// CORE-5112 adds 0208_guest_link, two standalone tables for guest links and
 // their sessions, read by primary key, unique hash and link id, off the
 // entity-query hot path.
-const schemaFreezeCatalogMigrations = 191
+const schemaFreezeCatalogMigrations = 193

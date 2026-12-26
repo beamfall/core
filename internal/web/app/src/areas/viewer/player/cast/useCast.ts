@@ -219,7 +219,8 @@ export function useCast({
         try {
           await live.loadMedia(toLoadRequest(sdk.chromeCast, load));
         } catch (error) {
-          setMine(wasMine);
+          // The cast may have ended meanwhile; a dead one is nobody's.
+          setMine(wasMine && context.getCurrentSession() === live);
           throw error;
         }
         setStatus("idle");

@@ -412,4 +412,30 @@ describe("GuestLinkPage casting", () => {
     await waitFor(() => expect(cast.context.endCurrentSession).toHaveBeenCalledWith(true));
     expect(cast.loadMedia).not.toHaveBeenCalled();
   });
+
+  it("does not own a later cast after its own ended while loading", async () => {
+    const cast = fakeCast("NOT_CONNECTED");
+    installCast(cast);
+    let fail = () => {};
+    cast.loadMedia.mockReturnValue(
+      new Promise((_, reject) => {
+        fail = () => reject(new Error("receiver gone"));
+      }),
+    );
+    sessionStorage.setItem(STORAGE_KEY, CREDENTIAL);
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Play" }));
+    await userEvent.click(await screen.findByRole("button", { name: /cast/i }));
+    await waitFor(() => expect(cast.loadMedia).toHaveBeenCalled());
+    await act(async () => {
+      cast.context.endCurrentSession();
+      fail();
+    });
+    await act(async () => {
+      await cast.context.requestSession();
+    });
+    cast.context.endCurrentSession.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Close player" }));
+    expect(cast.context.endCurrentSession).not.toHaveBeenCalled();
+  });
 });

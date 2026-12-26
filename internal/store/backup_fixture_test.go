@@ -1008,6 +1008,8 @@ func fixtureSemanticValue(ctx context.Context, db *sql.DB, table, column string)
 		"entity_relation.operator_lock_one":         1,
 		"media_operator_ordinal.ordinal_index":      5,
 		"subscription_seen_entry.feed_position":     2,
+		"notification_service.credential_hash":      make([]byte, sha256.Size),
+		"notification_service.status":               "pending",
 		"party_entry.state":                         "waiting",
 		"party_screen.kind":                         "popout",
 		"party_screen.carrier":                      "local",

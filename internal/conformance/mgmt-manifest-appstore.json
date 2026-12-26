@@ -644,6 +644,18 @@
   ],
   "managementRoutes": [
     {
+      "method": "GET",
+      "pattern": "/api/console/notification-services",
+      "note": "List notification service grants (admin)",
+      "authorization": "manager-admin-session"
+    },
+    {
+      "method": "POST",
+      "pattern": "/api/console/notification-services",
+      "note": "Decide a notification service grant (admin)",
+      "authorization": "manager-admin-session"
+    },
+    {
       "method": "POST",
       "pattern": "/api/setup",
       "note": "First-run setup bootstrap (admin password, first Library, owner Profile)"

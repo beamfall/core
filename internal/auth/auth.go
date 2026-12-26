@@ -1464,7 +1464,12 @@ func (s *Service) auditAdmin(ctx context.Context, scope Scope, now time.Time, ac
 
 // LibraryFilter converts a Scope into the store read policy.
 func (s Scope) LibraryFilter() store.LibraryFilter {
+	var inboxDevice store.DeviceID
+	if s.IsEnrolledDeviceSession() && !s.IsPlayerBound() && !s.AmbientPosture {
+		inboxDevice = s.DeviceID
+	}
 	return store.LibraryFilter{
+		InboxDeviceID:   inboxDevice,
 		AllowedIDs:      s.LibraryIDs,
 		AllLibraries:    s.AllLibraries,
 		Revealed:        s.Revealed,

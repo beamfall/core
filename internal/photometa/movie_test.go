@@ -194,3 +194,183 @@ func TestStripMovieClassicQuickTime(t *testing.T) {
 		t.Fatalf("classic QuickTime = %q, want same length, location gone, frames intact", got)
 	}
 }
+
+func TestStripMovieStypMoofTrafAndNestedUUID(t *testing.T) {
+	vendorUUID := bytes.Repeat([]byte{0x99}, 16)
+	makeTKHD := func(id uint32) []byte {
+		b := make([]byte, 16) // version 0: 1+3+4+4+4
+		binary.BigEndian.PutUint32(b[12:16], id)
+		return isoBox("tkhd", b)
+	}
+	makeTFHD := func(id uint32) []byte {
+		b := make([]byte, 8)
+		binary.BigEndian.PutUint32(b[4:8], id)
+		return isoBox("tfhd", b)
+	}
+	makeValidMoov := func(trackID uint32) []byte {
+		hdlr := isoBox("hdlr", append([]byte{0, 0, 0, 0, 0, 0, 0, 0}, []byte("vide")...))
+		stsd := isoBox("stsd", append([]byte{0, 0, 0, 0, 0, 0, 0, 1}, isoBox("avc1", make([]byte, 8))...))
+		mdia := isoBox("mdia", hdlr, isoBox("minf", isoBox("stbl", stsd)))
+		return isoBox("moov", isoBox("trak", makeTKHD(trackID), mdia))
+	}
+
+	styp := isoBox("styp", []byte("msdh\x00\x00\x00\x00msdh"))
+	moov := makeValidMoov(1)
+	mfhd := isoBox("mfhd", []byte("MFHD-KEEP"))
+	tfhd := makeTFHD(1)
+	moofMeta := isoBox("meta", []byte("\x00\x00\x00\x00MARKER-MOOF-META"))
+	moofUdta := isoBox("udta", []byte("MARKER-MOOF-UDTA"))
+	moofUUID := isoBox("uuid", vendorUUID, []byte("MARKER-MOOF-UUID"))
+	trafMeta := isoBox("meta", []byte("\x00\x00\x00\x00MARKER-TRAF-META"))
+	trafUdta := isoBox("udta", []byte("MARKER-TRAF-UDTA"))
+	trafUUID := isoBox("uuid", vendorUUID, []byte("MARKER-TRAF-UUID"))
+	traf := isoBox("traf", tfhd, trafMeta, trafUdta, trafUUID)
+	moof := isoBox("moof", mfhd, moofMeta, moofUdta, moofUUID, traf)
+	mdat := isoBox("mdat", []byte("FRAG-FRAMES"))
+
+	in := append(append(append(append([]byte{}, styp...), moov...), moof...), mdat...)
+	out := readMovieView(t, in)
+	if len(out) != len(in) {
+		t.Fatalf("length changed: %d -> %d", len(in), len(out))
+	}
+	if bytes.Contains(out, []byte("MARKER")) {
+		t.Fatal("fragment metadata marker survived")
+	}
+	for name, keep := range map[string][]byte{"styp": styp, "moov": moov, "mfhd": mfhd, "tfhd": tfhd, "mdat": mdat} {
+		off := bytes.Index(in, keep)
+		if off < 0 || !bytes.Equal(out[off:off+len(keep)], keep) {
+			t.Errorf("%s altered or moved", name)
+		}
+	}
+	for name, orig := range map[string][]byte{
+		"moof/meta": moofMeta, "moof/udta": moofUdta, "moof/uuid": moofUUID,
+		"traf/meta": trafMeta, "traf/udta": trafUdta, "traf/uuid": trafUUID,
+	} {
+		off := bytes.Index(in, orig)
+		got := out[off : off+len(orig)]
+		if string(got[4:8]) != "free" || !bytes.Equal(got[8:], make([]byte, len(orig)-8)) {
+			t.Errorf("%s not zeroed as free: type=%q", name, got[4:8])
+		}
+	}
+
+	t.Run("standalone fragment without moov fails closed", func(t *testing.T) {
+		in := append(append(append([]byte{}, styp...), moof...), mdat...)
+		if _, err := StripMovie(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("err = %v, want ErrUnsupported", err)
+		}
+	})
+
+	t.Run("fragment referencing unchecked track fails closed", func(t *testing.T) {
+		badTraf := isoBox("traf", makeTFHD(99))
+		badMoof := isoBox("moof", mfhd, badTraf)
+		in := append(append(append(append([]byte{}, styp...), moov...), badMoof...), mdat...)
+		if _, err := StripMovie(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("err = %v, want ErrUnsupported", err)
+		}
+	})
+
+	t.Run("fragment traf missing tfhd fails closed", func(t *testing.T) {
+		badMoof := isoBox("moof", mfhd, isoBox("traf", trafMeta))
+		in := append(append(append(append([]byte{}, styp...), moov...), badMoof...), mdat...)
+		if _, err := StripMovie(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+
+	t.Run("opens with uuid", func(t *testing.T) {
+		xmpBox := isoBox("uuid", xmpUUID, []byte("MARKER-OPEN-UUID"))
+		in := append(append(xmpBox, isoBox("ftyp", []byte("mp42\x00\x00\x00\x00mp42"))...), mdat...)
+		out := readMovieView(t, in)
+		if len(out) != len(in) || bytes.Contains(out, []byte("MARKER")) || !bytes.HasSuffix(out, mdat) {
+			t.Fatalf("uuid-opening clip not stripped cleanly")
+		}
+	})
+
+	t.Run("nested moov and trak uuid", func(t *testing.T) {
+		moovUUID := isoBox("uuid", vendorUUID, []byte("MARKER-MOOV-UUID"))
+		trakUUID := isoBox("uuid", vendorUUID, []byte("MARKER-TRAK-UUID"))
+		in := append(
+			isoBox("ftyp", []byte("mp42\x00\x00\x00\x00mp42")),
+			isoBox("moov", moovUUID, isoBox("trak", trakUUID))...,
+		)
+		in = append(in, mdat...)
+		out := readMovieView(t, in)
+		if len(out) != len(in) || bytes.Contains(out, []byte("MARKER")) || !bytes.HasSuffix(out, mdat) {
+			t.Fatalf("nested moov/trak uuid survived")
+		}
+	})
+
+	t.Run("short nested uuid fails closed", func(t *testing.T) {
+		in := append(isoBox("ftyp", []byte("mp42\x00\x00\x00\x00mp42")), isoBox("moov", isoBox("uuid", []byte("short")))...)
+		if _, err := StripMovie(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("err = %v, want ErrMalformed", err)
+		}
+	})
+}
+
+func TestStripMovieTimedMetadataTracks(t *testing.T) {
+	makeTrack := func(handlerType, sampleEntry string) []byte {
+		hdlr := isoBox("hdlr", append([]byte{0, 0, 0, 0, 0, 0, 0, 0}, []byte(handlerType)...))
+		stsdPayload := append([]byte{0, 0, 0, 0, 0, 0, 0, 1}, isoBox(sampleEntry, make([]byte, 8))...)
+		stsd := isoBox("stsd", stsdPayload)
+		mdia := isoBox("mdia", hdlr, isoBox("minf", isoBox("stbl", stsd)))
+		return append(
+			isoBox("ftyp", []byte("mp42\x00\x00\x00\x00mp42")),
+			isoBox("moov", isoBox("trak", mdia))...,
+		)
+	}
+
+	for _, typ := range []string{"gpmd", "camm", "rtmd", "priv", "meta", "mdta", "mebx", "text", "tmcd", "zzzz"} {
+		t.Run("handler/"+typ, func(t *testing.T) {
+			in := makeTrack(typ, "avc1")
+			if _, err := StripMovie(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("handler %s: err = %v, want ErrUnsupported", typ, err)
+			}
+		})
+		t.Run("sample-entry/"+typ, func(t *testing.T) {
+			in := makeTrack("vide", typ)
+			if _, err := StripMovie(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("sample entry %s: err = %v, want ErrUnsupported", typ, err)
+			}
+		})
+	}
+
+	t.Run("mdia missing hdlr fails closed", func(t *testing.T) {
+		stsd := isoBox("stsd", append([]byte{0, 0, 0, 0, 0, 0, 0, 1}, isoBox("avc1", make([]byte, 8))...))
+		in := append(
+			isoBox("ftyp", []byte("mp42\x00\x00\x00\x00mp42")),
+			isoBox("moov", isoBox("trak", isoBox("mdia", isoBox("minf", isoBox("stbl", stsd)))))...,
+		)
+		if _, err := StripMovie(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("missing hdlr: err = %v, want ErrUnsupported", err)
+		}
+	})
+
+	t.Run("normal AV tracks pass", func(t *testing.T) {
+		for _, tc := range [][2]string{{"vide", "avc1"}, {"vide", "hvc1"}, {"soun", "mp4a"}, {"soun", "lpcm"}} {
+			in := makeTrack(tc[0], tc[1])
+			out := readMovieView(t, in)
+			if !bytes.Equal(out, in) {
+				t.Fatalf("%v track altered", tc)
+			}
+		}
+	})
+
+	t.Run("short hdlr and stsd fail closed", func(t *testing.T) {
+		shortHdlr := append(
+			isoBox("ftyp", []byte("mp42\x00\x00\x00\x00mp42")),
+			isoBox("moov", isoBox("trak", isoBox("mdia", isoBox("hdlr", []byte("short")))))...,
+		)
+		if _, err := StripMovie(bytes.NewReader(shortHdlr), int64(len(shortHdlr))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("short hdlr: err = %v, want ErrMalformed", err)
+		}
+		validHDLR := isoBox("hdlr", append([]byte{0, 0, 0, 0, 0, 0, 0, 0}, []byte("vide")...))
+		shortStsd := append(
+			isoBox("ftyp", []byte("mp42\x00\x00\x00\x00mp42")),
+			isoBox("moov", isoBox("trak", isoBox("mdia", validHDLR, isoBox("minf", isoBox("stbl", isoBox("stsd", []byte{0, 0}))))))...,
+		)
+		if _, err := StripMovie(bytes.NewReader(shortStsd), int64(len(shortStsd))); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("short stsd: err = %v, want ErrMalformed", err)
+		}
+	})
+}

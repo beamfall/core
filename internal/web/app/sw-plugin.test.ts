@@ -73,6 +73,29 @@ describe("Beamfall shell service worker", () => {
       data: { json: () => ({ type: "subscription-new", eventId: "../admin" }) },
     });
     expect(showNotification).toHaveBeenCalledOnce();
+    handlers.push?.({ waitUntil, data: { json: () => ({ type: "unsupported", eventId }) } });
+    expect(showNotification).toHaveBeenCalledOnce();
+    for (const type of [
+      "access_request",
+      "extension_request",
+      "message",
+      "event",
+      "watchlist-arrival",
+      "watch-party-invite",
+      "watch-party-request",
+      "item-report",
+      "system",
+    ]) {
+      showNotification.mockClear();
+      handlers.push?.({
+        waitUntil,
+        data: { json: () => ({ type, eventId, title: "Private", body: "Secret" }) },
+      });
+      expect(showNotification).toHaveBeenCalledExactlyOnceWith("Beamfall", {
+        tag: eventId,
+        data: { eventId },
+      });
+    }
   });
 
   it("changes cache names when bytes change behind the same filenames", () => {
