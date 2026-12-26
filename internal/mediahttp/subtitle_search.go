@@ -68,6 +68,8 @@ type SubtitleSearcher interface {
 
 // Sentinel errors a SubtitleSearcher adapter maps its provider errors onto.
 var (
+	// ErrSubtitleSearchDisabled: no subtitle provider is enabled.
+	ErrSubtitleSearchDisabled = errors.New("online subtitle search is not enabled")
 	// ErrSubtitleSearchNoKey: no configured provider has an API key.
 	ErrSubtitleSearchNoKey = errors.New("no subtitle provider has an API key")
 	// ErrSubtitleSearchNotSubtitle: the downloaded bytes are not a subtitle.
@@ -414,7 +416,7 @@ func (h *Handler) subtitleMediaTarget(w http.ResponseWriter, r *http.Request, ne
 		http.Error(w, "online subtitle search needs an adult Profile or a manager device", http.StatusForbidden)
 		return subtitleSearchTarget{}, false
 	}
-	if needsSearch && h.subtitleSearch == nil {
+	if needsSearch && (h.subtitleSearch == nil || len(h.subtitleSearch.Status(r.Context())) == 0) {
 		http.Error(w, "online subtitle search is not enabled", http.StatusNotFound)
 		return subtitleSearchTarget{}, false
 	}
@@ -485,6 +487,8 @@ func wholeNumber(v float64) int {
 
 func writeSubtitleSearchError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ErrSubtitleSearchDisabled):
+		http.Error(w, "online subtitle search is not enabled", http.StatusNotFound)
 	case errors.Is(err, ErrSubtitleSearchNoKey):
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)

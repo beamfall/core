@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -335,7 +336,7 @@ func (s *Store) commitIdentification(ctx context.Context, id MediaID, commit Ide
 		}
 	}
 	now := s.serverNow().UTC()
-	changes, err := applyIdentificationTx(ctx, tx, id, commit, now)
+	changes, ownedExternalIDs, err := applyIdentificationTx(ctx, tx, id, commit, now)
 	if err != nil {
 		return IdentificationReceipt{}, err
 	}
@@ -346,6 +347,10 @@ func (s *Store) commitIdentification(ctx context.Context, id MediaID, commit Ide
 			return IdentificationReceipt{}, err
 		}
 		changes += extraChanges
+	}
+	detail, err = withAppliedExternalIDsDetail(detail, ownedExternalIDs)
+	if err != nil {
+		return IdentificationReceipt{}, err
 	}
 	if changes+len(commit.Metadata.Artwork)+commit.ExtraChangeCount > MaxIdentificationChanges {
 		return IdentificationReceipt{}, ErrIdentificationTooManyChanges
@@ -386,8 +391,179 @@ func identificationReceiptTx(ctx context.Context, tx *sql.Tx, id MediaID, reques
 	return IdentificationReceipt{RequestID: requestID, Revision: revision, Replayed: true}, true, nil
 }
 
-func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit IdentificationCommit, now time.Time) (int, error) {
+type revisionExternalID struct {
+	Scheme string `json:"scheme"`
+	Value  string `json:"value"`
+}
+
+func decodeRevisionCandidateExternalID(candidateID string) (MediaExternalID, bool) {
+	const prefix = "bfscheme:"
+	trimmed := strings.TrimSpace(candidateID)
+	if !strings.HasPrefix(trimmed, prefix) {
+		return MediaExternalID{}, false
+	}
+	rest := strings.TrimPrefix(trimmed, prefix)
+	rawScheme, rawValue, ok := strings.Cut(rest, ":")
+	if !ok {
+		return MediaExternalID{}, false
+	}
+	unescaped, err := url.QueryUnescape(rawScheme)
+	if err != nil {
+		return MediaExternalID{}, false
+	}
+	scheme := strings.ToLower(strings.TrimSpace(unescaped))
+	value := externalIDValue(scheme, rawValue)
+	if !validExternalIDScheme(scheme) || value == "" {
+		return MediaExternalID{}, false
+	}
+	return MediaExternalID{Scheme: scheme, Value: value}, true
+}
+
+func previousAppliedExternalIDsTx(ctx context.Context, tx *sql.Tx, id MediaID) ([]MediaExternalID, error) {
+	var candidateID, detailJSON string
+	err := tx.QueryRowContext(ctx, `
+		SELECT candidate_id, detail_json
+		FROM media_identification_revision
+		WHERE media_id = ?
+		ORDER BY revision DESC
+		LIMIT 1`, id).Scan(&candidateID, &detailJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		var provCandidateID string
+		pErr := tx.QueryRowContext(ctx, `
+			SELECT candidate_id FROM media_metadata_provenance WHERE media_id = ?`, id).Scan(&provCandidateID)
+		if errors.Is(pErr, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if pErr != nil {
+			return nil, pErr
+		}
+		if ext, ok := decodeRevisionCandidateExternalID(provCandidateID); ok {
+			return []MediaExternalID{ext}, nil
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(detailJSON), &raw); err == nil {
+		if field, present := raw["appliedExternalIDs"]; present {
+			var decoded []revisionExternalID
+			if err := json.Unmarshal(field, &decoded); err != nil {
+				return nil, err
+			}
+			out := make([]MediaExternalID, 0, len(decoded))
+			for _, item := range decoded {
+				scheme := strings.TrimSpace(item.Scheme)
+				value := externalIDValue(scheme, item.Value)
+				if validExternalIDScheme(scheme) && value != "" {
+					out = append(out, MediaExternalID{Scheme: scheme, Value: value})
+				}
+			}
+			return out, nil
+		}
+	}
+	if ext, ok := decodeRevisionCandidateExternalID(candidateID); ok {
+		return []MediaExternalID{ext}, nil
+	}
+	return nil, nil
+}
+
+func withAppliedExternalIDsDetail(detail string, owned []MediaExternalID) (string, error) {
+	if len(owned) == 0 {
+		return detail, nil
+	}
+	payload := map[string]any{}
+	if strings.TrimSpace(detail) != "" {
+		if err := json.Unmarshal([]byte(detail), &payload); err != nil {
+			return "", err
+		}
+	}
+	encoded := make([]revisionExternalID, len(owned))
+	for i, ext := range owned {
+		encoded[i] = revisionExternalID{Scheme: ext.Scheme, Value: ext.Value}
+	}
+	payload["appliedExternalIDs"] = encoded
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func reconcileIdentificationExternalIDsTx(ctx context.Context, tx *sql.Tx, id MediaID, prevOwned []MediaExternalID, rawDesired []MediaExternalID) (int, []MediaExternalID, error) {
 	changes := 0
+	prevSet := make(map[MediaExternalID]bool, len(prevOwned))
+	for _, ext := range prevOwned {
+		prevSet[ext] = true
+	}
+	desiredSet := make(map[MediaExternalID]bool, len(rawDesired))
+	desired := make([]MediaExternalID, 0, len(rawDesired))
+	for _, ext := range rawDesired {
+		scheme := strings.TrimSpace(ext.Scheme)
+		value := externalIDValue(scheme, ext.Value)
+		if !validExternalIDScheme(scheme) || value == "" {
+			continue
+		}
+		norm := MediaExternalID{Scheme: scheme, Value: value}
+		if desiredSet[norm] {
+			continue
+		}
+		desiredSet[norm] = true
+		desired = append(desired, norm)
+	}
+	for _, old := range prevOwned {
+		if desiredSet[old] {
+			continue
+		}
+		res, err := tx.ExecContext(ctx, `
+			DELETE FROM media_external_id
+			WHERE media_id = ? AND scheme = ? AND value = ?`, id, old.Scheme, old.Value)
+		if err != nil {
+			return 0, nil, err
+		}
+		if n, rErr := res.RowsAffected(); rErr == nil && n > 0 {
+			changes++
+		}
+	}
+	ownedSet := make(map[MediaExternalID]bool, len(desired))
+	for _, ext := range desired {
+		if prevSet[ext] {
+			ownedSet[ext] = true
+		}
+		res, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO media_external_id(media_id, scheme, value)
+			VALUES (?, ?, ?)`, id, ext.Scheme, ext.Value)
+		if err != nil {
+			return 0, nil, err
+		}
+		if n, rErr := res.RowsAffected(); rErr == nil && n > 0 {
+			changes++
+			ownedSet[ext] = true
+		}
+	}
+	var owned []MediaExternalID
+	if len(ownedSet) > 0 {
+		owned = make([]MediaExternalID, 0, len(ownedSet))
+		for ext := range ownedSet {
+			owned = append(owned, ext)
+		}
+		slices.SortFunc(owned, func(a, b MediaExternalID) int {
+			if c := strings.Compare(a.Scheme, b.Scheme); c != 0 {
+				return c
+			}
+			return strings.Compare(a.Value, b.Value)
+		})
+	}
+	return changes, owned, nil
+}
+
+func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit IdentificationCommit, now time.Time) (int, []MediaExternalID, error) {
+	changes := 0
+	prevOwned, err := previousAppliedExternalIDsTx(ctx, tx, id)
+	if err != nil {
+		return 0, nil, err
+	}
 	metadata := commit.Metadata
 	clearedLocal := make(map[string]bool, len(commit.ClearLocalLocks))
 	for _, field := range commit.ClearLocalLocks {
@@ -395,7 +571,7 @@ func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit I
 			continue
 		}
 		if err := clearLocalFieldLockTx(ctx, tx, id, field); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		clearedLocal[field] = true
 		changes++
@@ -418,15 +594,15 @@ func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit I
 		changes++
 	}
 	if err := updateMediaMetadataTx(ctx, tx, id, metadata); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	retracted, err := retractIdentificationFieldsTx(ctx, tx, id, commit)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	changes += retracted
 	if err := upsertMediaMetadataProvenance(ctx, tx, id, commit.Provenance); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if metadata.OperatorOrdinal != nil {
 		changes++
@@ -448,34 +624,23 @@ func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit I
 		}
 	}
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if _, err = upsertMediaFieldsTx(ctx, tx, id, commit.Fields, MutationSourceOperator, false); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	changes += len(commit.Fields)
-	for _, ext := range commit.ExternalIDs {
-		scheme := strings.TrimSpace(ext.Scheme)
-		value := externalIDValue(scheme, ext.Value)
-		if !validExternalIDScheme(scheme) || value == "" {
-			continue
-		}
-		res, err := tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO media_external_id(media_id, scheme, value)
-			VALUES (?, ?, ?)`, id, scheme, value)
-		if err != nil {
-			return 0, err
-		}
-		if n, rErr := res.RowsAffected(); rErr == nil && n > 0 {
-			changes++
-		}
+	extChanges, ownedExternalIDs, err := reconcileIdentificationExternalIDsTx(ctx, tx, id, prevOwned, commit.ExternalIDs)
+	if err != nil {
+		return 0, nil, err
 	}
+	changes += extChanges
 	if metadata.OperatorOrdinal != nil {
 		if err := syncTrackFromOrdinalTx(ctx, tx, id, *metadata.OperatorOrdinal); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 	}
-	return changes, nil
+	return changes, ownedExternalIDs, nil
 }
 
 func appendIdentificationRevisionTx(ctx context.Context, tx *sql.Tx, id MediaID, commit IdentificationCommit, digest, kind, detail string, now time.Time) (int64, error) {

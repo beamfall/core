@@ -1352,10 +1352,11 @@ func (r *wasmScheduleReconciler) Reconcile(ctx context.Context, now time.Time) e
 // --- Reveal-filtered WASM Event Dispatcher ---
 
 type wasmEventDispatcher struct {
-	host   *wasmrt.Host
-	store  *store.Store
-	sealed func(store.LibraryID) bool
-	logger *slog.Logger
+	host           *wasmrt.Host
+	store          *store.Store
+	sealed         func(store.LibraryID) bool
+	logger         *slog.Logger
+	perCallTimeout time.Duration
 }
 
 func (d *wasmEventDispatcher) isLibraryPermitted(ctx context.Context, libraryID store.LibraryID) bool {
@@ -1419,7 +1420,11 @@ func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string,
 				continue
 			}
 		}
-		callCtx, cancel := context.WithTimeout(wasmrt.WithProfileID(ctx, profileID), 10*time.Second)
+		timeout := d.perCallTimeout
+		if timeout <= 0 {
+			timeout = defaultWASMEventCallTimeout
+		}
+		callCtx, cancel := context.WithTimeout(wasmrt.WithProfileID(ctx, profileID), timeout)
 		if _, err := d.host.DispatchEvent(callCtx, id, req); err != nil && d.logger != nil {
 			d.logger.WarnContext(ctx, "WASM event subscriber failed",
 				"plugin", id,

@@ -14,6 +14,7 @@ import (
 
 	"github.com/beamfall/core/internal/graph"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/plugin/wasmrt"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 	"github.com/beamfall/core/internal/theme"
@@ -111,7 +112,7 @@ func (f *fakeWASMEventCatalog) ActiveSessions(_ context.Context, _ time.Time, _ 
 func TestWASMEventQueueBoundedDropAndShutdownDrain(t *testing.T) {
 	var processed atomic.Int64
 	release := make(chan struct{})
-	q := newWASMEventQueueWithDispatch(2, 1, 2*time.Second, nil, func(_ context.Context, _ wasmEventItem) {
+	q := newWASMEventQueueWithDispatch(2, 1, nil, func(_ context.Context, _ wasmEventItem) {
 		<-release
 		processed.Add(1)
 	}, slog.Default())
@@ -151,7 +152,7 @@ func TestWASMEventQueueBoundedDropAndShutdownDrain(t *testing.T) {
 
 func TestWASMEventQueueWatchedObserver(t *testing.T) {
 	subs := &stubEventSubscribers{}
-	q := newWASMEventQueueWithDispatch(4, 1, time.Second, subs, nil, slog.Default())
+	q := newWASMEventQueueWithDispatch(4, 1, subs, nil, slog.Default())
 
 	tr := graph.WatchedTransition{
 		ProfileID: "p1",
@@ -207,7 +208,7 @@ func TestWASMOutboxEventSourceAllEventsAndTailSeed(t *testing.T) {
 
 	var gotMu sync.Mutex
 	var got []wasmEventItem
-	q := newWASMEventQueueWithDispatch(32, 1, time.Second, subs, func(_ context.Context, item wasmEventItem) {
+	q := newWASMEventQueueWithDispatch(32, 1, subs, func(_ context.Context, item wasmEventItem) {
 		gotMu.Lock()
 		got = append(got, item)
 		gotMu.Unlock()
@@ -238,7 +239,7 @@ func TestWASMOutboxEventSourceAllEventsAndTailSeed(t *testing.T) {
 		t.Fatalf("SeedTail: %v", err)
 	}
 	cat.sessions = []store.ActiveSession{
-		{SessionID: "s-init", MediaID: "m-play", LibraryID: "lib-open", Title: "Playing Film"},
+		{SessionID: "s-init", MediaID: "m-play", LibraryID: "lib-open", ProfileID: "profile-viewer-1", Title: "Playing Film"},
 	}
 	if err := src.PollOnce(ctx); err != nil {
 		t.Fatalf("PollOnce prime: %v", err)
@@ -262,8 +263,8 @@ func TestWASMOutboxEventSourceAllEventsAndTailSeed(t *testing.T) {
 
 	// Start two sessions: one stays open, one becomes sealed before stopping.
 	cat.sessions = append(cat.sessions,
-		store.ActiveSession{SessionID: "s-new", MediaID: "m-play", LibraryID: "lib-open", Title: "Playing Film"},
-		store.ActiveSession{SessionID: "s-secret", MediaID: "m-play-to-sealed", LibraryID: "lib-open", Title: "Later Sealed"},
+		store.ActiveSession{SessionID: "s-new", MediaID: "m-play", LibraryID: "lib-open", ProfileID: "profile-viewer-1", Title: "Playing Film"},
+		store.ActiveSession{SessionID: "s-secret", MediaID: "m-play-to-sealed", LibraryID: "lib-open", ProfileID: "profile-viewer-1", Title: "Later Sealed"},
 	)
 	if err := src.PollOnce(ctx); err != nil {
 		t.Fatalf("PollOnce events+start: %v", err)
@@ -274,7 +275,7 @@ func TestWASMOutboxEventSourceAllEventsAndTailSeed(t *testing.T) {
 	cat.media["m-play-to-sealed"] = store.Media{ID: "m-play-to-sealed", LibraryID: "lib-sealed", Title: "Later Sealed"}
 	sealedMu.Unlock()
 	cat.sessions = []store.ActiveSession{
-		{SessionID: "s-init", MediaID: "m-play", LibraryID: "lib-open", Title: "Playing Film"},
+		{SessionID: "s-init", MediaID: "m-play", LibraryID: "lib-open", ProfileID: "profile-viewer-1", Title: "Playing Film"},
 	}
 	if err := src.PollOnce(ctx); err != nil {
 		t.Fatalf("PollOnce stop: %v", err)
@@ -310,6 +311,9 @@ func TestWASMOutboxEventSourceAllEventsAndTailSeed(t *testing.T) {
 		}
 		if item.MediaID == "old-media" {
 			t.Fatalf("replayed pre-seed outbox event: %+v", item)
+		}
+		if (item.Event == "playback.started" || item.Event == "playback.stopped") && item.ProfileID != "profile-viewer-1" {
+			t.Fatalf("event %s lost ProfileID: %+v", item.Event, item)
 		}
 	}
 	want := map[string]int{
@@ -507,7 +511,7 @@ func TestWASMOutboxEventSourceRecoversFromCursorTooOld(t *testing.T) {
 
 	var gotMu sync.Mutex
 	var got []wasmEventItem
-	q := newWASMEventQueueWithDispatch(16, 1, time.Second, subs, func(_ context.Context, item wasmEventItem) {
+	q := newWASMEventQueueWithDispatch(16, 1, subs, func(_ context.Context, item wasmEventItem) {
 		gotMu.Lock()
 		got = append(got, item)
 		gotMu.Unlock()
@@ -549,5 +553,71 @@ func TestWASMOutboxEventSourceRecoversFromCursorTooOld(t *testing.T) {
 	defer gotMu.Unlock()
 	if len(got) != 1 || got[0].MediaID != "m-new" || !got[0].OccurredAt.Equal(occurred) {
 		t.Fatalf("expected 1 event with preserved OccurredAt %v, got %+v", occurred, got)
+	}
+}
+
+func TestWASMEventQueuePerSubscriberTimeout(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Timeout Lib", false, "demo", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasmBytes := compileBridgeGuestWASM(t)
+	var addonBDeadlineOK atomic.Bool
+	host, err := wasmrt.NewHost(ctx, wasmrt.HostOptions{
+		ConfigLookup: func(callCtx context.Context, pluginID sdk.ID, _ string) (map[string]string, error) {
+			if pluginID == "addon-a" {
+				<-callCtx.Done()
+				return nil, callCtx.Err()
+			}
+			if dl, ok := callCtx.Deadline(); ok && callCtx.Err() == nil && time.Until(dl) > 20*time.Millisecond {
+				addonBDeadlineOK.Store(true)
+			}
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	t.Cleanup(func() { _ = host.Close(context.Background()) })
+	for _, id := range []sdk.ID{"addon-a", "addon-b"} {
+		m := plugin.BFPManifest{
+			PluginID:           string(id),
+			Runtime:            plugin.BFPRuntimeWasmWASIV1,
+			ABIVersion:         plugin.BFPABIVersion,
+			Capabilities:       []string{"event"},
+			EventSubscriptions: []string{"media.added"},
+		}
+		if err := host.LoadModule(ctx, id, m, wasmBytes); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dispatcher := &wasmEventDispatcher{
+		host:           host,
+		store:          st,
+		perCallTimeout: 120 * time.Millisecond,
+	}
+	q := newWASMEventQueue(dispatcher, slog.Default())
+	q.Start(ctx)
+	if !q.Enqueue(wasmEventItem{Event: "media.added", MediaID: "m1", LibraryID: lib.ID, OccurredAt: time.Now().UTC()}) {
+		t.Fatal("expected enqueue to succeed")
+	}
+	stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := q.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	diagA, okA := host.Diagnostics("addon-a")
+	if !okA || diagA.TotalCalls != 1 || diagA.ErrorCalls != 1 {
+		t.Fatalf("addon-a expected 1 timed-out failure, got %+v (ok=%v)", diagA, okA)
+	}
+	if !addonBDeadlineOK.Load() {
+		t.Fatal("addon-b did not receive a fresh non-expired per-subscriber deadline")
+	}
+	diagB, okB := host.Diagnostics("addon-b")
+	if !okB || diagB.TotalCalls != 1 || diagB.ErrorCalls != 0 {
+		t.Fatalf("addon-b should succeed with its own timeout budget, got %+v (ok=%v)", diagB, okB)
 	}
 }

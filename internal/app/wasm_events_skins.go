@@ -59,13 +59,12 @@ type wasmEventCatalog interface {
 // and fixed worker pool so callers never block and shutdown drains pending work
 // within the caller's deadline.
 type wasmEventQueue struct {
-	dispatch       func(ctx context.Context, item wasmEventItem)
-	subscribers    wasmEventSubscriberChecker
-	logger         *slog.Logger
-	perCallTimeout time.Duration
-	workers        int
-	ch             chan wasmEventItem
-	dropped        atomic.Uint64
+	dispatch    func(ctx context.Context, item wasmEventItem)
+	subscribers wasmEventSubscriberChecker
+	logger      *slog.Logger
+	workers     int
+	ch          chan wasmEventItem
+	dropped     atomic.Uint64
 
 	mu            sync.Mutex
 	started       bool
@@ -88,13 +87,12 @@ func newWASMEventQueue(dispatcher *wasmEventDispatcher, logger *slog.Logger) *wa
 			dispatcher.DispatchEventAt(ctx, item.Event, item.OccurredAt, item.MediaID, item.LibraryID, item.ProfileID, item.Payload)
 		}
 	}
-	return newWASMEventQueueWithDispatch(defaultWASMEventQueueCap, defaultWASMEventWorkers, defaultWASMEventCallTimeout, subs, dispatch, logger)
+	return newWASMEventQueueWithDispatch(defaultWASMEventQueueCap, defaultWASMEventWorkers, subs, dispatch, logger)
 }
 
 func newWASMEventQueueWithDispatch(
 	capacity int,
 	workers int,
-	perCallTimeout time.Duration,
 	subs wasmEventSubscriberChecker,
 	dispatch func(ctx context.Context, item wasmEventItem),
 	logger *slog.Logger,
@@ -105,19 +103,15 @@ func newWASMEventQueueWithDispatch(
 	if workers <= 0 {
 		workers = defaultWASMEventWorkers
 	}
-	if perCallTimeout <= 0 {
-		perCallTimeout = defaultWASMEventCallTimeout
-	}
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &wasmEventQueue{
-		dispatch:       dispatch,
-		subscribers:    subs,
-		logger:         logger,
-		perCallTimeout: perCallTimeout,
-		workers:        workers,
-		ch:             make(chan wasmEventItem, capacity),
+		dispatch:    dispatch,
+		subscribers: subs,
+		logger:      logger,
+		workers:     workers,
+		ch:          make(chan wasmEventItem, capacity),
 	}
 }
 
@@ -142,9 +136,7 @@ func (q *wasmEventQueue) Start(ctx context.Context) {
 				if q.dispatch == nil {
 					continue
 				}
-				callCtx, callCancel := context.WithTimeout(baseCtx, q.perCallTimeout)
-				q.dispatch(callCtx, item)
-				callCancel()
+				q.dispatch(baseCtx, item)
 			}
 		}()
 	}
@@ -648,6 +640,7 @@ func (s *wasmOutboxEventSource) pollPlayback(ctx context.Context) error {
 						Event:      "playback.started",
 						MediaID:    string(snap.media.ID),
 						LibraryID:  snap.media.LibraryID,
+						ProfileID:  string(snap.row.ProfileID),
 						OccurredAt: now,
 						Payload: map[string]any{
 							"sessionID":   string(snap.row.SessionID),
@@ -682,6 +675,7 @@ func (s *wasmOutboxEventSource) pollPlayback(ctx context.Context) error {
 					Event:      "playback.stopped",
 					MediaID:    string(snap.media.ID),
 					LibraryID:  snap.media.LibraryID,
+					ProfileID:  string(snap.row.ProfileID),
 					OccurredAt: now,
 					Payload: map[string]any{
 						"sessionID":   string(snap.row.SessionID),

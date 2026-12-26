@@ -722,3 +722,72 @@ func TestHealthProfileDynamicWASMScorerAndCustomMetadata(t *testing.T) {
 		t.Fatalf("expected Searchable=true and AutoIdentify=true for dynamic WASM provider+scorer, got %+v", profile)
 	}
 }
+
+func TestCustomMetadataCorrectionReplacesExternalIDForSubsequentSearch(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Replace ID Lib", false, "wasm-replace", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: lib.ID, Class: store.MediaClassVideo, Path: "/lib/replace.mkv", Title: "Replace",
+		ContentFingerprint: "fp-replace-tmdb", SizeBytes: 256, Container: "mkv", Codec: "h264",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddMediaExternalID(ctx, media.ID, "imdb", "tt1111111"); err != nil {
+		t.Fatal(err)
+	}
+	custom := &fakeCustomMetadataSource{
+		providers: map[string]bool{"wasm-replace": true},
+		fetchDoc: identify.ExternalMetadataDocument{
+			ExternalID:  "10",
+			Title:       "First Match",
+			Year:        2020,
+			ExternalIDs: map[string]string{"tmdb": "10", "tvdb": "100"},
+		},
+	}
+	svc := identify.NewService(&recordingEngine{}, nil, st)
+	svc.SetCustomMetadataSource(custom)
+	svc.SetExternalIDStore(st)
+	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
+
+	if _, err := svc.ApplyFixMatchRequestReceipt(ctx, identify.FixMatchRequest{
+		RequestID:   "req-replace-1",
+		MediaID:     media.ID,
+		PluginID:    "wasm-replace",
+		ScraperID:   identify.DefaultCustomMetadataScraperID,
+		CandidateID: "bfscheme:tmdb:10",
+		Filter:      filter,
+	}); err != nil {
+		t.Fatalf("first ApplyFixMatch: %v", err)
+	}
+
+	custom.fetchDoc = identify.ExternalMetadataDocument{
+		ExternalID:  "20",
+		Title:       "Corrected Match",
+		Year:        2024,
+		ExternalIDs: map[string]string{"tmdb": "20"},
+	}
+	if _, err := svc.ApplyFixMatchRequestReceipt(ctx, identify.FixMatchRequest{
+		RequestID:   "req-replace-2",
+		MediaID:     media.ID,
+		PluginID:    "wasm-replace",
+		ScraperID:   identify.DefaultCustomMetadataScraperID,
+		CandidateID: "bfscheme:tmdb:20",
+		Filter:      filter,
+	}); err != nil {
+		t.Fatalf("second ApplyFixMatch: %v", err)
+	}
+
+	if _, err := svc.SearchYear(ctx, "wasm-replace", identify.DefaultCustomMetadataScraperID, "Corrected", media.ID, 2024); err != nil {
+		t.Fatalf("SearchYear: %v", err)
+	}
+	last := custom.searchCalls[len(custom.searchCalls)-1]
+	if last.externalIDs["tmdb"] != "20" || last.externalIDs["tvdb"] != "" || last.externalIDs["imdb"] != "tt1111111" {
+		t.Fatalf("subsequent SearchYear externalIDs = %+v, want tmdb=20 no tvdb imdb=tt1111111", last.externalIDs)
+	}
+}

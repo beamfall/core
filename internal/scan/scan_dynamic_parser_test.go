@@ -21,11 +21,13 @@ func (p dynamicTitleParser) Parse(path string, _ ParseProbe) (ParsedMedia, bool)
 }
 
 type fallbackDirParser struct {
-	calls   int
-	handled bool
+	calls       int
+	singleCalls int
+	handled     bool
 }
 
 func (p *fallbackDirParser) Parse(path string, _ ParseProbe) (ParsedMedia, bool) {
+	p.singleCalls++
 	return ParsedMedia{
 		Title: "fallback:" + filepath.Base(path),
 		Class: "audio",
@@ -143,5 +145,39 @@ func TestDynamicDirectoryParserFallbackWhenUnhandled(t *testing.T) {
 	}
 	if len(items) != 2 {
 		t.Fatalf("expected 2 standalone items on handled=false fallback, got %d (%+v)", len(items), items)
+	}
+}
+
+func TestDynamicDirectoryParserSkipsSingleFileParseOnBatchHit(t *testing.T) {
+	t.Cleanup(func() { SetDynamicParserLookup(nil) })
+
+	ctx := context.Background()
+	st := storetest.Open(t)
+	root := t.TempDir()
+	writeScanFile(t, root, "album/track1.mp3", []byte("t1-bytes"))
+	writeScanFile(t, root, "album/track2.mp3", []byte("t2-bytes"))
+	writeScanFile(t, root, "album/track3.mp3", []byte("t3-bytes"))
+
+	pluginID := "wasm-dir-batch"
+	lib, err := st.CreateLibrary(ctx, "Batch Dir Lib", false, pluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dp := &fallbackDirParser{handled: true}
+	SetDynamicParserLookup(func(pid string, _ store.LibraryID) (FilenameParser, bool) {
+		if pid == pluginID {
+			return dp, true
+		}
+		return nil, false
+	})
+
+	if _, err := Scan(ctx, st, nil, nil, nil, nil, nil, Request{LibraryID: lib.ID, Root: root}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if dp.calls != 1 {
+		t.Fatalf("ParseDirectory calls = %d, want 1", dp.calls)
+	}
+	if dp.singleCalls != 0 {
+		t.Fatalf("single-file Parse calls = %d, want 0 when ParseDirectory handled the folder", dp.singleCalls)
 	}
 }

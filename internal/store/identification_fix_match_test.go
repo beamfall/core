@@ -322,3 +322,112 @@ func TestCommitFixMatchEnforces1024ChangeBound(t *testing.T) {
 		t.Fatalf("outbox changed on refused 1025 commit: before=%d mid=%d after=%d, err=%v", len(outboxBefore), len(outboxMid), len(outboxAfter), err)
 	}
 }
+
+func TestIdentificationReconcilesOwnedExternalIDsAndPreservesUnrelated(t *testing.T) {
+	ctx := t.Context()
+	st, media := seededSharedMedia(t)
+	defer func() { _ = st.Close() }()
+	filter := LibraryFilter{AllLibraries: true, Revealed: true}
+
+	// Pre-existing unrelated identifiers (never owned by identification commits).
+	if err := st.AddMediaExternalID(ctx, media.ID, "imdb", "tt9999999"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddMediaExternalID(ctx, media.ID, "feed-guid", "opaque-guid-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	title1 := "Match One"
+	if _, err := st.CommitFixMatch(ctx, media.ID, FixMatchCommit{
+		IdentificationCommit: IdentificationCommit{
+			RequestID:  "ext-reconcile-1",
+			Metadata:   MediaMetadata{Title: &title1},
+			Provenance: MediaMetadataProvenance{PluginID: "wasm-meta", ScraperID: "custom", CandidateID: "bfscheme:tmdb:10"},
+			ExternalIDs: []MediaExternalID{
+				{Scheme: "tmdb", Value: "10"},
+				{Scheme: "tvdb", Value: "100"},
+				{Scheme: "imdb", Value: "tt9999999"}, // already present -> stays unowned
+			},
+		},
+		Filter: filter,
+	}); err != nil {
+		t.Fatalf("first CommitFixMatch: %v", err)
+	}
+
+	// Refresh with same IDs keeps ownership intact.
+	if _, err := st.CommitMediaIdentification(ctx, media.ID, IdentificationCommit{
+		RequestID:  "ext-reconcile-refresh",
+		Metadata:   MediaMetadata{Title: &title1},
+		Provenance: MediaMetadataProvenance{PluginID: "wasm-meta", ScraperID: "custom", CandidateID: "bfscheme:tmdb:10"},
+		ExternalIDs: []MediaExternalID{
+			{Scheme: "tmdb", Value: "10"},
+			{Scheme: "tvdb", Value: "100"},
+		},
+	}); err != nil {
+		t.Fatalf("refresh CommitMediaIdentification: %v", err)
+	}
+
+	// Correcting match to tmdb=20 (dropping tvdb and omitting imdb) removes tmdb=10 and tvdb=100,
+	// attaches tmdb=20, and preserves pre-existing unrelated imdb and feed-guid.
+	title2 := "Match Two"
+	if _, err := st.CommitFixMatch(ctx, media.ID, FixMatchCommit{
+		IdentificationCommit: IdentificationCommit{
+			RequestID:  "ext-reconcile-2",
+			Metadata:   MediaMetadata{Title: &title2},
+			Provenance: MediaMetadataProvenance{PluginID: "wasm-meta", ScraperID: "custom", CandidateID: "bfscheme:tmdb:20"},
+			ExternalIDs: []MediaExternalID{
+				{Scheme: "tmdb", Value: "20"},
+			},
+		},
+		Filter: filter,
+	}); err != nil {
+		t.Fatalf("second CommitFixMatch: %v", err)
+	}
+
+	got, err := st.MediaExternalIDs(ctx, media.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []MediaExternalID{
+		{Scheme: "feed-guid", Value: "opaque-guid-1"},
+		{Scheme: "imdb", Value: "tt9999999"},
+		{Scheme: "tmdb", Value: "20"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("MediaExternalIDs = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("MediaExternalIDs[%d] = %+v, want %+v (all=%+v)", i, got[i], want[i], got)
+		}
+	}
+
+	// Switching to a built-in scraper with no external IDs removes tmdb=20 and preserves unrelated IDs.
+	title3 := "Match Builtin"
+	if _, err := st.CommitFixMatch(ctx, media.ID, FixMatchCommit{
+		IdentificationCommit: IdentificationCommit{
+			RequestID:  "ext-reconcile-3",
+			Metadata:   MediaMetadata{Title: &title3},
+			Provenance: MediaMetadataProvenance{PluginID: "builtin", ScraperID: "lookup", CandidateID: "cand-3"},
+		},
+		Filter: filter,
+	}); err != nil {
+		t.Fatalf("third CommitFixMatch: %v", err)
+	}
+	gotAfter, err := st.MediaExternalIDs(ctx, media.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAfter := []MediaExternalID{
+		{Scheme: "feed-guid", Value: "opaque-guid-1"},
+		{Scheme: "imdb", Value: "tt9999999"},
+	}
+	if len(gotAfter) != len(wantAfter) {
+		t.Fatalf("MediaExternalIDs after builtin = %+v, want %+v", gotAfter, wantAfter)
+	}
+	for i := range wantAfter {
+		if gotAfter[i] != wantAfter[i] {
+			t.Fatalf("MediaExternalIDs after builtin[%d] = %+v, want %+v", i, gotAfter[i], wantAfter[i])
+		}
+	}
+}

@@ -283,19 +283,15 @@ func (s *scanWalkState) parseFilename(path string, probe ParseProbe) (ParsedMedi
 }
 
 func (s *scanWalkState) parseFilenameOnly(path string, probe ParseProbe) (ParsedMedia, bool, bool) {
-	legacy, legacyOK := s.parser.Parse(path, probe)
-	contextual, hasContext := s.parser.(ContextFilenameParser)
-	_, hasDirParser := s.parser.(DirectoryFilenameParser)
-	if !hasContext && !hasDirParser {
-		return legacy, legacyOK, false
-	}
-	parseContext := s.directoryContext(path)
 	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil {
 		return decision.parsed[path], decision.accepted[path], false
 	}
+	legacy, legacyOK := s.parser.Parse(path, probe)
+	contextual, hasContext := s.parser.(ContextFilenameParser)
 	if !hasContext {
 		return legacy, legacyOK, false
 	}
+	parseContext := s.directoryContext(path)
 	parsed, parsedOK := contextual.ParseWithContext(path, probe, parseContext)
 	refused := parseContext.DirectoryMediaFileCount == DirectoryMediaFileCountMultiple && legacyOK && !parsedOK
 	if refused {

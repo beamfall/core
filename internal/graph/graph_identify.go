@@ -660,17 +660,20 @@ func (h *Handler) fixMatchCandidates(ctx context.Context, scope auth.Scope, req 
 		}
 		parsed.Year = *year
 	}
+	var libraryID store.LibraryID
 	if mediaID != "" {
-		if _, err := h.fixMatchMedia(ctx, scope, store.MediaID(mediaID)); err != nil {
+		media, err := h.fixMatchMedia(ctx, scope, store.MediaID(mediaID))
+		if err != nil {
 			return nil, err
 		}
+		libraryID = media.LibraryID
 	}
 	ctx = wasmrt.WithProfileID(ctx, string(scope.ProfileID))
 	candidates, err := h.identify.SearchYear(ctx, pluginID, scraperID, query, store.MediaID(mediaID), parsed.Year)
 	if err != nil {
 		return nil, err
 	}
-	return h.scoreFixMatchCandidates(pluginID, scraperID, parsed, candidates), nil
+	return h.scoreFixMatchCandidates(ctx, libraryID, pluginID, scraperID, parsed, candidates), nil
 }
 
 func (h *Handler) fixMatchChildren(ctx context.Context, scope auth.Scope, req request) ([]scrape.ChildRow, error) {
@@ -731,10 +734,10 @@ func fixMatchChildError(err error) error {
 // reason. The tie rule mirrors identify.bestCandidate's fail-closed posture: a
 // top score shared by two or more candidates is "ambiguous", so the Console
 // never presents a coin-flip as a confident answer.
-func (h *Handler) scoreFixMatchCandidates(pluginID, scraperID string, parsed identify.ParsedMedia, candidates []identify.Candidate) []FixMatchCandidateInfo {
+func (h *Handler) scoreFixMatchCandidates(ctx context.Context, libraryID store.LibraryID, pluginID, scraperID string, parsed identify.ParsedMedia, candidates []identify.Candidate) []FixMatchCandidateInfo {
 	decisions := make([]identify.MatchDecision, len(candidates))
 	for i, candidate := range candidates {
-		decisions[i] = h.identify.ScoreMatch(pluginID, candidate, parsed)
+		decisions[i] = h.identify.ScoreMatchWithLibrary(ctx, libraryID, pluginID, candidate, parsed)
 	}
 	order := make([]int, len(candidates))
 	for i := range order {

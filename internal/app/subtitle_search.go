@@ -92,6 +92,9 @@ func (a subtitleSearchAdapter) Search(ctx context.Context, q mediahttp.SubtitleS
 func (a subtitleSearchAdapter) Download(ctx context.Context, provider, fileID string) ([]byte, error) {
 	body, err := a.service.Download(ctx, provider, fileID)
 	if errors.Is(err, subtitlesearch.ErrDisabled) {
+		if !a.service.Enabled() {
+			return nil, mediahttp.ErrSubtitleSearchDisabled
+		}
 		return nil, mediahttp.ErrSubtitleSearchUnknownProvider
 	}
 	if err != nil {
@@ -102,6 +105,8 @@ func (a subtitleSearchAdapter) Download(ctx context.Context, provider, fileID st
 
 func subtitleSearchError(err error) error {
 	switch {
+	case errors.Is(err, subtitlesearch.ErrDisabled):
+		return mediahttp.ErrSubtitleSearchDisabled
 	case errors.Is(err, subtitlesearch.ErrNoKey):
 		return mediahttp.ErrSubtitleSearchNoKey
 	case errors.Is(err, subtitlesearch.ErrNotSubtitle):
