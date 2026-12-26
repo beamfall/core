@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Focused tests for script/parity-gap-tickets.py (CORE-2613). No store access."""
+import fcntl
 import importlib.util
+import os
 import pathlib
+import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = pathlib.Path(__file__).resolve().parent / "parity-gap-tickets.py"
 spec = importlib.util.spec_from_file_location("parity_gap_tickets", SCRIPT)
@@ -92,6 +96,50 @@ class ParseTest(unittest.TestCase):
 
 
 class RecordTest(unittest.TestCase):
+    def test_concurrent_intake_edit_survives_gap_ticket_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "features.yaml"
+            path.write_text(REGISTRY)
+            gaps = path.with_name("gaps")
+            gaps.write_text(GAPS)
+            newer = REGISTRY + "  - id: new-feature\n"
+
+            def interrupted(*args):
+                path.write_text(newer)
+                return "CORE-1234"
+
+            with mock.patch.object(pgt, "REGISTRY", path), mock.patch.object(
+                pgt, "ensure_ticket", side_effect=interrupted
+            ), self.assertRaisesRegex(RuntimeError, "registry changed"):
+                pgt.main(["--apply", "--gaps-file", str(gaps)])
+            self.assertEqual(path.read_text(), newer)
+
+            # A retry reads the new snapshot and holds the same directory lock as intake.
+            original = pathlib.Path.replace
+
+            def verify_lock(staged, target):
+                fd = os.open(target.parent, os.O_RDONLY)
+                try:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(fd)
+                return original(staged, target)
+
+            with mock.patch.object(pgt, "REGISTRY", path), mock.patch.object(
+                pgt, "ensure_ticket", return_value="CORE-1234"
+            ), mock.patch.object(pathlib.Path, "replace", verify_lock):
+                self.assertEqual(pgt.main(["--apply", "--gaps-file", str(gaps)]), 0)
+            self.assertIn("id: new-feature", path.read_text())
+            self.assertIn("web: CORE-1234", path.read_text())
+
+    def test_record_commented_metadata(self):
+        text = REGISTRY.replace("windows]", "windows] # targets").replace(
+            "id: ab-loupe", "id: ab-loupe # note")
+        self.assertEqual(pgt.registry_targets(text), pgt.registry_targets(REGISTRY))
+        updated = pgt.record_tickets(text, {"ab-loupe": {"web": "CORE-1234"}}, pgt.registry_targets(text))
+        self.assertIn("web: CORE-1234", updated)
+
     def test_blocks_are_placed_and_merged(self):
         targets = pgt.registry_targets(REGISTRY)
         got = pgt.record_tickets(REGISTRY, {
