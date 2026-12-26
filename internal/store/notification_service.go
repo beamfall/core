@@ -178,8 +178,9 @@ func (s *Store) ServiceNotificationSender(ctx context.Context, digest [32]byte) 
 		return SendNotificationRequest{}, err
 	}
 	var g NotificationService
-	err := s.catalogR.QueryRowContext(ctx, `SELECT id,name,profile_id,device_id,event_type FROM notification_service
- WHERE credential_hash=? AND status='approved' AND expires_ms>?`, digest[:], time.Now().UnixMilli()).Scan(&g.ID, &g.Name, &g.ProfileID, &g.DeviceID, &g.EventType)
+	var expires int64
+	err := s.catalogR.QueryRowContext(ctx, `SELECT id,name,profile_id,device_id,event_type,expires_ms FROM notification_service
+ WHERE credential_hash=? AND status='approved' AND expires_ms>?`, digest[:], time.Now().UnixMilli()).Scan(&g.ID, &g.Name, &g.ProfileID, &g.DeviceID, &g.EventType, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SendNotificationRequest{}, ErrNotificationGrant
 	}
@@ -188,6 +189,7 @@ func (s *Store) ServiceNotificationSender(ctx context.Context, digest [32]byte) 
 	}
 	return SendNotificationRequest{
 		Source: "service:" + g.ID, SourceName: g.Name, ProfileID: g.ProfileID, DeviceID: g.DeviceID, EventType: g.EventType,
+		AuthorizationExpiresAt: time.UnixMilli(expires),
 		BeforeSend: func(ctx context.Context, tx *sql.Tx) error {
 			var active bool
 			err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_service WHERE id=? AND status='approved' AND expires_ms>?)`, g.ID, time.Now().UnixMilli()).Scan(&active)
