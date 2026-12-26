@@ -3,6 +3,7 @@
 package testbinary
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,16 +31,17 @@ if [ "$4" = fail ]; then exit 1; fi
 		t.Fatal("built eagerly")
 	}
 	for range 2 {
-		path := filepath.Join(t.TempDir(), "worker")
+		copyDir := t.TempDir()
+		path := filepath.Join(copyDir, "worker")
 		b.Copy(t, path)
-		if data, err := os.ReadFile(path); err != nil || string(data) != "built\n" {
+		if data, err := fs.ReadFile(os.DirFS(copyDir), "worker"); err != nil || string(data) != "built\n" {
 			t.Fatalf("private copy: %q, %v", data, err)
 		}
 		if err := os.Truncate(path, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if data, err := os.ReadFile(calls); err != nil || string(data) != "call\n" {
+	if data, err := fs.ReadFile(os.DirFS(dir), "calls"); err != nil || string(data) != "call\n" {
 		t.Fatalf("calls: %q, %v", data, err)
 	}
 	b.Close()
