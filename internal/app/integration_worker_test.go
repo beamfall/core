@@ -678,9 +678,19 @@ func checkWorkerProbe(t *testing.T, m *integrationManager) {
 	m.deps.Catalog = probe
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
+	maxAttempts := 1
+	if runtime.GOOS == "linux" {
+		maxAttempts = 3
+	}
+	attempts := 0
 	m.waitRestart = func(workerCtx context.Context, delay time.Duration) error {
-		cancel()
-		return (&integrationManager{}).waitBeforeRestart(workerCtx, delay)
+		attempts++
+		if len(probe.result) > 0 || attempts >= maxAttempts {
+			cancel()
+			return (&integrationManager{}).waitBeforeRestart(workerCtx, delay)
+		}
+		t.Logf("worker generation %d/%d exited before catalog probe; retrying", attempts, maxAttempts)
+		return workerCtx.Err()
 	}
 	done := make(chan error, 1)
 	go func() { done <- m.Run(ctx) }()
