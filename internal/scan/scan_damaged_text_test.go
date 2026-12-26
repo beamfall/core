@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 type artistProber struct {
 	mu      sync.Mutex
 	artists map[string]string
+	album   string
 	probes  map[string]int
 }
 
@@ -34,7 +36,11 @@ func (p *artistProber) Probe(_ context.Context, path string) (ffmpeg.Probe, erro
 	if !ok {
 		return ffmpeg.Probe{}, errors.New("unreadable")
 	}
-	return ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 60, Tags: map[string]string{"artist": artist, "title": "Title by " + artist}}, nil
+	tags := map[string]string{"artist": artist, "title": "Title by " + artist}
+	if p.album != "" {
+		tags["album"] = p.album
+	}
+	return ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 60, Tags: tags}, nil
 }
 
 // TestRescanRepairsDamagedTagText: a rescan reads an unchanged file's tags
@@ -146,7 +152,7 @@ func TestRescanRepairsDamagedTagText(t *testing.T) {
 	wantProbes("settled", map[string]int{})
 }
 
-// albumParser makes each folder one multi-part item titled by its album tag.
+// albumParser makes each folder one multi-part item titled by its artist tag.
 type albumParser struct{}
 
 func (albumParser) Parse(path string, probe ParseProbe) (ParsedMedia, bool) {
@@ -410,18 +416,34 @@ func TestRescanRepairsDamagedTextPerRoot(t *testing.T) {
 	}
 }
 
-// TestRescanKeepsPartsWhenOneProbeFails: a repair scan that can probe only one
-// part keeps the group whole, and the title is repaired from the first part.
-func TestRescanKeepsPartsWhenOneProbeFails(t *testing.T) {
+// Repairs and later fast scans keep the original group. Only a successful
+// read of the primary part's tags can replace its stored title.
+func TestRescanKeepsTaggedParts(t *testing.T) {
 	const bad, good = "Udo J\uFFFDrgens", "Udo Jürgens"
-	for _, failing := range []string{"1.mp3", "2.mp3"} {
-		t.Run(failing, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, folder, secondArtist, album, want string
+		failing                                 string
+		removeFirst, repairBeforeRemoval        bool
+	}{
+		{name: "first probe fails", folder: "album", secondArtist: good, failing: "1.mp3", want: bad},
+		{name: "second probe fails", folder: "album", secondArtist: good, failing: "2.mp3", want: good},
+		{name: "different tags", folder: "album", secondArtist: bad, want: good},
+		{name: "missing first", folder: "album", secondArtist: good, removeFirst: true, repairBeforeRemoval: true, want: good},
+		{name: "missing first with artist", folder: "album", secondArtist: good, removeFirst: true, want: good},
+		{name: "missing first without artist", folder: "album", removeFirst: true, want: bad},
+		{name: "matching folder both parts", folder: good, secondArtist: good, want: good},
+		{name: "matching folder missing first", folder: good, secondArtist: good, removeFirst: true, want: good},
+		{name: "matching album without artist", folder: good, album: good, removeFirst: true, want: bad},
+		{name: "matching album and artist", folder: good, album: good, secondArtist: good, removeFirst: true, want: good},
+		{name: "matching folder without artist", folder: good, removeFirst: true, want: bad},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			root := t.TempDir()
 			prober := &artistProber{artists: map[string]string{}, probes: map[string]int{}}
 			names := []string{"1.mp3", "2.mp3"}
 			for _, name := range names {
-				writeScanFile(t, root, filepath.Join("album", name), []byte(name))
+				writeScanFile(t, root, filepath.Join(tc.folder, name), []byte(name))
 				prober.artists[name] = bad
 			}
 			st := storetest.Open(t)
@@ -435,7 +457,7 @@ func TestRescanKeepsPartsWhenOneProbeFails(t *testing.T) {
 				t.Helper()
 				clear(prober.probes)
 				result, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.albums": albumParser{}}, nil, nil, Request{LibraryID: library.ID, Root: root})
-				if err != nil || len(result.Files) != 2 {
+				if err != nil || len(result.Files) != len(names) {
 					t.Fatalf("%s: scan = %+v, err = %v", step, result, err)
 				}
 				if id == "" {
@@ -455,23 +477,41 @@ func TestRescanKeepsPartsWhenOneProbeFails(t *testing.T) {
 						present++
 					}
 				}
-				if media.Title != title || present != 2 {
-					t.Errorf("%s: title = %q with %d present parts, want %q with 2", step, media.Title, present, title)
+				if media.Title != title || present != len(names) {
+					t.Errorf("%s: title = %q with %d present parts, want %q with %d", step, media.Title, present, title, len(names))
 				}
 			}
 			scan("damaged", bad)
-			for _, name := range names {
-				prober.artists[name] = good
+			prober.artists["1.mp3"] = good
+			prober.artists["2.mp3"] = tc.secondArtist
+			prober.album = tc.album
+			if tc.failing != "" {
+				delete(prober.artists, tc.failing)
 			}
-			delete(prober.artists, failing)
-			title := good
-			if failing == "1.mp3" {
-				title = bad
+			if tc.removeFirst {
+				if tc.repairBeforeRemoval {
+					scan("repair", good)
+				}
+				if err := os.Remove(filepath.Join(root, tc.folder, "1.mp3")); err != nil {
+					t.Fatal(err)
+				}
+				names = names[1:]
 			}
-			scan("partial", title)
-			prober.artists[failing] = good
-			scan("retried", good)
-			scan("settled", good)
+			scan("rescan", tc.want)
+			if !tc.repairBeforeRemoval && prober.probes[names[0]] == 0 {
+				t.Fatal("primary part was not probed")
+			}
+			want := tc.want
+			if tc.failing != "" {
+				prober.artists[tc.failing] = good
+				want = good
+				scan("retried", want)
+			}
+			if tc.repairBeforeRemoval {
+				// Removing the first part also invalidates its timeline.
+				scan("refresh timeline", want)
+			}
+			scan("settled", want)
 			if len(prober.probes) != 0 {
 				t.Errorf("settled probes = %v, want none", prober.probes)
 			}

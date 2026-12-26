@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -248,6 +249,33 @@ func (s *scanWalkState) applyParsedMetadata(imported *store.ImportMediaFile, pat
 	}
 }
 
+// Keep the stored title when the repair probe lost the tag that named the
+// group. If a tag matches the fallback, change it on a private copy and ask
+// the parser whether the title follows it. An unrelated album can also
+// match the directory name.
+func (s *scanWalkState) partTitleIsFallback(path string, probe ParseProbe, parsed ParsedMedia) bool {
+	title := parsedMediaTitle(s.parser, path, probe, parsed.Title)
+	untagged := probe
+	untagged.Tags = nil
+	fallback, ok := s.parser.Parse(path, untagged)
+	if !ok || parsedMediaTitle(s.parser, path, untagged, fallback.Title) != title {
+		return false
+	}
+	probe.Tags = maps.Clone(probe.Tags)
+	changed := false
+	for key, value := range probe.Tags {
+		if strings.TrimSpace(value) == title {
+			probe.Tags[key] = value + " (tag)"
+			changed = true
+		}
+	}
+	if !changed {
+		return true
+	}
+	alternate, ok := s.parser.Parse(path, probe)
+	return !ok || parsedMediaTitle(s.parser, path, probe, alternate.Title) == title
+}
+
 func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	path := task.path
 	stored := task.stored
@@ -339,6 +367,9 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// extractor outcomes (CORE-3029).
 	standalone := s.importsStandalone(imported)
 	if !standalone && s.isParsedPart(parsed, parsedOK) {
+		if task.damagedText && authoritative && s.parserReadsTags && !stored.FromCopy {
+			imported.KeepParsedTitle = s.partTitleIsFallback(path, parseProbe, parsed)
+		}
 		unchangedOf := stored.MediaID
 		if stored.FromCopy {
 			unchangedOf = ""

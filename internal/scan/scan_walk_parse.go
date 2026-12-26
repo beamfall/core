@@ -529,21 +529,18 @@ func appendParsedStructuralMediaFields(fields []store.MediaField, parsed ParsedM
 	return fields
 }
 
-// unprobedSibling reports whether a part's title differs from the pending
-// group's only because one of them was parsed without its tags. When a repair
-// scan probes a group's files and one probe fails, unchanged parts of one
-// Media stay together, or the split would mark some missing (CORE-5044).
-func (s *scanWalkState) unprobedSibling(parsed ParsedMedia, refresh store.ParserFieldRefresh, unchangedOf store.MediaID) bool {
+// A repair can read different titles from unchanged parts, even when both
+// probes succeed. Splitting an existing group would mark earlier parts missing.
+func (s *scanWalkState) unchangedSibling(parsed ParsedMedia, unchangedOf store.MediaID) bool {
 	last := s.pendingParts[len(s.pendingParts)-1]
 	return unchangedOf != "" && last.unchangedOf == unchangedOf &&
-		last.parsed.PartGroup == parsed.PartGroup && last.parsed.Class == parsed.Class &&
-		last.refresh.Authoritative != refresh.Authoritative
+		last.parsed.PartGroup == parsed.PartGroup && last.parsed.Class == parsed.Class
 }
 
 func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool, unchangedOf store.MediaID) error {
 	key := s.parsedPartKey(parsed)
 	if len(s.pendingParts) > 0 && s.pendingParts[len(s.pendingParts)-1].key != key &&
-		!s.unprobedSibling(parsed, refresh, unchangedOf) {
+		!s.unchangedSibling(parsed, unchangedOf) {
 		if err := s.flushPendingParts(); err != nil {
 			return err
 		}
