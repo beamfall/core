@@ -28,6 +28,7 @@ package conductor
 import (
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/store"
@@ -568,6 +569,32 @@ type PartyRequest struct {
 	Item     store.MediaID
 	Position time.Duration
 	Paused   bool
+}
+
+// PendingPartyNotification checks ephemeral invitation or request state just
+// before a provider send. A restart dissolves all parties, including their work.
+func (r *Registry) PendingPartyNotification(kind store.NotificationKind, ref string, recipient store.ProfileID) bool {
+	id, request, hasRequest := strings.Cut(ref, ":")
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	g := r.groups[id]
+	if g == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.posture != PostureWatchParty {
+		return false
+	}
+	switch kind {
+	case store.NotificationWatchPartyInvite:
+		_, invited := g.invites[recipient]
+		return !hasRequest && invited
+	case store.NotificationWatchPartyRequest:
+		_, pending := g.requests[request]
+		return pending && request != "" && recipient == g.hostProfile
+	}
+	return false
 }
 
 // AddRequest records req as pending with the party's host and returns the
