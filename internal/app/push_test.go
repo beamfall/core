@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/conductor"
 	"github.com/beamfall/core/internal/push"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -124,7 +125,7 @@ func TestDeviceMessageDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := newNotificationPool()
+	pool := newNotificationPool(nil)
 	if err := pool.dispatch(ctx, st, dispatcher, slog.Default()); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestDeviceMessageWorkerCancellation(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			notificationDeliveryWorker(st, d, slog.Default())(ctx)
+			notificationDeliveryWorker(st, d, nil, slog.Default())(ctx)
 		}()
 		cancel()
 		select {
@@ -180,7 +181,7 @@ func TestDeviceMessageBoundedParallelDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pool := newNotificationPool()
+	pool := newNotificationPool(nil)
 	defer func() { cancel(); pool.workers.Wait() }()
 	enqueue := func(i int) {
 		t.Helper()
@@ -230,5 +231,93 @@ func TestDeviceMessageBoundedParallelDelivery(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("workers did not stop")
+	}
+}
+
+func TestPartyNotificationRetryChecksLiveRecipient(t *testing.T) {
+	for _, change := range []string{"invited", "ended", "accepted", "restarted", "wrong-invitee", "pending", "decided", "replaced", "wrong-host"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			st := storetest.Open(t)
+			parties := conductor.NewRegistry()
+			const recipient = "profile-default"
+			const host = "host-session"
+			const member = "member-session"
+			hostProfile := store.ProfileID(recipient)
+			if change == "wrong-host" {
+				hostProfile = "another"
+			}
+			party := parties.FormParty(hostProfile, host, "media", false)
+			ref, kind := party.ID, store.NotificationWatchPartyInvite
+			invitee := store.ProfileID(recipient)
+			if change == "wrong-invitee" {
+				invitee = "other"
+			}
+			if err := parties.Invite(ref, host, invitee); err != nil {
+				t.Fatal(err)
+			}
+			accept := func() {
+				if err := parties.Accept(party.ID, invitee, conductor.Member{SessionID: member}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			add := func(id string) {
+				if _, err := parties.AddRequest(party.ID, conductor.PartyRequest{ID: id, From: member}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch change {
+			case "pending", "decided", "replaced", "wrong-host":
+				accept()
+				add("first")
+				kind = store.NotificationWatchPartyRequest
+				ref += ":first"
+
+			}
+			if err := st.UpsertDevicePushToken(ctx, store.DevicePushToken{ProfileID: recipient, DeviceID: "device-mac", Platform: "apns", Token: "mac"}); err != nil {
+				t.Fatal(err)
+			}
+			n := store.Notification{ID: rand.Text(), RecipientProfileID: recipient, Kind: kind, Ref: ref, Title: "Party"}
+			if err := st.CreateNotification(ctx, n); err != nil {
+				t.Fatal(err)
+			}
+			d, ok, err := st.NextNotificationDelivery(ctx, time.Now())
+			if err != nil || !ok || d.ID != n.ID {
+				t.Fatalf("missing initial lease: %v %v", ok, err)
+			}
+			if err := st.FinishNotificationDelivery(ctx, d, false, time.Now().Add(-time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "ended":
+				if _, err := parties.EndParty(party.ID, host); err != nil {
+					t.Fatal(err)
+				}
+			case "accepted":
+				accept()
+			case "restarted":
+				parties = conductor.NewRegistry()
+			case "decided":
+				if _, err := parties.TakeRequest(party.ID, host, "first"); err != nil {
+					t.Fatal(err)
+				}
+			case "replaced":
+				add("second")
+			}
+			recorder := make(pushRecorder, 1)
+			dispatcher := push.NewDispatcher(map[push.PushPlatform]push.Backend{push.PlatformAPNs: recorder})
+			pool := newNotificationPool(parties)
+			if err := pool.dispatch(ctx, st, dispatcher, slog.Default()); err != nil {
+				t.Fatal(err)
+			}
+			pool.workers.Wait()
+			want := change == "invited" || change == "pending"
+			if (len(recorder) == 1) != want {
+				t.Fatalf("deliveries=%d want push=%t", len(recorder), want)
+			}
+			if _, ok, err := st.NextNotificationDelivery(ctx, time.Now().Add(time.Hour)); err != nil || ok {
+				t.Fatal("retained party work", err)
+			}
+		})
 	}
 }

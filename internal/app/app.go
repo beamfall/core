@@ -2182,7 +2182,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		liveTune:               liveTune,
 		feedPreviews:           previewer,
 		webhook:                webhookManager,
-		notificationDelivery:   notificationDeliveryWorker(st, pushDispatcher, logger),
+		notificationDelivery:   notificationDeliveryWorker(st, pushDispatcher, conductorRegistry, logger),
 		watchlistArrivals:      watchlistArrivalPass(graphHandler, st, pushDispatcher, logger),
 		scrobble:               scrobbleDispatcher,
 		integration:            integrationMgr,

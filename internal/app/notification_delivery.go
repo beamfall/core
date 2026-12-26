@@ -6,13 +6,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/beamfall/core/internal/conductor"
 	"github.com/beamfall/core/internal/push"
 	"github.com/beamfall/core/internal/store"
 )
 
 // notificationDeliveryWorker is owned and joined by the server jobs context.
 // Retention runs even when the operator disables push.
-func notificationDeliveryWorker(st *store.Store, dispatcher *push.Dispatcher, logger *slog.Logger) func(context.Context) {
+func notificationDeliveryWorker(st *store.Store, dispatcher *push.Dispatcher, parties *conductor.Registry, logger *slog.Logger) func(context.Context) {
 	return func(ctx context.Context) {
 		// Retention and provider timeouts must not starve each other.
 		if !dispatcher.Configured() {
@@ -25,7 +26,7 @@ func notificationDeliveryWorker(st *store.Store, dispatcher *push.Dispatcher, lo
 			runNotificationRetention(ctx, st, logger)
 		}()
 		defer func() { <-done }()
-		pool := newNotificationPool()
+		pool := newNotificationPool(parties)
 		defer pool.workers.Wait()
 		tick := time.NewTicker(2 * time.Second)
 		defer tick.Stop()
@@ -63,12 +64,13 @@ const notificationConcurrency = 8
 // Sharing slots across ticks lets newly queued work start while a slow
 // request from an earlier drain is still waiting for its provider.
 type notificationPool struct {
+	parties *conductor.Registry
 	workers sync.WaitGroup
 	slots   chan struct{}
 }
 
-func newNotificationPool() *notificationPool {
-	return &notificationPool{slots: make(chan struct{}, notificationConcurrency)}
+func newNotificationPool(parties *conductor.Registry) *notificationPool {
+	return &notificationPool{parties: parties, slots: make(chan struct{}, notificationConcurrency)}
 }
 
 func (p *notificationPool) dispatch(ctx context.Context, st *store.Store, dispatcher *push.Dispatcher, logger *slog.Logger) error {
@@ -90,9 +92,15 @@ func (p *notificationPool) dispatch(ctx context.Context, st *store.Store, dispat
 		}
 		p.workers.Go(func() {
 			defer func() { <-p.slots }()
-			sendCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-			sendErr := dispatcher.SendTo(sendCtx, push.PushPlatform(d.Platform), d.Token, push.Payload{Type: string(d.Kind), EventID: d.ID})
-			cancel()
+			// A party may end between attempts. Retire obsolete work without
+			// sending the opaque wake-up or exposing a party reference.
+			var sendErr error
+			party := d.Kind == store.NotificationWatchPartyInvite || d.Kind == store.NotificationWatchPartyRequest
+			if !party || (p.parties != nil && p.parties.PendingPartyNotification(d.Kind, d.Ref, d.Recipient)) {
+				sendCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+				sendErr = dispatcher.SendTo(sendCtx, push.PushPlatform(d.Platform), d.Token, push.Payload{Type: string(d.Kind), EventID: d.ID})
+				cancel()
+			}
 			if sendErr != nil && ctx.Err() == nil {
 				// Provider errors can contain tokens or subscription URLs.
 				logger.Warn("notification delivery failed", "event", d.ID)

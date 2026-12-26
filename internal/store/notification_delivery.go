@@ -13,6 +13,8 @@ type NotificationDelivery struct {
 	Kind            NotificationKind
 	DeviceID        DeviceID
 	Platform, Token string
+	Ref             string
+	Recipient       ProfileID
 	attempt         int
 }
 
@@ -61,7 +63,7 @@ func (s *Store) claimNotificationDelivery(ctx context.Context, now time.Time) (N
 	defer release()
 	// A new session, token refresh, grant revocation, read or preference change
 	// may have overtaken the original write. Recheck inside the lease.
-	err = tx.QueryRowContext(ctx, `SELECT n.kind,t.platform,t.token,w.attempt
+	err = tx.QueryRowContext(ctx, `SELECT n.kind,n.ref,n.recipient_profile_id,t.platform,t.token,w.attempt
         FROM notification_push_work w
         JOIN notification n ON n.id=w.notification_id
         JOIN device_push_token t ON t.device_id=w.device_id AND t.profile_id=n.recipient_profile_id
@@ -71,10 +73,10 @@ func (s *Store) claimNotificationDelivery(ctx context.Context, now time.Time) (N
           AND n.read_at_ms IS NULL AND (n.expires_at_ms IS NULL OR n.expires_at_ms>?)
           AND (n.target_device_id='' OR n.target_device_id=w.device_id)
           AND EXISTS (SELECT 1 FROM auth_session a WHERE a.device_id=w.device_id AND a.profile_id=n.recipient_profile_id
-                 AND COALESCE(a.kind,'enrolled')='enrolled' AND (a.expires_at_ms IS NULL OR a.expires_at_ms>?))
+                 AND COALESCE(a.kind,'enrolled')='enrolled' AND a.expires_at_ms>?)
           AND NOT EXISTS (SELECT 1 FROM notification_preference p WHERE p.profile_id=n.recipient_profile_id
               AND p.kind=n.kind AND (p.inbox=0 OR p.push=0))`,
-		d.ID, d.DeviceID, now.UnixMilli(), maxNotificationAttempts, now.UnixMilli(), now.UnixMilli()).Scan(&d.Kind, &d.Platform, &d.Token, &d.attempt)
+		d.ID, d.DeviceID, now.UnixMilli(), maxNotificationAttempts, now.UnixMilli(), now.UnixMilli()).Scan(&d.Kind, &d.Ref, &d.Recipient, &d.Platform, &d.Token, &d.attempt)
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM notification_push_work WHERE notification_id=? AND device_id=? AND due_ms<=?`, d.ID, d.DeviceID, now.UnixMilli()); err != nil {
 			return d, false, err

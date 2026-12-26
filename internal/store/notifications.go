@@ -80,6 +80,7 @@ type Notification struct {
 	CreatedAt          time.Time
 	ReadAt             time.Time
 	MediaCount         int
+	SenderKind         string `json:"-"`
 }
 
 // CreateNotification inserts one inbox notification for a recipient Profile. It
@@ -228,7 +229,7 @@ func (s *Store) ListNotifications(ctx context.Context, recipient ProfileID, filt
 	}
 	args = append(args, limit)
 	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms, media_count
+		SELECT `+notificationColumns+`
 		FROM notification
 		WHERE `+where+`
 		ORDER BY created_at_ms DESC, id DESC
@@ -269,7 +270,7 @@ func (s *Store) NotificationByID(ctx context.Context, id string, recipient Profi
 	}
 	args = append(args, id)
 	n, err := scanNotification(s.catalogR.QueryRowContext(ctx, `
-		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms, media_count
+		SELECT `+notificationColumns+`
 		FROM notification
 		WHERE `+where+` AND id = ?`, args...))
 	if err != nil {
@@ -425,12 +426,16 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+// Only the trusted source class is needed for localized attribution.
+const notificationColumns = `id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms, media_count,
+    substr(sender, 1, instr(sender, ':') - 1)`
+
 func scanNotification(row rowScanner) (Notification, error) {
 	var n Notification
 	var recipient, kind, libraryID string
 	var createdMS int64
 	var readMS sql.NullInt64
-	if err := row.Scan(&n.ID, &recipient, &kind, &n.Title, &n.Body, &libraryID, &n.Ref, &createdMS, &readMS, &n.MediaCount); err != nil {
+	if err := row.Scan(&n.ID, &recipient, &kind, &n.Title, &n.Body, &libraryID, &n.Ref, &createdMS, &readMS, &n.MediaCount, &n.SenderKind); err != nil {
 		return Notification{}, err
 	}
 	n.RecipientProfileID = ProfileID(recipient)

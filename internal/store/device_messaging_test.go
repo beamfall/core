@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -30,7 +32,7 @@ func TestDeviceMessageAudience(t *testing.T) {
 		filter := LibraryFilter{InboxDeviceID: device}
 		want := device == "device-mac"
 		got, ok, err := st.NotificationByID(ctx, id, req.ProfileID, filter)
-		if err != nil || ok != want || ok && (got.Kind != NotificationEvent || got.Ref != "room.ready" || got.Body != "Start soon") {
+		if err != nil || ok != want || ok && (got.Kind != NotificationEvent || got.Ref != "room.ready" || got.Body != "Start soon" || got.SenderKind != "device" || strings.HasPrefix(got.Title, "Device · ") || !strings.HasSuffix(got.Title, " · Meet here")) {
 			t.Fatalf("%q detail=%+v err=%v", device, got, err)
 		}
 		count, err := st.UnreadNotificationCount(ctx, req.ProfileID, filter)
@@ -166,7 +168,7 @@ func TestDeviceMessageRetryLifecycle(t *testing.T) {
 }
 
 func TestDeviceMessageRefreshesDestinationBeforeRetry(t *testing.T) {
-	for _, change := range []string{"revoked", "switched", "read", "expired", "refreshed"} {
+	for _, change := range []string{"revoked", "switched", "read", "expired", "missing-expiry", "refreshed"} {
 		t.Run(change, func(t *testing.T) {
 			st := openSeeded(t)
 			ctx := t.Context()
@@ -190,6 +192,18 @@ func TestDeviceMessageRefreshesDestinationBeforeRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch change {
+			case "missing-expiry":
+				if _, err = st.catalogW.ExecContext(ctx, "UPDATE auth_session SET expires_at_ms=NULL WHERE device_id=?", req.DeviceID); err != nil {
+					t.Fatal(err)
+				}
+				targets, err := st.NotificationTargets(ctx, req.ProfileID)
+				if err != nil || slices.ContainsFunc(targets, func(target NotificationTarget) bool { return target.ID == req.DeviceID }) {
+					t.Fatalf("missing session expiry admitted: %v, %v", targets, err)
+				}
+				req.IdempotencyKey = "new-destination"
+				if _, err := st.SendNotification(ctx, req); err == nil {
+					t.Fatal("sent to a session with no expiry")
+				}
 			case "revoked":
 				err = st.RevokeDevice(ctx, req.DeviceID)
 			case "switched":

@@ -43,7 +43,7 @@ const receivingDevices = `
     JOIN profile p ON p.id=a.profile_id AND p.disabled=0
     WHERE a.profile_id = ? AND d.revoked = 0 AND d.player_profile_id IS NULL
       AND COALESCE(a.kind, 'enrolled') = 'enrolled'
-      AND (a.expires_at_ms IS NULL OR a.expires_at_ms > ?)`
+      AND a.expires_at_ms > ?`
 
 func (s *Store) NotificationTargets(ctx context.Context, profile ProfileID) ([]NotificationTarget, error) {
 	s.mu.RLock()
@@ -80,12 +80,12 @@ func (r SendNotificationRequest) sender(ctx context.Context, tx *sql.Tx, now int
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ValidationError("sender unavailable")
 		}
-		return "Device · " + name, err
+		return name, err
 	}
 	if grant, ok := strings.CutPrefix(r.Source, "service:"); !ok || grant == "" || r.BeforeSend == nil || strings.TrimSpace(r.SourceName) == "" {
 		return "", ValidationError("invalid sender")
 	}
-	return "Service · " + r.SourceName, r.BeforeSend(ctx, tx)
+	return r.SourceName, r.BeforeSend(ctx, tx)
 }
 
 // SendNotification commits one inbox entry and its per-device work together.
