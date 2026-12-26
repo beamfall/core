@@ -122,6 +122,11 @@ func TestWalkScanTreeDescendDirRejectsSymlinkSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = dirRoot.Close() }()
+	rootInfo, err := dirRoot.Stat(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := &heldRoot{Root: dirRoot, path: root, real: root, info: rootInfo}
 
 	var visited []string
 	w := &symlinkWalk{
@@ -137,7 +142,7 @@ func TestWalkScanTreeDescendDirRejectsSymlinkSwap(t *testing.T) {
 		followExternal: false,
 		seen:           map[dirIdentity]bool{},
 	}
-	if err := w.descendDir(dirRoot, swapped, "shows", fs.FileInfoToDirEntry(info)); err != nil {
+	if err := w.descendDir(held, swapped, "shows", fs.FileInfoToDirEntry(info)); err != nil {
 		t.Fatalf("descendDir returned error: %v", err)
 	}
 	for _, p := range visited {
@@ -238,4 +243,65 @@ func TestOpenRegularScanFileInRootRejectsEscapedParentSymlink(t *testing.T) {
 		t.Fatalf("expected approved external file to open: %v", err)
 	}
 	_ = f.Close()
+}
+
+// A walk goes on in the folder that another drive puts at its root meanwhile,
+// and not in one that a link put there leads to.
+func TestWalkScanTreeReopensItsRootOnlyInPlace(t *testing.T) {
+	write := func(name string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(name), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		link bool
+		want []string
+	}{
+		"another folder": {want: []string{"1.mp4", "sub/new.mp4"}},
+		"a link":         {link: true, want: []string{"1.mp4"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, other := filepath.Join(base, "parent", "root"), filepath.Join(base, "other")
+			write(filepath.Join(root, "1.mp4"))
+			write(filepath.Join(root, "sub", "old.mp4"))
+			write(filepath.Join(other, "root", "sub", "new.mp4"))
+			var files []string
+			refused := false
+			err = walkScanTree(root, func(path string, entry fs.DirEntry, err error) error {
+				if err != nil {
+					refused = true
+					return nil
+				}
+				if entry.IsDir() {
+					return nil
+				}
+				if _, err := entry.Info(); err != nil {
+					return err
+				}
+				rel, _ := filepath.Rel(root, path)
+				files = append(files, filepath.ToSlash(rel))
+				if rel != "1.mp4" {
+					return nil
+				}
+				if err := os.Rename(filepath.Dir(root), filepath.Join(base, "away")); err != nil {
+					return err
+				}
+				if tc.link {
+					return os.Symlink(other, filepath.Dir(root))
+				}
+				return os.Rename(other, filepath.Dir(root))
+			})
+			if err != nil || !slices.Equal(files, tc.want) || refused != tc.link {
+				t.Fatalf("files = %v, refused %v, err %v; want %v, refused %v", files, refused, err, tc.want, tc.link)
+			}
+		})
+	}
 }

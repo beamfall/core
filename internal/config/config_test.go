@@ -13,6 +13,32 @@ import (
 	"time"
 )
 
+func TestOfflinePackStorageLimits(t *testing.T) {
+	env := map[string]string{}
+	load := func() (Config, error) {
+		return Load([]string{"--data-dir", t.TempDir()}, func(key string) (string, bool) {
+			value, ok := env[key]
+			return value, ok
+		})
+	}
+	cfg, err := load()
+	if err != nil || cfg.OfflinePackGlobalBytes != 0 || cfg.OfflinePackProfileBytes != 0 || cfg.OfflinePackDeviceBytes != 0 || cfg.OfflinePackMinFreeBytes != 0 {
+		t.Fatalf("offline pack defaults must be unlimited: %v", err)
+	}
+	env["BEAMFALL_OFFLINE_PACK_GLOBAL_BYTES"] = "1000"
+	env["BEAMFALL_OFFLINE_PACK_PROFILE_BYTES"] = "200"
+	env["BEAMFALL_OFFLINE_PACK_DEVICE_BYTES"] = "0"
+	env["BEAMFALL_OFFLINE_PACK_MIN_FREE_BYTES"] = "10"
+	cfg, err = load()
+	if err != nil || cfg.OfflinePackGlobalBytes != 1000 || cfg.OfflinePackProfileBytes != 200 || cfg.OfflinePackDeviceBytes != 0 || cfg.OfflinePackMinFreeBytes != 10 {
+		t.Fatalf("offline pack configuration mismatch: %v", err)
+	}
+	env["BEAMFALL_OFFLINE_PACK_DEVICE_BYTES"] = "-1"
+	if _, err := load(); err == nil {
+		t.Fatal("negative device quota accepted")
+	}
+}
+
 func TestLoadCreatesStreamTokenKeyFile0600(t *testing.T) {
 	dataDir := t.TempDir()
 

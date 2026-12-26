@@ -253,6 +253,9 @@ func TestBackupRestoreDrillDetectsRowChecksumCorruption(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := verifyMigratedFixture(ctx, fixtureDatabases(restored), expected, nil); err != nil {
+		t.Fatalf("clean restore before corrupting migration: %v", err)
+	}
 	corrupting := corruptingCatalogMigrationFS(t,
 		"9999_test_only_corrupting_row_update.sql",
 		"UPDATE library SET title = title || '-corrupted' WHERE id = (SELECT id FROM library ORDER BY id LIMIT 1);\n",
@@ -418,6 +421,15 @@ func verifyHistoricalFixture(ctx context.Context, restoreDir string, encryptedID
 					return nil, nil, fmt.Errorf("%s expected owner migration: %w", key, err)
 				}
 				expected.Tables[key] = migrated
+			}
+			if key == "catalog.pairing_code" && expected.Tables[key].Rows != 0 {
+				// Opening the Store hashes plaintext pairing codes. Hash the old
+				// rows with only that change.
+				hashed, err := fixtureHashedPairingCodes(ctx, db, names)
+				if err != nil {
+					return nil, nil, fmt.Errorf("%s expected hashed codes: %w", key, err)
+				}
+				expected.Tables[key] = hashed
 			}
 		}
 	}
@@ -1160,6 +1172,7 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"subscription_seed_folder.state":      "pending",
 		"item_report.category":                "video",
 		"item_report.status":                  "open",
+		"pairing_code.code":                   hashPairingCode("fixture"),
 	}[table+"."+column]; ok {
 		return value
 	}
@@ -1354,6 +1367,29 @@ func fixtureTableChecksum(ctx context.Context, db *sql.DB, table, selected strin
 		return fixtureTableExpectation{}, err
 	}
 	return fixtureRowsChecksum(rows)
+}
+
+// fixtureHashedPairingCodes returns the checksum pairing_code has once its one
+// plaintext code is replaced by its domain-separated SHA-256. The digest is computed here, not
+// with the Store's own helper, so a change to that helper fails the drill.
+func fixtureHashedPairingCodes(ctx context.Context, db *sql.DB, columns []fixtureSelectedColumn) (fixtureTableExpectation, error) {
+	var count int
+	var code string
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(code) FROM pairing_code`).Scan(&count, &code); err != nil {
+		return fixtureTableExpectation{}, err
+	}
+	if count != 1 {
+		return fixtureTableExpectation{}, fmt.Errorf("corpus holds %d pairing codes, want 1: hashing may reorder rows", count)
+	}
+	digest := sha256.Sum256([]byte("beamfall:pairing-code:v1:" + code))
+	selected := make([]string, len(columns))
+	for index, column := range columns {
+		selected[index] = quoteFixtureIdentifier(column.name)
+		if column.name == "code" {
+			selected[index] = "'" + hex.EncodeToString(digest[:]) + "'"
+		}
+	}
+	return fixtureTableChecksum(ctx, db, "pairing_code", strings.Join(selected, ", "), []string{"code"})
 }
 
 func fixtureRowsChecksum(rows *sql.Rows) (fixtureTableExpectation, error) {
@@ -1582,7 +1618,7 @@ func TestNarrowAdditiveFixtureMigrationChecksDerivedRows(t *testing.T) {
 }
 
 // Preserve the historical full-row expectation. Verify it against the original
-// snapshot first, then prove the only changes before boot are the session reset.
+// snapshot first, then verify the session reset and pack generation bump.
 // Continue to compare all columns across any subsequent migrations.
 func verifyFixtureSessionReset(t *testing.T, ctx context.Context, opener SnapshotOpener, restoreDir, envelope string, expected fixtureExpectations) {
 	t.Helper()
@@ -1626,5 +1662,35 @@ func verifyFixtureSessionReset(t *testing.T, ctx context.Context, opener Snapsho
 	}
 	updated, err := fixtureTableChecksum(ctx, fresh, "auth_session", "*", columns)
 	must(err)
+	expected.Tables[key] = updated
+	verifyFixturePackReset(t, ctx, old, fresh, expected)
+}
+
+func verifyFixturePackReset(t *testing.T, ctx context.Context, old, fresh *sql.DB, expected fixtureExpectations) {
+	t.Helper()
+	const key = "catalog.offline_pack"
+	want, ok := expected.Tables[key]
+	if !ok {
+		return
+	}
+	columns, err := tableColumnNames(ctx, old, "offline_pack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := fixtureTableChecksum(ctx, old, "offline_pack", "*", columns)
+	if err != nil || original != want {
+		t.Fatalf("original offline_pack checksum: got %v, want %v: %v", original, want, err)
+	}
+	if !slices.Contains(columns, "rev_backup") {
+		return
+	}
+	rows, err := expectedRestoredPackRows(ctx, old, fresh, columns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := fixtureRowsChecksum(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
 	expected.Tables[key] = updated
 }

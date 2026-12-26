@@ -303,8 +303,8 @@ func TestFirstPartyImporterFactoriesReachRealLocalParsers(t *testing.T) {
 						scrobbles++
 					}
 				}
-				if collections != 1 || scrobbles != 2 {
-					t.Fatalf("navidrome items = %#v, want 1 collection + 2 scrobbles", items)
+				if collections != 1 || scrobbles != 1 {
+					t.Fatalf("navidrome items = %#v, want 1 collection + 1 scrobble", items)
 				}
 			},
 		},
@@ -322,7 +322,7 @@ func TestFirstPartyImporterFactoriesReachRealLocalParsers(t *testing.T) {
 				if !member.Present || member.Name != "Fixture Playlist" || member.Position != 0 {
 					t.Fatalf("local m3u membership = %#v", member)
 				}
-				if len(items[0].ExternalIDs) != 1 || items[0].ExternalIDs[0].Scheme != "musicbrainz-recording" || items[0].ExternalIDs[0].Value != "recording-1" {
+				if len(items[0].ExternalIDs) != 1 || items[0].ExternalIDs[0].Scheme != "musicbrainz-recording" || items[0].ExternalIDs[0].Value != "33333333-3333-4333-8333-333333333333" {
 					t.Fatalf("local m3u external IDs = %#v", items[0].ExternalIDs)
 				}
 			},
@@ -430,14 +430,14 @@ func TestFirstPartyNavidromeImporterForwardsCategorySelections(t *testing.T) {
 			name:           "watch state only",
 			selected:       []string{migrate.CategoryWatchState},
 			wantCategories: []string{migrate.CategoryWatchState},
-			wantScrobbles:  2,
+			wantScrobbles:  1,
 		},
 		{
 			name:            "both",
 			selected:        []string{migrate.CategoryCollections, migrate.CategoryWatchState},
 			wantCategories:  []string{migrate.CategoryCollections, migrate.CategoryWatchState},
 			wantCollections: 1,
-			wantScrobbles:   2,
+			wantScrobbles:   1,
 		},
 		{name: "empty", selected: []string{}, wantCategories: []string{}},
 		{name: "nil", selected: nil, wantCategories: []string{}},
@@ -530,13 +530,18 @@ func TestFirstPartyScrobbleFactoriesUseInjectedDoer(t *testing.T) {
 			if adapter.Service() != tc.service || len(adapter.IdentitySchemes()) == 0 || len(adapter.DeclaredEndpoints()) != 1 || adapter.DeclaredEndpoints()[0] != baseURL {
 				t.Fatalf("adapter metadata = service %q schemes %v endpoints %v", adapter.Service(), adapter.IdentitySchemes(), adapter.DeclaredEndpoints())
 			}
+			identity := "1"
+			if tc.service == music.ServiceListenBrainz {
+				identity = "33333333-3333-4333-8333-333333333333"
+			}
 			err = adapter.Submit(t.Context(), scrobble.Scrobble{
 				Event: scrobble.WatchedEvent{
 					Class:     adapter.Class(),
 					Title:     "Fixture",
+					Music:     scrobble.MusicMetadata{Artist: "Fixture Artist"},
 					WatchedAt: time.Unix(1_700_000_000, 0).UTC(),
 				},
-				Identity: scrobble.ExternalID{Scheme: adapter.IdentitySchemes()[0], Value: "1"},
+				Identity: scrobble.ExternalID{Scheme: adapter.IdentitySchemes()[0], Value: identity},
 				Secret:   "profile-token",
 			})
 			if !errors.Is(err, errInertScrobbleDoer) {
@@ -592,12 +597,12 @@ func id3v23Fixture() []byte {
 	addFrame("TIT2", "Fixture Track")
 	addFrame("TPE1", "Fixture Artist")
 	addFrame("TALB", "Fixture Album")
-	addFrame("TXXX", "MusicBrainz Track Id\x00recording-1")
+	addFrame("TXXX", "MusicBrainz Track Id\x0033333333-3333-4333-8333-333333333333")
 	bodySize := len(body)
-	if bodySize < 0 || bodySize > math.MaxUint8 {
-		panic("fixture tag body too large for one-byte ID3 size")
+	if bodySize < 0 || bodySize >= 1<<14 {
+		panic("fixture tag body too large for two-byte ID3 size")
 	}
-	header := []byte{'I', 'D', '3', 3, 0, 0, 0, 0, 0, byte(bodySize)}
+	header := []byte{'I', 'D', '3', 3, 0, 0, 0, 0, byte(bodySize >> 7), byte(bodySize & 0x7f)}
 	return append(header, body...)
 }
 

@@ -554,7 +554,8 @@ func (s *Store) ExpireOfflinePacks(ctx context.Context, now time.Time) (int, err
 	return int(n), nil
 }
 
-// TerminalOfflinePackIDs selects the requested expired or revoked packs.
+// TerminalOfflinePackIDs selects the requested packs whose files are owed
+// removal: expired or revoked ones, and ones a revocation generation retired.
 // The cleanup caller supplies directory names so old catalog history never
 // has to be streamed just to reclaim bytes that still exist on disk.
 func (s *Store) TerminalOfflinePackIDs(ctx context.Context, ids []OfflinePackID) ([]OfflinePackID, error) {
@@ -572,7 +573,8 @@ func (s *Store) TerminalOfflinePackIDs(ctx context.Context, ids []OfflinePackID)
 	}
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT id FROM offline_pack WHERE id IN (SELECT value FROM json_each(?))
-		  AND state IN (?, ?)
+		  AND (state IN (?, ?) OR rev_grant > 1 OR rev_enrollment > 1 OR rev_profile > 1
+		       OR rev_library_policy > 1 OR rev_backup > 1)
 	`, string(encoded), OfflinePackExpired, OfflinePackRevoked)
 	if err != nil {
 		return nil, err

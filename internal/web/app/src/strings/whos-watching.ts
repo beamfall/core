@@ -14,6 +14,8 @@ export const whosWatchingStrings = {
     whosWatchingPinLead: "Enter this profile's PIN to continue.",
     whosWatchingPinWrong: "That PIN didn't work. Try again or ask the owner for help.",
     whosWatchingPinThrottled: "Too many tries. Wait a moment, then try again.",
+    whosWatchingPinGuessLimit:
+      "Too many wrong tries. Try again later, within a day at most, or ask the owner to set a new PIN.",
     whosWatchingContinue: "Continue",
     whosWatchingBack: "Choose another profile",
     avatarHeading: "Avatar",
@@ -71,6 +73,8 @@ export const whosWatchingStrings = {
     whosWatchingPinWrong:
       "Ce code PIN n'a pas fonctionné. Réessayez ou demandez de l’aide au propriétaire.",
     whosWatchingPinThrottled: "Trop d'essais. Patientez un instant, puis réessayez.",
+    whosWatchingPinGuessLimit:
+      "Trop d’essais incorrects. Réessayez plus tard, d’ici un jour au plus, ou demandez au propriétaire de définir un nouveau code PIN.",
     whosWatchingContinue: "Continuer",
     whosWatchingBack: "Choisir un autre profil",
     avatarHeading: "Avatar",
@@ -128,6 +132,8 @@ export const whosWatchingStrings = {
     whosWatchingPinWrong:
       "Diese PIN hat nicht funktioniert. Versuchen Sie es erneut oder bitten Sie den Besitzer um Hilfe.",
     whosWatchingPinThrottled: "Zu viele Versuche. Warte einen Moment und versuch es dann erneut.",
+    whosWatchingPinGuessLimit:
+      "Zu viele falsche Versuche. Versuch es später erneut, spätestens in einem Tag, oder bitte den Eigentümer, eine neue PIN festzulegen.",
     whosWatchingContinue: "Weiter",
     whosWatchingBack: "Anderes Profil wählen",
     avatarHeading: "Avatar",
@@ -185,6 +191,8 @@ export const whosWatchingStrings = {
     whosWatchingPinWrong:
       "Ese PIN no ha funcionado. Inténtalo de nuevo o pide ayuda al propietario.",
     whosWatchingPinThrottled: "Demasiados intentos. Espera un momento y vuelve a intentarlo.",
+    whosWatchingPinGuessLimit:
+      "Demasiados intentos incorrectos. Vuelve a intentarlo más tarde, en un día como máximo, o pide al propietario que establezca un PIN nuevo.",
     whosWatchingContinue: "Continuar",
     whosWatchingBack: "Elegir otro perfil",
     avatarHeading: "Avatar",
@@ -241,6 +249,8 @@ export const whosWatchingStrings = {
     whosWatchingPinLead: "Digite o PIN deste perfil para continuar.",
     whosWatchingPinWrong: "Esse PIN não funcionou. Tente novamente ou peça ajuda ao proprietário.",
     whosWatchingPinThrottled: "Muitas tentativas. Aguarde um instante e tente de novo.",
+    whosWatchingPinGuessLimit:
+      "Muitas tentativas incorretas. Tente de novo mais tarde, em até um dia, ou peça ao proprietário que defina um novo PIN.",
     whosWatchingContinue: "Continuar",
     whosWatchingBack: "Escolher outro perfil",
     avatarHeading: "Avatar",

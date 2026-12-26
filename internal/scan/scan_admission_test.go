@@ -219,7 +219,7 @@ func TestPromotedTagCopyIsHydrated(t *testing.T) {
 
 func TestLabelledVersionRecovery(t *testing.T) {
 	// feature:scan-pipeline
-	for _, mode := range []string{"failed probe", "unstable anchor", "rename"} {
+	for _, mode := range []string{"failed probe", "unstable anchor", "future anchor", "rename"} {
 		t.Run(mode, func(t *testing.T) { checkLabelledRecovery(t, mode) })
 	}
 }
@@ -262,7 +262,8 @@ func checkLabelledRecovery(t *testing.T, mode string) {
 		writeScanFile(t, root, name, []byte("retagged original"))
 	}
 	added := writeScanFile(t, root, "Light (2026) - A.mp4", []byte("new encoding"))
-	if mode == "unstable anchor" {
+	switch mode {
+	case "unstable anchor":
 		// The anchor keeps changing, so waiting does not settle it.
 		sleep := settleSleep
 		settleSleep = func(context.Context, time.Duration) error { return nil }
@@ -283,7 +284,11 @@ func checkLabelledRecovery(t *testing.T, mode string) {
 		if err := os.Chtimes(path, settled, settled); err != nil {
 			t.Fatal(err)
 		}
-	} else {
+	case "future anchor":
+		// One scan is enough: the clock is wrong, and the file is settled.
+		setFileTime(t, path, time.Now().Add(2*time.Hour))
+		stubChangeTimes(t, map[string]time.Time{filepath.Base(path): time.Now().Add(-time.Hour)})
+	default:
 		run(mode == "failed probe")
 	}
 	run(false)

@@ -243,14 +243,21 @@ func TestLocalArtworkContainerPosterLandsOnContainerEntity(t *testing.T) {
 }
 
 func TestLocalArtworkVocabularyTargetsKnownSlots(t *testing.T) {
+	wantOverlay := map[string]string{
+		"logo":      artwork.SlotLogo,
+		"clearlogo": artwork.SlotLogo,
+		"banner":    artwork.SlotBanner,
+		"clearart":  artwork.SlotClearart,
+		"discart":   artwork.SlotDisc,
+		"disc":      artwork.SlotDisc,
+	}
 	for _, row := range localArtworkVocabulary {
 		if row.Slot != "" && !artwork.ValidSlot(row.Slot) {
 			t.Fatalf("vocabulary row %+v targets unknown slot", row)
 		}
-		switch row.Name {
-		case "logo", "clearlogo", "banner", "clearart", "disc", "discart":
-			if row.Slot != "" {
-				t.Fatalf("vocabulary row %+v imports a name that has no slot yet", row)
+		if row.Scope == localArtworkFile || row.Scope == localArtworkFolder {
+			if want, ok := wantOverlay[row.Name]; ok && row.Slot != want {
+				t.Fatalf("vocabulary row %+v targets %q, want %q", row, row.Slot, want)
 			}
 		}
 	}
@@ -261,8 +268,8 @@ func TestLocalArtworkVocabularyTargetsKnownSlots(t *testing.T) {
 			t.Fatalf("unexpected local artwork format %q", ext)
 		}
 	}
-	if slots := localArtworkMediaSlots(); strings.Join(slots, ",") != "poster,backdrop,thumb" {
-		t.Fatalf("media slots = %v, want poster,backdrop,thumb", slots)
+	if slots := localArtworkMediaSlots(); strings.Join(slots, ",") != "poster,backdrop,thumb,logo,banner,clearart,disc" {
+		t.Fatalf("media slots = %v, want poster,backdrop,thumb,logo,banner,clearart,disc", slots)
 	}
 }
 

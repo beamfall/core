@@ -1,34 +1,41 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadMediaArtwork } from "@/lib/api";
+import { clearCullMarks } from "@/lib/cullMarks";
 import {
+  applyFilePlan,
+  applyParseFilenames,
   assignTag,
+  auditLibraryDiskHygiene,
   createManagedFolder,
   createTag,
-  deleteManagedPath,
   editMediaMetadata,
   fetchArtworkCandidates,
+  fetchFileManagementPolicy,
   fetchFolderMetadata,
   fetchLibraries,
   fetchMediaManagerFolderTree,
   fetchMediaManagerItems,
   fetchMediaMetadata,
+  fetchRecentBatches,
   fetchTagAssignments,
   fetchTags,
-  moveManagedMedia,
   pinArtworkCandidate,
-  previewManagedMediaMove,
-  renameManagedPath,
+  previewFilePlan,
+  previewParseFilenames,
   restoreMedia,
+  setFileManagementPolicy,
   setFolderMetadata,
   setMediaFieldLock,
   trashMedia,
+  undoBatch,
   uploadFolderArtwork,
 } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
+import { SessionContext } from "@/lib/sessionContext";
 import { commitMediaUploads, openMediaUpload, sendMediaUpload } from "../lib/mediaUpload";
 import { planMediaUploads } from "../lib/smartUploadPlanner";
 import { MediaManagerPage } from "./MediaManagerPage";
@@ -42,13 +49,10 @@ vi.mock("@/lib/graphql", () => ({
   fetchMediaManagerFolderTree: vi.fn(),
   fetchMediaManagerItems: vi.fn(),
   createManagedFolder: vi.fn(),
-  renameManagedPath: vi.fn(),
-  deleteManagedPath: vi.fn(),
   trashMedia: vi.fn(),
   restoreMedia: vi.fn(),
-  previewManagedMediaMove: vi.fn(),
-  moveManagedMedia: vi.fn(),
   fetchFolderMetadata: vi.fn(),
+  setFileManagementPolicy: vi.fn(),
   setFolderMetadata: vi.fn(),
   uploadFolderArtwork: vi.fn(),
   fetchMediaMetadata: vi.fn(),
@@ -61,6 +65,14 @@ vi.mock("@/lib/graphql", () => ({
   unassignTag: vi.fn(),
   fetchArtworkCandidates: vi.fn(),
   pinArtworkCandidate: vi.fn(),
+  fetchRecentBatches: vi.fn(),
+  auditLibraryDiskHygiene: vi.fn(),
+  fetchFileManagementPolicy: vi.fn(),
+  previewFilePlan: vi.fn(),
+  applyFilePlan: vi.fn(),
+  previewParseFilenames: vi.fn(),
+  applyParseFilenames: vi.fn(),
+  undoBatch: vi.fn(),
 }));
 
 vi.mock("../lib/mediaUpload", () => ({
@@ -78,6 +90,18 @@ vi.mock("../lib/smartUploadPlanner", async (importOriginal) => {
     planMediaUploads: vi.fn(),
   };
 });
+
+const DISK_SPEC = {
+  storageBacked: true,
+  capabilities: [
+    "manage.files.browse",
+    "manage.files.rename",
+    "manage.files.move",
+    "manage.files.organize",
+    "manage.files.trash",
+  ],
+  presets: [],
+};
 
 const SAMPLE_TREE = {
   name: "Films",
@@ -148,19 +172,90 @@ const SAMPLE_ITEMS = [
   },
 ];
 
-function renderPage() {
+const applied = {
+  batchID: "b1",
+  planHash: "reviewed",
+  kind: "rename",
+  appliedCount: 1,
+  skippedCount: 0,
+  sidecarCount: 1,
+  reversible: true,
+};
+async function confirmPlan() {
+  const apply = await screen.findByRole("button", { name: "Apply (1)" });
+  expect(applyFilePlan).not.toHaveBeenCalled();
+  fireEvent.click(apply);
+  expect(applyFilePlan).toHaveBeenCalledWith({
+    libraryID: "lib-1",
+    planHash: "reviewed",
+    excludedActionIDs: [],
+    collisionPolicy: "fail",
+  });
+}
+
+function renderPage(path = "/", session = { profileID: "p1", revealed: false }) {
   return render(
     <I18nProvider>
-      <MemoryRouter>
-        <MediaManagerPage />
-      </MemoryRouter>
+      <SessionContext.Provider value={{ session } as never}>
+        <MemoryRouter initialEntries={[path]}>
+          <MediaManagerPage />
+        </MemoryRouter>
+      </SessionContext.Provider>
     </I18nProvider>,
   );
 }
 
+const twoLibraries = () =>
+  vi
+    .mocked(fetchLibraries)
+    .mockResolvedValue([
+      { id: "lib-a", title: "Library A", roots: [], fileManagementSpec: DISK_SPEC } as never,
+      { id: "lib-b", title: "Library B", roots: [], fileManagementSpec: DISK_SPEC } as never,
+    ]);
+
+async function openLibrary(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole("combobox", { name: "Library" }));
+  await user.click(await screen.findByRole("option", { name }));
+}
+
+const manyItems = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    ...SAMPLE_ITEMS[0],
+    id: `n-${i + 1}`,
+    title: `Item ${i + 1}`,
+    filePath: `/media/films/${i + 1}.mkv`,
+    fileName: `${i + 1}.mkv`,
+  }));
+
 describe("MediaManagerPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearCullMarks();
+    vi.mocked(previewFilePlan).mockImplementation(async ({ libraryID, kind, renames, paths }) => ({
+      libraryID,
+      kind,
+      planHash: "reviewed",
+      hasConflicts: false,
+      actions: [
+        {
+          id: "act-0",
+          kind,
+          oldPath: renames?.[0].path ?? paths?.[0] ?? "",
+          newPath: "/media/films/Renamed",
+          conflict: false,
+          sidecars: ["/media/films/Solaris.en.srt"],
+        },
+      ],
+      summary: {
+        totalActions: 1,
+        moveCount: 0,
+        renameCount: 0,
+        tagWriteCount: 0,
+        sidecarCount: 1,
+        conflictCount: 0,
+      },
+    }));
+    vi.mocked(applyFilePlan).mockReset().mockResolvedValue(applied);
     vi.mocked(fetchLibraries).mockResolvedValue([
       {
         id: "lib-1",
@@ -171,6 +266,7 @@ describe("MediaManagerPage", () => {
         showOnHome: true,
         previewClips: false,
         roots: ["/media/films"],
+        fileManagementSpec: DISK_SPEC,
       } as never,
     ]);
     vi.mocked(fetchMediaManagerFolderTree).mockResolvedValue(SAMPLE_TREE);
@@ -196,6 +292,23 @@ describe("MediaManagerPage", () => {
     });
     vi.mocked(fetchTags).mockResolvedValue([]);
     vi.mocked(fetchArtworkCandidates).mockResolvedValue([]);
+    vi.mocked(fetchRecentBatches).mockResolvedValue([]);
+    vi.mocked(auditLibraryDiskHygiene).mockResolvedValue({
+      libraryID: "lib-1",
+      auditedAt: "2026-12-23T12:00:00Z",
+      tagDriftCount: 0,
+      nonStandardPathCount: 0,
+      duplicateCount: 0,
+      orphanSidecarCount: 0,
+      findings: [],
+    });
+    vi.mocked(fetchFileManagementPolicy).mockResolvedValue({
+      libraryID: "lib-1",
+      tagWritebackMode: "off",
+      defaultCollisionPolicy: "fail",
+      pruneEmptyDirs: true,
+      coupleSidecars: true,
+    });
     vi.mocked(fetchFolderMetadata).mockResolvedValue({
       libraryID: "lib-1",
       path: "/media/films/Inbox",
@@ -352,6 +465,7 @@ describe("MediaManagerPage", () => {
     expect(screen.queryByText("Could not load more items. Try again.")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    await confirmPlan();
     await waitFor(() =>
       expect(fetchMediaManagerItems).toHaveBeenLastCalledWith(
         expect.objectContaining({ offset: 0, limit: 125 }),
@@ -381,6 +495,7 @@ describe("MediaManagerPage", () => {
     vi.mocked(fetchMediaManagerItems).mockClear();
 
     fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    await confirmPlan();
     await waitFor(() => expect(fetchMediaManagerItems).toHaveBeenCalledTimes(2));
     expect(fetchMediaManagerItems).toHaveBeenNthCalledWith(
       1,
@@ -421,8 +536,8 @@ describe("MediaManagerPage", () => {
 
   it("keeps the folders of the library on screen when an earlier library answers late", async () => {
     vi.mocked(fetchLibraries).mockResolvedValue([
-      { id: "lib-a", title: "Library A", roots: [] } as never,
-      { id: "lib-b", title: "Library B", roots: [] } as never,
+      { id: "lib-a", title: "Library A", roots: [], fileManagementSpec: DISK_SPEC } as never,
+      { id: "lib-b", title: "Library B", roots: [], fileManagementSpec: DISK_SPEC } as never,
     ]);
     const treeOf = (name: string) => ({
       ...SAMPLE_TREE,
@@ -451,10 +566,10 @@ describe("MediaManagerPage", () => {
 
   it("stays in the folder opened while a rename was saving", async () => {
     let finishRename = () => {};
-    vi.mocked(renameManagedPath).mockImplementation(
+    vi.mocked(applyFilePlan).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          finishRename = () => resolve({ path: "/media/films/Renamed" } as never);
+          finishRename = () => resolve(applied);
         }),
     );
     renderPage();
@@ -462,6 +577,13 @@ describe("MediaManagerPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rename folder Inbox" }));
     fireEvent.change(screen.getByDisplayValue("Inbox"), { target: { value: "Renamed" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    expect(previewFilePlan).toHaveBeenCalledWith({
+      libraryID: "lib-1",
+      kind: "rename",
+      renames: [{ path: "/media/films/Inbox", name: "Renamed" }],
+      collisionPolicy: "fail",
+    });
+    await confirmPlan();
     fireEvent.click(screen.getByRole("button", { name: "Archive" }));
     fireEvent.click(screen.getByRole("button", { name: "Rename folder Archive" }));
     vi.mocked(fetchMediaManagerItems).mockClear();
@@ -475,10 +597,10 @@ describe("MediaManagerPage", () => {
 
   it("keeps a rename form opened for another file while the first one saved", async () => {
     let finishRename = () => {};
-    vi.mocked(renameManagedPath).mockImplementation(
+    vi.mocked(applyFilePlan).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          finishRename = () => resolve({ path: "/media/films/A.mkv" } as never);
+          finishRename = () => resolve(applied);
         }),
     );
     const files = ["one", "two"].map((name) => ({
@@ -492,6 +614,7 @@ describe("MediaManagerPage", () => {
     renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Rename" }))[0]);
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    await confirmPlan();
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     fireEvent.change(screen.getByDisplayValue("two.mkv"), { target: { value: "Typed" } });
     await act(async () => finishRename());
@@ -549,15 +672,16 @@ describe("MediaManagerPage", () => {
       total: 1,
     }));
     let finishTrash = () => {};
-    vi.mocked(deleteManagedPath).mockImplementation(
+    vi.mocked(applyFilePlan).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          finishTrash = () => resolve(undefined as never);
+          finishTrash = () => resolve(applied);
         }),
     );
     renderPage();
     expect(await screen.findByText("Solaris")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    await confirmPlan();
     fireEvent.click(screen.getByRole("tab", { name: /Unmatched/ }));
     expect(await screen.findByText("Stalker")).toBeInTheDocument();
     vi.mocked(fetchMediaManagerItems).mockClear();
@@ -596,7 +720,6 @@ describe("MediaManagerPage", () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
         return { items: SAMPLE_ITEMS, total: 1 };
       });
-      vi.mocked(deleteManagedPath).mockResolvedValue(undefined as never);
       const before = await row();
       fireEvent.click(before);
       fireEvent.click(await screen.findByRole("button", { name: "Save" }));
@@ -607,6 +730,7 @@ describe("MediaManagerPage", () => {
 
       vi.mocked(fetchMediaManagerItems).mockResolvedValue({ items: [], total: 0 });
       fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+      await confirmPlan();
       await screen.findByText("No items match this folder and filter.");
       fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
       expect(screen.getByRole("region", { name: "Media Manager" })).toHaveFocus();
@@ -633,49 +757,26 @@ describe("MediaManagerPage", () => {
 
     // Multi-select item and open Move Preview dialog
     await user.click(screen.getByLabelText("Select Solaris"));
-    vi.mocked(previewManagedMediaMove).mockResolvedValue({
-      sourceLibraryID: "lib-1",
+    await user.click(screen.getByRole("button", { name: "Move selected" }));
+    await user.click(await screen.findByRole("button", { name: "Preview move" }));
+    expect(
+      await screen.findByText("/media/films/Solaris.en.srt", { exact: false }),
+    ).toBeInTheDocument();
+    expect(previewFilePlan).toHaveBeenCalledWith({
+      libraryID: "lib-1",
+      kind: "move",
+      paths: [SAMPLE_ITEMS[0].filePath],
       destinationLibraryID: "lib-1",
       destinationFolder: "/media/films",
-      sidecarCount: 2,
-      hasConflicts: false,
-      items: [
-        {
-          sourcePath: "/media/films/Inbox/Solaris (1972).mkv",
-          destinationPath: "/media/films/Solaris (1972).mkv",
-          kind: "file",
-          mediaID: "m-1",
-          conflict: false,
-        },
-        {
-          sourcePath: "/media/films/Inbox/Solaris (1972).en.srt",
-          destinationPath: "/media/films/Solaris (1972).en.srt",
-          kind: "sidecar",
-          mediaID: "m-1",
-          conflict: false,
-        },
-      ],
+      collisionPolicy: "fail",
     });
-    vi.mocked(moveManagedMedia).mockResolvedValue({
-      movedCount: 2,
-      sidecarCount: 1,
-      items: [],
-    });
-
-    await user.click(screen.getByRole("button", { name: "Move selected" }));
-    expect(
-      (await screen.findByText("1 companion sidecars included").catch(() => null)) ??
-        (await screen.findByText("2 companion sidecars included")),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Move files" }));
-    await waitFor(() =>
-      expect(moveManagedMedia).toHaveBeenCalledWith(
-        expect.objectContaining({
-          sourceLibraryID: "lib-1",
-          paths: ["/media/films/Inbox/Solaris (1972).mkv"],
-        }),
-      ),
-    );
+    vi.mocked(fetchRecentBatches).mockResolvedValueOnce([
+      { batchID: "b1", kind: "move", affected: 1, reversible: true, createdAt: "" },
+    ]);
+    vi.mocked(undoBatch).mockResolvedValueOnce({ batchID: "b1", kind: "move", affected: 1 });
+    await confirmPlan();
+    await user.click(await screen.findByRole("button", { name: "Undo move batch b1" }));
+    expect(undoBatch).toHaveBeenCalledWith("b1");
 
     // Open Smart Uploader and drop a movie file
     await user.click(screen.getByRole("button", { name: "Smart upload" }));
@@ -742,7 +843,6 @@ describe("MediaManagerPage", () => {
     expect(uploadFolderArtwork).toBeDefined();
     expect(setMediaFieldLock).toBeDefined();
     expect(pinArtworkCandidate).toBeDefined();
-    expect(deleteManagedPath).toBeDefined();
 
     vi.mocked(createManagedFolder).mockResolvedValue({
       path: "/media/films/NewDir",
@@ -755,21 +855,774 @@ describe("MediaManagerPage", () => {
       expect(createManagedFolder).toHaveBeenCalledWith("lib-1", "/media/films", "NewDir"),
     );
 
-    vi.mocked(renameManagedPath).mockResolvedValue({
-      path: "/media/films/Inbox/Solaris-Remastered.mkv",
-      kind: "file",
-    });
     await user.click(screen.getByRole("button", { name: "Rename" }));
     const renameInputs = screen.getAllByDisplayValue("Solaris (1972).mkv");
     await user.clear(renameInputs[0]);
     await user.type(renameInputs[0], "Solaris-Remastered.mkv");
     await user.click(screen.getByRole("button", { name: "Save name" }));
-    await waitFor(() =>
-      expect(renameManagedPath).toHaveBeenCalledWith(
-        "lib-1",
-        "/media/films/Inbox/Solaris (1972).mkv",
-        "Solaris-Remastered.mkv",
-      ),
+    expect(previewFilePlan).toHaveBeenCalledWith({
+      libraryID: "lib-1",
+      kind: "rename",
+      renames: [{ path: SAMPLE_ITEMS[0].filePath, name: "Solaris-Remastered.mkv" }],
+      collisionPolicy: "fail",
+    });
+    await confirmPlan();
+  });
+
+  it("rechecks template names in the original folder and applies only the in-place hash", async () => {
+    const oldPath = SAMPLE_ITEMS[0].filePath;
+    const plan = {
+      libraryID: "lib-1",
+      kind: "rename",
+      hasConflicts: false,
+      summary: {
+        totalActions: 1,
+        moveCount: 0,
+        renameCount: 1,
+        tagWriteCount: 0,
+        sidecarCount: 0,
+        conflictCount: 0,
+      },
+    };
+    const action = { id: "act-0", kind: "rename", oldPath, conflict: false };
+    vi.mocked(previewFilePlan)
+      .mockResolvedValueOnce({
+        ...plan,
+        planHash: "unsafe-root",
+        actions: [{ ...action, newPath: "/media/films/Solaris.mkv" }],
+      })
+      .mockResolvedValueOnce({
+        ...plan,
+        planHash: "reviewed",
+        actions: [{ ...action, newPath: "/media/films/Inbox/Solaris.mkv" }],
+      });
+    renderPage();
+    await screen.findByText("Solaris");
+    fireEvent.click(screen.getByTestId("open-template-drawer-btn"));
+    fireEvent.change(screen.getByLabelText("Template"), {
+      target: { value: "{media.year}/{media.title}" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview Plan" }));
+    await screen.findByText(/→ \/media\/films\/Inbox\/Solaris\.mkv/);
+    expect(previewFilePlan).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        kind: "rename",
+        template: "{media.title}",
+      }),
     );
+    expect(previewFilePlan).toHaveBeenNthCalledWith(2, {
+      libraryID: "lib-1",
+      kind: "rename",
+      renames: [{ path: oldPath, name: "Solaris.mkv" }],
+      collisionPolicy: "fail",
+    });
+    await confirmPlan();
+  });
+
+  it("previews selected trash as a single batch and leaves cancelled files untouched", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Select Solaris"));
+    fireEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(previewFilePlan).toHaveBeenCalledWith({
+      libraryID: "lib-1",
+      kind: "trash",
+      paths: [SAMPLE_ITEMS[0].filePath],
+      collisionPolicy: "fail",
+    });
+    expect(applyFilePlan).not.toHaveBeenCalled();
+    expect(trashMedia).not.toHaveBeenCalled();
+  });
+
+  it("enables manual and sidecar writeback separately using the library policy", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-1",
+        title: "Films",
+        roots: [],
+        fileManagementSpec: {
+          storageBacked: true,
+          capabilities: [
+            "manage.files.browse",
+            "manage.files.tags.embedded",
+            "manage.files.sidecars",
+          ],
+          tagWriteback: { supported: true },
+        },
+      } as never,
+    ]);
+    const policy = {
+      libraryID: "lib-1",
+      tagWritebackMode: "off" as const,
+      defaultCollisionPolicy: "fail" as const,
+      coupleSidecars: false,
+      pruneEmptyDirs: false,
+    };
+    vi.mocked(fetchFileManagementPolicy).mockResolvedValue(policy);
+    vi.mocked(setFileManagementPolicy)
+      .mockResolvedValueOnce({ ...policy, tagWritebackMode: "manual-only" })
+      .mockResolvedValueOnce({ ...policy, tagWritebackMode: "manual-only", coupleSidecars: true })
+      .mockResolvedValueOnce({ ...policy, tagWritebackMode: "on-edit", coupleSidecars: true });
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Select Solaris"));
+    expect(screen.getByRole("button", { name: "Write tags to disk" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move selected" })).toBeDisabled();
+    fireEvent.click(await screen.findByLabelText("Allow manual tag writeback"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Write tags to disk" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByLabelText("Allow sidecar writeback"));
+    await waitFor(() => expect(screen.getByLabelText("Allow sidecar writeback")).toBeChecked());
+    expect(setFileManagementPolicy).toHaveBeenNthCalledWith(1, {
+      libraryID: "lib-1",
+      tagWritebackMode: "manual-only",
+    });
+    expect(setFileManagementPolicy).toHaveBeenNthCalledWith(2, {
+      libraryID: "lib-1",
+      coupleSidecars: true,
+    });
+    fireEvent.click(screen.getByLabelText("Write tags automatically after edits"));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Write tags automatically after edits")).toBeChecked(),
+    );
+    expect(setFileManagementPolicy).toHaveBeenNthCalledWith(3, {
+      libraryID: "lib-1",
+      tagWritebackMode: "on-edit",
+    });
+    expect(screen.getByRole("button", { name: "Write tags to disk" })).toBeEnabled();
+    expect(applyFilePlan).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [["mkv", "nfo-sidecar"], true],
+    [["mkv"], false],
+  ])(
+    "promises no write into media files without that capability: %j",
+    async (formats, separate) => {
+      vi.mocked(fetchLibraries).mockResolvedValue([
+        {
+          id: "lib-1",
+          title: "Films",
+          roots: [],
+          fileManagementSpec: {
+            storageBacked: true,
+            capabilities: ["manage.files.browse", "manage.files.sidecars"],
+            tagWriteback: { supported: true, formats },
+          },
+        } as never,
+      ]);
+      vi.mocked(fetchFileManagementPolicy).mockResolvedValue({
+        libraryID: "lib-1",
+        tagWritebackMode: "manual-only",
+        defaultCollisionPolicy: "fail",
+        coupleSidecars: true,
+        pruneEmptyDirs: false,
+      });
+      renderPage();
+      fireEvent.click(await screen.findByLabelText("Select Solaris"));
+      const write = screen.getByRole("button", { name: "Write tags to separate files" });
+      if (separate) {
+        expect(await screen.findByLabelText("Allow writing tags to separate files")).toBeChecked();
+        expect(
+          screen.getByLabelText("Update tags in separate files automatically after edits"),
+        ).toBeEnabled();
+        await waitFor(() => expect(write).toBeEnabled());
+      } else {
+        expect(write).toBeDisabled();
+        expect(screen.queryByLabelText(/separate files|sidecar/)).not.toBeInTheDocument();
+      }
+      expect(screen.queryByText("Write tags to disk")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Allow manual tag writeback")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    null,
+    undefined,
+    { storageBacked: true },
+    { storageBacked: true, capabilities: ["move", "rename"] },
+    { storageBacked: false, capabilities: [] },
+  ])("hides filesystem chrome without explicit disk support: %j", async (fileManagementSpec) => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-livetv",
+        title: "Live TV",
+        pluginID: "livetv",
+        restricted: false,
+        showOnHome: true,
+        previewClips: false,
+        roots: [],
+        fileManagementSpec,
+      } as never,
+    ]);
+
+    renderPage();
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+
+    // Non-storage banner shown; folder tree, uploader, template drawer, and disk-hygiene tabs hidden.
+    expect(screen.getByTestId("non-storage-library-banner")).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Folders" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("open-template-drawer-btn")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upload files" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Tag Drift/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Non-Standard Paths/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Duplicates/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Trash/i })).not.toBeInTheDocument();
+
+    // Catalog tabs remain visible.
+    expect(screen.getByRole("tab", { name: /All/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Unmatched/i })).toBeInTheDocument();
+    expect(fetchMediaManagerFolderTree).not.toHaveBeenCalled();
+    expect(fetchFileManagementPolicy).not.toHaveBeenCalled();
+    expect(auditLibraryDiskHygiene).not.toHaveBeenCalled();
+    expect(fetchRecentBatches).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move to trash Solaris" })).toBeDisabled();
+  });
+
+  it("keeps disk actions unavailable after library discovery fails", async () => {
+    vi.mocked(fetchLibraries).mockRejectedValueOnce(new Error("offline"));
+    renderPage();
+    await screen.findByRole("alert");
+    expect(screen.queryByTestId("open-template-drawer-btn")).not.toBeInTheDocument();
+    expect(fetchMediaManagerFolderTree).not.toHaveBeenCalled();
+    expect(previewFilePlan).not.toHaveBeenCalled();
+  });
+
+  it("renders UndoHistoryBar, disk-hygiene filter tabs, and supports Keyboard Cull Mode", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchRecentBatches).mockResolvedValue([
+      {
+        batchID: "batch-99",
+        libraryID: "lib-1",
+        kind: "organize",
+        affected: 4,
+        createdAt: "2026-12-23T12:00:00Z",
+        reversible: true,
+      },
+    ]);
+    vi.mocked(auditLibraryDiskHygiene).mockResolvedValue({
+      libraryID: "lib-1",
+      auditedAt: "2026-12-23T12:00:00Z",
+      tagDriftCount: 2,
+      nonStandardPathCount: 3,
+      duplicateCount: 1,
+      orphanSidecarCount: 0,
+      findings: [],
+    });
+    vi.mocked(undoBatch).mockResolvedValue({
+      batchID: "batch-99",
+      kind: "organize",
+      affected: 4,
+      notRestored: [
+        { path: "/media/in/a.mp4", reason: "another file is in its place" },
+        { path: "/media/in/b.srt", reason: "it stays with its file" },
+      ],
+    });
+
+    // Guard unused imported mocks
+    expect(previewFilePlan).toBeDefined();
+    expect(applyFilePlan).toBeDefined();
+    expect(previewParseFilenames).toBeDefined();
+    expect(applyParseFilenames).toBeDefined();
+
+    renderPage();
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+
+    // UndoHistoryBar renders and triggers undoBatch
+    expect(await screen.findByTestId("undo-history-bar")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /undo organize batch batch-99/i }));
+    await waitFor(() => expect(undoBatch).toHaveBeenCalledWith("batch-99"));
+    // Files that could not go back are named, each with its reason.
+    expect(
+      await screen.findByText(
+        "Undone, but these files could not be put back: /media/in/a.mp4 (another file is in its place); /media/in/b.srt (it stays with its file)",
+      ),
+    ).toBeInTheDocument();
+
+    // Disk-hygiene tabs with count badges are present
+    expect(screen.getByRole("tab", { name: /Tag Drift/i })).toHaveTextContent("2");
+    expect(screen.getByRole("tab", { name: /Non-Standard Paths/i })).toHaveTextContent("3");
+    expect(screen.getByRole("tab", { name: /Duplicates/i })).toHaveTextContent("1");
+
+    // Keyboard Cull Mode toggle + shortcuts (5 stars, P pick)
+    await user.click(screen.getByTestId("cull-mode-toggle"));
+    expect(screen.getByTestId("cull-mode-hint")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "5" });
+    fireEvent.keyDown(window, { key: "p" });
+    expect(screen.getByText("★★★★★")).toBeInTheDocument();
+    expect(screen.getByText("Pick")).toBeInTheDocument();
+  });
+
+  it("drops the previous library's undo buttons and counts as soon as another one opens", async () => {
+    twoLibraries();
+    vi.mocked(fetchRecentBatches).mockImplementation((id) =>
+      id === "lib-a"
+        ? Promise.resolve([
+            {
+              batchID: "batch-a",
+              libraryID: "lib-a",
+              kind: "organize",
+              affected: 1,
+              createdAt: "2026-12-23T12:00:00Z",
+              reversible: true,
+            },
+          ])
+        : new Promise(() => {}),
+    );
+    vi.mocked(auditLibraryDiskHygiene).mockImplementation((id) =>
+      id === "lib-a"
+        ? Promise.resolve({ libraryID: "lib-a", tagDriftCount: 7 } as never)
+        : new Promise(() => {}),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    const undo = { name: /undo organize batch batch-a/i };
+    expect(await screen.findByRole("button", undo)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /Tag Drift/i })).toHaveTextContent("7"),
+    );
+    await openLibrary(user, "Library B");
+    await waitFor(() => expect(screen.queryByRole("button", undo)).not.toBeInTheDocument());
+    expect(screen.getByRole("tab", { name: /Tag Drift/i })).not.toHaveTextContent("7");
+  });
+
+  it("starts the template drawer afresh for another library", async () => {
+    const spec = (id: string) => ({
+      ...DISK_SPEC,
+      presets: [{ id, label: id, template: `${id} {media.title}`, folderUnit: id === "preset-a" }],
+    });
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      { id: "lib-a", title: "Library A", roots: [], fileManagementSpec: spec("preset-a") } as never,
+      { id: "lib-b", title: "Library B", roots: [], fileManagementSpec: spec("preset-b") } as never,
+    ]);
+    const user = userEvent.setup();
+    renderPage("/?tool=organize");
+    expect(await screen.findByLabelText("Template")).toHaveValue("preset-a {media.title}");
+    await user.click(screen.getByRole("button", { name: "Close drawer" }));
+    await openLibrary(user, "Library B");
+    await user.click(screen.getByRole("button", { name: /Organize/ }));
+    expect(await screen.findByLabelText("Template")).toHaveValue("preset-b {media.title}");
+    expect(screen.getByRole("switch", { name: "Organize into subfolders" })).not.toBeChecked();
+  });
+
+  it("keeps queued uploads with the library they were dropped on", async () => {
+    twoLibraries();
+    vi.mocked(planMediaUploads).mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Solaris");
+    await user.click(screen.getByRole("button", { name: "Smart upload" }));
+    fireEvent.drop(await screen.findByTestId("smart-upload-dropzone"), {
+      dataTransfer: { files: [new File(["x"], "Dune.mkv")], items: [] },
+    });
+    const queued = "Destination preview Dune.mkv";
+    expect(await screen.findByLabelText(queued)).toBeInTheDocument();
+    await openLibrary(user, "Library B");
+    await waitFor(() => expect(screen.queryByLabelText(queued)).not.toBeInTheDocument());
+    await openLibrary(user, "Library A");
+    expect(await screen.findByLabelText(queued)).toBeInTheDocument();
+  });
+
+  it("does not wait for the disk audit after an action, and marks its old counts", async () => {
+    const audit = (tagDriftCount: number) => ({ libraryID: "lib-1", tagDriftCount }) as never;
+    const finish: ((value: never) => void)[] = [];
+    vi.mocked(auditLibraryDiskHygiene)
+      .mockResolvedValueOnce(audit(7))
+      .mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+    vi.mocked(fetchRecentBatches).mockResolvedValue([
+      { batchID: "b1", kind: "move", affected: 1, reversible: true, createdAt: "" },
+    ]);
+    vi.mocked(undoBatch).mockResolvedValue({ batchID: "b1", kind: "move", affected: 1 });
+    const user = userEvent.setup();
+    renderPage();
+    const drift = () => screen.getByRole("tab", { name: /Tag Drift/i });
+    await waitFor(() => expect(drift()).toHaveTextContent("7"));
+    const old = /Disk counts are from before your last change/;
+    expect(screen.queryByText(old)).not.toBeInTheDocument();
+
+    const undo = await screen.findByRole("button", { name: "Undo move batch b1" });
+    await user.click(undo);
+    await waitFor(() => expect(undo).toBeEnabled());
+    expect(screen.getByText(old)).toBeInTheDocument();
+    expect(drift()).toHaveTextContent("7");
+
+    // A second change during the audit makes that audit old too, and one more follows it.
+    await user.click(undo);
+    await waitFor(() => expect(undoBatch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(undo).toBeEnabled());
+    expect(auditLibraryDiskHygiene).toHaveBeenCalledTimes(2);
+    finish[0](audit(5));
+    await waitFor(() => expect(drift()).toHaveTextContent("5"));
+    expect(screen.getByText(old)).toBeInTheDocument();
+    await waitFor(() => expect(finish).toHaveLength(2));
+    finish[1](audit(4));
+    await waitFor(() => expect(drift()).toHaveTextContent("4"));
+    expect(screen.queryByText(old)).not.toBeInTheDocument();
+  });
+
+  it("marks a library's counts old when its plan finished while another was open", async () => {
+    twoLibraries();
+    const audit = (libraryID: string, tagDriftCount: number) =>
+      ({ libraryID, tagDriftCount }) as never;
+    const finishA: ((value: never) => void)[] = [];
+    vi.mocked(auditLibraryDiskHygiene).mockImplementation((id) =>
+      id === "lib-a"
+        ? new Promise((resolve) => finishA.push(resolve))
+        : Promise.resolve(audit("lib-b", 3)),
+    );
+    let finishPlan: (value: typeof applied) => void = () => {};
+    vi.mocked(applyFilePlan).mockReturnValue(
+      new Promise((resolve) => {
+        finishPlan = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    const drift = () => screen.getByRole("tab", { name: /Tag Drift/i });
+    const old = /Disk counts are from before your last change/;
+    await user.click(await screen.findByLabelText("Select Solaris"));
+    await user.click(screen.getByRole("button", { name: "Move selected" }));
+    await user.click(await screen.findByRole("button", { name: "Preview move" }));
+    await user.click(await screen.findByRole("button", { name: "Apply (1)" }));
+    await openLibrary(user, "Library B");
+    await waitFor(() => expect(drift()).toHaveTextContent("3"));
+    await act(async () => finishPlan(applied));
+    expect(drift()).toHaveTextContent("3");
+    expect(screen.queryByText(old)).not.toBeInTheDocument();
+
+    await openLibrary(user, "Library A");
+    await act(async () => finishA[0](audit("lib-a", 7)));
+    expect(drift()).toHaveTextContent("7");
+    expect(screen.getByText(old)).toBeInTheDocument();
+    await act(async () => finishA[1](audit("lib-a", 6)));
+    expect(drift()).toHaveTextContent("6");
+    expect(screen.queryByText(old)).not.toBeInTheDocument();
+  });
+
+  it("loads the policy without waiting for the disk audit or the history", async () => {
+    vi.mocked(auditLibraryDiskHygiene).mockReturnValue(new Promise(() => {}));
+    vi.mocked(fetchRecentBatches).mockReturnValue(new Promise(() => {}));
+    renderPage();
+    await waitFor(() => expect(fetchFileManagementPolicy).toHaveBeenCalledWith("lib-1"));
+  });
+
+  it("moves with J and K from the item that was clicked", async () => {
+    vi.mocked(fetchMediaManagerItems).mockResolvedValue({ total: 7, items: manyItems(7) });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByTestId("cull-mode-toggle"));
+    await user.click(await screen.findByRole("button", { name: /Item 5/, description: "" }));
+    fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() => expect(fetchMediaMetadata).toHaveBeenLastCalledWith("n-6"));
+    fireEvent.keyDown(window, { key: "k" });
+    fireEvent.keyDown(window, { key: "k" });
+    await waitFor(() => expect(fetchMediaMetadata).toHaveBeenLastCalledWith("n-4"));
+  });
+
+  it("leaves browser shortcuts and handled keys alone in cull mode", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Solaris");
+    await user.click(screen.getByRole("button", { name: "Table" }));
+    await user.click(screen.getByTestId("cull-mode-toggle"));
+    for (const modifier of ["ctrlKey", "metaKey", "altKey"])
+      expect(fireEvent.keyDown(window, { key: "4", [modifier]: true })).toBe(true);
+    const handled = new KeyboardEvent("keydown", { key: "4", cancelable: true });
+    handled.preventDefault();
+    fireEvent(window, handled);
+    expect(screen.queryByText("★★★★")).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "4" });
+    expect(screen.getByText("★★★★")).toBeInTheDocument();
+  });
+
+  it("shows the server's preview of a folder mask before it is applied", async () => {
+    const user = userEvent.setup();
+    vi.mocked(previewParseFilenames).mockImplementation(async ({ libraryID, mask }) => ({
+      libraryID,
+      mask,
+      matchedCount: 0,
+      unmatchedCount: 0,
+      ambiguousCount: 0,
+      rows: [],
+    }));
+    renderPage("/?tool=file-to-tag");
+    await screen.findByText("Solaris");
+    fireEvent.change(await screen.findByLabelText("Reverse filename mask"), {
+      target: { value: "{album}/{title}" },
+    });
+    const drawer = within(screen.getByTestId("template-builder-drawer"));
+    const apply = drawer.getByRole("button", { name: "Apply Parsed Tags" });
+    expect(apply).toBeDisabled();
+    await user.click(drawer.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(apply).toBeEnabled());
+  });
+
+  it("shows cull marks in the table and keeps them per library when the page is left", async () => {
+    twoLibraries();
+    const user = userEvent.setup();
+    const first = renderPage();
+    await screen.findByText("Solaris");
+    await user.click(screen.getByRole("button", { name: "Table" }));
+    await user.click(screen.getByTestId("cull-mode-toggle"));
+    fireEvent.keyDown(window, { key: "4" });
+    fireEvent.keyDown(window, { key: "x" });
+    const row = screen.getByRole("row", { name: /Solaris/ });
+    expect(row).toHaveTextContent("★★★★");
+    expect(row).toHaveTextContent("Reject");
+
+    first.unmount();
+    const second = renderPage();
+    expect(await screen.findByText("★★★★")).toBeInTheDocument();
+    await openLibrary(user, "Library B");
+    await waitFor(() => expect(screen.queryByText("★★★★")).not.toBeInTheDocument());
+
+    second.unmount();
+    renderPage("/", { profileID: "p2", revealed: false });
+    await screen.findByText("Solaris");
+    expect(screen.queryByText("★★★★")).not.toBeInTheDocument();
+  });
+
+  it("reloads the inspector after parsed tags are applied, keeping an unsaved edit", async () => {
+    const user = userEvent.setup();
+    renderPage("/?tool=file-to-tag");
+    await user.click(await screen.findByRole("button", { name: "Close drawer" }));
+    await user.click(await screen.findByText("Solaris"));
+    const field = (name: string) => screen.findByLabelText(name) as Promise<HTMLInputElement>;
+    expect(await field("Display title")).toHaveValue("Solaris");
+    fireEvent.change(await field("Overview"), { target: { value: "My note" } });
+
+    const meta = await fetchMediaMetadata("m-1");
+    vi.mocked(fetchMediaMetadata).mockResolvedValue({ ...meta, title: "Solyaris", year: 1973 });
+    vi.mocked(applyParseFilenames).mockResolvedValue({
+      batchID: "b2",
+      updatedCount: 1,
+      lockedCount: 0,
+    });
+    await user.click(screen.getByTestId("open-template-drawer-btn"));
+    await user.click(await screen.findByRole("tab", { name: "Filename → Tag" }));
+    await user.click(screen.getByRole("button", { name: "Apply Parsed Tags" }));
+    await waitFor(async () => expect(await field("Display title")).toHaveValue("Solyaris"));
+    expect(await field("Overview")).toHaveValue("My note");
+
+    vi.mocked(editMediaMetadata).mockResolvedValue({ ...meta, title: "Solyaris", year: 1973 });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(editMediaMetadata).toHaveBeenCalledWith("m-1", {
+      title: "Solyaris",
+      sortTitle: "Solaris",
+      summary: "My note",
+      year: 1973,
+    });
+  });
+
+  it("keeps the drawer open under the plan preview, and after it is cancelled", async () => {
+    const user = userEvent.setup();
+    renderPage("/?tool=find-replace");
+    const drawer = await screen.findByTestId("template-builder-drawer");
+    await screen.findByText("Solaris");
+    await user.type(screen.getByLabelText("Find"), "Solaris");
+    await user.type(screen.getByLabelText("Replace"), "Solyaris");
+    await user.click(screen.getByRole("button", { name: /Preview Plan \(1\)/ }));
+    const modal = await screen.findByTestId("file-plan-diff-modal");
+    await user.click(within(modal).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("file-plan-diff-modal")).not.toBeInTheDocument(),
+    );
+    expect(drawer).toBeInTheDocument();
+    expect(screen.getByLabelText("Find")).toHaveValue("Solaris");
+  });
+
+  // Opens an MKV whose tags the list left out, in a library that writes tags on request.
+  async function openTagItem(user: ReturnType<typeof userEvent.setup>) {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-1",
+        title: "Films",
+        roots: [],
+        fileManagementSpec: {
+          ...DISK_SPEC,
+          capabilities: [...DISK_SPEC.capabilities, "manage.files.tags.embedded"],
+          tagWriteback: { supported: true, formats: ["mkv"] },
+        },
+      } as never,
+    ]);
+    vi.mocked(fetchFileManagementPolicy).mockResolvedValue({
+      libraryID: "lib-1",
+      tagWritebackMode: "manual-only",
+      defaultCollisionPolicy: "fail",
+      pruneEmptyDirs: false,
+      coupleSidecars: true,
+    });
+    vi.mocked(fetchMediaManagerItems).mockResolvedValue({ total: 1, items: manyItems(1) });
+    renderPage();
+    await user.click(await screen.findByText("Item 1"));
+  }
+
+  it("says there is nothing to read instead of offering an empty plan", async () => {
+    const user = userEvent.setup();
+    await openTagItem(user);
+    await user.click(await screen.findByRole("button", { name: "Read all" }));
+    expect(await screen.findByText(/^No tags to read/)).toBeInTheDocument();
+    expect(previewFilePlan).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "tag-readback", mediaIDs: ["n-1"] }),
+    );
+    expect(screen.queryByTestId("file-plan-diff-modal")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [0, 1, 1],
+    [1, 2, 1],
+    [1, 1, 0],
+  ])(
+    "reports refused tag writes: %i applied, %i skipped",
+    async (appliedCount, skippedCount, refused) => {
+      const user = userEvent.setup();
+      await openTagItem(user);
+      const plan = await previewFilePlan({ libraryID: "lib-1", kind: "tag-writeback" });
+      // One row was already marked as skipped in the plan, unless nothing was applied.
+      const known = skippedCount - refused;
+      vi.mocked(previewFilePlan).mockResolvedValue({
+        ...plan,
+        actions: [
+          ...plan.actions,
+          ...Array.from({ length: known }, () => ({
+            ...plan.actions[0],
+            id: "act-1",
+            kind: "skip",
+          })),
+        ],
+      });
+      vi.mocked(applyFilePlan).mockResolvedValue({
+        ...applied,
+        kind: "tag-writeback",
+        appliedCount,
+        skippedCount,
+      });
+      await user.click(await screen.findByRole("button", { name: "Write all" }));
+      await confirmPlan();
+      const refusal = `The server refused to write some tags. Files left unchanged: ${refused}.`;
+      if (refused) expect(await screen.findByText(refusal)).toBeInTheDocument();
+      if (appliedCount) expect(await screen.findByText(/^Applied /)).toBeInTheDocument();
+      else expect(screen.queryByText(/^Applied /)).not.toBeInTheDocument();
+      if (!refused) expect(screen.queryByText(/refused/)).not.toBeInTheDocument();
+    },
+  );
+
+  it("opens bulk tagging for a tags link", async () => {
+    const user = userEvent.setup();
+    renderPage("/?tool=tags");
+    await user.click(await screen.findByRole("checkbox", { name: "Select Solaris" }));
+    expect(screen.getByPlaceholderText("Add tag to selected items…")).toBeInTheDocument();
+  });
+
+  const BATCH = {
+    batchID: "batch-1",
+    libraryID: "lib-1",
+    kind: "tag-readback",
+    affected: 1,
+    createdAt: "2026-12-23T12:00:00Z",
+    reversible: true,
+  };
+  const undoButton = { name: /undo .* batch batch-1/i };
+  const titleField = () => screen.findByLabelText("Display title");
+
+  // Opens the item with an unsaved overview, then lets storage move on to another title.
+  async function editThenChangeStorage(user: ReturnType<typeof userEvent.setup>) {
+    vi.mocked(fetchRecentBatches).mockResolvedValue([BATCH]);
+    renderPage();
+    await user.click(await screen.findByText("Solaris"));
+    fireEvent.change(await screen.findByLabelText("Overview"), { target: { value: "My note" } });
+    const meta = { ...(await fetchMediaMetadata("m-1")), title: "Solyaris" };
+    vi.mocked(fetchMediaMetadata).mockResolvedValue(meta);
+  }
+
+  it("keeps unsaved edits when a reload fails, and blocks Save until one works", async () => {
+    const user = userEvent.setup();
+    await editThenChangeStorage(user);
+    vi.mocked(undoBatch).mockResolvedValue({
+      batchID: "batch-1",
+      kind: "tag-readback",
+      affected: 1,
+    });
+    vi.mocked(fetchMediaMetadata).mockRejectedValueOnce(new Error("offline"));
+    await user.click(await screen.findByRole("button", undoButton));
+    expect(await screen.findByText("Could not load this item.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Overview")).toHaveValue("My note");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(async () => expect(await titleField()).toHaveValue("Solyaris"));
+    expect(screen.getByLabelText("Overview")).toHaveValue("My note");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(screen.queryByText("Could not load this item.")).not.toBeInTheDocument();
+  });
+
+  it("offers a retry when an item cannot be loaded at first", async () => {
+    vi.mocked(fetchMediaMetadata).mockRejectedValueOnce(new Error("offline"));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("Solaris"));
+    expect(await screen.findByText("Could not load this item.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await titleField()).toHaveValue("Solaris");
+  });
+
+  it.each([
+    ["succeeds", () => Promise.resolve({ batchID: "batch-1", kind: "tag-readback", affected: 1 })],
+    ["loses its answer", () => Promise.reject(new Error("offline"))],
+  ])("reloads the inspector when an undo %s", async (_, answer) => {
+    const user = userEvent.setup();
+    await editThenChangeStorage(user);
+    vi.mocked(undoBatch).mockImplementation(answer);
+    await user.click(await screen.findByRole("button", undoButton));
+    await waitFor(async () => expect(await titleField()).toHaveValue("Solyaris"));
+    expect(screen.getByLabelText("Overview")).toHaveValue("My note");
+  });
+
+  it("reloads the inspector when a file plan loses its answer", async () => {
+    const user = userEvent.setup();
+    await editThenChangeStorage(user);
+    vi.mocked(applyFilePlan).mockRejectedValue(new Error("offline"));
+    await user.click(screen.getByRole("button", { name: "Move to trash Solaris" }));
+    await confirmPlan();
+    await waitFor(async () => expect(await titleField()).toHaveValue("Solyaris"));
+  });
+
+  it("reloads the inspector's tags after bulk tagging", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("Solaris"));
+    await titleField();
+    vi.mocked(createTag).mockResolvedValue({ id: "t-1", name: "Space" } as never);
+    vi.mocked(fetchTagAssignments).mockResolvedValue({
+      tags: [{ id: "t-1", name: "Space" }],
+    } as never);
+    await user.click(screen.getByLabelText("Select Solaris"));
+    await user.click(screen.getByRole("button", { name: "Tags" }));
+    await user.type(screen.getByPlaceholderText("Add tag to selected items…"), "Space");
+    await user.click(screen.getByRole("button", { name: "Apply Tag" }));
+    expect(await screen.findByRole("button", { name: "Space ×" })).toBeInTheDocument();
+  });
+
+  it("ignores cull keys until the new library's list has loaded", async () => {
+    twoLibraries();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Solaris");
+    await user.click(screen.getByTestId("cull-mode-toggle"));
+    let answer = () => {};
+    vi.mocked(fetchMediaManagerItems).mockReturnValue(
+      new Promise((resolve) => {
+        answer = () => resolve({ total: 1, items: SAMPLE_ITEMS });
+      }),
+    );
+    await openLibrary(user, "Library B");
+    fireEvent.keyDown(window, { key: "5" });
+    await act(async () => answer());
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+    expect(screen.queryByText("★★★★★")).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "5" });
+    expect(screen.getByText("★★★★★")).toBeInTheDocument();
   });
 });

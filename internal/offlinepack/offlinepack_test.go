@@ -1067,14 +1067,16 @@ func TestKeyRouteServesBFKWAfterGrantCheck(t *testing.T) {
 		},
 		Operation: keyAuditOperation,
 		Outcome:   AuditSuccess,
+		PackID:    string(pack.ID),
+		At:        svc.now(),
 	}
 	if audit.records[0] != want {
 		t.Fatalf("key audit record = %+v, want %+v", audit.records[0], want)
 	}
 }
 
-func TestKeyRouteRequiresAdminSession(t *testing.T) {
-	svc, authService, _, _ := newFixture(t)
+func TestKeyRouteAllowsOwningNonAdminDeviceSessionAndAudits(t *testing.T) {
+	svc, authService, _, clock := newFixture(t)
 	scope := scopeFor(t, authService, "session-default")
 	pack, err := svc.BuildPack(context.Background(), scope, BuildPackRequest{
 		TargetKind: TargetKindMedia, TargetRef: "media-alpha",
@@ -1091,14 +1093,26 @@ func TestKeyRouteRequiresAdminSession(t *testing.T) {
 	handlers.SetAuditRecorder(audit)
 
 	rec := serveKey(t, handlers, token)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("non-admin key response = %d, want 403: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || rec.Body.Len() != WrappedEnvelopeSize {
+		t.Fatalf("non-admin owning session key response = %d/%d, want 200/%d", rec.Code, rec.Body.Len(), WrappedEnvelopeSize)
 	}
-	if rec.Body.Len() == WrappedEnvelopeSize {
-		t.Fatal("non-admin key response served a full wrapped CEK")
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("key Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
 	}
-	if len(audit.records) != 1 || audit.records[0].Outcome != AuditRefused {
-		t.Fatalf("non-admin key audit records = %+v, want one refusal", audit.records)
+	want := AuditRecord{
+		Actor: AuditActor{
+			Authenticated: true,
+			SessionID:     "session-default",
+			DeviceID:      "device-tv",
+			ProfileID:     "profile-default",
+		},
+		Operation: keyAuditOperation,
+		Outcome:   AuditSuccess,
+		PackID:    string(pack.ID),
+		At:        clock(),
+	}
+	if len(audit.records) != 1 || audit.records[0] != want {
+		t.Fatalf("non-admin key audit records = %+v, want %+v", audit.records, want)
 	}
 }
 

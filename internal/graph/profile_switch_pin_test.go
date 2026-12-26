@@ -47,7 +47,7 @@ func TestAdultProfileSwitchRequiresIndependentEntryPIN(t *testing.T) {
 	if switched.ProfileID != "profile-default" || switched.Revealed {
 		t.Fatalf("switch result = %+v", switched)
 	}
-	if err := st.VerifyRevealPIN(t.Context(), store.ProfileID("profile-default"), entryPIN); err == nil {
+	if err := st.VerifyRevealPIN(t.Context(), store.ProfileID("profile-default"), "", entryPIN); err == nil {
 		t.Fatal("entry PIN also verified as Reveal PIN")
 	}
 }

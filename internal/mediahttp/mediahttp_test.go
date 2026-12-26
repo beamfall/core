@@ -2606,6 +2606,31 @@ func TestEntityArtworkRejectsUnknownSlotAndBucket(t *testing.T) {
 	}
 }
 
+func TestEntityArtworkEncryptedUsesBucketlessObjectID(t *testing.T) {
+	handler, svc := newArtworkTestHandler(t)
+	upsertTestEntity(t, handler, "library-local", "entity-maker")
+	writeTestEntityPoster(t, svc, "entity-maker")
+	if err := handler.store.SetLibraryBacking(context.Background(), "library-local", false, true); err != nil {
+		t.Fatalf("SetLibraryBacking: %v", err)
+	}
+	decryptor := &fakeEncryptedByteDecryptor{body: []byte("decrypted entity poster")}
+	handler.SetEncryptedBytes(decryptor)
+
+	rec := httptest.NewRecorder()
+	handler.EntityArtwork(rec, entityArtworkRequest("entity-maker", "poster?bucket=w320"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Body.String() != "decrypted entity poster" {
+		t.Fatalf("body = %q, want decrypted entity poster", rec.Body.String())
+	}
+	wantID := artwork.EncryptedEntitySlotObjectID("entity-maker", artwork.SlotPoster)
+	if decryptor.objectID != wantID {
+		t.Fatalf("objectID = %q, want %q", decryptor.objectID, wantID)
+	}
+}
+
 // newAssetsTestHandler seeds a file-backed media item, wires a Generated
 // Assets service, and returns the handler plus an assets-target token and the
 // file's fingerprint.

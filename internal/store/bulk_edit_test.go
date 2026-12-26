@@ -133,8 +133,15 @@ func TestBulkEditApplyAndUndoRoundTrip(t *testing.T) {
 
 // TestUndoBulkEditRestoresFieldLocks: a bulk edit locks the fields it writes. Undo
 // gives back the lock state from before it, so a metadata refresh can update a
-// field again, and a field that was already locked stays locked.
+// field again, and a field that was already locked stays locked. A journal that
+// kept the provenance alone gives it back too.
 func TestUndoBulkEditRestoresFieldLocks(t *testing.T) {
+	t.Run("marks", func(t *testing.T) { checkUndoRestoresFieldLocks(t, false) })
+	t.Run("provenance journal", func(t *testing.T) { checkUndoRestoresFieldLocks(t, true) })
+}
+
+func checkUndoRestoresFieldLocks(t *testing.T, provenanceJournal bool) {
+	t.Helper()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -168,6 +175,16 @@ func TestUndoBulkEditRestoresFieldLocks(t *testing.T) {
 	}
 	if provenance() == before {
 		t.Fatal("the bulk edit did not lock its fields")
+	}
+	if provenanceJournal {
+		for id, prior := range map[string]string{
+			"media-alpha":   `{"genre":{"source":"hydrated"}}`,
+			"media-archive": `{"genre":{"source":"manual"},"mood":{"source":"scan","parserOwned":1}}`,
+		} {
+			execWriteScopeSQL(t, st, `UPDATE op_batch_item
+				SET prior_state = json_set(json_remove(prior_state, '$.marks'), '$.provenance', json(?))
+				WHERE batch_id = ? AND media_id = ?`, prior, batch.ID, id)
+		}
 	}
 	if _, err := st.UndoBatch(ctx, batch.ID, filter, time.Now()); err != nil {
 		t.Fatal(err)

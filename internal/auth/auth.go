@@ -907,9 +907,9 @@ func (s *Service) AuthenticateIntegrationByName(ctx context.Context, name, crede
 		scopes = append(slices.Clone(scopes), store.IntegrationScopeSetup)
 	}
 	err = s.store.CreateIntegrationSession(ctx, store.Session{
-		ID: store.SessionID(token), ProfileID: profile.ID, Kind: store.SessionKindIntegration,
+		ID: store.IntegrationSessionID(token), ProfileID: profile.ID, Kind: store.SessionKindIntegration,
 		IntegrationScopes: scopes, ExpiresAt: expires,
-	}, !setup, reservation, s.now)
+	}, token, !setup, reservation, s.now)
 	if err != nil {
 		return IntegrationSession{}, s.integrationFailure(started)
 	}
@@ -1039,7 +1039,7 @@ func (s *Service) IntegrationScope(ctx context.Context, token string, required s
 }
 
 func (s *Service) integrationSession(ctx context.Context, token string) (store.Session, error) {
-	session, err := s.store.Session(ctx, store.SessionID(token))
+	session, err := s.store.VerifyIntegrationSession(ctx, token)
 	if err != nil {
 		return store.Session{}, err
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/capabilities"
+	"github.com/beamfall/core/internal/graphquery"
 	"github.com/beamfall/core/internal/observability"
 	"github.com/beamfall/core/internal/store"
 )
@@ -21,6 +22,7 @@ type fieldDispatchContext struct {
 	privilegedOutcomes map[string]observability.AuditOutcome
 	canonical          string
 	responseKey        string
+	selections         []graphquery.Selection
 	queueAddReceipt    *QueueAddReceipt
 }
 
@@ -110,7 +112,7 @@ func setField[T any](dispatch *fieldDispatchContext, field string, result T) {
 }
 
 func recordPrivilegedOutcome(dispatch *fieldDispatchContext, field string, outcome observability.AuditOutcome) {
-	if adminFields[field] {
+	if privilegedAudit(field) {
 		key := field
 		if field == dispatch.canonical && dispatch.responseKey != "" {
 			key = dispatch.responseKey
@@ -163,6 +165,12 @@ func authorizeDispatchOrder(dispatch *fieldDispatchContext, order fieldDispatchO
 			if field == "profiles" {
 				return response{
 					Errors:               []graphError{newGraphError(ErrorCodeForbidden, "player display cannot list profiles")},
+					authorizationRefused: true,
+				}
+			}
+			if field == "profilepingrid" {
+				return response{
+					Errors:               []graphError{newGraphError(ErrorCodeForbidden, "bound player device cannot switch profiles")},
 					authorizationRefused: true,
 				}
 			}
@@ -701,6 +709,16 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"foldermetadata":                     newFieldHandler("folderMetadata", "folderMetadata", fieldRead, roleSession|roleManager, 110),
 	"mediamanagerfoldertree":             newFieldHandler("mediaManagerFolderTree", "mediaManagerFolderTree", fieldRead, roleSession|roleManager, 110),
 	"mediamanageritems":                  newFieldHandler("mediaManagerItems", "mediaManagerItems", fieldRead, roleSession|roleManager, 110),
+	"fileplanpreview":                    newFieldHandler("filePlanPreview", "filePlanPreview", fieldRead, roleSession|roleManager, 110),
+	"fileplanapply":                      newFieldHandler("filePlanApply", "filePlanApply", fieldMutation, roleSession|roleManager|roleAdultProfile, 110),
+	"recentbatches":                      newFieldHandler("recentBatches", "recentBatches", fieldRead, roleSession|roleManager, 110),
+	"parsefilenamespreview":              newFieldHandler("parseFilenamesPreview", "parseFilenamesPreview", fieldRead, roleSession|roleManager, 110),
+	"parsefilenamesapply":                newFieldHandler("parseFilenamesApply", "parseFilenamesApply", fieldMutation, roleSession|roleManager|roleAdultProfile, 110),
+	"filemanagementpolicy":               newFieldHandler("fileManagementPolicy", "fileManagementPolicy", fieldRead, roleSession|roleManager, 110),
+	"libraryfilemanagementpolicy":        newFieldHandler("libraryFileManagementPolicy", "libraryFileManagementPolicy", fieldRead, roleSession|roleManager, 110),
+	"setfilemanagementpolicy":            newFieldHandler("setFileManagementPolicy", "setFileManagementPolicy", fieldMutation, roleSession|roleManager|roleAdultProfile, 110),
+	"setlibraryfilemanagementpolicy":     newFieldHandler("setLibraryFileManagementPolicy", "setLibraryFileManagementPolicy", fieldMutation, roleSession|roleManager|roleAdultProfile, 110),
+	"auditlibrarydiskhygiene":            newFieldHandler("auditLibraryDiskHygiene", "auditLibraryDiskHygiene", fieldRead, roleSession|roleManager, 110),
 	"previewmanagedmediamove":            newFieldHandler("previewManagedMediaMove", "previewManagedMediaMove", fieldRead, roleSession|roleManager, 110),
 	"movemanagedmedia":                   newFieldHandler("moveManagedMedia", "moveManagedMedia", fieldMutation, roleSession|roleManager|roleAdultProfile, 110),
 	"setfoldermetadata":                  newFieldHandler("setFolderMetadata", "setFolderMetadata", fieldMutation, roleSession|roleManager|roleAdultProfile, 110),
@@ -803,6 +821,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"pluginworker":                       newFieldHandler("pluginWorker", "pluginWorker", fieldRead, roleSession|roleAdmin, 66),
 	"precomputeplaybackrenditions":       newFieldHandler("precomputePlaybackRenditions", "precomputePlaybackRenditions", fieldMutation, roleSession|roleAdmin, 75),
 	"profiles":                           newFieldHandler("profiles", "profiles", fieldRead, roleSession, 2),
+	"profilepingrid":                     newFieldHandler("profilePinGrid", "profilePinGrid", fieldRead, roleSession, 2),
 	"reorderprofiles":                    newFieldHandler("reorderProfiles", "reorderProfiles", fieldMutation, roleSession|roleAdmin, 38),
 	"setprofileavatar":                   newFieldHandler("setProfileAvatar", "setProfileAvatar", fieldMutation, roleSession|roleAdmin, 38),
 	"profilesessions":                    newFieldHandler("profileSessions", "profileSessions", fieldRead, roleSession, 129),
@@ -973,7 +992,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"setqualitypolicy":                   newFieldHandler("setQualityPolicy", "setQualityPolicy", fieldMutation, roleSession|roleAdmin, 50),
 	"setrating":                          newFieldHandler("setRating", "setRating", fieldMutation, roleSession, 146),
 	"setretentioncandidatehold":          newFieldHandler("setRetentionCandidateHold", "setRetentionCandidateHold", fieldMutation, roleSession|roleManager|roleAdultProfile, 59),
-	"setrevealpin":                       newFieldHandler("setRevealPin", "reveal", fieldMutation, roleSession|roleManager, 25),
+	"setrevealpin":                       newFieldHandler("setRevealPin", "reveal", fieldMutation, roleSession|roleManager|roleAdmin|roleAdultProfile, 25),
 	"setscrapercredential":               newFieldHandler("setScraperCredential", "setScraperCredential", fieldMutation, roleSession|roleAdmin, 66),
 	"setscrobbleeligibility":             newFieldHandler("setScrobbleEligibility", "setScrobbleEligibility", fieldMutation, roleSession|roleAdmin, 29),
 	"setpreplayclips":                    newFieldHandler("setPrePlayClips", "setPrePlayClips", fieldMutation, roleSession|roleAdmin, 149),
@@ -1120,6 +1139,12 @@ func dispatchFieldBlock002(dispatch *fieldDispatchContext) response {
 	if fields["profiles"] {
 		profiles, err := h.profiles(ctx)
 		if resp := resolveField(dispatch, "profiles", profiles, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["profilepingrid"] {
+		grid, err := h.profilePinGrid(ctx, dispatch.scope, dispatch.req)
+		if resp := resolveField(dispatch, "profilepingrid", grid, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}
@@ -4095,7 +4120,12 @@ func dispatchFieldBlock110(dispatch *fieldDispatchContext) response {
 		fields["batcheditpreview"] || fields["batcheditapply"] ||
 		fields["organizepreview"] || fields["organizeapply"] ||
 		fields["mergemedia"] || fields["mergeentities"] || fields["undobatch"] ||
-		fields["upsertentityrelation"] || fields["linkmediarelation"] {
+		fields["upsertentityrelation"] || fields["linkmediarelation"] ||
+		fields["fileplanpreview"] || fields["fileplanapply"] || fields["recentbatches"] ||
+		fields["parsefilenamespreview"] || fields["parsefilenamesapply"] ||
+		fields["filemanagementpolicy"] || fields["libraryfilemanagementpolicy"] ||
+		fields["setfilemanagementpolicy"] || fields["setlibraryfilemanagementpolicy"] ||
+		fields["auditlibrarydiskhygiene"] {
 		if fields["foldertree"] {
 			tree, err := h.folderTree(ctx, scope, req)
 			if resp := resolveField(dispatch, "foldertree", tree, err); len(resp.Errors) > 0 {
@@ -4109,8 +4139,68 @@ func dispatchFieldBlock110(dispatch *fieldDispatchContext) response {
 			}
 		}
 		if fields["mediamanageritems"] {
-			items, err := h.mediaManagerItems(ctx, scope, req)
+			items, err := h.mediaManagerItems(ctx, scope, req, selects(dispatch.selections, "items", "diskTags"), selects(dispatch.selections, "items", "sidecars"))
 			if resp := resolveField(dispatch, "mediamanageritems", items, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["fileplanpreview"] {
+			plan, err := h.filePlanPreview(ctx, scope, req)
+			if resp := resolveField(dispatch, "fileplanpreview", plan, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["fileplanapply"] {
+			res, err := h.filePlanApply(ctx, scope, req)
+			if resp := resolveField(dispatch, "fileplanapply", res, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["recentbatches"] {
+			batches, err := h.recentBatches(ctx, scope, req)
+			if resp := resolveField(dispatch, "recentbatches", batches, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["parsefilenamespreview"] {
+			res, err := h.parseFilenamesPreview(ctx, scope, req)
+			if resp := resolveField(dispatch, "parsefilenamespreview", res, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["parsefilenamesapply"] {
+			res, err := h.parseFilenamesApply(ctx, scope, req)
+			if resp := resolveField(dispatch, "parsefilenamesapply", res, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["filemanagementpolicy"] {
+			pol, err := h.fileManagementPolicy(ctx, scope, req)
+			if resp := resolveField(dispatch, "filemanagementpolicy", pol, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["libraryfilemanagementpolicy"] {
+			pol, err := h.fileManagementPolicy(ctx, scope, req)
+			if resp := resolveField(dispatch, "libraryfilemanagementpolicy", pol, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["setfilemanagementpolicy"] {
+			pol, err := h.setFileManagementPolicy(ctx, scope, req)
+			if resp := resolveField(dispatch, "setfilemanagementpolicy", pol, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["setlibraryfilemanagementpolicy"] {
+			pol, err := h.setFileManagementPolicy(ctx, scope, req)
+			if resp := resolveField(dispatch, "setlibraryfilemanagementpolicy", pol, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["auditlibrarydiskhygiene"] {
+			audit, err := h.auditLibraryDiskHygiene(ctx, scope, req)
+			if resp := resolveField(dispatch, "auditlibrarydiskhygiene", audit, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

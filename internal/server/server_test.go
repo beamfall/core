@@ -157,6 +157,10 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodGet, Pattern: "/api/pack/content/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/pack/key/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/pack/status/", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/pack/transfer", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodGet, Pattern: "/api/pack/transfer/", RevealClass: reveal.ContentBytes},
+		{Method: http.MethodPost, Pattern: "/api/pack/attestation-challenge", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/pack/device-key", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/{$}"},
 		{Method: http.MethodGet, Pattern: "/web/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodPost, Pattern: "/api/web/enroll", RevealClass: reveal.ContentJSON},
@@ -376,6 +380,77 @@ func TestPackAuthorityRouteDispatchesAndDegrades(t *testing.T) {
 	srv.ServeHTTP(wiredRec, wired)
 	if !dispatched || wiredRec.Code != http.StatusOK {
 		t.Fatalf("wired dispatch=%v status=%d, want dispatched + 200", dispatched, wiredRec.Code)
+	}
+}
+
+func TestPackTransferRoutesDispatchAndDegrade(t *testing.T) {
+	srv := newTestServer(t)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/pack/transfer", `{"contentPath":"/api/pack/content/p/m"}`},
+		{http.MethodGet, "/api/pack/transfer/grant-1", ""},
+		{http.MethodHead, "/api/pack/transfer/grant-1", ""},
+		{http.MethodPost, "/api/pack/attestation-challenge", ""},
+		{http.MethodPost, "/api/pack/device-key", `{"publicKey":"a","attestation":"b"}`},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		if tc.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("unwired %s %s status = %d, want 503", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	var mintHit, getHit, headHit, challengeHit, deviceKeyHit bool
+	srv.SetPackTransferHandlers(
+		func(w http.ResponseWriter, _ *http.Request) { mintHit = true; w.WriteHeader(http.StatusOK) },
+		func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodHead {
+				headHit = true
+			} else {
+				getHit = true
+			}
+			w.WriteHeader(http.StatusOK)
+		},
+		func(w http.ResponseWriter, _ *http.Request) { challengeHit = true; w.WriteHeader(http.StatusOK) },
+		func(w http.ResponseWriter, _ *http.Request) { deviceKeyHit = true; w.WriteHeader(http.StatusOK) },
+	)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/pack/transfer", strings.NewReader(`{"contentPath":"/api/pack/content/p/m"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if !mintHit || rec.Code != http.StatusOK {
+		t.Fatalf("mint dispatch=%v status=%d", mintHit, rec.Code)
+	}
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(method, "/api/pack/transfer/grant-1", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s transfer status=%d", method, rec.Code)
+		}
+	}
+	if !getHit || !headHit {
+		t.Fatalf("transfer getHit=%v headHit=%v", getHit, headHit)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/pack/attestation-challenge", nil))
+	if !challengeHit || rec.Code != http.StatusOK {
+		t.Fatalf("challenge dispatch=%v status=%d", challengeHit, rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/pack/device-key", strings.NewReader(`{"publicKey":"a","attestation":"b"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if !deviceKeyHit || rec.Code != http.StatusOK {
+		t.Fatalf("device-key dispatch=%v status=%d", deviceKeyHit, rec.Code)
 	}
 }
 
@@ -932,9 +1007,10 @@ func TestCORSExemptsOnlyOrdinaryAPIContentByteGETRoutes(t *testing.T) {
 			path += "token"
 		}
 		req := httptest.NewRequest(http.MethodGet, strings.ReplaceAll(path, "{id}", "id"), nil)
-		// Pack keys and session-authenticated downloads carry no URL token,
-		// so they never get the token-byte wildcard origin.
+		// Pack keys, background transfer leases, and session-authenticated downloads
+		// never get the token-byte wildcard origin.
 		want := route.Pattern != "/api/pack/key/" &&
+			route.Pattern != "/api/pack/transfer/" &&
 			route.Pattern != "/api/media/artwork/" &&
 			route.Pattern != "/api/entity/artwork/" &&
 			route.Pattern != folderArtworkServePattern &&

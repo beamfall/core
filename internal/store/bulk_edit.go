@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,6 +57,15 @@ type BulkOpBatch struct {
 	ID       string
 	Kind     string
 	Affected int
+	// NotRestored lists what an undo could not put back. The rest of the batch
+	// is undone.
+	NotRestored []UndoProblem
+}
+
+// UndoProblem names a file an undo could not put back, and why.
+type UndoProblem struct {
+	Path   string
+	Reason string
 }
 
 // bulkEditItemState is the per-item journal snapshot for a bulk edit. Edited
@@ -61,19 +73,37 @@ type BulkOpBatch struct {
 // before the edit (only the ones that existed). Undo clears every Edited name,
 // then re-inserts the prior Fields — so a field the edit *created* (in Edited
 // but absent from Fields) is removed, and a field it *changed* is restored.
-// Provenance holds each edited field's write source before the edit locked it at
-// the manual tier, so undo also gives back that lock state. It is null in a
-// journal written before it was recorded; those undos leave the lock.
 type bulkEditItemState struct {
-	Edited     []string                        `json:"edited"`
-	Fields     []MediaField                    `json:"fields"`
-	Provenance map[string]priorFieldProvenance `json:"provenance"`
+	Edited []string     `json:"edited"`
+	Fields []MediaField `json:"fields"`
+	// Marks is absent in an older journal, which restores values alone, or
+	// values and Provenance.
+	Marks []fieldMark `json:"marks,omitempty"`
+	// Provenance is read only: a journal has either it or Marks.
+	Provenance map[string]priorFieldProvenance `json:"provenance,omitempty"`
 }
 
 // priorFieldProvenance is one media_field_provenance row before an edit.
 type priorFieldProvenance struct {
 	Source      MutationSource `json:"source"`
 	ParserOwned int            `json:"parserOwned,omitempty"`
+}
+
+// legacyMarksTx returns the marks of a journal that kept Provenance alone. What
+// it did not keep counts as unchanged since the edit.
+func (state bulkEditItemState) legacyMarksTx(ctx context.Context, tx *sql.Tx, id MediaID, held map[string]string) ([]fieldMark, error) {
+	if state.Provenance == nil || state.Marks != nil {
+		return state.Marks, nil
+	}
+	owners, err := fieldMarksTx(ctx, tx, []MediaID{id}, state.Edited)
+	if err != nil {
+		return nil, err
+	}
+	for name, now := range owners[id] {
+		prior := state.Provenance[name]
+		owners[id][name] = fieldMark{Source: prior.Source, ParserOwned: prior.ParserOwned, Identified: now.Identified}
+	}
+	return journalMarks(owners[id], state.Edited, MutationSourceManual, func(name string) string { return held[name] }), nil
 }
 
 const encryptedBulkEditError = "bulk editing is unavailable for encrypted media"
@@ -242,13 +272,15 @@ func (s *Store) bulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	provenance, err := fieldProvenanceBatchTx(ctx, tx, editIDs, editedNames)
+	owners, err := fieldMarksTx(ctx, tx, editIDs, editedNames)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
+	wrote := fieldValueMarks(fields)
 	items := make([]batchItemInsert, len(editIDs))
 	for i, id := range editIDs {
-		state, err := json.Marshal(bulkEditItemState{Edited: editedNames, Fields: prior[id], Provenance: provenance[id]})
+		marks := journalMarks(owners[id], editedNames, MutationSourceManual, func(name string) string { return wrote[name] })
+		state, err := json.Marshal(bulkEditItemState{Edited: editedNames, Fields: prior[id], Marks: marks})
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
@@ -301,9 +333,9 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	}
 
 	var kind string
-	var undoneAt int64
+	var undoneAt, appliedAt int64
 	err := s.catalogR.QueryRowContext(ctx,
-		`SELECT kind, undone_at_ms FROM op_batch WHERE id = ?`, batchID).Scan(&kind, &undoneAt)
+		`SELECT kind, undone_at_ms, created_at_ms FROM op_batch WHERE id = ?`, batchID).Scan(&kind, &undoneAt, &appliedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BulkOpBatch{}, ValidationError("batch not found")
 	}
@@ -376,10 +408,36 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
+	pathItems, err := batchPathItemsTx(ctx, tx, batchID)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	if kind == opKindBulkEdit {
+		if pathItems, err = inLibrariesLeftTx(ctx, tx, pathItems); err != nil {
+			return BulkOpBatch{}, err
+		}
+	}
+	if err := s.verifyPathItemsScopeTx(ctx, pathItems, filter, live); err != nil {
+		return BulkOpBatch{}, err
+	}
+	if err := s.refuseUndoOfHiddenTx(ctx, tx, pathItems, writePolicies(filter, live)); err != nil {
+		return BulkOpBatch{}, err
+	}
 	// Check every item before replaying any, so a hidden item refuses the
 	// undo before a file move or a resurrection runs.
 	eligible := items[:0]
+	movesFiles := kind == opKindMove || kind == opKindFileRename || kind == opKindOrganize
+	allItems := slices.Clone(items) // eligible reuses items.
 	for _, item := range items {
+		if movesFiles {
+			var state fileMoveItemState
+			if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
+				return BulkOpBatch{}, err
+			}
+			if err := s.verifyMoveScope(ctx, state.SourceLibraryID, state.TargetLibraryID, filter, live); err != nil {
+				return BulkOpBatch{}, err
+			}
+		}
 		ok, err := undoMediaTargetTx(ctx, tx, item.MediaID, filter, live)
 		if err != nil {
 			return BulkOpBatch{}, err
@@ -389,7 +447,43 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		}
 	}
 
+	var createdUndoDirs []string
+	undo, err := s.newBatchUndo(ctx, tx, now)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	undo.kind, undo.appliedAt = kind, millisToTime(appliedAt)
+	fail := func(err error) (BulkOpBatch, error) {
+		err = undo.rollback(err)
+		for i := len(createdUndoDirs) - 1; i >= 0; i-- {
+			if pRoot, oErr := openManagedDir(filepath.Dir(createdUndoDirs[i])); oErr == nil {
+				_ = pRoot.Remove(filepath.Base(createdUndoDirs[i]))
+				_ = pRoot.Close()
+			}
+		}
+		return BulkOpBatch{}, err
+	}
+	var moved []opBatchItem
+	if movesFiles {
+		moved = eligible
+		if err := undo.collectLists(allItems, pathItems); err != nil {
+			return BulkOpBatch{}, err
+		}
+	}
+	if err := undo.checkDrives(moved, pathItems); err != nil {
+		return BulkOpBatch{}, err
+	}
+
 	reverted := 0
+	// Recreate any pruned empty directories before moving files back.
+	if len(pathItems) > 0 {
+		n, dirs, err := undo.undoPathItemsTx(ctx, pathItems, true)
+		createdUndoDirs = dirs
+		if err != nil {
+			return fail(err)
+		}
+		reverted += n
+	}
 	// Realtime events to emit per reverted item, AFTER the catalog tx commits
 	// (see the emit loop below). A field/path-state undo (bulk edit, organize,
 	// move) restores prior values on a still-present Media → media.updated. A
@@ -400,11 +494,43 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		id   MediaID
 	}
 	var events []mediaEvent
-	var diskMoves []organizeMove
-	fail := func(err error) (BulkOpBatch, error) {
-		return BulkOpBatch{}, compensateFileMoves(err, diskMoves)
+	var trashDirsToRemove []string
+	// undoPaths replays the path items that came after a step, last first.
+	left := slices.DeleteFunc(slices.Clone(pathItems), func(item opBatchPathItem) bool { return item.Op == "rmdir" })
+	undoPaths := func(after int) error {
+		for len(left) > 0 {
+			last := left[len(left)-1:]
+			step, err := itemStep(last[0].PriorState)
+			if err != nil {
+				return err
+			}
+			if step <= after {
+				return nil
+			}
+			n, dirs, err := undo.undoPathItemsTx(ctx, last, false)
+			if err != nil {
+				return err
+			}
+			reverted += n
+			trashDirsToRemove = append(trashDirsToRemove, dirs...)
+			left = left[:len(left)-1]
+		}
+		return nil
+	}
+	if movesFiles || kind == string(FilePlanReadTags) {
+		// A later item may start from what an earlier one left.
+		slices.Reverse(eligible)
 	}
 	for _, item := range eligible {
+		if movesFiles {
+			step, err := itemStep(item.PriorState)
+			if err == nil {
+				err = undoPaths(max(step, 0))
+			}
+			if err != nil {
+				return fail(err)
+			}
+		}
 		libraryID, err := visibleMediaTx(ctx, tx, item.MediaID, live)
 		if err != nil {
 			return fail(err)
@@ -416,16 +542,12 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 			if err := rejectEncryptedBulkEditLibrary(ctx, tx, libraryID); err != nil {
 				return fail(err)
 			}
-			if err := undoBulkEditItemTx(ctx, tx, item); err != nil {
+			if err := undo.undoBulkEditItemTx(ctx, item); err != nil {
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
-		case opKindOrganize, opKindMove:
-			move, moved, err := s.undoFileMoveItemTx(ctx, tx, item)
-			if moved {
-				diskMoves = append(diskMoves, move)
-			}
-			if err != nil {
+		case opKindOrganize, opKindMove, opKindFileRename:
+			if err := undo.undoFileMoveTx(ctx, item, libraryID); err != nil {
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
@@ -444,31 +566,68 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
+		case string(FilePlanReadTags):
+			if err := undo.undoBulkEditItemTx(ctx, item); err != nil {
+				return fail(err)
+			}
+			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
+		case opKindFileTrash, opKindFileHygiene, opKindFileWriteTags:
+			// Handled via op_batch_path_item below.
 		default:
 			return fail(ValidationError("unknown batch kind"))
 		}
 		reverted++
 	}
+	// Replay the rest (renames, moves, trashed files) after media moves have
+	// vacated any colliding targets.
+	if err := undoPaths(-1); err != nil {
+		return fail(err)
+	}
+	if err := undo.restoreLists(); err != nil {
+		return fail(err)
+	}
+	if undo.embeddedKept && reverted == 0 && kind == opKindFileWriteTags {
+		return fail(errEmbeddedTagUndoOff) // The batch stays available.
+	}
+	if err := undo.refuseSplitTx(ctx); err != nil {
+		return fail(err)
+	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return fail(err)
+	}
+	if err := undo.journal.Finish(true); err != nil {
+		slog.Error("clean up committed tag undo", "batch", batchID, "error", err)
+	}
+	for _, td := range trashDirsToRemove {
+		_ = os.RemoveAll(td)
 	}
 	// Emit the realtime events AFTER the catalog tx committed (cross-DB ordering:
 	// see appendMediaEventLocked), still holding s.mu and past guardLocked, exactly
 	// like BulkEditApply / MergeApply / RestoreMedia. A failed outbox append must
 	// not fail the undo — the state is already persisted; the next read reconciles.
+	announced := map[mediaEvent]bool{}
+	for _, id := range undo.updated {
+		events = append(events, mediaEvent{MediaEventUpdated, id})
+	}
 	for _, ev := range events {
+		if announced[ev] {
+			continue
+		}
+		announced[ev] = true
 		if eventErr := s.appendMediaEventLocked(ctx, ev.kind, ev.id, nil, now); eventErr != nil {
 			slog.Warn("media outbox event append failed", "kind", ev.kind, "media", ev.id, "error", eventErr)
 		}
 	}
-	return BulkOpBatch{ID: batchID, Kind: kind, Affected: reverted}, nil
+	return BulkOpBatch{ID: batchID, Kind: kind, Affected: reverted, NotRestored: undo.problems}, nil
 }
 
 // undoBulkEditItemTx restores one bulk-edit item's prior field values. Every
 // field the edit touched is cleared first (so a field the edit *created* — in
 // Edited but with no prior value — is removed, not left at the new value), then
-// the prior values are re-inserted (restoring a field the edit *changed*).
-func undoBulkEditItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) error {
+// the prior values are re-inserted (restoring a field the edit *changed*). A
+// field a person locked or changed since stays as it is.
+func (u *batchUndo) undoBulkEditItemTx(ctx context.Context, item opBatchItem) error {
+	tx := u.tx
 	var state bulkEditItemState
 	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
 		return err
@@ -477,8 +636,23 @@ func undoBulkEditItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) error
 	if err != nil {
 		return err
 	}
+	held := fieldValueMarks(current)
+	marks, err := state.legacyMarksTx(ctx, tx, item.MediaID, held)
+	if err != nil {
+		return err
+	}
+	kept, err := undoFieldMarksTx(ctx, tx, item.MediaID, marks, func(name string) string { return held[name] })
+	if err != nil {
+		return err
+	}
+	if len(kept) > 0 {
+		u.report(string(item.MediaID), undoHeldReason+strings.Join(kept, ", "))
+	}
 	edited := map[string]bool{}
 	for _, name := range state.Edited {
+		if slices.Contains(kept, name) {
+			continue
+		}
 		edited[name] = true
 		for _, table := range mediaFieldTables {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE media_id = ? AND field = ?`, item.MediaID, name); err != nil {
@@ -493,24 +667,8 @@ func undoBulkEditItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) error
 			}
 		}
 	}
-	if state.Provenance != nil {
-		for _, name := range state.Edited {
-			if _, err := tx.ExecContext(ctx,
-				`DELETE FROM media_field_provenance WHERE media_id = ? AND field = ?`, item.MediaID, name); err != nil {
-				return err
-			}
-			prior, ok := state.Provenance[name]
-			if !ok {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO media_field_provenance(media_id, field, source, parser_owned) VALUES (?, ?, ?, ?)
-			`, item.MediaID, name, string(prior.Source), prior.ParserOwned); err != nil {
-				return err
-			}
-		}
-	}
-	return insertMediaFields(ctx, tx, item.MediaID, state.Fields)
+	return insertMediaFields(ctx, tx, item.MediaID,
+		slices.DeleteFunc(state.Fields, func(f MediaField) bool { return slices.Contains(kept, f.Name) }))
 }
 
 // ---- shared journal helpers (used by bulk_edit.go and file_operations.go) ----
@@ -616,7 +774,7 @@ func visibleMediaTx(ctx context.Context, tx *sql.Tx, id MediaID, filter LibraryF
 // mediaFieldsTx loads a Media's declared field values inside a transaction (the
 // read-side twin of mediaFieldsSQL, used so apply snapshots the values it is
 // about to overwrite within the same transaction).
-func mediaFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID) ([]MediaField, error) {
+func mediaFieldsTx(ctx context.Context, tx rowsQueryer, id MediaID) ([]MediaField, error) {
 	fields := []MediaField{}
 	for _, table := range mediaFieldTables {
 		column := "value"
@@ -832,49 +990,6 @@ func clearMediaFieldsBatchTx(ctx context.Context, tx *sql.Tx, ids []MediaID, nam
 		}
 	}
 	return nil
-}
-
-// fieldProvenanceBatchTx reads the named fields' provenance for a set of Media.
-// Every id gets a map, empty when none of the fields has a row.
-func fieldProvenanceBatchTx(ctx context.Context, tx *sql.Tx, ids []MediaID, names []string) (map[MediaID]map[string]priorFieldProvenance, error) {
-	out := make(map[MediaID]map[string]priorFieldProvenance, len(ids))
-	for _, id := range ids {
-		out[id] = map[string]priorFieldProvenance{}
-	}
-	if len(names) == 0 {
-		return out, nil
-	}
-	for start := 0; start < len(ids); start += bulkWriteChunkSize {
-		chunk := ids[start:min(start+bulkWriteChunkSize, len(ids))]
-		args := make([]any, 0, len(chunk)+len(names))
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		for _, name := range names {
-			args = append(args, name)
-		}
-		// #nosec G202 -- generated placeholders only.
-		rows, err := tx.QueryContext(ctx, `
-			SELECT media_id, field, source, parser_owned FROM media_field_provenance
-			WHERE media_id IN (`+sqlPlaceholders(len(chunk))+`) AND field IN (`+sqlPlaceholders(len(names))+`)
-		`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id MediaID
-			var name string
-			var prior priorFieldProvenance
-			if err := rows.Scan(&id, &name, &prior.Source, &prior.ParserOwned); err != nil {
-				return nil, errors.Join(err, rows.Close())
-			}
-			out[id][name] = prior
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
 }
 
 // recordFieldProvenanceBatchTx is the batched form of recordFieldProvenanceTx:

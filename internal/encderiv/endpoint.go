@@ -525,6 +525,13 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if e.peer != nil {
 		if err := e.peer(netip.AddrPortFrom(peer.Addr().Unmap(), peer.Port()), e.server); err != nil {
+			if errors.Is(err, errPeerGone) {
+				// The client hung up before its socket could be checked (an
+				// aborted Range read). Refuse it, but only a confirmed foreign
+				// socket fails the job.
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
 			e.fail(errForbidden)
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return

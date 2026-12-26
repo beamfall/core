@@ -143,6 +143,16 @@ func openRegularScanFileInRoots(roots []string, approved *approvedScanDirs, path
 	return nil, errScanNotRegular
 }
 
+// statScanFileInRoot stats a regular file that opens below the approved root.
+func statScanFileInRoot(rootDir string, approved *approvedScanDirs, path string) (os.FileInfo, error) {
+	f, err := openRegularScanFileInRoot(rootDir, approved, path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
 func openRegularScanFile(path string) (*os.File, error) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {

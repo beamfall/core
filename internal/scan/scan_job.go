@@ -267,10 +267,16 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 			workStarted = now
 		}
 		yielding := filesThisRun >= scanJobFileBatchSize || now.Sub(workStarted) >= scanJobRunBudget
+		// The first write of a run also stops a claim whose lease is already lost.
 		// A file that moved a summary count is saved at once: after a crash it
 		// replays as unchanged and would never be counted again.
 		counts := checkpoint.counts()
 		if checkpoint.mustSave || counts != writtenCounts || filesThisRun == 1 || yielding || filesThisRun%checkpointWriteEvery == 0 || now.Sub(lastCheckpointWrite) >= checkpointWriteInterval {
+			if checkpoint.flushSeen != nil {
+				if err := checkpoint.flushSeen(); err != nil {
+					return err
+				}
+			}
 			if err := st.UpdateJobCheckpoint(ctx, job.ID, job.LeaseOwner, data, progress, time.Now().UTC()); err != nil {
 				return err
 			}

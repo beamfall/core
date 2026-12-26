@@ -76,9 +76,9 @@ describe("PIN setup (CORE-5031)", () => {
     render(<PinSetupForm submitLabel="Set PIN" onSave={onSave} onSaved={vi.fn()} />, {
       wrapper: I18nProvider,
     });
-    await user.type(screen.getByLabelText(copy.restrictionsNewPin), "1357");
+    await user.type(screen.getByLabelText(copy.restrictionsNewPin), "135790");
     const confirm = screen.getByLabelText(copy.restrictionsConfirmPin);
-    await user.type(confirm, "135");
+    await user.type(confirm, "13579");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await user.type(confirm, "8");
     expect(screen.getByRole("alert")).toHaveTextContent(copy.restrictionsPinMismatch);
@@ -125,13 +125,13 @@ describe("PIN setup (CORE-5031)", () => {
     });
     const pin = screen.getByLabelText(copy.restrictionsNewPin);
     const confirm = screen.getByLabelText(copy.restrictionsConfirmPin);
-    await user.type(pin, "1357");
-    await user.type(confirm, "1357");
+    await user.type(pin, "135790");
+    await user.type(confirm, "135790");
     await user.click(screen.getByRole("button", { name: "Set PIN" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(copy.restrictionsPinNotSaved);
-    expect(pin).toHaveValue("1357");
-    expect(confirm).toHaveValue("1357");
+    expect(pin).toHaveValue("135790");
+    expect(confirm).toHaveValue("135790");
     await waitFor(() => expect(pin).toHaveFocus());
 
     await user.click(screen.getByRole("button", { name: "Set PIN" }));

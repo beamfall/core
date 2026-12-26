@@ -150,7 +150,7 @@ func (s *Store) sourceEndFileLocked(ctx context.Context, key pendingSourceEnd) (
 		return MediaFile{}, plane, err
 	}
 	file := MediaFile{MediaID: key.mediaID}
-	err = plane.reader.QueryRowContext(ctx, `SELECT path, content_fingerprint FROM media_file WHERE media_id = ? AND ((? <> '' AND content_fingerprint = ?) OR (? = '' AND path = ?))`, key.mediaID, key.fingerprint, key.fingerprint, key.fingerprint, key.path).Scan(&file.Path, &file.ContentFingerprint)
+	err = plane.reader.QueryRowContext(ctx, `SELECT path, content_fingerprint FROM media_file WHERE media_id = ? AND ((? <> '' AND content_fingerprint = ?) OR (? = '' AND path = ?)) ORDER BY missing_at_ms IS NOT NULL LIMIT 1`, key.mediaID, key.fingerprint, key.fingerprint, key.fingerprint, key.path).Scan(&file.Path, &file.ContentFingerprint)
 	return file, plane, err
 }
 

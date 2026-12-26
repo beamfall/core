@@ -48,6 +48,7 @@ func (e encryptedSubtitleExtractor) ExtractEncryptedSubtitle(ctx context.Context
 		Open:     open,
 		Size:     size,
 		MaxBytes: req.MaxBytes,
+		TTL:      encderiv.SubtitleTTL,
 		Revoked:  req.Revoked,
 		Transcode: func(ctx context.Context, in encderiv.Input, stdout io.Writer) error {
 			return e.runner.ExtractSubtitleToPipe(ctx, ffmpeg.PipeInput{URL: in.URL, Secret: in.Secret}, req.StreamIndex, limit, stdout)

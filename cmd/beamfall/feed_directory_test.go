@@ -409,6 +409,13 @@ type directoryTestFetcher struct {
 	extendedURL string
 }
 
+func (f directoryTestFetcher) FetchDocumentResponseLimited(ctx context.Context, rawURL string, headers map[string]string, maxBytes int64, admit func() error) (scrape.DocumentResponse, error) {
+	if strings.HasPrefix(rawURL, "https://api.podcastindex.org/") {
+		rawURL = f.extendedURL
+	}
+	return f.Engine.FetchDocumentResponseLimited(ctx, rawURL, headers, maxBytes, admit)
+}
+
 func (f directoryTestFetcher) FetchDocumentLimited(ctx context.Context, rawURL string, headers map[string]string, maxBytes int64, admit func() error) ([]byte, *url.URL, error) {
 	if strings.HasPrefix(rawURL, "https://api.podcastindex.org/") {
 		rawURL = f.extendedURL
@@ -895,5 +902,48 @@ func TestFeedDirectoryReturnsPastedAtomFeedBeforeEntryAlternates(t *testing.T) {
 	resolved, err := base.Parse(hrefs[0])
 	if err != nil || resolved.Path != "/feeds/updates.xml" {
 		t.Fatalf("resolved base+href = (%v, %v), want path /feeds/updates.xml", resolved, err)
+	}
+}
+
+func TestFeedDirectoryRetryAfterBounds(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	for input, want := range map[string]string{
+		"00042": "42", "0": "0", "900": "900", "901": "900",
+		"9223372036854775808": "900", strings.Repeat("9", 128): "900",
+		now.Add(time.Hour).Format(http.TimeFormat):    "900",
+		now.Add(time.Minute).Format(http.TimeFormat):  "60",
+		now.Add(-time.Minute).Format(http.TimeFormat): "0",
+		"+45": "", "-1": "", "1.2": "", "１２": "", "10000x": "", "bad date": "",
+	} {
+		header := http.Header{"Retry-After": {input}}
+		boundDirectoryRetryAfter(header, now)
+		if got := header.Get("Retry-After"); got != want {
+			t.Errorf("%q: got %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestFeedDirectorySearcherImplementsResponseDoer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "15")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"status":"rate_limited"}`)
+	}))
+	defer server.Close()
+
+	engine := scrape.New(scrape.WithInsecureLoopback())
+	searcher := newTestFeedDirectorySearcher(t, engine, nil, server.URL, "/search?term={query}", time.Now)
+	resp, err := searcher.FetchResponse(t.Context(), server.URL+"/search?term=test", nil)
+	if err != nil {
+		t.Fatalf("FetchResponse: %v", err)
+	}
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("StatusCode = %d, want 429", resp.StatusCode)
+	}
+	if len(resp.Header["Retry-After"]) == 0 || resp.Header["Retry-After"][0] != "15" {
+		t.Fatalf("Retry-After header = %v, want [15]", resp.Header["Retry-After"])
+	}
+	if string(resp.Body) != `{"status":"rate_limited"}` {
+		t.Fatalf("Body = %q", resp.Body)
 	}
 }

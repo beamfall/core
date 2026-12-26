@@ -31,18 +31,21 @@ import type { StringKey } from "@/strings";
 // so the new instance reopens the same Profile's PIN prompt with the reason,
 // instead of dropping the visitor back on the grid with no explanation.
 
-type FailureKind = "wrong" | "throttled" | "failed";
+type FailureKind = "wrong" | "throttled" | "guessLimit" | "failed";
 
 let parkedFailure: { profileID: string; kind: FailureKind } | null = null;
 
 const FAILURE_MESSAGE: Record<FailureKind, StringKey> = {
   wrong: "whosWatchingPinWrong",
   throttled: "whosWatchingPinThrottled",
+  guessLimit: "whosWatchingPinGuessLimit",
   failed: "couldNotSwitchProfile",
 };
 
 function failureKind(err: unknown, pinSent: boolean): FailureKind {
   const message = err instanceof Error ? err.message : "";
+  // This wait lasts up to a day. A new PIN from the owner ends it (CORE-5104).
+  if (message.includes("PIN guess limit throttled")) return "guessLimit";
   if (message.includes("throttled")) return "throttled";
   if (pinSent && message.includes("PIN required")) return "wrong";
   return "failed";

@@ -293,212 +293,57 @@ describe("Beamfall shell service worker", () => {
     expect(held).toHaveLength(1);
   });
 
-  it("caches artwork 200 responses in beamfall-artwork-v1, serves ?v= cache-first, SWRs unversioned, and skips non-cacheable/range/other /api/*", async () => {
+  it("never caches /api/*/artwork/* or other /api/* requests and clears legacy artwork caches on activate", async () => {
     const source = workerSource("index bytes");
     const handlers: WorkerHandlers = {};
-    const store = new Map<string, Response>();
-    const artworkCache = {
-      match: vi.fn(async (req: Request) => store.get(req.url)),
-      put: vi.fn(async (req: Request, res: Response) => {
-        store.set(req.url, res);
-      }),
-      delete: vi.fn(async (req: Request | string) => {
-        const key = typeof req === "string" ? req : req.url;
-        return store.delete(key);
-      }),
-      keys: vi.fn(async () => [...store.keys()].map((url) => new Request(url))),
-    };
-    const open = vi.fn(async (name: string) => {
-      if (name === "beamfall-artwork-v1") return artworkCache;
-      throw new Error(`unexpected cache open: ${name}`);
-    });
-    const deleteCache = vi.fn().mockResolvedValue(true);
-    const networkFetch = vi.fn();
-
-    const basic = (
-      body: string,
-      status = 200,
-      headers: Record<string, string> = {},
-      type = "basic",
-    ) => {
-      const res = new Response(body, { status, headers });
-      Object.defineProperty(res, "type", { value: type });
-      return res;
-    };
+    const deleted: string[] = [];
+    const open = vi.fn();
+    const fetchMock = vi.fn();
 
     runInNewContext(source, {
-      Request,
-      Response,
       URL,
-      caches: { open, delete: deleteCache },
-      fetch: networkFetch,
+      caches: {
+        delete: async (key: string) => {
+          deleted.push(key);
+          return true;
+        },
+        keys: async () => [cacheName(source), "beamfall-artwork-v1", "unrelated-cache"],
+        open,
+      },
+      fetch: fetchMock,
       self: {
         addEventListener: <K extends keyof WorkerHandlers>(type: K, handler: WorkerHandlers[K]) => {
           handlers[type] = handler;
         },
-        clients: { claim: vi.fn() },
+        clients: { claim: vi.fn().mockResolvedValue(undefined) },
         location: { origin: "https://beamfall.test" },
         skipWaiting: vi.fn(),
       },
     });
 
-    const dispatchFetch = async (url: string, headers?: Record<string, string>) => {
-      const request = new Request(`https://beamfall.test${url}`, { headers });
-      const held: Promise<unknown>[] = [];
-      let responded = false;
-      let response: Promise<unknown> | undefined;
-      handlers.fetch?.({
-        request,
-        waitUntil(promise) {
-          held.push(promise);
-        },
-        respondWith(promise) {
-          responded = true;
-          response = promise;
-        },
-      });
-      if (!responded) return { responded: false as const, res: undefined, held };
-      const res = (await response) as Response;
-      await Promise.all(held);
-      return { responded: true as const, res, held };
-    };
-
-    // 1. Immutable ?v= media artwork: cache miss -> fetch & store; second hit -> cache-first.
-    networkFetch.mockResolvedValueOnce(
-      basic("poster-v1", 200, { "Cache-Control": "private, max-age=31536000, immutable" }),
-    );
-    const first = await dispatchFetch("/api/media/artwork/m1/poster?v=abc&bucket=w320");
-    expect(first.responded).toBe(true);
-    expect(await first.res?.text()).toBe("poster-v1");
-    expect(networkFetch).toHaveBeenCalledTimes(1);
-    expect(artworkCache.put).toHaveBeenCalledTimes(1);
-
-    const hit = await dispatchFetch("/api/media/artwork/m1/poster?v=abc&bucket=w320");
-    expect(hit.responded).toBe(true);
-    expect(await hit.res?.text()).toBe("poster-v1");
-    expect(networkFetch).toHaveBeenCalledTimes(1);
-
-    // 2. Unversioned entity artwork: SWR returns cached immediately and revalidates in background.
-    networkFetch.mockResolvedValueOnce(basic("entity-old", 200));
-    await dispatchFetch("/api/entity/artwork/e1/poster?bucket=w320");
-    expect(networkFetch).toHaveBeenCalledTimes(2);
-
-    networkFetch.mockResolvedValueOnce(basic("entity-new", 200));
-    const swrHit = await dispatchFetch("/api/entity/artwork/e1/poster?bucket=w320");
-    expect(await swrHit.res?.text()).toBe("entity-old");
-    expect(networkFetch).toHaveBeenCalledTimes(3);
-    expect(
-      store.get("https://beamfall.test/api/entity/artwork/e1/poster?bucket=w320"),
-    ).toBeDefined();
-    expect(
-      await store.get("https://beamfall.test/api/entity/artwork/e1/poster?bucket=w320")?.text(),
-    ).toBe("entity-new");
-
-    // 3. Revalidation returning 401/403/404 evicts the cached entry.
-    networkFetch.mockResolvedValueOnce(basic("unauthorized", 401));
-    await dispatchFetch("/api/entity/artwork/e1/poster?bucket=w320");
-    expect(store.has("https://beamfall.test/api/entity/artwork/e1/poster?bucket=w320")).toBe(false);
-
-    // 4. Skips 401/403/404, 206, opaque, and no-store on miss.
-    networkFetch.mockResolvedValueOnce(basic("nope", 401));
-    await dispatchFetch("/api/media/artwork/m2/poster?v=1&bucket=w320");
-    networkFetch.mockResolvedValueOnce(basic("forbidden", 403));
-    await dispatchFetch("/api/media/artwork/m3/poster?v=1&bucket=w320");
-    networkFetch.mockResolvedValueOnce(basic("missing", 404));
-    await dispatchFetch("/api/media/artwork/m4/poster?v=1&bucket=w320");
-    networkFetch.mockResolvedValueOnce(basic("partial", 206));
-    await dispatchFetch("/api/media/artwork/m5/poster?v=1&bucket=w320");
-    networkFetch.mockResolvedValueOnce(basic("opaque", 200, {}, "opaque"));
-    await dispatchFetch("/api/media/artwork/m6/poster?v=1&bucket=w320");
-    networkFetch.mockResolvedValueOnce(
-      basic("secret", 200, { "Cache-Control": "private, no-store" }),
-    );
-    await dispatchFetch("/api/media/artwork/m7/poster?v=1&bucket=w320");
-    expect(store.size).toBe(1);
-
-    // 5. Range requests and non-artwork /api/* routes pass straight through untouched.
-    expect(
-      (await dispatchFetch("/api/media/artwork/m1/poster?bucket=w320", { Range: "bytes=0-10" }))
-        .responded,
-    ).toBe(false);
-    expect((await dispatchFetch("/api/graphql")).responded).toBe(false);
-    expect((await dispatchFetch("/api/media/hls/m1/master.m3u8")).responded).toBe(false);
-
-    // 6. clear-artwork-cache message deletes beamfall-artwork-v1.
-    let cleared: Promise<unknown> | undefined;
-    handlers.message?.({
-      data: { type: "clear-artwork-cache" },
-      waitUntil(promise) {
-        cleared = promise;
+    let activation: Promise<unknown> | undefined;
+    handlers.activate?.({
+      waitUntil: (p) => {
+        activation = p;
       },
     });
-    await cleared;
-    expect(deleteCache).toHaveBeenCalledWith("beamfall-artwork-v1");
-  });
+    await activation;
+    expect(deleted).toEqual(["beamfall-artwork-v1"]);
 
-  it("evicts oldest artwork cache entries past 300 items", async () => {
-    const source = workerSource("index bytes");
-    const handlers: WorkerHandlers = {};
-    const store = new Map<string, Response>();
-    const artworkCache = {
-      match: vi.fn(async () => undefined),
-      put: vi.fn(async (req: Request, res: Response) => {
-        store.set(req.url, res);
-      }),
-      delete: vi.fn(async (req: Request) => store.delete(req.url)),
-      keys: vi.fn(async () => [...store.keys()].map((url) => new Request(url))),
-    };
-
-    runInNewContext(source, {
-      Request,
-      Response,
-      URL,
-      caches: { open: vi.fn().mockResolvedValue(artworkCache) },
-      fetch: vi.fn(async () => {
-        const res = new Response("img", { status: 200 });
-        Object.defineProperty(res, "type", { value: "basic" });
-        return res;
-      }),
-      self: {
-        addEventListener: <K extends keyof WorkerHandlers>(type: K, handler: WorkerHandlers[K]) => {
-          handlers[type] = handler;
-        },
-        clients: { claim: vi.fn() },
-        location: { origin: "https://beamfall.test" },
-        skipWaiting: vi.fn(),
-      },
-    });
-
-    for (let i = 0; i < 305; i += 1) {
-      const held: Promise<unknown>[] = [];
-      let response: Promise<unknown> | undefined;
+    for (const path of [
+      "/api/media/artwork/media-alpha/poster?v=1",
+      "/api/entity/artwork/entity-1/poster",
+      "/api/graphql",
+    ]) {
+      const respondWith = vi.fn();
       handlers.fetch?.({
-        request: new Request(
-          `https://beamfall.test/api/media/artwork/m${i}/poster?v=1&bucket=w320`,
-        ),
-        waitUntil(promise) {
-          held.push(promise);
-        },
-        respondWith(promise) {
-          response = promise;
-        },
+        request: new Request(`https://beamfall.test${path}`, { method: "GET" }),
+        waitUntil: vi.fn(),
+        respondWith,
       });
-      await response;
-      await Promise.all(held);
+      expect(respondWith).not.toHaveBeenCalled();
     }
-
-    expect(store.size).toBe(300);
-    expect(store.has("https://beamfall.test/api/media/artwork/m0/poster?v=1&bucket=w320")).toBe(
-      false,
-    );
-    expect(store.has("https://beamfall.test/api/media/artwork/m4/poster?v=1&bucket=w320")).toBe(
-      false,
-    );
-    expect(store.has("https://beamfall.test/api/media/artwork/m5/poster?v=1&bucket=w320")).toBe(
-      true,
-    );
-    expect(store.has("https://beamfall.test/api/media/artwork/m304/poster?v=1&bucket=w320")).toBe(
-      true,
-    );
+    expect(open).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

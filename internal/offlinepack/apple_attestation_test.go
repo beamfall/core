@@ -10,8 +10,11 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/base64"
 	"encoding/binary"
 	"math/big"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -249,6 +252,213 @@ func TestAppleAppAttestVerifierRejectsDuplicateCBORKeys(t *testing.T) {
 	dup := []byte{0xa2, 0x61, 'a', 0x01, 0x61, 'a', 0x02}
 	if _, err := decodeStrictCBOR(dup); err == nil {
 		t.Fatal("expected duplicate CBOR map key error")
+	}
+	// Invalid UTF-8 text string must be rejected.
+	badUTF8 := []byte{0x62, 0xff, 0xfe}
+	if _, err := decodeStrictCBOR(badUTF8); err == nil {
+		t.Fatal("expected invalid UTF-8 CBOR text error")
+	}
+}
+
+func buildTestAppleAttestationWithChallenge(
+	t *testing.T,
+	now time.Time,
+	inter *x509.Certificate,
+	interKey *ecdsa.PrivateKey,
+	aaguid [16]byte,
+	appID, enrollmentID string,
+	challenge, devicePublicKey []byte,
+	duplicateNonceExt bool,
+) []byte {
+	t.Helper()
+	leafKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leafECDH, _ := leafKey.ECDH()
+	credID := sha256.Sum256(leafECDH.PublicKey().Bytes())
+	rpHash := sha256.Sum256([]byte(appID))
+
+	authData := make([]byte, 87)
+	copy(authData[0:32], rpHash[:])
+	authData[32] = 0x41
+	copy(authData[37:53], aaguid[:])
+	binary.BigEndian.PutUint16(authData[53:55], 32)
+	copy(authData[55:87], credID[:])
+
+	var clientDataHash [sha256.Size]byte
+	if len(challenge) > 0 {
+		clientDataHash = appleClientDataHashWithChallenge(enrollmentID, challenge, devicePublicKey)
+	} else {
+		clientDataHash = appleClientDataHash(enrollmentID, devicePublicKey)
+	}
+	nonce := sha256.Sum256(append(append([]byte{}, authData...), clientDataHash[:]...))
+	nonceOctets, _ := asn1.Marshal(nonce[:])
+	tagged := asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 1, IsCompound: true, Bytes: nonceOctets}
+	taggedBytes, _ := asn1.Marshal(tagged)
+	extSeq := asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSequence, IsCompound: true, Bytes: taggedBytes}
+	extValue, _ := asn1.Marshal(extSeq)
+
+	exts := []pkix.Extension{{Id: appleNonceExtensionOID, Value: extValue}}
+	if duplicateNonceExt {
+		exts = append(exts, pkix.Extension{Id: appleNonceExtensionOID, Value: extValue})
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber:    big.NewInt(4),
+		Subject:         pkix.Name{CommonName: "Test Leaf"},
+		NotBefore:       now.Add(-time.Hour),
+		NotAfter:        now.Add(24 * time.Hour),
+		KeyUsage:        x509.KeyUsageDigitalSignature,
+		ExtraExtensions: exts,
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, inter, &leafKey.PublicKey, interKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encodeTestCBORMap(map[string]any{
+		"fmt":      "apple-appattest",
+		"authData": authData,
+		"attStmt": map[string]any{
+			"x5c": [][]byte{leafDER, inter.Raw},
+		},
+	})
+}
+
+func TestAppleAppAttestEphemeralChallengeAndDuplicateNonceOID(t *testing.T) {
+	now := time.Date(2026, 11, 25, 18, 0, 0, 0, time.UTC)
+	root, inter, _, interKey := newTestAppleChain(t, now)
+	deviceKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenges := NewAttestationChallenges(func() time.Time { return now })
+	verifier, err := NewAppleAppAttestVerifier(AppleAppAttestOptions{
+		AllowedAppIDs: []string{"T3Y5YFTYRN.com.beamfall.mobile"},
+		Challenges:    challenges,
+		Now:           func() time.Time { return now },
+		roots:         []*x509.Certificate{root},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Static v1 attestation rejected when Challenges is set without AllowStaticChallenge.
+	staticAtt := buildTestAppleAttestation(t, now, inter, interKey, appleProdAAGUID, "T3Y5YFTYRN.com.beamfall.mobile", "device-1", deviceKey.PublicKey().Bytes(), 0, "apple-appattest", false)
+	if err := verifier.VerifyDeviceKey(WithAttestationSession(context.Background(), "session-1"), "device-1", deviceKey.PublicKey().Bytes(), staticAtt); err == nil {
+		t.Fatal("static Apple attestation accepted without AllowStaticChallenge")
+	}
+
+	encoded, _, err := challenges.Issue("device-1", "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce, _ := base64.RawURLEncoding.DecodeString(encoded)
+	ephemeralAtt := buildTestAppleAttestationWithChallenge(t, now, inter, interKey, appleProdAAGUID, "T3Y5YFTYRN.com.beamfall.mobile", "device-1", nonce, deviceKey.PublicKey().Bytes(), false)
+
+	// Wrong session fails without burning the nonce.
+	if err := verifier.VerifyDeviceKey(WithAttestationSession(context.Background(), "session-2"), "device-1", deviceKey.PublicKey().Bytes(), ephemeralAtt); err == nil {
+		t.Fatal("wrong session accepted Apple ephemeral nonce")
+	}
+	// Right session succeeds once.
+	reg := VerifiedDeviceKey{EnrollmentID: "device-1", PublicKey: deviceKey.PublicKey().Bytes()}
+	ctx := context.WithValue(WithAttestationSession(t.Context(), "session-1"), registrationEvidenceKey{}, &reg)
+	if err := verifier.VerifyDeviceKey(ctx, "device-1", reg.PublicKey, ephemeralAtt); err != nil {
+		t.Fatalf("Apple ephemeral nonce failed: %v", err)
+	}
+	registry, err := NewVerifiedDeviceKeyRegistry("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Register(reg); err != nil {
+		t.Fatal(err)
+	}
+	multi := NewMultiPlatformAttestationVerifier(nil, verifier)
+	multi.SetVerifiedDeviceKeyRegistry(registry)
+	if err := multi.VerifyDeviceKey(t.Context(), reg.EnrollmentID, reg.PublicKey, RegisteredDeviceKeyAttestation); err != nil {
+		t.Fatal(err)
+	}
+	ids := verifier.opts.AllowedAppIDs
+	verifier.opts.AllowedAppIDs = nil
+	if err := multi.VerifyDeviceKey(t.Context(), reg.EnrollmentID, reg.PublicKey, RegisteredDeviceKeyAttestation); err == nil {
+		t.Fatal("removed Apple application remained authorized")
+	}
+	verifier.opts.AllowedAppIDs = ids
+	// Replay fails (single-use).
+	if err := verifier.VerifyDeviceKey(WithAttestationSession(context.Background(), "session-1"), "device-1", deviceKey.PublicKey().Bytes(), ephemeralAtt); err == nil {
+		t.Fatal("replayed Apple ephemeral nonce was accepted")
+	}
+
+	// Duplicate nonce extension is rejected.
+	dupAtt := buildTestAppleAttestationWithChallenge(t, now, inter, interKey, appleProdAAGUID, "T3Y5YFTYRN.com.beamfall.mobile", "device-1", nil, deviceKey.PublicKey().Bytes(), true)
+	plainVerifier, err := NewAppleAppAttestVerifier(AppleAppAttestOptions{
+		AllowedAppIDs: []string{"T3Y5YFTYRN.com.beamfall.mobile"},
+		Now:           func() time.Time { return now },
+		roots:         []*x509.Certificate{root},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := plainVerifier.VerifyDeviceKey(context.Background(), "device-1", deviceKey.PublicKey().Bytes(), dupAtt); err == nil {
+		t.Fatal("duplicate Apple nonce OID extension was accepted")
+	}
+}
+
+func TestVerifiedDeviceKeyRegistryPersistenceAndMultiPlatform(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "verified-device-keys.json")
+	key := []byte("0123456789abcdef0123456789abcdef")
+
+	reg, err := NewVerifiedDeviceKeyRegistry(path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deviceKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(VerifiedDeviceKey{
+		EnrollmentID: "device-1",
+		PublicKey:    deviceKey.PublicKey().Bytes(),
+		Platform:     "android",
+		VerifiedAt:   testNow,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reload across restart.
+	reloaded, err := NewVerifiedDeviceKeyRegistry(path, key)
+	if err != nil {
+		t.Fatalf("reload failed: %v", err)
+	}
+	if !reloaded.IsVerified("device-1", deviceKey.PublicKey().Bytes()) {
+		t.Fatal("reloaded registry lost verified device key")
+	}
+	if reloaded.IsVerified("device-1", otherKey.PublicKey().Bytes()) {
+		t.Fatal("reloaded registry matched wrong public key")
+	}
+
+	multi := NewMultiPlatformAttestationVerifier(nil, nil)
+	multi.SetVerifiedDeviceKeyRegistry(reloaded)
+	if err := multi.VerifyDeviceKey(context.Background(), "device-1", deviceKey.PublicKey().Bytes(), RegisteredDeviceKeyAttestation); err == nil {
+		t.Fatal("legacy registration without evidence or verifier accepted")
+	}
+	if err := multi.VerifyDeviceKey(context.Background(), "device-1", otherKey.PublicKey().Bytes(), RegisteredDeviceKeyAttestation); err == nil {
+		t.Fatal("unregistered public key accepted")
+	}
+	if err := reloaded.Revoke("device-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := multi.VerifyDeviceKey(context.Background(), "device-1", deviceKey.PublicKey().Bytes(), RegisteredDeviceKeyAttestation); err == nil {
+		t.Fatal("revoked device key accepted")
+	}
+
+	// Tampered file fails integrity check on reload.
+	if err := os.WriteFile(path, []byte(`{"v":1,"records":{},"mac":"AAAA"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewVerifiedDeviceKeyRegistry(path, key); err == nil {
+		t.Fatal("tampered verified device key store loaded without error")
 	}
 }
 

@@ -60,6 +60,8 @@ const (
 	// atRestHeaderLen is the fixed header length: magic(4) + version(1) +
 	// chunkSize(4, big-endian uint32).
 	atRestHeaderLen = 4 + 1 + 4
+	// gcmTagLen is the authentication tag sealed onto every chunk.
+	gcmTagLen = 16
 )
 
 const atRestFrameOverhead = 4 + gcmNonceLen
@@ -70,6 +72,22 @@ const atRestFrameOverhead = 4 + gcmNonceLen
 // ErrUnwrap, reusing ENC-2's generic unwrap error so the caller never learns
 // which input was wrong and no key/plaintext is echoed (invariant #5).
 var ErrCorrupt = errors.New("libencrypt: corrupt at-rest stream")
+
+// StreamSize is the length of EncryptStream's output for plaintext bytes of
+// input: the header, then one framed chunk per full chunk and a final one.
+func StreamSize(plaintext uint64) uint64 {
+	chunks := plaintext/atRestChunkSize + 1
+	return atRestHeaderLen + plaintext + chunks*(atRestFrameOverhead+gcmTagLen)
+}
+
+// StreamPlaintextSize is the plaintext held by the first stored bytes of an
+// EncryptStream output, which may still be growing: the inverse of StreamSize.
+func StreamPlaintextSize(stored uint64) uint64 {
+	const frame = atRestFrameOverhead + gcmTagLen
+	body := stored - min(stored, atRestHeaderLen)
+	full, rest := body/(atRestChunkSize+frame), body%(atRestChunkSize+frame)
+	return full*atRestChunkSize + rest - min(rest, frame)
+}
 
 // EncryptStream encrypts everything read from src and writes the libencrypt
 // at-rest stream (header + sealed chunks) to dst, using dek (a 32-byte DEK from

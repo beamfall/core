@@ -55,7 +55,7 @@ func TestPlayerProfileKindFixityAndPolicies(t *testing.T) {
 	if err := st.SetProfileRevealPIN(ctx, player.ID, "1234"); !errors.Is(err, ErrNoRevealPath) {
 		t.Fatalf("SetProfileRevealPIN(player) with a weak PIN = %v, want ErrNoRevealPath", err)
 	}
-	if err := st.VerifyRevealPIN(ctx, player.ID, "2468"); !errors.Is(err, ErrNoRevealPath) {
+	if err := st.VerifyRevealPIN(ctx, player.ID, "", "2468"); !errors.Is(err, ErrNoRevealPath) {
 		t.Fatalf("VerifyRevealPIN(player) = %v, want ErrNoRevealPath", err)
 	}
 	if set, err := st.ProfileRevealPINSet(ctx, player.ID); err != nil || set {

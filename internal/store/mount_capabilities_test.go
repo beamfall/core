@@ -95,6 +95,37 @@ func TestMountCapabilityProbeCachesPerMountAndReprobesExplicitly(t *testing.T) {
 	}
 }
 
+// An observation cached by an earlier release lacks Unicode sensitivity, which
+// is filled in without repeating the whole probe.
+func TestMountCapabilityProbeCompletesAnOlderObservation(t *testing.T) {
+	mount := t.TempDir()
+	cache := filepath.Join(t.TempDir(), "mount-capabilities.json")
+	older := newMountCapabilityProbe(cache)
+	want, err := older.probe(mount, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, entry := range older.cache.Mounts {
+		entry.Capabilities.UnicodeSensitive = ""
+		older.cache.Mounts[key] = entry
+	}
+	if err := older.save(); err != nil {
+		t.Fatal(err)
+	}
+	probe := newMountCapabilityProbe(cache)
+	probe.run = func(string) (MountCapabilities, error) {
+		t.Error("the whole probe ran again")
+		return MountCapabilities{}, nil
+	}
+	got, err := probe.probe(mount, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.UnicodeSensitive == "" || got.UnicodeSensitive != want.UnicodeSensitive || !got.ProbedAt.Equal(want.ProbedAt) {
+		t.Errorf("capabilities = %+v, want %+v", got, want)
+	}
+}
+
 func TestMountCapabilityProbeDetectsUnstableIdentityAcrossRestart(t *testing.T) {
 	parent := t.TempDir()
 	mount := filepath.Join(parent, "mount")

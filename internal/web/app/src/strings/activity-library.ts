@@ -9,6 +9,7 @@ export const activityLibraryStrings = {
     activityEventScanPreviewCommit: "{actor} started a previewed rescan of {target}",
     activityEventLibraryIcon: "{actor} changed the icon of {target}",
     activityEventLibraryPreviewClips: "{actor} changed preview clips for {target}",
+    activityEventLibraryFilePolicy: "{actor} changed the file management settings of {target}",
     activityEventLibraryWatchHistory: "{actor} changed whether {target} keeps watch history",
     activityEventLibraryFollowExternalSymlinks:
       "{actor} changed whether {target} follows external symlinks",
@@ -41,6 +42,8 @@ export const activityLibraryStrings = {
     activityEventScanPreviewCommit: "{actor} a lancé la réanalyse prévisualisée sur {target}",
     activityEventLibraryIcon: "{actor} a attribué une nouvelle icône à {target}",
     activityEventLibraryPreviewClips: "{actor} a modifié les clips d’aperçu pour {target}",
+    activityEventLibraryFilePolicy:
+      "{actor} a modifié les paramètres de gestion des fichiers de {target}",
     activityEventLibraryWatchHistory:
       "{actor} a modifié la conservation de l’historique de {target}",
     activityEventLibraryFollowExternalSymlinks:
@@ -75,6 +78,7 @@ export const activityLibraryStrings = {
       "{actor} hat den in der Vorschau geprüften Scan für {target} gestartet",
     activityEventLibraryIcon: "{actor} hat das Symbol für {target} geändert",
     activityEventLibraryPreviewClips: "{actor} hat die Vorschauclips für {target} geändert",
+    activityEventLibraryFilePolicy: "{actor} hat die Dateiverwaltung für {target} geändert",
     activityEventLibraryWatchHistory:
       "{actor} hat geändert, ob für {target} ein Wiedergabeverlauf geführt wird",
     activityEventLibraryFollowExternalSymlinks:
@@ -110,6 +114,7 @@ export const activityLibraryStrings = {
     activityEventScanPreviewCommit: "{actor} inició el nuevo análisis previsualizado de {target}",
     activityEventLibraryIcon: "{actor} cambió el icono de {target}",
     activityEventLibraryPreviewClips: "{actor} cambió los clips de vista previa de {target}",
+    activityEventLibraryFilePolicy: "{actor} cambió la gestión de archivos de {target}",
     activityEventLibraryWatchHistory:
       "{actor} cambió si {target} guarda el historial de reproducción",
     activityEventLibraryFollowExternalSymlinks:
@@ -143,6 +148,7 @@ export const activityLibraryStrings = {
     activityEventScanPreviewCommit: "{actor} iniciou a nova verificação de {target} após a prévia",
     activityEventLibraryIcon: "{actor} alterou o ícone de {target}",
     activityEventLibraryPreviewClips: "{actor} alterou os clipes de prévia de {target}",
+    activityEventLibraryFilePolicy: "{actor} alterou o gerenciamento de arquivos de {target}",
     activityEventLibraryWatchHistory:
       "{actor} alterou se {target} mantém o histórico de reprodução",
     activityEventLibraryFollowExternalSymlinks:

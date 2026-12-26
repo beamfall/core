@@ -262,6 +262,73 @@ func (s *Store) RefreshParserMediaFields(ctx context.Context, id MediaID, refres
 	return nil
 }
 
+// damagedTextRereadPrefix names, with a content fingerprint, the provenance
+// row that records a file's tags as read again (CORE-5044).
+const damagedTextRereadPrefix = "scan:text-reread:"
+
+// MarkDamagedTextReread records that a scan read the tags of the Media's file
+// with these bytes again, so a tag that truly holds U+FFFD is not read on
+// every scan.
+func (s *Store) MarkDamagedTextReread(ctx context.Context, id MediaID, fingerprint string) error {
+	if id == "" || fingerprint == "" {
+		return errors.New("media ID and content fingerprint are required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = plane.writer.ExecContext(ctx, `
+		INSERT INTO media_field_provenance(media_id, field, source) VALUES (?, ?, ?)
+		ON CONFLICT(media_id, field) DO NOTHING
+	`, id, damagedTextRereadPrefix+fingerprint, string(MutationSourceScan))
+	return err
+}
+
+// MediaHasDamagedText reports whether the Media's title or a probe-dependent
+// parser field holds U+FFFD and its file with these bytes was not read again
+// yet (MarkDamagedTextReread). Probes before CORE-5044 stored U+FFFD in place
+// of each accented letter of a legacy tag. It is false for a pinned or motion
+// Part, whose Media a scan does not rewrite (RefreshPinnedPart).
+func (s *Store) MediaHasDamagedText(ctx context.Context, libraryID LibraryID, id MediaID, fingerprint string) (bool, error) {
+	if libraryID == "" || id == "" {
+		return false, errors.New("library ID and media ID are required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return false, err
+	}
+	var damaged bool
+	err = plane.reader.QueryRowContext(ctx, `
+		SELECT EXISTS (
+		  SELECT 1 FROM media m
+		  WHERE m.id = ?
+		    AND (instr(m.title, char(65533)) > 0 OR EXISTS (
+		      SELECT 1 FROM media_field_provenance p
+		      JOIN media_field_text t ON t.media_id = p.media_id AND t.field = p.field
+		      WHERE p.media_id = m.id AND p.parser_owned = ? AND instr(t.value, char(65533)) > 0
+		    ))
+		    AND NOT EXISTS (
+		      SELECT 1 FROM media_field_provenance r WHERE r.media_id = m.id AND r.field = ?
+		    )
+		    AND NOT EXISTS (
+		      SELECT 1 FROM media_file f
+		      WHERE f.media_id = m.id AND f.content_fingerprint = ? AND (f.part_pinned = 1 OR f.part_role = 'motion')
+		    )
+		)
+	`, id, parserOwnedProbe, damagedTextRereadPrefix+fingerprint, fingerprint).Scan(&damaged)
+	return damaged, err
+}
+
 // parserOwnedFieldsTx returns the Media's parser-owned fields and their
 // markers.
 func parserOwnedFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID) (map[string]int, error) {

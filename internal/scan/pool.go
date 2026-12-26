@@ -74,6 +74,7 @@ type workerTask struct {
 	oshash        string
 	probe         probeOutcome
 	phash         string
+	damagedText   bool // the stored tag text holds U+FFFD and was not read again yet (CORE-5044)
 	local         []LocalMetadata
 	localClean    bool
 	localEligible bool
