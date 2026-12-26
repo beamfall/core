@@ -78,7 +78,10 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	// UnixMilli, not UnixNano: a far-future device clock must clamp, not
 	// overflow past the bound below.
 	now := s.serverNow().UnixMilli()
-	playedAt := ev.PlayedAt.UnixMilli()
+	// The replay ledger compares Device times. Only the projection and the
+	// history erasure fence use the bounded server time.
+	sentAt := ev.PlayedAt.UnixMilli()
+	playedAt := sentAt
 	if playedAt > now {
 		// A fast device clock must not freeze the position ahead of the server.
 		playedAt = now
@@ -128,7 +131,7 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 		INSERT INTO offline_engagement_event(profile_id, device_id, event_id, media_id, played_at_ms, applied_at_ms)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(profile_id, device_id, event_id) DO NOTHING
-	`, progress.ProfileID, string(progress.DeviceID), ev.EventID, progress.MediaID, playedAt, now)
+	`, progress.ProfileID, string(progress.DeviceID), ev.EventID, progress.MediaID, sentAt, now)
 	if err != nil {
 		return OfflineEngagementOutcome{}, err
 	}
@@ -158,7 +161,7 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	if event.Watched && hasPrior && (priorWatched != 0 || priorTime > playedAt) {
 		// Known already. On unwatched Media this is a finish a newer online
 		// rewatch or an unwatched mark came after, which it must not undo.
-		known, err := offlineFinishKnownTx(ctx, tx, progress, ev.PlayedAt.UnixMilli(), playedAt)
+		known, err := offlineFinishKnownTx(ctx, tx, progress, sentAt, playedAt)
 		if err != nil {
 			return OfflineEngagementOutcome{}, err
 		}
@@ -242,6 +245,7 @@ func offlineFinishKnownTx(ctx context.Context, tx *sql.Tx, progress PlaybackProg
 			WHERE e.profile_id = ? AND e.media_id = ? AND e.kind = ?
 			  AND json_extract(e.payload, '$.operation') IN (?, ?)
 			  AND json_extract(e.payload, '$.watched') = 1
+			  AND COALESCE(json_extract(e.payload, '$.uncountedFinish'), 0) = 0
 			  AND COALESCE(json_extract(e.payload, '$.provenance'), '') = ''
 			  AND (CASE WHEN o.event_id IS NULL
 			      THEN MIN(COALESCE(json_extract(e.payload, '$.eventTimeMs'), e.occurred_at_ms), e.occurred_at_ms) >= ?

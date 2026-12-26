@@ -63,6 +63,9 @@ type playbackProjectionEvent struct {
 	// whether the rewatch finished, and a nil EventTimeMS that a later position
 	// is stored.
 	Rewatch bool `json:"rewatch,omitempty"`
+	// UncountedFinish records a watched online report that added no play.
+	// The report still participates in rebuilding the position and history.
+	UncountedFinish bool `json:"uncountedFinish,omitempty"`
 }
 
 func appendPlaybackProjectionEvent(ctx context.Context, tx *sql.Tx, event playbackProjectionEvent) error {

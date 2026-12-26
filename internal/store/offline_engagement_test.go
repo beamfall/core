@@ -385,6 +385,24 @@ func TestOfflineEngagementTellsPlaysApart(t *testing.T) {
 		events []OfflineEngagementEvent
 		plays  int
 	}{
+		"ignored online threshold, end offline": {
+			func(t *testing.T, st *Store) {
+				onlineReport(t, st, phone, 200, false, ago(time.Minute))
+				onlineReport(t, st, phone, 955, false, ago(time.Hour))
+				if got := mustProgress(t, st, "profile-default"); got.Watched || got.PlayCount != 0 || got.PositionSeconds != 200 {
+					t.Fatalf("stale online finish was not ignored: %+v", got)
+				}
+			},
+			[]OfflineEngagementEvent{finish("evt-1", ago(time.Hour).Add(45*time.Second))}, 1,
+		},
+		"fast device threshold and end offline": {
+			nil,
+			[]OfflineEngagementEvent{offlineEvent("profile-default", "evt-1", 955, false, now.Add(2*time.Hour)), finish("evt-2", now.Add(2*time.Hour+45*time.Second))}, 1,
+		},
+		"fast device separate plays": {
+			nil,
+			[]OfflineEngagementEvent{finish("evt-1", now.Add(2*time.Hour)), finish("evt-2", now.Add(3*time.Hour))}, 2,
+		},
 		"threshold online, end offline": {
 			func(t *testing.T, st *Store) { onlineReport(t, st, phone, 955, false, ago(time.Hour)) },
 			[]OfflineEngagementEvent{finish("evt-1", ago(time.Hour).Add(45*time.Second))}, 1,
