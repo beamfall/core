@@ -3255,6 +3255,10 @@ func (identifyTestEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, id str
 	}, nil
 }
 
+func (identifyTestEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
+}
+
 type orderedHydrationEngine struct{}
 
 func (orderedHydrationEngine) Search(_ context.Context, _ plugin.ScraperSpec, _ string, _ ...scrape.Variables) ([]scrape.Result, error) {
@@ -3280,6 +3284,10 @@ func (orderedHydrationEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, id
 	default:
 		return scrape.Result{}, errors.New("not found")
 	}
+}
+
+func (orderedHydrationEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
 }
 
 func graphIntPtr(value int) *int {

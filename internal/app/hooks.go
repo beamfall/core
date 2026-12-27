@@ -164,6 +164,35 @@ type IdentifyScorerHook struct {
 	// CandidateScorers, when set, picks the scorer for each search candidate
 	// (CORE-0362: the Film & TV scorer given the series' absolute order).
 	CandidateScorers identify.CandidateScorerSource
+	// ProviderIDs, when set, lists the provider IDs the plugin can read for a
+	// file beyond the ones its parser carried, most trusted first, such as
+	// those in embedded tags or a sidecar beside it (CORE-5110). path is the
+	// Media's primary file. It runs once per identification, so a sidecar is
+	// read when it is needed and not for every scanned file.
+	ProviderIDs func(path string, parsed identify.ParsedMedia) []identify.ProviderIDHints
+}
+
+// NewProviderIDSource adapts the hooks' ProviderIDs functions to
+// identify.ProviderIDSource, reading each Media's primary file path from st.
+func NewProviderIDSource(st *store.Store, hooks map[string]IdentifyScorerHook) identify.ProviderIDSource {
+	return hookProviderIDs{store: st, hooks: hooks}
+}
+
+type hookProviderIDs struct {
+	store *store.Store
+	hooks map[string]IdentifyScorerHook
+}
+
+func (p hookProviderIDs) MediaProviderIDs(ctx context.Context, mediaID store.MediaID, pluginID string, parsed identify.ParsedMedia) ([]identify.ProviderIDHints, error) {
+	hook := p.hooks[pluginID].ProviderIDs
+	if hook == nil {
+		return nil, nil
+	}
+	file, err := p.store.PrimaryMediaFile(ctx, mediaID, metadataLibraryFilter)
+	if err != nil {
+		return nil, err
+	}
+	return hook(file.Path, parsed), nil
 }
 
 type MigrationSourceKey struct {

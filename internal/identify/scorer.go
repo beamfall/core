@@ -46,6 +46,10 @@ type CandidateScoring struct {
 	Scraper   plugin.ScraperSpec
 	Candidate Candidate
 	Parsed    ParsedMedia
+	// Fields are the search result's mapped fields, for a hook that weighs a
+	// plugin field Candidate does not carry (CORE-5110). Nil when the
+	// candidate did not come from a search.
+	Fields map[string]any
 	// LookupDocument fetches the scraper's LookupTemplate document for the
 	// candidate, unmapped. Nil when the engine cannot fetch raw documents.
 	LookupDocument func(ctx context.Context) ([]byte, error)
@@ -77,12 +81,14 @@ type documentLookup interface {
 
 // scoreCandidate is ScoreMatch with the plugin's CandidateScorerSource, if
 // any, choosing the scorer for this candidate.
-func (s *Service) scoreCandidate(ctx context.Context, pluginID string, scraper plugin.ScraperSpec, candidate Candidate, parsed ParsedMedia) MatchDecision {
+func (s *Service) scoreCandidate(ctx context.Context, pluginID string, scraper plugin.ScraperSpec, candidate Candidate, fields map[string]any, parsed ParsedMedia) MatchDecision {
 	binding, ok := s.scorers[pluginID]
 	if !ok || binding.source == nil {
 		return s.ScoreMatch(pluginID, candidate, parsed)
 	}
-	scorer := binding.source.ScorerFor(ctx, s.candidateScoring(scraper, candidate, parsed))
+	request := s.candidateScoring(scraper, candidate, parsed)
+	request.Fields = fields
+	scorer := binding.source.ScorerFor(ctx, request)
 	if scorer == nil {
 		return s.ScoreMatch(pluginID, candidate, parsed)
 	}

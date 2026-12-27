@@ -279,10 +279,28 @@ func (s *Store) recordPlaybackProgress(ctx context.Context, progress PlaybackPro
 			return false, err
 		}
 	}
-	if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
-		return false, err
+	// The history log retains stale reports. Only an actual count increase can
+	// acknowledge an offline finish, so observe the projection in this same
+	// transaction rather than duplicating its transition and event-time rules.
+	var previousPlays int
+	trackFinish := event.Watched && event.Provenance == ""
+	if trackFinish {
+		err := tx.QueryRowContext(ctx, `SELECT play_count FROM playback_progress
+			WHERE profile_id = ? AND media_id = ?`, event.ProfileID, event.MediaID).Scan(&previousPlays)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
 	}
 	if err := applyPlaybackProjectionEvent(ctx, tx, event); err != nil {
+		return false, err
+	}
+	if trackFinish {
+		if err := tx.QueryRowContext(ctx, `SELECT play_count <= ? FROM playback_progress
+			WHERE profile_id = ? AND media_id = ?`, previousPlays, event.ProfileID, event.MediaID).Scan(&event.UncountedFinish); err != nil {
+			return false, err
+		}
+	}
+	if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {

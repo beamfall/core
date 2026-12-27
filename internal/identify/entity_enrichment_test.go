@@ -141,6 +141,10 @@ func (f *fakeEnrichmentEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, i
 	return f.documents[id], nil
 }
 
+func (*fakeEnrichmentEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
+}
+
 const testEnrichmentLibrary store.LibraryID = "lib"
 
 func testEnrichment() EntityEnrichment {

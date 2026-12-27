@@ -15,7 +15,9 @@ var expectedRenderingCapabilities = []string{
 	"action-execute",
 	"certification-filter",
 	"config-date",
+	"config-duration",
 	"config-flag",
+	"config-geo",
 	"config-number",
 	"config-text",
 	"config-url",
@@ -24,7 +26,9 @@ var expectedRenderingCapabilities = []string{
 	"entity-person",
 	"familyscope-pick",
 	"field-date",
+	"field-duration",
 	"field-flag",
+	"field-geo",
 	"field-number",
 	"field-text",
 	"field-url",
@@ -162,7 +166,7 @@ func TestRenderingCapabilityTier1ArtifactPinsCore(t *testing.T) {
 }
 
 func bundleUsingEveryRenderingCapability() Bundle {
-	types := []string{"date", "flag", "number", "text", "url"}
+	types := []string{"date", "duration", "flag", "geo", "number", "text", "url"}
 	configFields := make([]ConfigFieldSpec, 0, len(types))
 	mediaFields := make([]FieldSpec, 0, len(types))
 	for _, kind := range types {

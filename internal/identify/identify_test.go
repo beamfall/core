@@ -54,6 +54,10 @@ func (f *fakeEngine) Lookup(_ context.Context, spec plugin.ScraperSpec, id strin
 	return f.lookupResult, f.err
 }
 
+func (*fakeEngine) ResolveID(_ context.Context, _ plugin.ScraperSpec, _, id string, _ ...scrape.Variables) (string, error) {
+	return id, nil
+}
+
 // fakeBundles resolves a fixed bundle set.
 type fakeBundles map[plugin.ID]plugin.Bundle
 

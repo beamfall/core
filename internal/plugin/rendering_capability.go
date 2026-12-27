@@ -11,14 +11,16 @@ import (
 // IDs (ADR-0246); 1.2.0 adds playerspec-horizontal-skip-interval-scrubber and
 // playerspec-vertical-queue. It is diagnostic/CI metadata only; runtime negotiation is
 // exclusively set intersection over capability IDs.
-const RenderingCapabilityVocabularyVersion = "1.2.0"
+const RenderingCapabilityVocabularyVersion = "1.3.0"
 
 const (
 	RenderingAccentStyle                = "accent-style"
 	RenderingActionExecute              = "action-execute"
 	RenderingCertificationFilter        = "certification-filter"
 	RenderingConfigDate                 = "config-date"
+	RenderingConfigDuration             = "config-duration"
 	RenderingConfigFlag                 = "config-flag"
+	RenderingConfigGeo                  = "config-geo"
 	RenderingConfigNumber               = "config-number"
 	RenderingConfigText                 = "config-text"
 	RenderingConfigURL                  = "config-url"
@@ -27,7 +29,9 @@ const (
 	RenderingEntityPerson               = "entity-person"
 	RenderingFamilyScopePick            = "familyscope-pick"
 	RenderingFieldDate                  = "field-date"
+	RenderingFieldDuration              = "field-duration"
 	RenderingFieldFlag                  = "field-flag"
+	RenderingFieldGeo                   = "field-geo"
 	RenderingFieldNumber                = "field-number"
 	RenderingFieldText                  = "field-text"
 	RenderingFieldURL                   = "field-url"
@@ -61,7 +65,9 @@ var bundleRenderingCapabilities = []string{
 	RenderingActionExecute,
 	RenderingCertificationFilter,
 	RenderingConfigDate,
+	RenderingConfigDuration,
 	RenderingConfigFlag,
+	RenderingConfigGeo,
 	RenderingConfigNumber,
 	RenderingConfigText,
 	RenderingConfigURL,
@@ -70,7 +76,9 @@ var bundleRenderingCapabilities = []string{
 	RenderingEntityPerson,
 	RenderingFamilyScopePick,
 	RenderingFieldDate,
+	RenderingFieldDuration,
 	RenderingFieldFlag,
+	RenderingFieldGeo,
 	RenderingFieldNumber,
 	RenderingFieldText,
 	RenderingFieldURL,
@@ -167,7 +175,8 @@ func addWhenPopulated(used map[string]struct{}, capability string, populated boo
 
 func addConfigFieldCapability(used map[string]struct{}, kind string) {
 	capabilities := map[string]string{
-		"date": RenderingConfigDate, "flag": RenderingConfigFlag, "number": RenderingConfigNumber,
+		"date": RenderingConfigDate, "duration": RenderingConfigDuration, "flag": RenderingConfigFlag,
+		"geo": RenderingConfigGeo, "number": RenderingConfigNumber,
 		"text": RenderingConfigText, "url": RenderingConfigURL,
 	}
 	addKnownDiscriminator(used, capabilities, kind)
@@ -175,7 +184,8 @@ func addConfigFieldCapability(used map[string]struct{}, kind string) {
 
 func addTypedFieldCapability(used map[string]struct{}, kind string) {
 	capabilities := map[string]string{
-		"date": RenderingFieldDate, "flag": RenderingFieldFlag, "number": RenderingFieldNumber,
+		"date": RenderingFieldDate, "duration": RenderingFieldDuration, "flag": RenderingFieldFlag,
+		"geo": RenderingFieldGeo, "number": RenderingFieldNumber,
 		"text": RenderingFieldText, "url": RenderingFieldURL,
 	}
 	addKnownDiscriminator(used, capabilities, kind)

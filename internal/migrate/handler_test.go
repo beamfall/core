@@ -683,7 +683,7 @@ func TestMigrationDryRunMatchesWithoutApplying(t *testing.T) {
 	if done.Progress.Current != 1 || done.Progress.Total != 1 {
 		t.Fatalf("dry-run match-rate = %d of %d, want 1 of 1", done.Progress.Current, done.Progress.Total)
 	}
-	for _, want := range []string{"watch-state=1", "ratings=not yet importable", "collections=not yet importable"} {
+	for _, want := range []string{"watch-state=1", "ratings=not yet importable", "collections=0"} {
 		if !strings.Contains(done.Progress.Message, want) {
 			t.Fatalf("dry-run message = %q, want %q", done.Progress.Message, want)
 		}

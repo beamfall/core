@@ -629,26 +629,63 @@ func (e *Engine) LookupByID(ctx context.Context, spec plugin.ScraperSpec, provid
 	if err != nil {
 		return Result{}, err
 	}
-	recordIDPath := e.extensions(spec).LookupByIDRecordIDPaths[provider]
-	if recordIDPath == "" {
+	if e.extensions(spec).LookupByIDRecordIDPaths[provider] == "" {
 		return e.lookupDocument(ctx, spec, template, id, v, config)
 	}
-	if spec.Kind != "http-json" || spec.LookupTemplate == "" {
-		return Result{}, fmt.Errorf("scrape: scraper %q: an id-lookup record path needs an http-json LookupTemplate", spec.ID)
-	}
-	if err := requireParent(spec, v); err != nil {
-		return Result{}, err
-	}
-	root, err := e.fetchJSONDocument(ctx, spec, template, "{id}", id, v, config, 0)
+	recordID, err := e.resolveRecordID(ctx, spec, provider, id, v, config)
 	if err != nil {
 		return Result{}, err
 	}
-	raw, ok := resolveAlternatives(recordIDPath, func(path string) (any, bool) { return resolveJSONScalar(root, path) })
+	return e.lookupDocument(ctx, spec, spec.LookupTemplate, recordID, v, config)
+}
+
+// ErrNoRecordID reports a provider whose id lookup answers with a document
+// that does not say which of the scraper's own records it is.
+var ErrNoRecordID = errors.New("id lookup yields no record id")
+
+// ResolveID is the resolve half of LookupByID: it returns the scraper's own
+// record id for provider's id, the one Lookup and every later refresh take
+// (CORE-5110). A provider whose id lookup is the LookupTemplate itself already
+// names the record, so nothing is fetched. A provider declared without a
+// record path maps its document directly and fails with ErrNoRecordID.
+func (e *Engine) ResolveID(ctx context.Context, spec plugin.ScraperSpec, provider, id string, vars ...Variables) (string, error) {
+	template := spec.LookupByIDTemplate[provider]
+	if template == "" {
+		return "", fmt.Errorf("scrape: scraper %q declares no %q id lookup", spec.ID, provider)
+	}
+	if template == spec.LookupTemplate {
+		return id, nil
+	}
+	if e.extensions(spec).LookupByIDRecordIDPaths[provider] == "" {
+		return "", fmt.Errorf("scrape: scraper %q: provider %q: %w", spec.ID, provider, ErrNoRecordID)
+	}
+	v := variablesArg(vars)
+	config, err := e.configValues(ctx, v)
+	if err != nil {
+		return "", err
+	}
+	return e.resolveRecordID(ctx, spec, provider, id, v, config)
+}
+
+// resolveRecordID fetches provider's id-lookup document and reads the
+// scraper's own record id at its declared record path.
+func (e *Engine) resolveRecordID(ctx context.Context, spec plugin.ScraperSpec, provider, id string, v Variables, config map[string]string) (string, error) {
+	if spec.Kind != "http-json" || spec.LookupTemplate == "" {
+		return "", fmt.Errorf("scrape: scraper %q: an id-lookup record path needs an http-json LookupTemplate", spec.ID)
+	}
+	if err := requireParent(spec, v); err != nil {
+		return "", err
+	}
+	root, err := e.fetchJSONDocument(ctx, spec, spec.LookupByIDTemplate[provider], "{id}", id, v, config, 0)
+	if err != nil {
+		return "", err
+	}
+	raw, ok := resolveAlternatives(e.extensions(spec).LookupByIDRecordIDPaths[provider], func(path string) (any, bool) { return resolveJSONScalar(root, path) })
 	recordID, _ := jsonScalar(raw)
 	if !ok || recordID == "" {
-		return Result{}, fmt.Errorf("scrape: scraper %q: %q id %q resolved to no record", spec.ID, provider, id)
+		return "", fmt.Errorf("scrape: scraper %q: %q id %q resolved to no record", spec.ID, provider, id)
 	}
-	return e.lookupDocument(ctx, spec, spec.LookupTemplate, recordID, v, config)
+	return recordID, nil
 }
 
 // lookupDocument fetches one http-json or http-graphql document from template

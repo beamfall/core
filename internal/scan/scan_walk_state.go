@@ -112,6 +112,13 @@ type scanWalkState struct {
 	// committed is the file whose import is in the catalog but not yet queued
 	// for completion (see resumeCheckpoint).
 	committed string
+	// relinked are the moved files whose row this pass has already moved to
+	// their new path: a resume finds that row, takes the fast path and never
+	// counts them (see resumeCheckpoint).
+	relinked map[string]bool
+	// relinkedCounted holds the tag-aware relinked paths carried in the resume
+	// checkpoint whose added count is already recorded (CORE-5164).
+	relinkedCounted map[string]bool
 	// held are the files completed while a part group was pending, which the
 	// resume point has not passed yet (see completeFirst).
 	held          []heldCompletion
@@ -397,7 +404,7 @@ func (s *scanWalkState) skipOrPropagate(path string, err error) error {
 	if errors.Is(err, jobs.ErrLeaseLost) || errors.Is(err, jobs.ErrYielded) {
 		return err
 	}
-	if errors.Is(err, errUnstableSample) || errors.Is(err, errCatalogLookup) || errors.Is(err, fs.SkipDir) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errImageDerivation) {
+	if errors.Is(err, errUnstableSample) || errors.Is(err, errCatalogLookup) || errors.Is(err, fs.SkipDir) || errors.Is(err, errImageDerivation) || stoppedByContext(s.ctx, err) {
 		return err
 	}
 	slog.Warn("scan: skipping unreadable or invalid file", "path", path, "error", err.Error())
