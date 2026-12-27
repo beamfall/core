@@ -53,6 +53,27 @@ with a DNS challenge. The server's private key never leaves the server. Save the
 the server can read it and start the server with `BEAMFALL_RELAY_TLS_BUNDLE` set to its path. Renew
 with the same request. The server picks up a replaced file without a restart.
 
+## Guest links
+
+A guest link lets someone with no Beamfall device play one item in a browser, with a password, until
+the link expires or you stop it. Only an administrator can make one. Guest links work through the
+relay even when remote enrollment is off, and they enroll nothing.
+
+While remote enrollment is off, the server checks the link itself before it sends the password page.
+A link that is wrong, expired or stopped gets no answer, so the browser reports that the site did not
+respond. While remote enrollment is on, the page opens for anyone, and such a link is refused there.
+
+Guests use an ordinary browser, so a guest link through the relay needs the
+[public certificate](#public-certificate). Casting from the guest page needs it too, and works in
+Chrome on a computer or an Android phone.
+
+The relay carries every remote guest from one address. The server therefore counts wrong passwords
+for each link, not for each address.
+
+A guest link's address and the media addresses its page uses are secrets in the URL. Beamfall leaves
+them out of its own logs. If you run your own reverse proxy, turn off its access log for
+`/web/guest/` and `/api/media/`, or keep that log private.
+
 ## Change, back up or remove
 
 - **Another relay or hostname:** run `connect` with the new file and `--replace`. After a hostname

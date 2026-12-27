@@ -1,9 +1,9 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PlaybackStream } from "../../lib/playback";
+import { engineFor } from "../engine";
 import { usePrefersReducedMotion } from "../trackChangeMotion";
 import { browserPlaysNativeHls, elementSound } from "../useAudioDelay";
 import { decodable, decodedSound, heardTime } from "../useGaplessAudio";
-import { engineFor } from "../usePlayer";
 import {
   type AudioFrame,
   decodeTrack,

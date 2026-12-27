@@ -38,6 +38,7 @@ import {
 } from "@/lib/graphql";
 import type { DeviceInfo, RemoteEndpointInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { isLoopbackHost } from "@/lib/loopback";
 import { usePairingRequests, useRoleLabel } from "../lib/pairingRequests";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
@@ -47,7 +48,7 @@ import {
   type PlayerProfileChoice,
 } from "./DevicePlayerBinding";
 import { DeviceUploadGrants } from "./DeviceUploadGrants";
-import { enrollQrTarget, isLoopbackHost } from "./enrollQr";
+import { enrollQrTarget } from "./enrollQr";
 import { onPlayerProfilesChanged } from "./playerProfilesEvents";
 
 // Device administration (ADR-0081), Console half — the operator-facing surface

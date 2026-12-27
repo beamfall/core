@@ -38,6 +38,7 @@ import {
 } from "../lib/transport";
 import type { StartTracks } from "../lib/watchQueue";
 import { remoteHoldsAutoplay, remotePlayStateMark } from "../remote/remoteControl";
+import { engineFor } from "./engine";
 import { hlsConfig } from "./hlsConfig";
 import {
   freshRecoveryBudget,
@@ -566,18 +567,6 @@ function choosePlaybackStream(info: PlaybackInfo): PlaybackStream | null {
 // running engine cannot load a stream of another kind.
 function streamOfKind(info: PlaybackInfo, kind: string | undefined): PlaybackStream | null {
   return (info.streams || []).find((entry) => entry.kind === kind) || null;
-}
-
-type Engine = "hlsjs" | "native" | "unsupported";
-
-/** The engine that plays `stream` in this browser. */
-export function engineFor(video: HTMLVideoElement, stream: PlaybackStream): Engine {
-  if (stream.kind !== "hls") return "native";
-  const nativeHLS = video.canPlayType("application/vnd.apple.mpegurl");
-  const hlsJsOK = Hls.isSupported();
-  const isApple = navigator.vendor === "Apple Computer, Inc.";
-  if (nativeHLS && (isApple || !hlsJsOK)) return "native";
-  return hlsJsOK ? "hlsjs" : "unsupported";
 }
 
 /** The engine now playing after a switch to HLS, or false when none was possible. */

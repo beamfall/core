@@ -219,6 +219,9 @@ func (s *Store) StreamTokenGeneration(ctx context.Context, id SessionID, profile
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
+	if strings.HasPrefix(string(id), GuestSessionIDPrefix) {
+		return s.guestStreamGeneration(ctx, id, profileID, deviceID, restricted)
+	}
 	var generation []byte
 	err := s.catalogR.QueryRowContext(ctx, `
 		SELECT CASE WHEN ? THEN substr(reveal_generation, 1, 16)

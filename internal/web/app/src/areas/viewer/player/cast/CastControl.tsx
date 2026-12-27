@@ -2,7 +2,7 @@ import { Cast, Pause, Play, Square } from "lucide-react";
 import type { RefObject } from "react";
 import { useT } from "@/lib/i18n";
 import { formatAriaTime, formatClockTime } from "../../lib/transport";
-import { useCast } from "./useCast";
+import { type CastController, useCast } from "./useCast";
 import "./cast.css";
 
 /**
@@ -20,8 +20,12 @@ export function CastControl({
   mediaID: string;
   mediaTitle: string;
 }) {
+  return <CastButtons cast={useCast({ videoRef, mediaID, title: mediaTitle })} />;
+}
+
+/** The control itself, for a player that holds the Cast controller (the guest player). */
+export function CastButtons({ cast }: { cast: CastController }) {
   const t = useT();
-  const cast = useCast({ videoRef, mediaID, title: mediaTitle });
   if (!cast.available || !cast.devicesFound) return null;
 
   const { remote } = cast;

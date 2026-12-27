@@ -73,6 +73,8 @@ type Server struct {
 	audit             observability.AuditRecorder
 	manifest          *manifest.Service
 	playback          *playback.Service
+	guestLinks        GuestLinkConfig
+	guestChecks       guestCheckQueue
 	beam              *beam.Service
 	pairing           *pairing.Service
 	graph             http.Handler
@@ -446,6 +448,14 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodGet, "/api/party/guest/search", reveal.ContentJSON, s.partyGuestSearch)
 	s.handle(http.MethodPost, "/api/party/guest/request", reveal.ContentJSON, s.partyGuestRequest)
 	s.handle(http.MethodPost, "/api/party/guest/cancel", reveal.ContentJSON, s.partyGuestCancel)
+	s.handle(http.MethodGet, "/api/guest-links", reveal.ContentJSON, s.guestLinkList)
+	s.handle(http.MethodPost, "/api/guest-links", reveal.ContentJSON, s.guestLinkCreate)
+	s.handle(http.MethodPost, "/api/guest-links/stop", reveal.ContentJSON, s.guestLinkStop)
+	s.handle(http.MethodPost, "/api/guest/open", reveal.ContentJSON, s.guestOpen)
+	s.handle(http.MethodGet, "/api/guest/view", reveal.ContentJSON, s.guestView)
+	s.handle(http.MethodPost, "/api/guest/playback-info", reveal.ContentJSON, s.guestPlaybackInfo)
+	s.handle(http.MethodPost, "/api/guest/heartbeat", reveal.ContentJSON, s.guestHeartbeat)
+	s.handle(http.MethodGet, "/api/guest/artwork/", reveal.ContentBytes, s.guestArtwork)
 	// Guideline 1.2 UGC moderation (NATIVEMGR-4, apple ADR-0004 §4): in-app
 	// content reporting + per-Profile content blocking for the self-hosted
 	// client. These are VIEWER content-safety surfaces consumed by the client
@@ -641,6 +651,11 @@ func webAppHandlerFS(assets fs.FS, base *url.URL) http.HandlerFunc {
 		h.Set("X-Frame-Options", "SAMEORIGIN")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if strings.HasPrefix(r.URL.Path, guestLinkPagePath) {
+			// This address is a secret, so not even this server's own requests
+			// repeat it. "no-referrer" would also blank the Origin header.
+			h.Set("Referrer-Policy", "strict-origin")
+		}
 		// CSP: an XSS backstop for the embedded React surface, whose
 		// CSRF model relies on same-origin script. All scripts/styles/assets load
 		// from same-origin /web/, so default-src 'self' is the base. Provable
@@ -683,7 +698,8 @@ func webAppHandlerFS(assets fs.FS, base *url.URL) http.HandlerFunc {
 			return
 		}
 		if _, err := fs.Stat(assets, rel); err != nil {
-			if strings.HasPrefix(rel, "assets/") {
+			// A missing file is not a client route: no route here has a dot.
+			if strings.HasPrefix(rel, "assets/") || !strings.Contains(rel, "/") && path.Ext(rel) != "" {
 				http.NotFound(w, r)
 				return
 			}

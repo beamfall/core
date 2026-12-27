@@ -621,6 +621,7 @@ export const MENU_PAGES: SearchablePage[] = [
       ["access", "consoleAccessGroup"],
       ["schedules", "navParentalControls"],
       ["remote", "remoteAccessHeading"],
+      ["guest-links", "guestLinksHeading", "guestLinksLead"],
       ["api", "navApiKeys"],
       ["webhooks", "webhooksHeading"],
       ["jellyfin-compat", "navJellyfinCompat"],

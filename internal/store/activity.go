@@ -215,6 +215,13 @@ const (
 	// from the Console live-sessions dashboard. TargetID is the
 	// terminated session id; no LibraryID (a session is not Library content).
 	ActivitySessionTerminate = "session.terminate"
+	// Guest link actions (CORE-5112). The target is the shared item, never the
+	// link address, the password or the guest credential.
+	ActivityGuestLinkCreate = "guest_link.create"
+	ActivityGuestLinkOpen   = "guest_link.open"
+	ActivityGuestLinkRefuse = "guest_link.refuse"
+	ActivityGuestLinkPlay   = "guest_link.play"
+	ActivityGuestLinkStop   = "guest_link.stop"
 	// ActivityDeviceRevoke records an operator revoking a device key (ADR-0012
 	// §7). TargetType is "device", TargetID the revoked device id; no LibraryID
 	// (a device is not Library content). Revocation propagates to the device's

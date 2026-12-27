@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { enrollQrTarget, isLoopbackHost } from "./enrollQr";
+import { isLoopbackHost } from "@/lib/loopback";
+import { enrollQrTarget } from "./enrollQr";
 
 const lan = [
   { kind: "lan", url: "http://192.168.1.10:8800" },

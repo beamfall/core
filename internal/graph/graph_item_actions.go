@@ -204,3 +204,6 @@ func (h *Handler) setRating(ctx context.Context, scope auth.Scope, req request) 
 	}
 	return h.itemActionDone(ctx, scope, target)
 }
+
+// ContainerNests returns the active plugins' declared container nestings.
+func (h *Handler) ContainerNests() []store.ContainerNest { return h.containerNests }

@@ -23,11 +23,15 @@ vi.mock("./ReportItemProblemDialog", () => ({
   ),
 }));
 
-function renderMenu() {
+vi.mock("./GuestLinkDialog", () => ({
+  GuestLinkDialog: ({ title }: { title: string }) => <div role="dialog">sharing {title}</div>,
+}));
+
+function renderMenu(playable = false) {
   render(
     <MemoryRouter>
       <I18nProvider>
-        <MediaDetailMoreMenu mediaID="media-1" title="Sample Film" />
+        <MediaDetailMoreMenu mediaID="media-1" title="Sample Film" playable={playable} />
       </I18nProvider>
     </MemoryRouter>,
   );
@@ -67,5 +71,28 @@ describe("MediaDetailMoreMenu Report a problem", () => {
     await userEvent.click(screen.getByRole("button", { name: /Sample Film/ }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Report a problem" }));
     expect(await screen.findByRole("dialog")).toHaveTextContent("reporting Sample Film");
+  });
+});
+
+describe("MediaDetailMoreMenu Share with a guest", () => {
+  const openMenu = () => userEvent.click(screen.getByRole("button", { name: /Sample Film/ }));
+
+  it("offers the admin a guest link beside the plain link", async () => {
+    renderMenu(true);
+    await openMenu();
+    expect(await screen.findByRole("menuitem", { name: "Copy link" })).toBeVisible();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Share with a guest" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("sharing Sample Film");
+  });
+
+  it.each([
+    ["an item that cannot be played", true, false],
+    ["a non-manager device", false, true],
+  ])("is absent for %s", async (_name, isManager, playable) => {
+    session.value = { isManager, session: { profile: "adult" } };
+    renderMenu(playable);
+    await openMenu();
+    expect(await screen.findByRole("menuitem", { name: "Copy link" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Share with a guest" })).toBeNull();
   });
 });

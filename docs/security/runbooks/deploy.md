@@ -15,6 +15,8 @@ Stand up or update a Beamfall Core server instance.
    refuses to treat any relayed request as LAN, so every client of an undeclared proxy would fail
    the pairing LAN gate. Fronting with a different or external reverse proxy instead of the shipped
    profile means setting `BEAMFALL_KNOWN_PROXIES` yourself to that proxy's address or CIDR.
+   Turn off that proxy's access log for `/web/guest/` and `/api/media/`, or keep the log private:
+   guest link and media addresses carry secrets in the URL.
    The shipped proxy drops all capabilities except `NET_BIND_SERVICE`, sets
    `no-new-privileges`, and keeps the image filesystem read-only. Its named `/data` and `/config`
    volumes are the only persistent writable paths; `/tmp` is a bounded, non-executable tmpfs.

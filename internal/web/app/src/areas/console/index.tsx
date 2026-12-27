@@ -11,6 +11,7 @@ import {
   Home,
   KeyRound,
   Layers,
+  Link2,
   Lock,
   type LucideProps,
   Network,
@@ -181,6 +182,9 @@ const Plugins = lazyRoute(() =>
   import("./sections/Plugins").then((m) => ({
     default: m.Plugins as ComponentType<never>,
   })),
+);
+const GuestLinks = lazyRoute(() =>
+  import("./sections/GuestLinks").then((m) => ({ default: m.GuestLinks })),
 );
 const MigrationWizard = lazyRoute(() =>
   import("./sections/RemoteAccess").then((m) => ({
@@ -567,6 +571,13 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         icon: Network,
         element: <RemoteAccess />,
         placement: "Access/Remote Access",
+      },
+      {
+        path: "guest-links",
+        label: "guestLinksHeading",
+        icon: Link2,
+        element: <GuestLinks />,
+        placement: "Access/Guest Links",
       },
       {
         path: "api",

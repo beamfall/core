@@ -146,7 +146,10 @@ type Scope struct {
 	// a durable integration key (ADR-0171 §2.4) instead of an integration
 	// Session; SessionID is then empty and SessionKind is still integration,
 	// so every native surface that refuses integration bearers refuses it too.
-	IntegrationKeyID  string
+	IntegrationKeyID string
+	// GuestLinkID is set only for a guest playing through a guest link
+	// (CORE-5112); no Device, Profile or auth session stands behind the scope.
+	GuestLinkID       string
 	SessionID         store.SessionID
 	SessionKind       store.SessionKind
 	IntegrationScopes []store.IntegrationScope
@@ -404,6 +407,10 @@ func (s *Service) ScopeFromRequest(ctx context.Context, r *http.Request) (Scope,
 func (s *Service) scopeFromCredential(ctx context.Context, r *http.Request) (Scope, error) {
 	if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		token := strings.TrimSpace(bearer)
+		if isGuestCredential(token) {
+			noteCredentialRefusal(ctx, RefusalAPITokenInvalid)
+			return Scope{}, errGuestCredential
+		}
 		if strings.HasPrefix(token, store.PartyGuestTokenPrefix) {
 			noteCredentialRefusal(ctx, RefusalAPITokenInvalid)
 			return Scope{}, errPartyGuestCredential
@@ -460,6 +467,10 @@ func (s *Service) scopeFromCookies(ctx context.Context, r *http.Request) (Scope,
 // contract is per-session and PIN-gated — a standing credential is never a
 // standing reveal), no Profile, no Library grants beyond the hidden world.
 func (s *Service) ScopeFromAPIToken(ctx context.Context, token string) (Scope, error) {
+	if isGuestCredential(token) {
+		noteCredentialRefusal(ctx, RefusalAPITokenInvalid)
+		return Scope{}, errGuestCredential
+	}
 	if strings.HasPrefix(token, store.PartyGuestTokenPrefix) {
 		noteCredentialRefusal(ctx, RefusalAPITokenInvalid)
 		return Scope{}, errPartyGuestCredential
@@ -667,6 +678,10 @@ func (s *Service) ScopeWithDeviceCredential(ctx context.Context, sessionID store
 }
 
 func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credentialDeviceID store.DeviceID, deviceSecret string) (Scope, error) {
+	if isGuestCredential(string(sessionID)) {
+		noteCredentialRefusal(ctx, RefusalSessionInvalid)
+		return Scope{}, errGuestCredential
+	}
 	now := s.now()
 	authCtx, err := s.store.SessionAuthContext(ctx, sessionID)
 	if err != nil {

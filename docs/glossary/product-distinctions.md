@@ -368,6 +368,15 @@ stream/transcode caps.
 _Avoid_: "shared user"/"friend account", any email roster on the server, a Guest schema
 kind.
 
+**Guest Link**:
+A password-protected address that plays one **Media**, or the Media inside one **Entity**, in a
+browser until it expires or the owner stops it (CORE-5112, 2026-12-23). It is for private, personal
+sharing with someone who has no enrolled device. It creates no Profile and no device, and opens
+nothing else on the server. Distinct from a share link, which only points at an item and conveys no
+access, and from a **Guest**, who has a Profile and a paired device.
+_Avoid_: "public link", "guest account", calling a share link a Guest Link, offering Guest Links to a
+**Commercial Deployment**'s members or customers.
+
 **Snapshot**:
 A client's persisted, per-**Profile** copy of that Profile's world — Libraries, Entities,
 engagement state, plus the Navigation Manifest and Layouts — used for instant launch

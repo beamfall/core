@@ -190,6 +190,9 @@ type Options struct {
 	// ErrCapacity when it would not fit; joining one never is. Nil leaves
 	// live sessions uncapped. It must not call back into the Manager.
 	Capacity func() (used, limit int)
+	// MakeRoom frees a slot held by an encode that ranks below live TV and
+	// reports whether it did. Nil frees none.
+	MakeRoom func(ctx context.Context) bool
 }
 
 // Key identifies one shared session.
@@ -284,6 +287,20 @@ func New(opts Options) (*Manager, error) {
 // has Tuning.MaxTunes sessions; joining a running session opens no origin
 // connection and is never refused.
 func (m *Manager) Tune(ctx context.Context, t Tune) (Ticket, error) {
+	for range makeRoomTries {
+		ticket, err := m.tune(ctx, t)
+		if !errors.Is(err, ErrCapacity) || m.opts.MakeRoom == nil || !m.opts.MakeRoom(ctx) {
+			return ticket, err
+		}
+	}
+	return m.tune(ctx, t)
+}
+
+// makeRoomTries bounds how often one tune frees a slot; another encode can take
+// it before the tune does.
+const makeRoomTries = 3
+
+func (m *Manager) tune(ctx context.Context, t Tune) (Ticket, error) {
 	if !t.Rendition.Valid() {
 		return Ticket{}, fmt.Errorf("livetune: unknown rendition %q", t.Rendition)
 	}

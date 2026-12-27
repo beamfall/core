@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/beamfall/core/internal/capabilities"
+	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
 )
 
@@ -50,6 +52,10 @@ func (s *Server) bindCompatStreamTokens() {
 func (r compatStreamTokenResolver) Resolve(ctx context.Context, subject string, want streamtoken.DecisionWant) (string, bool, error) {
 	if r.server == nil || r.server.compat == nil || r.server.auth == nil || want.SessionID == "" {
 		return "", false, errCompatStreamTokenDecision
+	}
+	// A guest link has no client contract, so its tokens stay unbound.
+	if strings.HasPrefix(string(want.SessionID), store.GuestSessionIDPrefix) {
+		return "", false, nil
 	}
 	scope, err := r.server.auth.Scope(ctx, want.SessionID)
 	if err != nil {

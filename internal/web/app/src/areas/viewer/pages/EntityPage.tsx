@@ -1,4 +1,4 @@
-import { ArrowLeft, Play, Shuffle } from "lucide-react";
+import { ArrowLeft, Play, Shuffle, UserPlus } from "lucide-react";
 import {
   Fragment,
   startTransition,
@@ -50,6 +50,7 @@ import {
 import { EntityMediaBrowse } from "../components/EntityMediaBrowse";
 import { FeedNotificationToggle } from "../components/FeedNotificationToggle";
 import { FeedRouteSelect } from "../components/feeds/FeedRouteSelect";
+import { GuestLinkDialog } from "../components/GuestLinkDialog";
 import { findCachedSectionItem } from "../components/HydratedSection";
 import { LayoutView } from "../components/LayoutView";
 import { MediaItemCard } from "../components/MediaItemCard";
@@ -163,7 +164,8 @@ export function EntityPage() {
   const { entityId: address = "" } = useParams();
   const entityId = entityIdFromAddress(address);
   const location = useLocation();
-  const { manifest, revealed } = useSession();
+  const { manifest, revealed, isManager, session } = useSession();
+  const [guestLinkOpen, setGuestLinkOpen] = useState(false);
   const identity = useViewerIdentity();
   const { skippedIDs } = useAlwaysSkipTracks(identity);
   const displayLocale = useDisplayLocale();
@@ -988,6 +990,26 @@ export function EntityPage() {
           hideTitle={entity.title}
           watchActions={entityOffersWatchActions(entity.archetype)}
           className="bf-detail-item-actions"
+        />
+      )}
+      {entity &&
+        isManager &&
+        session?.profile === "adult" &&
+        entityOffersWatchActions(entity.archetype) && (
+          <button
+            type="button"
+            className={`${buttonVariants({ variant: "ghost", size: actionSize })} bf-detail-secondary`}
+            onClick={() => setGuestLinkOpen(true)}
+          >
+            <UserPlus aria-hidden="true" />
+            {t("guestLinkMenu")}
+          </button>
+        )}
+      {entity && guestLinkOpen && (
+        <GuestLinkDialog
+          target={{ entityID: entityId }}
+          title={entity.title}
+          onClose={() => setGuestLinkOpen(false)}
         />
       )}
     </div>

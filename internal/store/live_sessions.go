@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -194,6 +195,9 @@ func (s *Store) ledgerSessions(ctx context.Context, now time.Time, filter Librar
 		case r.lastActive.Equal(entry.LastActiveAt) && r.profileID != entry.ProfileID:
 			entry.ProfileTied = true
 		}
+		if strings.HasPrefix(string(r.sessionID), GuestSessionIDPrefix) {
+			entry.DeviceName, entry.ProfileName = guestDisplayName, guestDisplayName
+		}
 	}
 
 	// Resume position is the Profile's per-Media playback projection. It is the
@@ -351,7 +355,11 @@ func (s *Store) TerminateSession(ctx context.Context, id SessionID) error {
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	result, err := s.catalogW.ExecContext(ctx, `DELETE FROM auth_session WHERE id = ?`, id)
+	remove := `DELETE FROM auth_session WHERE id = ?`
+	if strings.HasPrefix(string(id), GuestSessionIDPrefix) {
+		remove = `DELETE FROM guest_session WHERE id = ?`
+	}
+	result, err := s.catalogW.ExecContext(ctx, remove, id)
 	if err != nil {
 		return err
 	}

@@ -26,7 +26,11 @@ export function Wordmark({ label }: { label: string }) {
   );
 }
 
-const SHELL_WIDTH = { narrow: "max-w-[440px]", wide: "max-w-[560px]" } as const;
+const SHELL_WIDTH = {
+  narrow: "max-w-[440px]",
+  wide: "max-w-[560px]",
+  player: "max-w-[1040px]",
+} as const;
 
 // Full-bleed cinema page: the static backdrop glow, the brand bar (with an
 // optional suffix such as "Server setup") and one top-aligned column. The
