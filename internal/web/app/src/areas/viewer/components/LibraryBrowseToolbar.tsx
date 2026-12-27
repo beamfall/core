@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Search, SlidersHorizontal, X } from "lucide-react";
 import {
   createContext,
   type ReactNode,
@@ -86,9 +86,8 @@ const QUALITY_LABELS: Record<string, StringKey> = {
   sd: "libraryBrowseQualitySd",
 };
 
-/** The browse state with the search and every filter cleared, keeping the order. */
-export const CLEARED_BROWSE_FILTERS = {
-  query: "",
+// Omit query so clearing just the filters preserves even a search still applying.
+const CLEARED_FILTER_FIELDS = {
   watch: "",
   groups: {},
   decade: 0,
@@ -97,6 +96,9 @@ export const CLEARED_BROWSE_FILTERS = {
   quality: "",
   minRating: 0,
 } as const satisfies Partial<LibraryBrowseState>;
+
+/** Clear all resets both the search and the filters, keeping the order. */
+export const CLEARED_BROWSE_FILTERS = { ...CLEARED_FILTER_FIELDS, query: "" } as const;
 
 /** Whether a browse state narrows the result by a filter, not counting the search. */
 function hasFilters(state: LibraryBrowseState): boolean {
@@ -126,6 +128,7 @@ export function hasBrowseFilters(state: LibraryBrowseState): boolean {
 // offered so a shared URL still reads back.
 export function LibraryBrowseToolbar({
   state,
+  emptyState,
   facets,
   audioOnly,
   onUpdate,
@@ -136,6 +139,8 @@ export function LibraryBrowseToolbar({
   trailing,
 }: {
   state: LibraryBrowseState;
+  /** Applied state for an empty result. The controls can already show a newer request. */
+  emptyState?: LibraryBrowseState;
   facets: LibraryItemsFacets;
   audioOnly: boolean | null;
   onUpdate: (patch: Partial<LibraryBrowseState>) => void;
@@ -152,6 +157,8 @@ export function LibraryBrowseToolbar({
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
+  const filtersButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
 
   const decadeLabel = (decade: number) => t("libraryBrowseDecade", { decade: String(decade) });
   const qualityLabel = (quality: string) =>
@@ -212,9 +219,12 @@ export function LibraryBrowseToolbar({
     activeFilters.push({ label: ratingLabel(state.minRating), clear: { minRating: 0 } });
   }
   const query = browseQuery(state.query);
-  // The panel's Clear all leaves the search, which has its own clear button;
-  // the chip row's clears both.
-  const clearFilters = () => onUpdate({ ...CLEARED_BROWSE_FILTERS, query: state.query });
+  const clearFilters = () => onUpdate(CLEARED_FILTER_FIELDS);
+  const removeFilters = (patch: Partial<LibraryBrowseState>) => {
+    // The activated chip or empty-result action disappears.
+    filtersButton.current?.focus();
+    onUpdate(patch);
+  };
 
   const fields = (
     <>
@@ -317,13 +327,14 @@ export function LibraryBrowseToolbar({
     <>
       <div className="bf-browse-toolbar">
         <BrowseSearch
+          inputRef={searchInput}
           value={query}
           label={t("libraryBrowseSearchLabel", { library: libraryName })}
           onCommit={(next) => onUpdate({ query: next })}
         />
         {leading}
         <div className="bf-browse-toolbar-end">
-          <BrowseFilters count={activeFilters.length} onClear={clearFilters}>
+          <BrowseFilters ref={filtersButton} count={activeFilters.length} onClear={clearFilters}>
             {fields}
           </BrowseFilters>
           <SortMenu
@@ -344,7 +355,7 @@ export function LibraryBrowseToolbar({
                 type="button"
                 className="bf-chip"
                 aria-label={t("libraryBrowseRemoveFilter", { filter: filter.label })}
-                onClick={() => onUpdate(filter.clear)}
+                onClick={() => removeFilters(filter.clear)}
               >
                 {filter.label}
                 <X aria-hidden className="size-3.5" />
@@ -356,13 +367,23 @@ export function LibraryBrowseToolbar({
               <button
                 type="button"
                 className="bf-chip bf-chip-quiet"
-                onClick={() => onUpdate(CLEARED_BROWSE_FILTERS)}
+                onClick={() => removeFilters(CLEARED_BROWSE_FILTERS)}
               >
                 {t("libraryBrowseClearAll")}
               </button>
             </li>
           )}
         </ul>
+      )}
+      {emptyState && (
+        <LibraryBrowseEmpty
+          state={emptyState}
+          onClearSearch={() => {
+            searchInput.current?.focus();
+            onUpdate({ query: "" });
+          }}
+          onClearFilters={() => removeFilters(CLEARED_FILTER_FIELDS)}
+        />
       )}
     </>
   );
@@ -372,32 +393,35 @@ export function LibraryBrowseToolbar({
  * What an empty browse result says: that the search or the filters matched
  * nothing, with the controls that widen it, or that the Library is empty.
  */
-export function LibraryBrowseEmpty({
+function LibraryBrowseEmpty({
   state,
-  onUpdate,
+  onClearSearch,
+  onClearFilters,
 }: {
   state: LibraryBrowseState;
-  onUpdate: (patch: Partial<LibraryBrowseState>) => void;
+  onClearSearch: () => void;
+  onClearFilters: () => void;
 }) {
   const t = useT();
   const query = browseQuery(state.query);
   const filtered = hasFilters(state);
   let message = t("libraryEmptyLead");
-  if (query) message = t("libraryBrowseNoSearchMatches", { query });
+  if (query && filtered) message = t("libraryBrowseNoFilteredSearchMatches", { query });
+  else if (query) message = t("libraryBrowseNoSearchMatches", { query });
   else if (filtered) message = t("libraryBrowseNoMatches");
   return (
-    <div role="status" className="bf-empty flex flex-col gap-3">
+    <div role="status" className="bf-empty flex flex-col gap-3 [overflow-wrap:anywhere]">
       <p className="text-sm text-[var(--text-secondary)]">{message}</p>
       {(query || filtered) && (
-        <div className="flex flex-wrap justify-center gap-2">
+        <div className="bf-browse-recovery flex flex-wrap justify-center gap-2">
           {query && (
-            <Button variant="outline" onClick={() => onUpdate({ query: "" })}>
+            <Button variant="outline" onClick={onClearSearch}>
               {t("libraryBrowseSearchClear")}
             </Button>
           )}
           {filtered && (
-            <Button variant="outline" onClick={() => onUpdate(CLEARED_BROWSE_FILTERS)}>
-              {t(query ? "libraryBrowseClearAll" : "libraryBrowseClearFilters")}
+            <Button variant="outline" onClick={onClearFilters}>
+              {t("libraryBrowseClearFilters")}
             </Button>
           )}
         </div>
@@ -486,6 +510,7 @@ function useBrowseSearch(value: string, onCommit: (query: string) => void) {
 }
 
 type BrowseSearchProps = {
+  inputRef?: React.RefObject<HTMLInputElement | null>;
   value: string;
   label: string;
   onCommit: (query: string) => void;
@@ -494,28 +519,31 @@ type BrowseSearchProps = {
 export function BrowseSearch(props: BrowseSearchProps) {
   const search = useContext(LibrarySearch);
   return search ? (
-    <BrowseSearchField search={search} label={props.label} />
+    <BrowseSearchField search={search} label={props.label} inputRef={props.inputRef} />
   ) : (
     <StandaloneSearch {...props} />
   );
 }
 
 // History and combined libraries own their search outside the Library's views.
-function StandaloneSearch({ value, label, onCommit }: BrowseSearchProps) {
+function StandaloneSearch({ value, label, onCommit, inputRef }: BrowseSearchProps) {
   const search = useBrowseSearch(value, onCommit);
-  return <BrowseSearchField search={search} label={label} />;
+  return <BrowseSearchField search={search} label={label} inputRef={inputRef} />;
 }
 
 function BrowseSearchField({
+  inputRef: providedRef,
   search: { text, setText, commit, flush, selection },
   label,
 }: {
   search: ReturnType<typeof useBrowseSearch>;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
   label: string;
 }) {
   const t = useT();
   const id = useId();
-  const inputRef = useRef<HTMLInputElement>(null);
+  const localRef = useRef<HTMLInputElement>(null);
+  const inputRef = providedRef ?? localRef;
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input) return;
@@ -537,7 +565,7 @@ function BrowseSearchField({
         selection.current = null;
       });
     };
-  }, [selection]);
+  }, [selection, inputRef]);
 
   return (
     <div className="bf-browse-search">
@@ -618,35 +646,53 @@ function useSheetLayout(): boolean {
 // Base UI primitives, so aria-expanded, Escape, outside clicks and focus
 // return are theirs.
 export function BrowseFilters({
+  ref,
   count,
   onClear,
   children,
 }: {
+  ref?: React.Ref<HTMLButtonElement>;
   count: number;
   onClear: () => void;
   children: ReactNode;
 }) {
   const t = useT();
   const sheet = useSheetLayout();
+  const doneButton = useRef<HTMLButtonElement>(null);
   const triggerProps = {
+    ref,
     className: "bf-chip",
     "aria-label": t("libraryBrowseFiltersButton", { count }),
     children: (
       <>
         <SlidersHorizontal aria-hidden className="size-4" />
-        <span className="bf-chip-label">{t("libraryBrowseFilters")}</span>
+        {t("libraryBrowseFilters")}
         {count > 0 && (
           <span aria-hidden className="bf-chip-count">
+            {" "}
             {count}
           </span>
         )}
       </>
     ),
   };
-  const clear = (
-    <Button variant="ghost" size="sm" disabled={count === 0} onClick={onClear}>
-      {t("libraryBrowseClearAll")}
-    </Button>
+  const Close = sheet ? DialogClose : Popover.Close;
+  const actions = (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={count === 0}
+        onClick={() => {
+          // Clearing disables this button. Keep focus inside the open panel.
+          doneButton.current?.focus();
+          onClear();
+        }}
+      >
+        {t("libraryBrowseClearFilters")}
+      </Button>
+      <Close render={<Button ref={doneButton} size="sm" />}>{t("libraryBrowseFiltersDone")}</Close>
+    </>
   );
 
   if (sheet) {
@@ -657,14 +703,11 @@ export function BrowseFilters({
           className="bf-filter-sheet top-auto bottom-0 left-0 max-h-[85dvh] max-w-none translate-x-0 translate-y-0 overflow-y-auto rounded-t-[var(--radius-card)] rounded-b-none border-x-0 border-b-0 p-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:max-w-none"
           data-register="viewer"
         >
-          <DialogHeader>
+          <DialogHeader className="px-8">
             <DialogTitle>{t("libraryBrowseFilters")}</DialogTitle>
           </DialogHeader>
           <div className="bf-filter-fields">{children}</div>
-          <DialogFooter className="flex-row justify-between">
-            {clear}
-            <DialogClose render={<Button size="sm" />}>{t("libraryBrowseFiltersDone")}</DialogClose>
-          </DialogFooter>
+          <DialogFooter className="flex-row flex-wrap justify-between">{actions}</DialogFooter>
         </DialogContent>
       </Dialog>
     );
@@ -679,7 +722,7 @@ export function BrowseFilters({
               {t("libraryBrowseFilters")}
             </Popover.Title>
             <div className="bf-filter-fields">{children}</div>
-            <div className="bf-filter-popover-footer">{clear}</div>
+            <div className="bf-filter-popover-footer">{actions}</div>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -722,13 +765,14 @@ export function SortMenu({
           direction: t(DIRECTION_LABELS[direction]),
         })}
       >
-        <ArrowUpDown aria-hidden className="size-4" />
-        {field}
+        <span>
+          {t("libraryBrowseSortLabel")} {field}
+        </span>
         <DirectionIcon aria-hidden className="size-3.5" />
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner side="bottom" align="end" sideOffset={6} className="bf-card-menu-layer">
-          <Menu.Popup className="bf-card-menu" data-register="viewer">
+          <Menu.Popup className="bf-card-menu bf-sort-menu" data-register="viewer">
             <Menu.Group>
               <Menu.GroupLabel className="bf-menu-group-label">
                 {t("libraryBrowseSortLabel")}
@@ -775,15 +819,15 @@ export function BrowseSelect({
   options: { value: string; label: string }[];
 }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1">
       <label htmlFor={id} className="bf-field-label">
         {label}
       </label>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger id={id} size="sm" className="min-w-32">
+        <SelectTrigger id={id} size="sm" className="min-w-[min(100%,8rem)] max-w-full">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent className="bf-browse-options">
           {options.map((option) => (
             <SelectItem key={option.value} value={option.value}>
               {option.label}
@@ -840,7 +884,7 @@ function YearInput({
     setText(committed);
   };
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1">
       <label htmlFor={id} className="bf-field-label">
         {label}
       </label>

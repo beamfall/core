@@ -13,7 +13,8 @@ import * as viewer from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
 import * as actions from "../actions/SourceActions";
 import type { CatalogIndex } from "../lib/catalogIndexes";
-import { covered } from "../lib/sourceCatalog";
+import { parseBrowseState } from "../lib/libraryBrowse";
+import { combineIndexes, covered } from "../lib/sourceCatalog";
 import { useLibraryViewPlan } from "./LibraryViews";
 import { browseRows, MergedLibrary as Grid, useLibrarySelection } from "./MergedLibrary";
 
@@ -78,20 +79,31 @@ const second = {
     engagement: { completed: true },
   },
 };
-function Page() {
+function Page({
+  index,
+  rows = [[first], [second]],
+}: {
+  index?: "loading" | "ready";
+  rows?: ComponentProps<typeof Grid>["rows"];
+}) {
   const { pivot } = useParams();
+  const [params] = useSearchParams();
+  const indexed = index
+    ? { ...combineIndexes(members, []), state: parseBrowseState(params), jump: () => {} }
+    : undefined;
   return (
     <MergedLibrary
       group="test"
       allLabel="All Books"
       title="Books"
       members={members}
-      rows={[[first], [second]]}
+      indexed={indexed}
+      rows={rows}
       tab={pivot ?? ""}
       mode="poster"
       chooseMode={() => {}}
-      busy={false}
-      complete
+      busy={index === "loading"}
+      complete={index !== "loading"}
       canPlay={() => false}
       play={() => {}}
       itemKey={(h) => h.item.id}
@@ -99,12 +111,12 @@ function Page() {
     />
   );
 }
-function open(path: string) {
+function open(path: string, page = <Page />) {
   return render(
     <I18nProvider initialLocale="en">
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/merged/test/:pivot?" element={<Page />} />
+          <Route path="/merged/test/:pivot?" element={page} />
         </Routes>
       </MemoryRouter>
     </I18nProvider>,
@@ -140,6 +152,74 @@ it("keeps a selected peer on links and excludes local indexes and disallowed pla
   expect(params.get("item")).toBe(first.item.id);
   expect(screen.queryByRole("button", { name: /Play First/ })).toBeNull();
 });
+it("waits for a complete index before suggesting that the viewer clear a filter", () => {
+  open("/merged/test/all?q=First&watch=watched", <Page index="loading" rows={[]} />);
+  expect(screen.queryByText(/No matches/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+});
+
+it("widens an empty search without dropping its server, query or order", async () => {
+  const source = memberKey(members[1]);
+  const params = new URLSearchParams({ source, q: "First", watch: "watched", sort: "year" });
+  open("/merged/test/all?" + params, <Page index="ready" rows={[]} />);
+  expect(await screen.findByText("No matches for “First” with these filters.")).toBeInTheDocument();
+  expect(screen.queryByText("No matching titles")).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
+  expect(screen.getByRole("searchbox", { name: "Search Books" })).toHaveValue("First");
+  expect(screen.getByRole("combobox", { name: "Source" })).toHaveTextContent("Production");
+  expect(screen.getByRole("button", { name: "Sort by Year, Ascending" })).toBeInTheDocument();
+});
+
+it("does not announce an empty search while local favorites are loading", async () => {
+  const user = userEvent.setup();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const personal = vi.spyOn(actions, "usePersonal").mockReturnValue({
+    get: () => ({}),
+    lists: [],
+    load: vi.fn(),
+    retry: vi.fn(),
+    update: vi.fn(),
+    pending: () => false,
+    failed: () => false,
+  });
+  const lists = vi.spyOn(manage, "fetchCollections").mockResolvedValue([]);
+  const feed = vi
+    .spyOn(viewer, "fetchSourceItems")
+    .mockImplementation(async ({ kind, libraryID }) => {
+      if (kind !== "favorites" || libraryID !== "a") return [];
+      await pending;
+      return [{ ...first.item, kind: "media", libraryID }];
+    });
+  try {
+    open("/merged/test/all?q=First", <Page index="ready" rows={[[first]]} />);
+    expect(screen.getByRole("link", { name: /^First/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "My library" }));
+    await user.click(await screen.findByRole("option", { name: "Favorites" }));
+    expect(feed).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "favorites", libraryID: "a" }),
+      expect.any(AbortSignal),
+    );
+    expect(screen.queryByRole("link", { name: /^First/ })).toBeNull();
+    const grid = screen.getByRole("list", { name: "Books" });
+    expect(grid).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByText(/Nothing in this library matches/)).toBeNull();
+    expect(screen.queryByText("0 items")).toBeNull();
+    finish();
+    expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+    expect(grid).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByRole("searchbox", { name: "Search Books" })).toHaveValue("First");
+  } finally {
+    finish();
+    feed.mockRestore();
+    lists.mockRestore();
+    personal.mockRestore();
+  }
+});
+
 it("sorts without mutating source groups or changing the preferred copy", () => {
   const rows = [[first], [second]];
   expect(browseRows(rows, new URLSearchParams("sort=year")).items).toEqual([[second], [first]]);

@@ -14,6 +14,7 @@ import {
   BrowseFilters,
   BrowseSearch,
   BrowseSelect,
+  hasBrowseFilters,
   LibraryBrowseToolbar,
   SortMenu,
   WATCH_LABELS,
@@ -824,6 +825,11 @@ export function MergedLibrary({
   }
   const facets = tab === "collections" || tab === "categories";
   const count = Number(!!source) + Number(!!watch);
+  // A complete index can still be waiting for a personal list such as Favorites.
+  const browseReady = settled && !native.pending && !native.retry;
+  const noMatches = browseReady && items.length === 0;
+  const emptyState =
+    noMatches && indexed && hasBrowseFilters(indexed.state) ? indexed.state : undefined;
   const activeSource = members.find((m) => memberKey(m) === source);
   return (
     <div className="flex flex-col gap-5">
@@ -835,7 +841,7 @@ export function MergedLibrary({
               sourceSelect
             ) : null
           ) : showLibrary && !entitySection && view !== "folders" ? (
-            complete && (
+            browseReady && (
               <p role="status" className="text-sm text-muted-foreground">
                 {t("libraryBrowseCount", { count: items.length })}
               </p>
@@ -1021,23 +1027,28 @@ export function MergedLibrary({
         </>
       ) : showLibrary && !entitySection ? (
         <>
-          {personal && (
-            <BrowseSelect
-              id="personal"
-              label={t("circlePersonal")}
-              value={filterPersonal || "all"}
-              onChange={(v) => choosePersonal(v === "all" ? "" : v)}
-              options={[
-                { value: "all", label: t("libraryBrowseAny") },
-                { value: "favorite", label: t("favoritesTitle") },
-                { value: "watchlist", label: t("circleWatchlist") },
-                { value: "hidden", label: t("hiddenItemsLabel") },
-                ...Array.from(new Set([...native.lists, ...personal.lists])).map((list) => ({
-                  value: "list:" + list,
-                  label: list,
-                })),
-              ]}
-            />
+          {(personal || (indexed && sourceSelect)) && (
+            <div className="bf-browse-scope">
+              {personal && (
+                <BrowseSelect
+                  id="personal"
+                  label={t("circlePersonal")}
+                  value={filterPersonal || "all"}
+                  onChange={(v) => choosePersonal(v === "all" ? "" : v)}
+                  options={[
+                    { value: "all", label: t("libraryBrowseAny") },
+                    { value: "favorite", label: t("favoritesTitle") },
+                    { value: "watchlist", label: t("circleWatchlist") },
+                    { value: "hidden", label: t("hiddenItemsLabel") },
+                    ...Array.from(new Set([...native.lists, ...personal.lists])).map((list) => ({
+                      value: "list:" + list,
+                      label: list,
+                    })),
+                  ]}
+                />
+              )}
+              {indexed && sourceSelect}
+            </div>
           )}
           {queueActions(items)}
           {indexed ? (
@@ -1053,13 +1064,13 @@ export function MergedLibrary({
                       : undefined
                 }
                 state={indexed.state}
+                emptyState={emptyState}
                 facets={indexed.facets}
                 audioOnly={square}
                 libraryName={title}
                 leading={switcher}
                 trailing={
                   <>
-                    {sourceSelect}
                     <PosterSizeControl />
                     <LibraryDisplayToggle mode={mode} onChange={chooseMode} />
                   </>
@@ -1115,10 +1126,14 @@ export function MergedLibrary({
               </div>
             </div>
           )}
-          <ul className={libraryViewClass(mode)} aria-label={title} aria-busy={busy}>
+          <ul
+            className={libraryViewClass(mode)}
+            aria-label={title}
+            aria-busy={busy || resolved.pending || (native.pending && !native.retry)}
+          >
             {items.map((row) => card(row))}
           </ul>
-          {settled && !items.length && <p className="bf-empty">{t("circleNoMatchingTitles")}</p>}
+          {noMatches && !emptyState && <p className="bf-empty">{t("circleNoMatchingTitles")}</p>}
           {footer}
         </>
       ) : shelves ? (
