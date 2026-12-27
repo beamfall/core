@@ -50,12 +50,13 @@ func (s *stubEventSubscribers) set(event string, ids ...sdk.ID) {
 type fakeWASMEventCatalog struct {
 	mu sync.Mutex
 
-	latestSeq int64
-	outbox    []store.OutboxEvent
-	media     map[store.MediaID]store.Media
-	visible   map[store.LibraryID]bool
-	sessions  []store.ActiveSession
-	mediaErr  map[store.MediaID]error
+	latestSeq      int64
+	outbox         []store.OutboxEvent
+	media          map[store.MediaID]store.Media
+	visible        map[store.LibraryID]bool
+	sessions       []store.ActiveSession
+	mediaErr       map[store.MediaID]error
+	visibilityErrs []error
 
 	latestCalls   int
 	outboxCalls   int
@@ -101,6 +102,13 @@ func (f *fakeWASMEventCatalog) Media(_ context.Context, id store.MediaID, _ stor
 func (f *fakeWASMEventCatalog) LibraryVisible(_ context.Context, id store.LibraryID, _ store.LibraryFilter) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if len(f.visibilityErrs) > 0 {
+		err := f.visibilityErrs[0]
+		f.visibilityErrs = f.visibilityErrs[1:]
+		if err != nil {
+			return false, err
+		}
+	}
 	return f.visible[id], nil
 }
 
@@ -401,7 +409,32 @@ func TestWASMOutboxEventSourcePlaybackProfileSwitch(t *testing.T) {
 				}
 			}
 			poll()
-			cat.sessions[0].ProfileID, cat.sessions[0].ProfileName = "b", "Bob"
+			row := &cat.sessions[0]
+			// A tie that resolves back to Alice must not announce Bob.
+			row.ProfileTied, row.ProfileID, row.ProfileName = true, "b", "Bob"
+			poll()
+			row.ProfileTied, row.ProfileID, row.ProfileName = false, "a", "Alice"
+			poll()
+			if len(q.ch) != 0 {
+				t.Fatal("tie resolving to the original profile emitted an event")
+			}
+
+			// An unknown Profile followed by a tie must preserve Alice until Bob wins.
+			row.ProfileID, row.ProfileName = "", ""
+			poll()
+			row.ProfileTied, row.ProfileID, row.ProfileName = true, "b", "Bob"
+			poll()
+			if len(q.ch) != 0 {
+				t.Fatal("ambiguous playback emitted an event")
+			}
+			row.ProfileTied = false
+			busy := errors.New("visibility busy")
+			for _, failures := range [][]error{{busy}, {nil, busy}} {
+				cat.visibilityErrs = failures
+				if err := src.PollOnce(ctx); !errors.Is(err, busy) || len(q.ch) != 0 {
+					t.Fatalf("visibility check %d: got err=%v queued=%d, want retry", len(failures), err, len(q.ch))
+				}
+			}
 			cat.mediaErr = map[store.MediaID]error{"m": errors.New("db busy")}
 			if err := src.PollOnce(ctx); err == nil || len(q.ch) != 0 {
 				t.Fatalf("expected a retry without events, got err=%v queued=%d", err, len(q.ch))

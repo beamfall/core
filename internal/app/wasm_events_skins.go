@@ -350,11 +350,15 @@ func (s *wasmOutboxEventSource) anyPlaybackSubscriber() bool {
 }
 
 func (s *wasmOutboxEventSource) libraryPermitted(ctx context.Context, id store.LibraryID) bool {
-	if id == "" || s.isSealed(id) || s.catalog == nil {
-		return false
-	}
-	visible, err := s.catalog.LibraryVisible(ctx, id, wasmUnrevealedFilter)
+	visible, err := s.libraryVisibility(ctx, id)
 	return err == nil && visible
+}
+
+func (s *wasmOutboxEventSource) libraryVisibility(ctx context.Context, id store.LibraryID) (bool, error) {
+	if id == "" || s.isSealed(id) || s.catalog == nil {
+		return false, nil
+	}
+	return s.catalog.LibraryVisible(ctx, id, wasmUnrevealedFilter)
 }
 
 // SeedTail moves the outbox cursor to the current tail so startup never replays history.
@@ -665,10 +669,27 @@ func (s *wasmOutboxEventSource) pollPlayback(ctx context.Context) error {
 
 	current := make(map[string]wasmSessionSnapshot, len(rows))
 	hidden := make(map[string]bool)
+	var lookupErr error
 	for _, row := range rows {
 		key := string(row.SessionID) + "|" + string(row.MediaID)
-		if strings.TrimSpace(row.Title) == "" || !s.libraryPermitted(ctx, row.LibraryID) {
+		if strings.TrimSpace(row.Title) == "" {
 			hidden[key] = true
+			continue
+		}
+		visible, err := s.libraryVisibility(ctx, row.LibraryID)
+		if err == nil && !visible {
+			hidden[key] = true
+			continue
+		}
+		// A tie reports an arbitrary Profile. Keep the last confirmed snapshot
+		// until both visibility and attribution are known.
+		if err != nil || row.ProfileTied || row.ProfileID == "" {
+			if err != nil {
+				lookupErr = err
+			}
+			if prev, ok := previous[key]; ok {
+				current[key] = prev
+			}
 			continue
 		}
 		if prev, ok := previous[key]; ok {
@@ -676,14 +697,20 @@ func (s *wasmOutboxEventSource) pollPlayback(ctx context.Context) error {
 			continue
 		}
 		m, mErr := s.catalog.Media(ctx, row.MediaID, wasmUnrevealedFilter)
-		if mErr != nil || !s.libraryPermitted(ctx, m.LibraryID) {
-			hidden[key] = true
+		if mErr != nil {
+			continue
+		}
+		visible, err = s.libraryVisibility(ctx, m.LibraryID)
+		if err != nil {
+			lookupErr = err
+			continue
+		}
+		if !visible {
 			continue
 		}
 		current[key] = wasmSessionSnapshot{row: row, media: m}
 	}
 
-	var lookupErr error
 	if primed {
 		starts := s.hasSubscribers("playback.started")
 		stops := s.hasSubscribers("playback.stopped")
@@ -755,8 +782,9 @@ func (s *wasmOutboxEventSource) visibleSessionMedia(ctx context.Context, snap wa
 	if err != nil {
 		return store.Media{}, false, err
 	}
-	if !s.libraryPermitted(ctx, m.LibraryID) || strings.TrimSpace(m.Title) == "" {
-		return store.Media{}, false, nil
+	visible, err := s.libraryVisibility(ctx, m.LibraryID)
+	if err != nil || !visible || strings.TrimSpace(m.Title) == "" {
+		return store.Media{}, false, err
 	}
 	return m, true, nil
 }
