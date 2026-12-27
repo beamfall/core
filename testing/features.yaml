@@ -413,7 +413,7 @@ features:
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
     tickets:
-      tvos: CORE-4330
+      tvos: CORE-5219
       iphone: CORE-4360
       ipad: CORE-4377
       androidmobile: CORE-4399
@@ -468,7 +468,7 @@ features:
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
     tickets:
-      tvos: CORE-4330
+      tvos: CORE-5219
       iphone: CORE-4360
       ipad: CORE-4377
       macos: CORE-4759
@@ -681,7 +681,7 @@ features:
     applies: [web, tvos, androidtv, ipad, iphone, androidmobile, macos, windows]
     status: partial
     tickets:
-      tvos: CORE-4335
+      tvos: CORE-5219
       ipad: CORE-4388
       iphone: CORE-4759
       androidmobile: CORE-4759
@@ -1828,7 +1828,7 @@ features:
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
     tickets:
-      tvos: CORE-4329
+      tvos: CORE-5219
       androidtv: CORE-4344
       iphone: CORE-4359
       ipad: CORE-4375
@@ -1962,7 +1962,7 @@ features:
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
     tickets:
-      tvos: CORE-4327
+      tvos: CORE-5219
       androidtv: CORE-4342
       iphone: CORE-4357
       ipad: CORE-4373
@@ -2593,7 +2593,7 @@ features:
     applies: [tvos]
     status: partial
     tickets:
-      tvos: CORE-4331
+      tvos: CORE-5219
     release:
       tvos: "1.0"
     unsupported:
@@ -3853,7 +3853,7 @@ features:
     status: planned
     tickets:
       web: CORE-2992
-      tvos: CORE-2992
+      tvos: CORE-5219
       ipad: CORE-4387
       macos: CORE-4416
       androidtv: CORE-4759
