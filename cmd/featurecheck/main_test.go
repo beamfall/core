@@ -1398,6 +1398,40 @@ func TestMatrixRejectsSiblingAndGateModes(t *testing.T) {
 	}
 }
 
+func TestFeatureMatrixJSONAbsentRootsDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		creditOnly  bool
+		fallback    string
+		wantMissing bool
+	}{
+		{"required", false, "", true},
+		{"credit only", true, "", true},
+		{"fallback exists", false, "internal", false},
+		{"fallback missing", false, "no-fallback", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupFeaturecheckFixture(t)
+			web := scanJobs[1]
+			web.creditOnly = tc.creditOnly
+			web.requiredUnless = tc.fallback
+			withScanJobs(t, []scanJob{scanJobs[0], web, web})
+			var stdout, stderr bytes.Buffer
+			if code := run(runOptions{matrixJSON: true}, &stdout, &stderr); code != 0 {
+				t.Fatalf("matrix exit %d: %s", code, stderr.String())
+			}
+			var matrix featureMatrix
+			if err := json.Unmarshal(stdout.Bytes(), &matrix); err != nil || matrix.Profile != matrixProfile {
+				t.Fatalf("invalid matrix output: %v: %s", err, stdout.String())
+			}
+			diag := incompleteMatrixDiagPrefix + web.dir + "\n"
+			if strings.Contains(stderr.String(), diag) != tc.wantMissing {
+				t.Fatalf("wanted missing-root diagnostic %v, got %q", tc.wantMissing, stderr.String())
+			}
+		})
+	}
+}
+
 // TestRatchetFailureNamesAbsentRoots covers CORE-4736: an isolated checkout
 // without ../beamfall-web failed the ratchet on counts alone; the failure now
 // names the roots that credited nothing.
@@ -1418,7 +1452,7 @@ func TestRatchetFailureNamesAbsentRoots(t *testing.T) {
 		{dir: "sibling-apple", ext: ".swift", targets: []string{"tvos", "iphone", "ipad"}},
 		{dir: "sibling-android", ext: ".kt", targets: []string{"androidtv"}},
 	})
-	if got := absentRoots(scanJobs); strings.Join(got, ",") != "sibling-android,sibling-apple,sibling-web" {
+	if got := absentRoots(scanJobs, false); strings.Join(got, ",") != "sibling-android,sibling-apple,sibling-web" {
 		t.Fatalf("absentRoots = %v", got)
 	}
 	// Optional roots are absent by design: credit-only kits, and roots whose
@@ -1428,8 +1462,8 @@ func TestRatchetFailureNamesAbsentRoots(t *testing.T) {
 		{dir: "sibling-split", ext: ".swift", targets: []string{"tvos"}, requiredUnless: "internal"},
 		{dir: "sibling-split-missing", ext: ".swift", targets: []string{"tvos"}, requiredUnless: "no-such-fallback"},
 	}
-	if got := absentRoots(optional); strings.Join(got, ",") != "sibling-split-missing" {
-		t.Fatalf("absentRoots(optional) = %v, want only the root without its fallback", got)
+	if got := absentRoots(optional, false); strings.Join(got, ",") != "sibling-split-missing" {
+		t.Fatalf("absentRoots(optional, false) = %v, want only the root without its fallback", got)
 	}
 	ratchet := filepath.Join(t.TempDir(), "ratchet.json")
 	if err := os.WriteFile(ratchet, []byte(`{"schemaVersion":1,"targets":{"server":{"minProven":1}}}`), 0o600); err != nil {

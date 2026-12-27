@@ -725,53 +725,237 @@ class YamlAndCliTest(unittest.TestCase):
         self.assertTrue(any("feature matrix sync skipped: unknown feature verb sync" in w for w in data2["warnings"]))
 
 
+def feature_entries(features):
+    return [
+        {
+            "featureId": fid,
+            "surfaces": {
+                t: cell if isinstance(cell, dict) else {"state": cell}
+                for t, cell in surfaces.items()
+            },
+        }
+        for fid, surfaces in features.items()
+    ]
+
+
+def matrix_json(features, /, **changes):
+    names = sorted({t for surfaces in features.values() for t in surfaces})
+    return json.dumps({
+        "profile": "taskman-feature-matrix/0",
+        "targets": names,
+        "features": feature_entries(features),
+        **changes,
+    })
+
+
+def feature_list_json(features, **changes):
+    return json.dumps({
+        "profile": "taskman-command-result/0",
+        "command": ["feature", "list"],
+        "outcome": "OK",
+        "page": None,
+        "items": feature_entries(features),
+        **changes,
+    })
+
+
+RATCHET_CMD = ["go", "run", "./cmd/featurecheck", "-ratchet", "testing/feature-coverage-ratchet.json"]
+MATRIX_CMD = ["go", "run", "./cmd/featurecheck", "-matrix-json"]
+LIST_CMD = ["corvint-tasks", "feature", "list"]
+SYNC_CMD = ["corvint-tasks", "feature", "sync", "--stdin"]
+
+
 class MatrixSyncTest(unittest.TestCase):
-    def test_sync_feature_matrix_success(self):
-        matrix_payload = '{"profile":"taskman-feature-matrix/0","features":[]}\n'
+    def run_sync(
+        self,
+        new_out,
+        cached,
+        *,
+        matrix_stderr="",
+        feature_id=None,
+        ratchet_rc=0,
+        ratchet_stderr="",
+        matrix_rc=0,
+        list_rc=0,
+        list_stderr="",
+        sync_rc=0,
+        sync_out=feature_list_json({}, command=["feature", "sync"]),
+    ):
         calls = []
 
         def fake_run(cmd, **kwargs):
             calls.append((cmd, kwargs))
-            if cmd[0] == "go":
-                return subprocess.CompletedProcess(cmd, 0, stdout=matrix_payload, stderr="SKIP absent\n")
-            return subprocess.CompletedProcess(cmd, 0, stdout='{"outcome":"OK"}', stderr="")
+            if cmd == RATCHET_CMD:
+                return subprocess.CompletedProcess(cmd, ratchet_rc, stdout="", stderr=ratchet_stderr)
+            if cmd == MATRIX_CMD:
+                return subprocess.CompletedProcess(cmd, matrix_rc, stdout=new_out, stderr=matrix_stderr)
+            if cmd == LIST_CMD:
+                return subprocess.CompletedProcess(cmd, list_rc, stdout=cached, stderr=list_stderr)
+            if cmd == SYNC_CMD:
+                return subprocess.CompletedProcess(cmd, sync_rc, stdout=sync_out, stderr="")
+            raise AssertionError(f"unexpected subprocess command: {cmd!r}")
 
         with mock.patch.object(fi.subprocess, "run", side_effect=fake_run):
-            res = fi.sync_feature_matrix("/tasks/dir", "/repo/root")
+            res = fi.sync_feature_matrix("/tasks/dir", "/repo/root", feature_id=feature_id)
+        return res, calls
 
+    def assert_skipped(self, res, calls, text):
+        self.assertFalse(res["synced"])
+        self.assertIn(text, res["reason"])
+        self.assertIn("cache preserved", res["reason"])
+        self.assertEqual([c for c, _ in calls if c == SYNC_CMD], [])
+
+    def test_complete_sync_checks_ratchet_exact_cli_and_sync_payload(self):
+        cached = feature_list_json(
+            {"a": {"server": {"state": "supported"}, "web": {"state": "planned", "ticketId": "CORE-4322"}}}
+        )
+        new = matrix_json(
+            {"a": {"server": "supported", "web": "supported"}, "b": {"server": "planned", "web": "planned"}}
+        )
+        res, calls = self.run_sync(
+            new,
+            cached,
+            matrix_stderr="featurecheck: sibling beamfall-web @ abc1234\n",
+            feature_id="b",
+        )
         self.assertEqual(res, {"synced": True})
-        self.assertEqual(len(calls), 2)
-        go_cmd, go_kw = calls[0]
-        self.assertEqual(go_cmd, ["go", "run", "./cmd/featurecheck", "-matrix-json"])
-        self.assertEqual(go_kw["cwd"], "/repo/root")
-        self.assertEqual(go_kw["env"]["GOWORK"], "off")
-        ct_cmd, ct_kw = calls[1]
-        self.assertEqual(ct_cmd, ["corvint-tasks", "feature", "sync", "--stdin"])
-        self.assertEqual(ct_kw["cwd"], "/tasks/dir")
-        self.assertEqual(ct_kw["input"], matrix_payload)
+        self.assertEqual([cmd for cmd, _ in calls], [RATCHET_CMD, MATRIX_CMD, LIST_CMD, SYNC_CMD])
+        for cmd, kw in calls[:2]:
+            self.assertEqual(kw["cwd"], "/repo/root", cmd)
+            self.assertEqual(kw["env"]["GOWORK"], "off", cmd)
+        self.assertEqual(calls[2][1]["cwd"], "/tasks/dir")
+        self.assertEqual(calls[3][1]["cwd"], "/tasks/dir")
+        self.assertEqual(calls[3][1]["input"], new)
 
-    def test_sync_feature_matrix_handles_missing_tools_and_errors(self):
-        # Missing go binary
+    def test_empty_cached_feature_list_allows_initial_sync(self):
+        new = matrix_json({"a": {"server": "planned", "web": "planned"}})
+        res, calls = self.run_sync(new, feature_list_json({}), feature_id="a")
+        self.assertEqual(res, {"synced": True})
+        self.assertEqual([cmd for cmd, _ in calls], [RATCHET_CMD, MATRIX_CMD, LIST_CMD, SYNC_CMD])
+
+    def test_ratchet_failure_skips_before_export_list_or_sync(self):
+        res, calls = self.run_sync(
+            matrix_json({"a": {"server": "supported"}}),
+            feature_list_json({"a": {"server": "supported"}}),
+            ratchet_rc=1,
+            ratchet_stderr="featurecheck: missing sibling checkout:\n  web: sibling root(s) not found: ../beamfall-web\n",
+        )
+        self.assert_skipped(res, calls, "coverage ratchet failed")
+        self.assertIn("../beamfall-web", res["reason"])
+        self.assertEqual([cmd for cmd, _ in calls], [RATCHET_CMD])
+
+    def test_incomplete_matrix_diagnostic_and_skip_stderr_preserve_cache(self):
+        cached = feature_list_json({"a": {"web": {"state": "supported", "ticketId": "CORE-4322"}}})
+        new = matrix_json({"a": {"web": "supported"}})
+        for stderr in (
+            "featurecheck: incomplete matrix export; absent scan roots: ../beamfall-apple-ui, ../beamfall-web\n",
+            "SKIP /x/beamfall-apple-mobile-tv: root absent, tvos unassessable\n",
+        ):
+            with self.subTest(stderr=stderr):
+                res, calls = self.run_sync(new, cached, matrix_stderr=stderr)
+                self.assert_skipped(res, calls, "incomplete scan roots")
+
+    def test_invalid_matrix_or_feature_list_responses_preserve_cache(self):
+        valid_new = matrix_json({"a": {"server": "supported"}})
+        valid_cached = feature_list_json({"a": {"server": "supported"}})
+
+        single = {"a": {"server": "planned"}}
+        duplicate = feature_entries(single) * 2
+        bad_matrices = [
+            "", "not json", "{}",
+            matrix_json(single, profile="other"),
+            matrix_json(single, targets=["server", "server"]),
+            matrix_json(single, features=[]),
+            matrix_json({"a": {"server": "bogus"}}),
+            matrix_json(single, targets=["server", "web"]),
+            matrix_json({"a": {"server": "planned", "web": "planned"}}, targets=["server"]),
+            matrix_json(single, features=duplicate),
+        ]
+        for bad in bad_matrices:
+            with self.subTest(bad_matrix=bad[:60]):
+                res, calls = self.run_sync(bad, valid_cached)
+                self.assert_skipped(res, calls, "")
+
+        bad_lists = [
+            ("invalid json", "garbage"),
+            ("wrong profile matrix doc", matrix_json({"a": {"server": "supported"}})),
+            ("error outcome", feature_list_json({}, outcome="ERROR", warnings=["store locked"])),
+            ("wrong command", feature_list_json({}, command=("ticket", "list"))),
+            ("truncated page", feature_list_json({}, page={"truncated": True})),
+            ("malformed page", feature_list_json({}, page="bad")),
+            ("items not list", feature_list_json({}, items={})),
+            ("empty surfaces", feature_list_json({"a": {}})),
+            ("invalid state", feature_list_json({"a": {"web": {"state": "unknown"}}})),
+            ("duplicate featureId", feature_list_json({}, items=duplicate)),
+        ]
+        for label, bad in bad_lists:
+            with self.subTest(bad_list=label):
+                res, calls = self.run_sync(valid_new, bad)
+                self.assert_skipped(res, calls, "")
+
+        # Non-zero exit from `corvint-tasks feature list` preserves cache.
+        res, calls = self.run_sync(
+            valid_new,
+            feature_list_json({}, outcome="ERROR", warnings=["unknown feature verb list"]),
+            list_rc=1,
+        )
+        self.assert_skipped(res, calls, "unknown feature verb list")
+
+    def test_missing_feature_surface_or_support_loss_preserves_cache(self):
+        res, calls = self.run_sync(
+            matrix_json({"a": {"server": "planned"}}),
+            feature_list_json({"a": {"server": "planned"}, "b": {"server": "planned"}}),
+        )
+        self.assert_skipped(res, calls, "feature b would disappear")
+
+        res, calls = self.run_sync(
+            matrix_json({"a": {"server": "planned"}}),
+            feature_list_json({"a": {"server": "planned", "web": "planned"}}),
+        )
+        self.assert_skipped(res, calls, "surface web of a would disappear")
+
+        res, calls = self.run_sync(
+            matrix_json({"a": {"server": "planned"}}),
+            feature_list_json({}),
+            feature_id="new",
+        )
+        self.assert_skipped(res, calls, "new feature new is missing")
+
+        res, calls = self.run_sync(
+            matrix_json({"a": {"web": "planned"}}),
+            feature_list_json({"a": {"web": {"state": "supported", "ticketId": "CORE-4322"}}}),
+        )
+        self.assert_skipped(res, calls, "supported cell a/web would be lost")
+
+    def test_sync_requires_successful_command_envelope(self):
+        for response in (
+            "", "not json", "null", "{}", '{"outcome":"OK"}', feature_list_json({}),
+            feature_list_json({}, command=["feature", "sync"], profile="wrong"),
+            feature_list_json({}, command=["feature", "sync"], items=None),
+        ):
+            with self.subTest(response=response):
+                res, calls = self.run_sync(
+                    matrix_json({"a": {"server": "planned"}}), feature_list_json({}), sync_out=response,
+                )
+                self.assertEqual(calls[-1][0], SYNC_CMD)
+                self.assertFalse(res["synced"])
+                self.assertNotIn("cache preserved", res["reason"])
+
+    def test_handles_missing_tools_and_sync_errors(self):
         with mock.patch.object(fi.subprocess, "run", side_effect=FileNotFoundError("go")):
             res = fi.sync_feature_matrix("/tasks", "/repo")
         self.assertFalse(res["synced"])
         self.assertIn("go not available", res["reason"])
 
-        # featurecheck non-zero exit
-        with mock.patch.object(
-            fi.subprocess,
-            "run",
-            return_value=subprocess.CompletedProcess(["go"], 2, stdout="", stderr="parse error\n"),
-        ):
-            res = fi.sync_feature_matrix("/tasks", "/repo")
-        self.assertFalse(res["synced"])
-        self.assertIn("featurecheck -matrix-json failed", res["reason"])
-        self.assertIn("parse error", res["reason"])
+        res, calls = self.run_sync("", feature_list_json({}), matrix_rc=2, matrix_stderr="parse error\n")
+        self.assert_skipped(res, calls, "featurecheck -matrix-json failed (parse error)")
+        self.assertEqual([cmd for cmd, _ in calls], [RATCHET_CMD, MATRIX_CMD])
 
-        # Missing corvint-tasks binary
         def missing_ct(cmd, **kwargs):
-            if cmd[0] == "go":
-                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+            if cmd == RATCHET_CMD:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd == MATRIX_CMD:
+                return subprocess.CompletedProcess(cmd, 0, stdout=matrix_json({"f1": {"server": "planned"}}), stderr="")
             raise FileNotFoundError("corvint-tasks")
 
         with mock.patch.object(fi.subprocess, "run", side_effect=missing_ct):
@@ -779,21 +963,36 @@ class MatrixSyncTest(unittest.TestCase):
         self.assertFalse(res["synced"])
         self.assertIn("corvint-tasks not available", res["reason"])
 
-        # Older corvint-tasks without `feature sync`
-        def old_ct(cmd, **kwargs):
-            if cmd[0] == "go":
-                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
-            return subprocess.CompletedProcess(
-                cmd,
-                1,
-                stdout='{"outcome":"ERROR","warnings":["unknown feature verb sync"]}',
-                stderr="",
-            )
-
-        with mock.patch.object(fi.subprocess, "run", side_effect=old_ct):
-            res = fi.sync_feature_matrix("/tasks", "/repo")
+        res, _ = self.run_sync(
+            matrix_json({"f1": {"server": "planned"}}),
+            feature_list_json({}),
+            sync_rc=1,
+            sync_out='{"outcome":"ERROR","warnings":["unknown feature verb sync"]}',
+        )
         self.assertFalse(res["synced"])
         self.assertIn("unknown feature verb sync", res["reason"])
+
+        res, _ = self.run_sync(
+            matrix_json({"f1": {"server": "planned"}}),
+            feature_list_json({}),
+            sync_rc=0,
+            sync_out='{"outcome":"ERROR","warnings":["write refused"]}',
+        )
+        self.assertFalse(res["synced"])
+        self.assertIn("write refused", res["reason"])
+
+
+class OwnerDateAndYamlTest(unittest.TestCase):
+    def test_owner_regex_rejects_fullwidth_digits(self):
+        self.assertTrue(fi.OWNER_DECISION_RE.search("n/a (owner 2026-01-02)"))
+        self.assertIsNone(fi.OWNER_DECISION_RE.search("n/a (owner \uff12\uff10\uff12\uff16-01-02)"))
+
+    def test_yaml_scalar_quotes_tab_before_hash(self):
+        value = "no web (owner 2026-01-02)\t# note"
+        out = fi.yaml_scalar(value)
+        self.assertTrue(out.startswith('"'))
+        self.assertEqual(json.loads(out), value)
+        self.assertEqual(fi.yaml_scalar("plain reason (owner 2026-01-02)"), "plain reason (owner 2026-01-02)")
 
 
 if __name__ == "__main__":

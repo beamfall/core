@@ -62,8 +62,9 @@ import (
 )
 
 const (
-	registryPath  = "testing/features.yaml"
-	matrixProfile = "taskman-feature-matrix/0"
+	registryPath               = "testing/features.yaml"
+	matrixProfile              = "taskman-feature-matrix/0"
+	incompleteMatrixDiagPrefix = "featurecheck: incomplete matrix export; absent scan roots: "
 )
 
 // serverTarget is the core itself. It is a proof target but not a surface:
@@ -350,6 +351,9 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 	covered, shared, assessable := scanRoots(jobs, info)
 
 	if options.matrixJSON {
+		if absent := absentRoots(jobs, true); len(absent) > 0 {
+			fmt.Fprintf(stderr, "%s%s\n", incompleteMatrixDiagPrefix, strings.Join(absent, ", "))
+		}
 		matrix := buildFeatureMatrix(targets, fullParity, features, assessable, covered, options.now)
 		if err := writeFeatureMatrixJSON(stdout, matrix); err != nil {
 			fmt.Fprintln(stderr, "featurecheck:", err)
@@ -492,7 +496,7 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 		missingRoots := missingSiblingRoots(jobs, assessable)
 		if err := checkRatchet(options.ratchetPath, features, targets, assessable, missingRoots, options.allowMissing, byTarget, decisions, progress, info); err != nil {
 			fmt.Fprintln(stderr, "\nfeaturecheck:", err)
-			if absent := absentRoots(jobs); len(absent) > 0 {
+			if absent := absentRoots(jobs, false); len(absent) > 0 {
 				// CORE-4736: an isolated checkout without its siblings fails here
 				// with counts alone; name the roots that credited nothing.
 				fmt.Fprintf(stderr, "featurecheck: these scan roots are absent and credited nothing: %s\n"+
@@ -950,14 +954,13 @@ func missingSiblingRoots(jobs []scanJob, assessable map[string]bool) map[string]
 	return missing
 }
 
-// absentRoots lists, sorted and once each, the required scan roots that do
-// not exist. Credit-only roots and roots whose requiredUnless path exists are
-// optional, so their absence explains no failure and is not listed.
-func absentRoots(jobs []scanJob) []string {
+// The ratchet requires only mandatory roots. A matrix import also needs every
+// credit-only root, since its proofs could otherwise disappear from the cache.
+func absentRoots(jobs []scanJob, includeCreditOnly bool) []string {
 	seen := map[string]bool{}
 	var absent []string
 	for _, job := range jobs {
-		if seen[job.dir] || job.creditOnly {
+		if seen[job.dir] || (job.creditOnly && !includeCreditOnly) {
 			continue
 		}
 		if job.requiredUnless != "" {

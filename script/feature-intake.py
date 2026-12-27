@@ -44,12 +44,18 @@ MAX_TITLE_BYTES = 512
 
 FEATURE_ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 RELEASE_RE = re.compile(r"^\d+\.\d+(\.\d+)?$")
-OWNER_DECISION_RE = re.compile(r"\(owner \d{4}-\d{2}-\d{2}\)")
+# ASCII digits only, matching cmd/featurecheck's `[0-9]` (Python's \d accepts Unicode digits).
+OWNER_DECISION_RE = re.compile(r"\(owner [0-9]{4}-[0-9]{2}-[0-9]{2}\)")
 TICKET_ID_RE = re.compile(r"([A-Z][A-Z0-9]*-\d+)$")
 FULL_TICKET_ID_RE = re.compile(r"ticket:[a-z0-9_-]+:[a-z0-9_-]+:[A-Z][A-Z0-9]*-\d+")
 
 DECISION_ORDER = ["unsupported", "tickets", "release", "distributions"]
 VALID_PRIORITIES = ("P0", "P1", "P2", "P3")
+MATRIX_PROFILE = "taskman-feature-matrix/0"
+TASKS_RESULT_PROFILE = "taskman-command-result/0"
+MATRIX_STATES = frozenset({"supported", "planned", "unsupported", "undecided"})
+INCOMPLETE_MATRIX_DIAG = "featurecheck: incomplete matrix export; absent scan roots:"
+RATCHET_PATH = "testing/feature-coverage-ratchet.json"
 
 # Area default inference profiles.
 VIEWER_ALL_AREAS = frozenset({
@@ -416,6 +422,7 @@ def yaml_scalar(value):
         or ": " in value
         or value.endswith(":")
         or " #" in value
+        or "\t" in value  # a tab before `#` also starts a YAML comment
         or value.startswith("#")
         or value != value.strip()
         or value.lower() in ("true", "false", "null", "yes", "no", "on", "off")
@@ -889,60 +896,191 @@ def add_tickets_to_release(tasks, feature_id, release, ticket_ids):
     }
 
 
-def sync_feature_matrix(tasks_dir, registry_root, tasks_binary="corvint-tasks"):
-    """Best-effort export from `featurecheck -matrix-json` into `corvint-tasks feature sync`.
+def _parse_cells(entries):
+    """Validate feature entries and return ({featureId: {surface: state}}, error)."""
+    if not isinstance(entries, list):
+        return None, "entries is not a list"
+    cells = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return None, "feature entry is not an object"
+        fid = entry.get("featureId")
+        if not isinstance(fid, str) or not fid:
+            return None, "feature entry missing featureId"
+        if fid in cells:
+            return None, f"duplicate featureId {fid}"
+        surfaces = entry.get("surfaces")
+        if not isinstance(surfaces, dict) or not surfaces:
+            return None, f"feature {fid} has no surfaces map"
+        parsed = {}
+        for surface, cell in surfaces.items():
+            if not isinstance(surface, str) or not surface or not isinstance(cell, dict):
+                return None, f"feature {fid} has malformed surface {surface!r}"
+            state = cell.get("state")
+            if not isinstance(state, str) or state not in MATRIX_STATES:
+                return None, f"feature {fid}/{surface} has invalid state {state!r}"
+            parsed[surface] = state
+        cells[fid] = parsed
+    return cells, None
 
-    Never raises: missing tools, older corvint-tasks without `feature sync`, or
-    non-zero exits return `{"synced": False, "reason": ...}` so intake stays non-fatal.
+
+def _feature_result(text, verb):
+    """Require a complete, successful Tasks response for the requested command."""
+    try:
+        doc = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return None, f"feature {verb} returned invalid JSON"
+    if not isinstance(doc, dict):
+        return None, f"feature {verb} did not return a JSON object"
+    if doc.get("outcome") != "OK":
+        warnings = doc.get("warnings")
+        detail = "; ".join(map(str, warnings)) if isinstance(warnings, list) else ""
+        return None, f"feature {verb} returned {doc.get('outcome')!r} {detail}".strip()
+    if doc.get("profile") != TASKS_RESULT_PROFILE or doc.get("command") != ["feature", verb]:
+        return None, f"unexpected feature {verb} envelope"
+    # This CLI returns an unpaged list. A partial cache cannot prove monotonicity.
+    if "page" not in doc or doc["page"] is not None or not isinstance(doc.get("items"), list):
+        return None, f"incomplete feature {verb} result"
+    return doc["items"], None
+
+
+def unsafe_matrix_reason(matrix_text, scan_log, cached_text, feature_id=None):
+    """Return why syncing would damage the cached matrix, or None when safe.
+
+    featurecheck -matrix-json exits 0 even when scan roots are absent (dropping
+    proofs and downgrading cells to planned), so the export alone cannot be
+    trusted. Guard against incomplete scan roots, invalid matrix or feature-list
+    envelopes, missing features or surfaces, and lost supported cells.
     """
-    env = dict(os.environ)
-    env["GOWORK"] = "off"
-    try:
-        fc = subprocess.run(
-            ["go", "run", "./cmd/featurecheck", "-matrix-json"],
-            cwd=str(registry_root),
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-    except FileNotFoundError as exc:
-        return {"synced": False, "reason": f"go not available: {exc}"}
-    except OSError as exc:
-        return {"synced": False, "reason": f"featurecheck failed to start: {exc}"}
-    if fc.returncode != 0:
-        detail = (fc.stderr or fc.stdout or "").strip().splitlines()
-        msg = detail[-1] if detail else f"exit {fc.returncode}"
-        return {"synced": False, "reason": f"featurecheck -matrix-json failed ({msg})"}
+    for raw_line in (scan_log or "").splitlines():
+        line = raw_line.strip()
+        if line.startswith(INCOMPLETE_MATRIX_DIAG) or (line.startswith("SKIP ") and "unassessable" in line):
+            return f"incomplete scan roots ({line})"
 
     try:
-        sync = subprocess.run(
-            [tasks_binary, "feature", "sync", "--stdin"],
-            cwd=str(tasks_dir),
-            input=fc.stdout,
-            capture_output=True,
-            text=True,
-        )
-    except FileNotFoundError as exc:
-        return {"synced": False, "reason": f"{tasks_binary} not available: {exc}"}
-    except OSError as exc:
-        return {"synced": False, "reason": f"{tasks_binary} feature sync failed to start: {exc}"}
+        doc = json.loads(matrix_text)
+    except (json.JSONDecodeError, TypeError):
+        return "featurecheck output is not valid JSON"
+    if not isinstance(doc, dict) or doc.get("profile") != MATRIX_PROFILE:
+        return f"featurecheck output is not a {MATRIX_PROFILE} document"
+    targets = doc.get("targets")
+    if (
+        not isinstance(targets, list)
+        or not targets
+        or not all(isinstance(t, str) and t for t in targets)
+        or len(set(targets)) != len(targets)
+    ):
+        return "matrix has invalid targets"
+    target_set = set(targets)
+    new, err = _parse_cells(doc.get("features"))
+    if err or not new:
+        return f"invalid matrix ({err or 'no features'})"
+    for fid, surfaces in new.items():
+        absent = [t for t in targets if t not in surfaces]
+        if absent:
+            return f"feature {fid} is missing surfaces {', '.join(absent)}"
+        extra = sorted(t for t in surfaces if t not in target_set)
+        if extra:
+            return f"feature {fid} has unknown surfaces {', '.join(extra)}"
+    if feature_id and feature_id not in new:
+        return f"new feature {feature_id} is missing from the matrix"
 
-    parsed = None
+    items, err = _feature_result(cached_text, "list")
+    if err:
+        return err
+    old, err = _parse_cells(items)
+    if err:
+        return f"invalid feature cache ({err})"
+    for fid, surfaces in old.items():
+        if fid not in new:
+            return f"feature {fid} would disappear from the cache"
+        for t, state in surfaces.items():
+            if t not in new[fid]:
+                return f"surface {t} of {fid} would disappear from the cache"
+            if state == "supported" and new[fid][t] != "supported":
+                return f"supported cell {fid}/{t} would be lost"
+    return None
+
+
+def _run_step(cmd, cwd, *, env=None, stdin=None):
     try:
-        parsed = json.loads(sync.stdout) if sync.stdout.strip() else None
+        return subprocess.run(
+            cmd, cwd=str(cwd), env=env, input=stdin, capture_output=True, text=True
+        ), None
+    except FileNotFoundError as exc:
+        return None, f"{cmd[0]} not available: {exc}"
+    except OSError as exc:
+        return None, f"{' '.join(cmd[:3])} failed to start: {exc}"
+
+
+def _proc_error(proc):
+    try:
+        parsed = json.loads(proc.stdout) if proc.stdout.strip() else None
     except json.JSONDecodeError:
         parsed = None
+    if isinstance(parsed, dict) and isinstance(parsed.get("warnings"), list) and parsed["warnings"]:
+        return "; ".join(str(w) for w in parsed["warnings"])
+    lines = (proc.stderr or proc.stdout or "").strip().splitlines()
+    return lines[-1].strip() if lines else f"exit {proc.returncode}"
 
+
+def sync_feature_matrix(tasks_dir, registry_root, tasks_binary="corvint-tasks", feature_id=None):
+    """Best-effort export from `featurecheck -matrix-json` into `corvint-tasks feature sync`.
+
+    Verifies the strict coverage ratchet, scan completeness and cached `feature list`
+    monotonicity before syncing. Never raises: tool errors or unsafe diffs return
+    `{"synced": False, "reason": ...}`. Only pre-sync failures guarantee no write.
+    """
+    def skip(reason, preserved=False):
+        if preserved:
+            reason = f"{reason}; cache preserved, fix the cause and run `feature sync` manually"
+        return {"synced": False, "reason": reason}
+
+    env = {**os.environ, "GOWORK": "off"}
+
+    ratchet, err = _run_step(
+        ["go", "run", "./cmd/featurecheck", "-ratchet", RATCHET_PATH],
+        registry_root,
+        env=env,
+    )
+    if err:
+        return skip(err)
+    if ratchet.returncode != 0:
+        return skip(f"coverage ratchet failed ({_proc_error(ratchet)})", preserved=True)
+
+    fc, err = _run_step(
+        ["go", "run", "./cmd/featurecheck", "-matrix-json"],
+        registry_root,
+        env=env,
+    )
+    if err:
+        return skip(err)
+    if fc.returncode != 0:
+        return skip(f"featurecheck -matrix-json failed ({_proc_error(fc)})", preserved=True)
+
+    cached, err = _run_step([tasks_binary, "feature", "list"], tasks_dir)
+    if err:
+        return skip(err)
+    if cached.returncode != 0:
+        return skip(f"{tasks_binary} feature list failed ({_proc_error(cached)})", preserved=True)
+
+    unsafe = unsafe_matrix_reason(fc.stdout, fc.stderr, cached.stdout, feature_id)
+    if unsafe:
+        return skip(unsafe, preserved=True)
+
+    sync, err = _run_step(
+        [tasks_binary, "feature", "sync", "--stdin"],
+        tasks_dir,
+        stdin=fc.stdout,
+    )
+    if err:
+        return skip(err)
     if sync.returncode != 0:
-        if isinstance(parsed, dict) and parsed.get("warnings"):
-            msg = "; ".join(str(w) for w in parsed["warnings"])
-        else:
-            detail = (sync.stderr or sync.stdout or "").strip().splitlines()
-            msg = detail[-1] if detail else f"exit {sync.returncode}"
-        return {"synced": False, "reason": f"corvint-tasks feature sync failed ({msg})"}
-    if isinstance(parsed, dict) and parsed.get("outcome") not in (None, "OK"):
-        msg = "; ".join(str(w) for w in (parsed.get("warnings") or [parsed.get("outcome")]))
-        return {"synced": False, "reason": f"corvint-tasks feature sync returned {parsed.get('outcome')} ({msg})"}
+        return skip(f"{tasks_binary} feature sync failed ({_proc_error(sync)})")
+
+    _, err = _feature_result(sync.stdout, "sync")
+    if err:
+        return skip(f"{tasks_binary} {err}")
     return {"synced": True}
 
 
@@ -1010,7 +1148,7 @@ def apply_plan(plan, registry_path, tasks, log, *, registry_text, tasks_dir=None
         effective_tasks_dir = tasks_dir or getattr(tasks, "tasks_dir", None) or str(ROOT)
         effective_root = registry_root or str(ROOT)
         tasks_binary = getattr(tasks, "binary", "corvint-tasks")
-        matrix_sync = sync_feature_matrix(effective_tasks_dir, effective_root, tasks_binary=tasks_binary)
+        matrix_sync = sync_feature_matrix(effective_tasks_dir, effective_root, tasks_binary=tasks_binary, feature_id=fid)
         if not matrix_sync.get("synced"):
             warnings.append(f"feature matrix sync skipped: {matrix_sync.get('reason', 'unknown error')}")
 
