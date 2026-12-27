@@ -621,6 +621,19 @@ func TestCustomMetadataEncodedCandidateIDDisambiguatesSchemesAndColons(t *testin
 	if got := custom.fetchCalls[before]; got.scheme != "tvdb" || got.externalID != "42" {
 		t.Fatalf("Refresh fetched (%q, %q), want (tvdb, 42)", got.scheme, got.externalID)
 	}
+	// A stored ID from an earlier match must not change a schemeless selection.
+	lookupSvc.SetExternalIDStore(st)
+	if err := st.AddMediaExternalID(ctx, media.ID, "custom", "bfscheme:tmdb:42"); err != nil {
+		t.Fatal(err)
+	}
+	before = len(custom.fetchCalls)
+	if _, err := lookupSvc.Lookup(ctx, "wasm-multi", identify.DefaultCustomMetadataScraperID, cands[4].ID, media.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := custom.fetchCalls[before]; got.scheme != "" || got.externalID != "bfscheme:tmdb:42" {
+		t.Fatalf("schemeless lookup = (%q, %q)", got.scheme, got.externalID)
+	}
+
 }
 
 func TestCustomMetadataLookupPreservesEncodedIdentityIntoApplyAndRefresh(t *testing.T) {

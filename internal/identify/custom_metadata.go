@@ -267,23 +267,22 @@ func (s *Service) lookupCustomMetadata(ctx context.Context, src CustomMetadataSo
 		return scrape.Result{}, nil, nil, nil, err
 	}
 	decodedScheme, rawID, hasEncoded := decodeCustomCandidateID(candidateID)
-	effectiveID := effectiveCustomScraperID(scraperID)
-	scheme := ""
-	if hasEncoded {
-		scheme = decodedScheme
-	}
-	if scheme == "" {
+	// An escaped schemeless selection is explicit. Only legacy raw IDs
+	// need to recover their scheme from the scraper or the previous match.
+	scheme := decodedScheme
+	if !hasEncoded {
+		effectiveID := effectiveCustomScraperID(scraperID)
 		scheme = s.candidateSchemes[candidateSchemeKey{pluginID: pluginID, scraperID: effectiveID}]
-	}
-	if scheme == "" {
-		scheme = s.candidateSchemes[candidateSchemeKey{pluginID: pluginID, scraperID: scraperID}]
-	}
-	if scheme == "" && mediaID != "" {
-		if existing, err := s.mediaExternalIDMap(ctx, mediaID); err == nil {
-			for _, existingScheme := range slices.Sorted(maps.Keys(existing)) {
-				if existing[existingScheme] == rawID {
-					scheme = existingScheme
-					break
+		if scheme == "" {
+			scheme = s.candidateSchemes[candidateSchemeKey{pluginID: pluginID, scraperID: scraperID}]
+		}
+		if scheme == "" && mediaID != "" {
+			if existing, err := s.mediaExternalIDMap(ctx, mediaID); err == nil {
+				for _, existingScheme := range slices.Sorted(maps.Keys(existing)) {
+					if existing[existingScheme] == rawID {
+						scheme = existingScheme
+						break
+					}
 				}
 			}
 		}

@@ -134,8 +134,8 @@ func TestDynamicDirectoryParserFallbackWhenUnhandled(t *testing.T) {
 	if _, err := Scan(ctx, st, nil, nil, nil, nil, nil, Request{LibraryID: lib.ID, Root: root}); err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
-	if dp.calls == 0 {
-		t.Fatal("expected ParseDirectory to be invoked for multi-file directory")
+	if dp.calls != 1 || dp.singleCalls != 2 {
+		t.Fatalf("batch calls = %d, single calls = %d, want 1 and 2", dp.calls, dp.singleCalls)
 	}
 	items, err := st.SourceItems(ctx, store.LibraryFilter{AllowedIDs: []store.LibraryID{lib.ID}}, store.SourceQuery{Kind: "recently-added"})
 	if err != nil {

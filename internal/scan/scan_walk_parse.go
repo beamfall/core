@@ -72,7 +72,7 @@ func firstNonEmptyRefusalReason(reason string) string {
 
 func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPreflight, error) {
 	dir := filepath.Dir(path)
-	if cached := s.directoryPreflights[dir]; cached != nil {
+	if cached, attempted := s.directoryPreflights[dir]; attempted {
 		return cached, nil
 	}
 	contextual, hasContext := s.parser.(ContextFilenameParser)
@@ -179,6 +179,8 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 	}
 	if !decision.fromDirectory {
 		if !hasContext {
+			// Remember the declined batch, but leave per-file parsing enabled.
+			s.directoryPreflights[dir] = nil
 			return nil, nil
 		}
 		for _, candidate := range candidates {
