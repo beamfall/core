@@ -893,6 +893,9 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 	}
 	endWrite := guard.beginWrite()
 	defer endWrite()
+	if err := guard.checkCapacity(len(ids)); err != nil {
+		return "", err
+	}
 	batch, err := a.st.BulkEditApplyAll(ctx, ids, storeFields, snapped, now)
 	if err != nil {
 		return "", err
@@ -1465,7 +1468,7 @@ func wasmEventOriginFromContext(ctx context.Context) (sdk.ID, string, int, *atom
 
 const (
 	wasmEventWriteChainLimit     = 2
-	wasmEventLoopGuardMaxEntries = 4096
+	wasmEventLoopGuardMaxEntries = 16384
 )
 
 type wasmEventSeqOrigin struct {
@@ -1492,19 +1495,16 @@ func (g *wasmEventLoopGuard) beginWrite() func() {
 	return g.writeMu.Unlock
 }
 
-func (g *wasmEventLoopGuard) pruneLocked() {
-	if len(g.bySeq) <= wasmEventLoopGuardMaxEntries {
-		return
+func (g *wasmEventLoopGuard) checkCapacity(additional int) error {
+	if g == nil {
+		return nil
 	}
-	seqs := make([]int64, 0, len(g.bySeq))
-	for seq := range g.bySeq {
-		seqs = append(seqs, seq)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.bySeq)+additional > wasmEventLoopGuardMaxEntries {
+		return errors.New("wasm catalog: pending event origin queue full")
 	}
-	slices.Sort(seqs)
-	excess := len(seqs) - wasmEventLoopGuardMaxEntries
-	for _, seq := range seqs[:excess] {
-		delete(g.bySeq, seq)
-	}
+	return nil
 }
 
 func (g *wasmEventLoopGuard) recordWrittenSeqs(writer sdk.ID, chainDepth int, seqs map[int64]store.MediaID) {
@@ -1523,7 +1523,6 @@ func (g *wasmEventLoopGuard) recordWrittenSeqs(writer sdk.ID, chainDepth int, se
 			chainDepth: chainDepth,
 		}
 	}
-	g.pruneLocked()
 }
 
 func (g *wasmEventLoopGuard) claimSeqOrigin(seq int64, mediaID store.MediaID) (sdk.ID, int, bool) {
@@ -1606,6 +1605,15 @@ func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string,
 	if d == nil || d.host == nil {
 		return
 	}
+	var (
+		suppressedWriter sdk.ID
+		chainDepth       int
+	)
+	if event == "media.updated" && mediaID != "" && d.loopGuard != nil {
+		if evSeq, hasSeq := wasmEventPayloadSeq(payload); hasSeq {
+			suppressedWriter, chainDepth, _ = d.loopGuard.claimSeqOrigin(evSeq, store.MediaID(mediaID))
+		}
+	}
 	subscribers := d.host.EventSubscribers(event)
 	if len(subscribers) == 0 {
 		return
@@ -1625,15 +1633,6 @@ func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string,
 		LibraryID:  string(libraryID),
 		ProfileID:  profileID,
 		Payload:    payload,
-	}
-	var (
-		suppressedWriter sdk.ID
-		chainDepth       int
-	)
-	if event == "media.updated" && mediaID != "" && d.loopGuard != nil {
-		if evSeq, hasSeq := wasmEventPayloadSeq(payload); hasSeq {
-			suppressedWriter, chainDepth, _ = d.loopGuard.claimSeqOrigin(evSeq, store.MediaID(mediaID))
-		}
 	}
 	for _, id := range subscribers {
 		// Re-check seal/visibility between subscribers in case the owner sealed
