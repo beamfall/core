@@ -825,7 +825,9 @@ export function MergedLibrary({
   }
   const facets = tab === "collections" || tab === "categories";
   const count = Number(!!source) + Number(!!watch);
-  const noMatches = settled && items.length === 0;
+  // A complete index can still be waiting for a personal list such as Favorites.
+  const browseReady = settled && !native.pending && !native.retry;
+  const noMatches = browseReady && items.length === 0;
   const emptyState =
     noMatches && indexed && hasBrowseFilters(indexed.state) ? indexed.state : undefined;
   const activeSource = members.find((m) => memberKey(m) === source);
@@ -839,7 +841,7 @@ export function MergedLibrary({
               sourceSelect
             ) : null
           ) : showLibrary && !entitySection && view !== "folders" ? (
-            complete && (
+            browseReady && (
               <p role="status" className="text-sm text-muted-foreground">
                 {t("libraryBrowseCount", { count: items.length })}
               </p>
@@ -1124,7 +1126,11 @@ export function MergedLibrary({
               </div>
             </div>
           )}
-          <ul className={libraryViewClass(mode)} aria-label={title} aria-busy={busy}>
+          <ul
+            className={libraryViewClass(mode)}
+            aria-label={title}
+            aria-busy={busy || resolved.pending || (native.pending && !native.retry)}
+          >
             {items.map((row) => card(row))}
           </ul>
           {noMatches && !emptyState && <p className="bf-empty">{t("circleNoMatchingTitles")}</p>}
