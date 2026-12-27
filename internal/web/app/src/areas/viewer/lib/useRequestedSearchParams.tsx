@@ -12,7 +12,7 @@ import { useSearchParams } from "react-router";
 type RequestedSearchParams = {
   searchParams: URLSearchParams;
   requestedParams: URLSearchParams;
-  requestParams: (params: URLSearchParams) => void;
+  requestParams: (params: URLSearchParams, options?: { replace: boolean }) => void;
 };
 
 const Context = createContext<RequestedSearchParams | null>(null);
@@ -28,10 +28,10 @@ export function useOptimisticSearchParams(): RequestedSearchParams {
   const [searchParams, setSearchParams] = useSearchParams();
   const [requestedParams, setRequested] = useOptimistic(searchParams);
   const requestParams = useCallback(
-    (params: URLSearchParams) =>
+    (params: URLSearchParams, { replace } = { replace: true }) =>
       startTransition(() => {
         setRequested(params);
-        setSearchParams(params, { replace: true });
+        setSearchParams(params, { replace });
       }),
     [setRequested, setSearchParams],
   );

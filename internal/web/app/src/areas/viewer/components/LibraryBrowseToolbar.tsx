@@ -446,13 +446,19 @@ const LibrarySearch = createContext<ReturnType<typeof useBrowseSearch> | null>(n
 
 // The grid resets for each view, but all views of one Library share a search.
 // Keep the draft and its timer above the keyed grid, even while it is loading.
-export function LibrarySearchProvider({ children }: { children: ReactNode }) {
+export function LibrarySearchProvider({
+  children,
+  param = "q",
+}: {
+  children: ReactNode;
+  param?: "q" | "find";
+}) {
   const { requestedParams, requestParams } = useRequestedSearchParams();
-  const search = useBrowseSearch(browseQuery(requestedParams.get("q")), (query) => {
+  const search = useBrowseSearch(browseQuery(requestedParams.get(param)), (query) => {
     const next = new URLSearchParams();
-    if (query) next.set("q", query);
+    if (query) next.set(param, query);
     for (const [key, value] of requestedParams) {
-      if (key !== "q") next.append(key, value);
+      if (key !== param) next.append(key, value);
     }
     requestParams(next);
   });
@@ -537,7 +543,7 @@ export function BrowseSearch(props: BrowseSearchProps) {
   );
 }
 
-// History and combined libraries own their search outside the Library's views.
+// History and individual shelves own their search outside the Library's views.
 function StandaloneSearch({ value, label, onCommit, inputRef }: BrowseSearchProps) {
   const search = useBrowseSearch(value, onCommit);
   return <BrowseSearchField search={search} label={label} inputRef={inputRef} />;

@@ -1,9 +1,9 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { type ReactNode, Suspense, use } from "react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import * as directory from "@/lib/circleDirectory";
 import * as manage from "@/lib/graphql/manage";
 import * as viewer from "@/lib/graphql/viewer";
@@ -359,8 +359,7 @@ it("uses a peer-only plugin's layout and keeps every pivot scoped to that librar
     expect(url).toMatch(/^\/circles\/catalog\?library=special&index=/);
 });
 
-it("keeps the current shared view, query and history when its pressed chip is activated", async () => {
-  const user = userEvent.setup();
+function openFilmSearch(route: string, pending?: ReactNode) {
   vi.stubGlobal("fetch", async (url: string) =>
     Response.json({
       index: new URL(url, "http://localhost").searchParams.get("index"),
@@ -384,20 +383,32 @@ it("keeps the current shared view, query and history when its pressed chip is ac
         <button type="button" onClick={() => navigate(-1)}>
           Back
         </button>
+        <button type="button" onClick={() => navigate(1)}>
+          Forward
+        </button>
       </>
     );
   }
-  const params = "?view=media&q=Movie&watch=unwatched&sort=year";
   render(
     <I18nProvider initialLocale="en">
-      <MemoryRouter initialEntries={["/shared/Production/films/all" + params]}>
-        <Routes>
-          <Route path="/shared/:source/:library/:pivot?" element={<SharedLibraryPage />} />
-        </Routes>
-        <History />
+      <MemoryRouter initialEntries={[route]}>
+        <Suspense>
+          <Routes>
+            <Route path="/shared/:source/:library/:pivot?" element={<SharedLibraryPage />} />
+            <Route path="/merged/:group/:pivot?" element={<SharedLibraryPage />} />
+          </Routes>
+          <History />
+          {pending}
+        </Suspense>
       </MemoryRouter>
     </I18nProvider>,
   );
+}
+
+it("keeps the current shared view, query and history when its pressed chip is activated", async () => {
+  const user = userEvent.setup();
+  const params = "?view=media&q=Movie&watch=unwatched&sort=year";
+  openFilmSearch("/shared/Production/films/all" + params);
   expect(await screen.findByRole("link", { name: /A Movie/ })).toBeVisible();
   const views = screen.getByRole("group", { name: "Browse by" });
   const selected = within(views).getByRole("button", { pressed: true });
@@ -410,6 +421,9 @@ it("keeps the current shared view, query and history when its pressed chip is ac
   expect(address.textContent).toBe(initial);
   await user.click(within(views).getByRole("button", { name: "Shows" }));
   expect(address.textContent).not.toBe(initial);
+  expect(screen.getByRole("searchbox")).toHaveValue("Movie");
+  expect(address).toHaveTextContent("find=Movie");
+  expect(address).not.toHaveTextContent("q=");
   await user.click(screen.getByRole("button", { name: "Back" }));
   expect(address.textContent).toBe(initial);
   const field = screen.getByRole("searchbox");
@@ -422,6 +436,82 @@ it("keeps the current shared view, query and history when its pressed chip is ac
   expect(address).toHaveTextContent("q=Movies");
   expect(address).toHaveTextContent("sort=year");
   expect(address).toHaveTextContent("watch=unwatched");
+});
+
+it("keeps typing and server scope through a slow merged view change and Back", async () => {
+  const user = userEvent.setup();
+  const current = directory.useDirectory();
+  const peer = current.members.find((member) => member.id === "films")!;
+  const source = directory.memberKey(peer);
+  const members = [peer, { ...peer, source: directory.local }];
+  const directoryMock = vi.spyOn(directory, "useDirectory").mockReturnValue({
+    ...current,
+    members,
+    bindings: [
+      { id: "films", name: "Films", plugin: "filmtv", keys: members.map(directory.memberKey) },
+    ],
+  });
+  onTestFinished(() => directoryMock.mockRestore());
+  vi.mocked(fetchSourceItems).mockClear();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const switching = vi.fn();
+  let slow = true;
+  function HoldShows() {
+    const params = new URLSearchParams(useLocation().search);
+    if (slow && params.get("view") === "show") {
+      switching();
+      use(held);
+    }
+    return null;
+  }
+  openFilmSearch(
+    "/merged/films/all?" + new URLSearchParams({ view: "media", q: "Movie", source }),
+    <HoldShows />,
+  );
+  await screen.findByRole("link", { name: /A Movie/ });
+  const field = screen.getByRole<HTMLInputElement>("searchbox");
+  const views = within(screen.getByRole("group", { name: "Browse by" }));
+  const mediaLabel = views.getByRole("button", { pressed: true }).textContent!;
+  await act(async () => {
+    fireEvent.click(views.getByRole("button", { name: "Shows" }));
+  });
+  expect(switching).toHaveBeenCalled();
+  await act(async () => {
+    field.focus();
+    fireEvent.change(field, { target: { value: "Movie night" } });
+    field.setSelectionRange(6, 11, "backward");
+  });
+  expect(field).toHaveValue("Movie night");
+  await act(async () => {
+    slow = false;
+    release();
+    await held;
+  });
+  const address = screen.getByTestId("address");
+  await waitFor(() => expect(address).toHaveTextContent("find=Movie+night"));
+  expect(address).toHaveTextContent(new URLSearchParams({ source }).toString());
+  const replacement = screen.getByRole<HTMLInputElement>("searchbox");
+  expect(replacement).toHaveValue("Movie night");
+  expect(replacement).toHaveFocus();
+  expect([
+    replacement.selectionStart,
+    replacement.selectionEnd,
+    replacement.selectionDirection,
+  ]).toEqual([6, 11, "backward"]);
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("searchbox")).toHaveValue("Movie");
+  await user.click(screen.getByRole("button", { name: "Forward" }));
+  expect(screen.getByRole("searchbox")).toHaveValue("Movie night");
+  await user.type(screen.getByRole("searchbox"), "s");
+  await user.click(screen.getByRole("button", { name: mediaLabel }));
+  expect(address).toHaveTextContent("q=Movie+nights");
+  expect(address).not.toHaveTextContent("find=");
+  expect(screen.getByRole("searchbox")).toHaveValue("Movie nights");
+  expect(address).toHaveTextContent(new URLSearchParams({ source }).toString());
+  expect(fetchSourceItems).not.toHaveBeenCalled();
 });
 
 it("opens the media grid for a films-only library without overriding an explicit Shows view", async () => {

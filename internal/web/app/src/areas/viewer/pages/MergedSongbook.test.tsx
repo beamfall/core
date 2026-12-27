@@ -12,6 +12,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { notifyEngagementChanged } from "../actions/engagementSync";
 import * as libraryBrowse from "../lib/libraryBrowse";
 import type { SongCatalog } from "../lib/mergedSongbook";
+import { RequestedSearchParamsProvider } from "../lib/useRequestedSearchParams";
 import { MergedLibrary, useLibrarySelection } from "./MergedLibrary";
 
 // The list itself is KaraokeSongbook's; this reads the catalog it is given.
@@ -147,7 +148,9 @@ function open(mutes: MuteInfo[], favorites: string[]) {
   render(
     <I18nProvider initialLocale="en">
       <MemoryRouter>
-        <Songbook />
+        <RequestedSearchParamsProvider>
+          <Songbook />
+        </RequestedSearchParamsProvider>
       </MemoryRouter>
     </I18nProvider>,
   );

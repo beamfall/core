@@ -48,7 +48,7 @@ import { loadPlaylists } from "../lib/playlists";
 import { type combineIndexes, comparableState, sharedSorts as sorts } from "../lib/sourceCatalog";
 import { compareParts, entryKey } from "../lib/sourcePlayback";
 import { albumTrackRows, isAudioListing, listedRow } from "../lib/trackList";
-import { useOptimisticSearchParams } from "../lib/useRequestedSearchParams";
+import { useRequestedSearchParams } from "../lib/useRequestedSearchParams";
 import { useSourceQueue } from "../player/SourceQueue";
 import { CircleCover } from "./CirclesPage";
 import { MergedSongbook } from "./MergedSongbook";
@@ -633,7 +633,7 @@ export function MergedLibrary({
   const t = useT();
   const locale = useDisplayLocale();
   const route = useParams();
-  const { searchParams: params, requestedParams, requestParams } = useOptimisticSearchParams();
+  const { searchParams: params, requestedParams, requestParams } = useRequestedSearchParams();
   const base = group
     ? "/merged/" + encodeURIComponent(group)
     : "/shared/" +

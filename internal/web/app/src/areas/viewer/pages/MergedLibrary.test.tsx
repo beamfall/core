@@ -15,6 +15,7 @@ import * as actions from "../actions/SourceActions";
 import type { CatalogIndex } from "../lib/catalogIndexes";
 import { parseBrowseState } from "../lib/libraryBrowse";
 import { combineIndexes, covered } from "../lib/sourceCatalog";
+import { RequestedSearchParamsProvider } from "../lib/useRequestedSearchParams";
 import { useLibraryViewPlan } from "./LibraryViews";
 import { browseRows, MergedLibrary as Grid, useLibrarySelection } from "./MergedLibrary";
 
@@ -28,11 +29,13 @@ function MergedLibrary(props: Omit<ComponentProps<typeof Grid>, "selection">) {
     props.group ? (params.get("source") ?? "") : "",
   );
   return (
-    <Grid
-      {...props}
-      selection={selection}
-      rows={[...props.rows, ...selection.hiddenLocal.map((hit) => [hit])]}
-    />
+    <RequestedSearchParamsProvider>
+      <Grid
+        {...props}
+        selection={selection}
+        rows={[...props.rows, ...selection.hiddenLocal.map((hit) => [hit])]}
+      />
+    </RequestedSearchParamsProvider>
   );
 }
 

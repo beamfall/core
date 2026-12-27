@@ -23,6 +23,7 @@ import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { useEngagementEpoch } from "../actions/engagementSync";
 import { PersonalControls, usePersonal } from "../actions/SourceActions";
+import { LibrarySearchProvider } from "../components/LibraryBrowseToolbar";
 import { useLibraryViewMode } from "../components/LibraryDisplayToggle";
 import { CopyButton } from "../components/VideoCopies";
 import { ViewerActions } from "../components/ViewerActions";
@@ -53,6 +54,10 @@ import {
 } from "../lib/sourceCatalog";
 import { compareParts, entryKey, playbackPages } from "../lib/sourcePlayback";
 import { formatDuration } from "../lib/trackList";
+import {
+  RequestedSearchParamsProvider,
+  useRequestedSearchParams,
+} from "../lib/useRequestedSearchParams";
 import { longestFirst, videoKey } from "../lib/videoCopies";
 import { distance, preferNearby } from "../lib/videoPreference";
 import { newStartID, type StartTracks } from "../lib/watchQueue";
@@ -594,16 +599,19 @@ export function SharedLibraryPage() {
         (m) => m.source === params.source && m.id === params.library && m.source !== local,
       );
   return (
-    <Collection
+    <RequestedSearchParamsProvider
       key={JSON.stringify([params.group, params.source, params.library])}
-      members={selected}
-      title={group?.name ?? selected[0]?.title ?? t("circleSharedLibrary")}
-      groupID={params.group}
-      loading={loading}
-      missing={(group?.keys.length ?? 1) > selected.length && !loading}
-      offline={offline}
-      refresh={refresh}
-    />
+    >
+      <Collection
+        members={selected}
+        title={group?.name ?? selected[0]?.title ?? t("circleSharedLibrary")}
+        groupID={params.group}
+        loading={loading}
+        missing={(group?.keys.length ?? 1) > selected.length && !loading}
+        offline={offline}
+        refresh={refresh}
+      />
+    </RequestedSearchParamsProvider>
   );
 }
 
@@ -689,7 +697,7 @@ function Collection({
   refresh: () => void;
 }) {
   const t = useT();
-  const [params, setParams] = useSearchParams();
+  const { searchParams: params, requestedParams, requestParams } = useRequestedSearchParams();
   const query = params.get("q") ?? "";
   const id = params.get("item");
   const member = members[0];
@@ -726,12 +734,25 @@ function Collection({
     kinds,
     allLabel,
     legacyKind ?? requested ?? (query || id ? "media" : null),
-    (next) => {
-      if (next === chosenView?.id) return;
-      setParams({ ...(filter ? { source: filter } : {}), view: next });
-    },
+    chooseView,
   );
   const view = tab === "all" ? chosenView?.id : undefined;
+  // The media index calls the search q, while grouped views call it find.
+  // Keep one draft even if the next grid hasn't finished rendering (CORE-5228).
+  const requestedView = requestedParams.get("view");
+  const targetView = requestedView === requested ? view : requestedView;
+  const searchParam = targetView === "media" ? "q" : "find";
+  function chooseView(next: string) {
+    if (next === targetView) return;
+    const target = new URLSearchParams({ view: next });
+    const source = groupID && requestedParams.get("source");
+    if (source) target.set("source", source);
+    const term = requestedParams.get(searchParam);
+    if (term && targetView !== "folders" && next !== "folders") {
+      target.set(next === "media" ? "q" : "find", term);
+    }
+    requestParams(target, { replace: false });
+  }
   const shelf =
     tab === "all"
       ? entities.find((s) => !s.source.creditRole && s.source.entityKind === chosenView?.kind)?.id
@@ -776,7 +797,7 @@ function Collection({
       return;
     const next = new URLSearchParams(params);
     next.set("view", "media");
-    setParams(next, { replace: true });
+    requestParams(next);
   }, [
     browsingEntities,
     tab,
@@ -790,7 +811,7 @@ function Collection({
     containers.groups.length,
     containers.more,
     containers.earlier,
-    setParams,
+    requestParams,
   ]);
   const folders = view === "folders";
   const trail = params.getAll("folder");
@@ -1222,7 +1243,7 @@ function Collection({
       )}
     </div>
   );
-  return (
+  const page = (
     <AppShell actions={<ViewerActions />}>
       <PageContainer
         width="full"
@@ -1270,7 +1291,7 @@ function Collection({
                             queue.start([selected], undefined, seconds);
                           }
                         : null,
-                back: () => setParams(search, { replace: true }),
+                back: () => requestParams(search),
                 nativeCard: match,
                 actions: match
                   ? actions
@@ -1424,5 +1445,10 @@ function Collection({
         )}
       </PageContainer>
     </AppShell>
+  );
+  return tab === "all" ? (
+    <LibrarySearchProvider param={searchParam}>{page}</LibrarySearchProvider>
+  ) : (
+    page
   );
 }
