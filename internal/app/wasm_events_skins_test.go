@@ -163,8 +163,10 @@ func TestWASMEventQueueStopCancelsAndJoinsBeforeDeadline(t *testing.T) {
 				close(exited)
 			}
 		}, slog.Default())
-		if !q.Enqueue(wasmEventItem{}) || !q.Enqueue(wasmEventItem{}) {
-			t.Fatal("failed to queue both events")
+		for i := range 2 {
+			if !q.Enqueue(wasmEventItem{}) {
+				t.Fatalf("failed to enqueue event %d", i+1)
+			}
 		}
 		q.Start(t.Context())
 		synctest.Wait()
