@@ -358,3 +358,51 @@ func TestRelayExplicitTCPDoesNotTryQUIC(t *testing.T) {
 		t.Fatalf("QUIC dials with transport tcp = %d, want 0", got)
 	}
 }
+
+func TestRelayCancelWhileAwaitingAck(t *testing.T) {
+	for _, transport := range []string{config.RelayTransportTCP, config.RelayTransportQUIC} {
+		t.Run(transport, func(t *testing.T) {
+			h := newAutoRelay(t)
+			h.client.cfg.Transport = transport
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			hello := make(chan struct{})
+			if transport == config.RelayTransportQUIC {
+				h.useQUICRelay(t, func(*quic.Conn, io.ReadWriter, *relayHello) { close(hello) })
+			} else {
+				client, peer := net.Pipe()
+				defer peer.Close()
+				h.client.dial = func(context.Context, string) (net.Conn, error) { return client, nil }
+				go func() {
+					if frame, err := readRelayFrame(peer); err == nil && frame.Type == relayFrameHello {
+						close(hello)
+					}
+				}()
+			}
+			result := make(chan error, 1)
+			go func() {
+				session, err := h.client.Connect(ctx)
+				if session != nil {
+					_ = session.Close()
+				}
+				result <- err
+			}()
+			select {
+			case <-hello:
+			case err := <-result:
+				t.Fatalf("Connect ended before hello: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("no hello")
+			}
+			cancel()
+			select {
+			case err := <-result:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("Connect = %v, want cancellation", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("registration still waiting for relay ack after cancellation")
+			}
+		})
+	}
+}
