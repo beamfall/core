@@ -20,3 +20,18 @@ The web audio stage SHALL size individual queue segments in proportion to the kn
 
 - **WHEN** the available space falls below 24 CSS pixels per track
 - **THEN** the listener can still select each track with the queue slider
+
+### Requirement: The Playlist shows track lengths
+
+Each item in the audio Playlist SHALL display its known positive runtime beside its title. The times SHALL line up at the end of the rows, stay readable when a title is long and remain part of the same track control.
+
+#### Scenario: Comparing track lengths
+
+- **WHEN** the Playlist shows a current track of 203 seconds and a longer item of 3723 seconds
+- **THEN** their rows show 3:23 and 1:02:03 respectively
+- **AND** selecting the longer item's time selects that item
+
+#### Scenario: Missing runtime
+
+- **WHEN** a row has no usable duration
+- **THEN** its title and selection remain available without an invented runtime
