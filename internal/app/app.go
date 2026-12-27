@@ -1425,9 +1425,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return libEncryptManager.SealedEncrypted(string(libraryID))
 	}
 	if wasmHost != nil {
-		wasmDispatcher := &wasmEventDispatcher{host: wasmHost, store: st, sealed: sealedPredicate, logger: logger, loopGuard: wasmDeps.eventLoopGuard()}
+		wasmDeps.hasEventSubscribers = func(ev string) bool { return len(wasmHost.EventSubscribers(ev)) > 0 }
+		guard := wasmDeps.eventLoopGuard()
+		wasmDispatcher := &wasmEventDispatcher{host: wasmHost, store: st, sealed: sealedPredicate, logger: logger, loopGuard: guard}
 		wasmQueue = newWASMEventQueue(wasmDispatcher, logger)
 		wasmEvents = newWASMOutboxEventSource(st, wasmHost, wasmQueue, sealedPredicate, logger)
+		wasmEvents.loopGuard = guard
 	}
 	// Encrypted (provisioned) predicate — Sealed OR Unsealed. The
 	// plaintext-derivative generators fail closed for every Encrypted Library, not

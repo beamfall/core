@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -282,6 +283,8 @@ type wasmOutboxEventSource struct {
 	batchLimit   int
 	now          func() time.Time
 
+	loopGuard *wasmEventLoopGuard
+
 	mu       sync.Mutex
 	seeded   bool
 	cursor   int64
@@ -353,6 +356,7 @@ func (s *wasmOutboxEventSource) SeedTail(ctx context.Context) error {
 	}
 	s.seeded = true
 	s.mu.Unlock()
+	s.loopGuard.releaseThrough(seq)
 	return nil
 }
 
@@ -392,6 +396,7 @@ func (s *wasmOutboxEventSource) PollOnce(ctx context.Context) error {
 		s.sessions = nil
 		s.primed = false
 		s.mu.Unlock()
+		s.loopGuard.releaseThrough(math.MaxInt64)
 		return nil
 	}
 	if outboxWanted {
@@ -411,6 +416,7 @@ func (s *wasmOutboxEventSource) PollOnce(ctx context.Context) error {
 		s.seeded = false
 		s.cursor = 0
 		s.mu.Unlock()
+		s.loopGuard.releaseThrough(math.MaxInt64)
 	}
 	if playbackWanted {
 		return s.pollPlayback(ctx)
@@ -480,11 +486,18 @@ func (s *wasmOutboxEventSource) handleOutboxEvent(ctx context.Context, ev store.
 }
 
 func (s *wasmOutboxEventSource) emitMediaEvent(ctx context.Context, eventName string, ev store.OutboxEvent) error {
+	releaseIfUpdated := func() {
+		if eventName == "media.updated" {
+			s.loopGuard.releaseSeq(ev.Seq)
+		}
+	}
 	if !s.hasSubscribers(eventName) {
+		releaseIfUpdated()
 		return nil
 	}
 	mediaID := strings.TrimSpace(ev.AggregateID)
 	if mediaID == "" {
+		releaseIfUpdated()
 		return nil
 	}
 	m, err := s.catalog.Media(ctx, store.MediaID(mediaID), wasmUnrevealedFilter)
@@ -493,12 +506,14 @@ func (s *wasmOutboxEventSource) emitMediaEvent(ctx context.Context, eventName st
 			return ctx.Err()
 		}
 		// Hidden, restricted, or gone: fail closed.
+		releaseIfUpdated()
 		return nil
 	}
 	if !s.libraryPermitted(ctx, m.LibraryID) {
+		releaseIfUpdated()
 		return nil
 	}
-	s.queue.Enqueue(wasmEventItem{
+	if !s.queue.Enqueue(wasmEventItem{
 		Event:      eventName,
 		MediaID:    string(m.ID),
 		LibraryID:  m.LibraryID,
@@ -511,7 +526,9 @@ func (s *wasmOutboxEventSource) emitMediaEvent(ctx context.Context, eventName st
 			"class":     string(m.Class),
 			"seq":       ev.Seq,
 		},
-	})
+	}) {
+		releaseIfUpdated()
+	}
 	return nil
 }
 

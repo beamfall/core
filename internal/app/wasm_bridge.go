@@ -39,14 +39,15 @@ const WASMScheduledTaskJobKind store.JobKind = "plugin.wasm.task"
 // wasmBridgeDeps holds late-bound composition-root seams attached to the WASM
 // runtime after earlier startup steps complete.
 type wasmBridgeDeps struct {
-	mu        sync.RWMutex
-	host      *wasmrt.Host
-	lifecycle *integrationhost.Lifecycle
-	outbound  *integrationhost.HardenedOutboundProxy
-	artwork   integrationhost.ArtworkWriter
-	extBroker integrationhost.ExtensionBroker
-	bundles   map[sdk.ID]plugin.Bundle
-	loopGuard *wasmEventLoopGuard
+	mu                  sync.RWMutex
+	host                *wasmrt.Host
+	lifecycle           *integrationhost.Lifecycle
+	outbound            *integrationhost.HardenedOutboundProxy
+	artwork             integrationhost.ArtworkWriter
+	extBroker           integrationhost.ExtensionBroker
+	bundles             map[sdk.ID]plugin.Bundle
+	loopGuard           *wasmEventLoopGuard
+	hasEventSubscribers func(string) bool
 }
 
 func (d *wasmBridgeDeps) eventLoopGuard() *wasmEventLoopGuard {
@@ -888,13 +889,16 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 		return "", errors.New("wasm catalog: event-triggered metadata write loop limit reached")
 	}
 	guard := a.deps.eventLoopGuard()
+	trackOrigin := guard != nil && (a.deps == nil || a.deps.hasEventSubscribers == nil || a.deps.hasEventSubscribers("media.updated"))
 	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, auditProfile, libraryID); err != nil {
 		return "", err
 	}
-	endWrite := guard.beginWrite()
-	defer endWrite()
-	if err := guard.checkCapacity(len(ids)); err != nil {
-		return "", err
+	if trackOrigin {
+		endWrite := guard.beginWrite()
+		defer endWrite()
+		if err := guard.checkCapacity(len(ids)); err != nil {
+			return "", err
+		}
 	}
 	batch, err := a.st.BulkEditApplyAll(ctx, ids, storeFields, snapped, now)
 	if err != nil {
@@ -903,7 +907,7 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 	if writes != nil {
 		writes.Add(1)
 	}
-	if guard != nil && len(batch.EventSeqs) > 0 {
+	if trackOrigin && len(batch.EventSeqs) > 0 {
 		guard.recordWrittenSeqs(pluginID, chainDepth+1, batch.EventSeqs)
 	}
 	return batch.ID, nil
@@ -1542,6 +1546,32 @@ func (g *wasmEventLoopGuard) claimSeqOrigin(seq int64, mediaID store.MediaID) (s
 		return "", 0, false
 	}
 	return rec.writer, rec.chainDepth, true
+}
+
+func (g *wasmEventLoopGuard) releaseSeq(seq int64) {
+	if g == nil || seq <= 0 {
+		return
+	}
+	g.writeMu.RLock()
+	defer g.writeMu.RUnlock()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.bySeq, seq)
+}
+
+func (g *wasmEventLoopGuard) releaseThrough(maxSeq int64) {
+	if g == nil || maxSeq <= 0 {
+		return
+	}
+	g.writeMu.RLock()
+	defer g.writeMu.RUnlock()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for seq := range g.bySeq {
+		if seq <= maxSeq {
+			delete(g.bySeq, seq)
+		}
+	}
 }
 
 func wasmEventPayloadSeq(payload map[string]any) (int64, bool) {
