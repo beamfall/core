@@ -72,6 +72,20 @@ and, for behaviour changes, [OpenSpec](#spec-driven-changes-openspec).
 For prose-only changes, review the diff and verify affected links and commands.
 For backend changes, build the affected target and run focused package tests.
 
+## Keep the Beamfall feature roadmap current
+
+For Beamfall work across Core and clients, start in Core. Match the affected features and
+surfaces in [testing/features.yaml](testing/features.yaml) to `corvint-tasks feature show <id>`
+and search for existing work with `corvint-tasks ticket search --requirement feature:<id>`.
+Check titles too, since older tickets may lack feature links. Use feature intake for missing
+features and reuse the ticket for the same outcome.
+
+As scope changes and before handoff or completion, update the affected Corvint Tasks tickets
+with feature references, progress, blockers and verification evidence by surface. Keep the
+registry and Tasks feature view in sync when coverage changes. Verify both with a fresh
+read and report any stale links or unavailable sync. Distinguish previews, merged work and
+release evidence. A closed ticket alone cannot prove device support.
+
 ## Corvint context
 
 Before editing, read `corvint context --path <path>` or `corvint impact <path>...`; before choosing tests,
