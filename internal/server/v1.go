@@ -106,6 +106,10 @@ func (s *Server) v1Handler(operationID string) http.HandlerFunc {
 		return s.v1FinalizeBackupUpload
 	case "cancelBackupUpload":
 		return s.v1CancelBackupUpload
+	case "requestNotificationService":
+		return s.v1RequestNotificationService
+	case "publishNotification":
+		return s.v1PublishNotification
 	case "subscribeEvents":
 		return s.v1EventStream
 	default:

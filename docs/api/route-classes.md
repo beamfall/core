@@ -15,7 +15,7 @@ unclassified — a new route cannot ship without a reviewed classification.
 
 | Class | Meaning | Credential gate |
 | --- | --- | --- |
-| `public-v1` | The ADR-0040 `/v1/` stable contract — the single deliberately-public API line, for automation and for client apps (ADR-0234). | Per-route accepted credentials: a scoped developer key holding the route's scope, an enrolled device Session, or either. |
+| `public-v1` | The ADR-0040 `/v1/` stable contract — the single deliberately-public API line, for automation and for client apps (ADR-0234). | Per-route accepted credentials: a scoped developer key holding the route's scope, an enrolled device Session, an upload grant or a dedicated notification service credential, as declared by the operation. |
 | `private-ui` | First-party Core UI surface (`/api`, `/web`) consumed by the web app. Not a public contract; shape may change with the client. | Session/device credential (+ CSRF header on cookie-authenticated writes). |
 | `admin-automation` | Admin/automation surface authorized by an admin API token. Core currently layers admin authorization onto the private-UI surface via scope rather than dedicated admin-only paths, so no route carries this class today; it exists so a future dedicated admin route is classified and audited deliberately. | Admin API token. |
 | `internal-only` | Unauthenticated ops / bootstrap / loopback: liveness, metrics, AGPL source offer, developer API reference (`/api/docs`), pre-enrollment first-run probe, published moderation contact, RFC 9116 security contact (`/.well-known/security.txt`), root redirect, loopback-only test-fault control. | None (exposes no library content, resolves no session). |
@@ -32,7 +32,7 @@ A route is audited when it is:
   artwork and media uploads);
 - classed `admin-automation` (none today);
 - a `/v1` automation mutation: any method but GET on a route that accepts a
-  scoped key or an upload grant (playback control, scans, backups).
+  scoped key, upload grant or notification service credential.
 
 Each request writes an `attempt` record before the handler runs and an outcome
 record after it (`success` below 400, `refused` for 4xx, `error` for 5xx or a
@@ -53,6 +53,10 @@ every audited route through `ServeHTTP`.
 
 The `/v1/` surface is the **only** public line. Promoting a private route to the
 public contract is a deliberate, reviewed act, never an accident:
+
+On 2026-12-25 the Beamfall project operator explicitly approved promotion of
+`POST /v1/notification-services` and `POST /v1/notifications` to the stable
+developer API with its compatibility guarantee (CORE-5170).
 
 The approving authority is the **Beamfall project operator**: every promotion
 into `/v1/` requires that operator's explicit approval in the promoting change

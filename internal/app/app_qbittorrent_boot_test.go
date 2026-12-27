@@ -17,6 +17,7 @@ import (
 
 	"github.com/beamfall/core/internal/config"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // fakeQBTEndpoint serves the minimal anonymous qBittorrent Web API surface the
@@ -35,14 +36,20 @@ func fakeQBTEndpoint(t *testing.T) *httptest.Server {
 	return srv
 }
 
-func TestBuildQBittorrentIngestorCapturesApprovedRootsAtBoot(t *testing.T) {
-	// feature:qbittorrent-ingest
-	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{})
+func openQBTBootStore(t *testing.T, ctx context.Context) *store.Store {
+	t.Helper()
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{})
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func TestBuildQBittorrentIngestorCapturesApprovedRootsAtBoot(t *testing.T) {
+	// feature:qbittorrent-ingest
+	ctx := context.Background()
+	st := openQBTBootStore(t, ctx)
 
 	srv := fakeQBTEndpoint(t)
 	cfg := config.Config{DataDir: t.TempDir(), QBittorrentURL: srv.URL}
@@ -62,11 +69,7 @@ func TestBuildQBittorrentIngestorCapturesApprovedRootsAtBoot(t *testing.T) {
 func TestBuildQBittorrentIngestorBootsFailClosedWhenEndpointUnreachable(t *testing.T) {
 	// feature:qbittorrent-ingest
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := openQBTBootStore(t, ctx)
 
 	// A refused connection (nothing listens on the port) must not fail boot;
 	// the ingestor comes up with NO approved roots, so every import is refused

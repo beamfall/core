@@ -74,6 +74,11 @@ func (d *Dispatcher) Configured() bool {
 	return d != nil && len(d.backends) > 0
 }
 
+// Supports prevents registration on a server configured only for another platform.
+func (d *Dispatcher) Supports(platform PushPlatform) bool {
+	return d != nil && d.backends[platform] != nil
+}
+
 // ErrPushNotConfigured is returned by SendTo when no backend is configured for
 // the requested platform (the dispatcher, or that transport, is dormant). It is
 // a stable sentinel so a caller can treat "push off" distinctly from a transport

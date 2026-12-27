@@ -32,6 +32,8 @@
   "manifest.shelf.most_played": "Home shelf title shown to users for the media items they have played most often.",
   "media_relation.invalid_input": "Validation error shown to an operator when submitting invalid media, entity kind, relation, or attributes for a media relation.",
   "media_relation.undo_conflict": "Error shown to an operator when undoing a media merge fails because a relation was edited after the merge.",
+  "notification.device.title": "Inbox title for an enrolled device. {title} contains the sender name and message title.",
+  "notification.service.title": "Inbox title for an authorized external service. {title} contains the service name and message title.",
   "notification.subscription_new.title": "Notification inbox title shown to a user when a followed subscription has new entries.",
   "notification.invalid_quiet_hours": "Validation error shown to a user in notification quiet-hours settings when start and end times are the same or the time zone is invalid.",
   "notification.access_request.title": "Notification inbox title shown when a user requests access.",

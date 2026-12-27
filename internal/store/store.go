@@ -1133,7 +1133,9 @@ type AuthAttempt struct {
 // confidentiality boundary: IsRestricted Libraries stay hidden unless Revealed,
 // regardless of AllowedIDs/AllLibraries.
 type LibraryFilter struct {
-	writeScope libraryWriteScope
+	// InboxDeviceID is set only for an enrolled, private client session.
+	InboxDeviceID DeviceID
+	writeScope    libraryWriteScope
 
 	// AllowedIDs restricts visibility to the listed Libraries. Empty/nil means
 	// "no Libraries" (fails closed); use AllLibraries for the all-Libraries

@@ -64,10 +64,7 @@ func TestStagedRunUnderLandlockShim(t *testing.T) {
 		t.Fatalf("kernel Landlock ABI %d: this lane must enforce Landlock (ABI >= 3)", abi)
 	}
 	bin := filepath.Join(t.TempDir(), "beamfall")
-	// #nosec G204 -- bin is an output under this test's temporary directory.
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "../../cmd/beamfall").CombinedOutput(); err != nil {
-		t.Fatalf("build beamfall: %v\n%s", err, out)
-	}
+	shimBinary.Copy(t, bin)
 	audio := filepath.Join(t.TempDir(), "song.mp3")
 	// #nosec G204 -- audio is an output under this test's temporary directory.
 	if out, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=180", "-y", audio).CombinedOutput(); err != nil {
@@ -186,10 +183,7 @@ func TestStagedRunPerFileRlimitUnderShim(t *testing.T) {
 		t.Skip("ffmpeg not available")
 	}
 	bin := filepath.Join(t.TempDir(), "beamfall")
-	// #nosec G204 -- bin is an output under this test's temporary directory.
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "../../cmd/beamfall").CombinedOutput(); err != nil {
-		t.Fatalf("build beamfall: %v\n%s", err, out)
-	}
+	shimBinary.Copy(t, bin)
 	// A long source keeps the encoder running while the test inspects it.
 	const seconds = 1800
 	audio := filepath.Join(t.TempDir(), "song.mp3")
@@ -253,10 +247,7 @@ func TestUploadedRunUnderLandlockShim(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	bin := filepath.Join(tmp, "beamfall")
-	// #nosec G204 -- bin is an output under this test's temporary directory.
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "../../cmd/beamfall").CombinedOutput(); err != nil {
-		t.Fatalf("build beamfall: %v\n%s", err, out)
-	}
+	shimBinary.Copy(t, bin)
 	// The shim the Runner launches logs its argv, then runs the real shim.
 	argvLog := filepath.Join(tmp, "shim-argv.log")
 	shim := filepath.Join(tmp, "shim.sh")

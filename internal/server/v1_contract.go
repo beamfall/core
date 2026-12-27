@@ -44,6 +44,9 @@ const (
 	// a client app holds after pairing. The request acts as the Session's
 	// Profile, with its reveal state and library grants.
 	V1CredentialDeviceSession V1Credential = "deviceSession"
+	// V1CredentialNotificationService is a service-generated bearer. It
+	// can request access and, only after operator approval, submit events.
+	V1CredentialNotificationService V1Credential = "notificationService"
 	// V1CredentialUploadGrant is a short-lived grant that createBackupUpload or
 	// getBackupUpload minted for one upload session, sent in the
 	// X-Beamfall-Upload-Grant header (CORE-4186). It authorizes only that
@@ -140,6 +143,8 @@ var v1RouteContracts = []V1RouteContract{
 	{OperationID: "putBackupUploadChunk", Method: http.MethodPut, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", Scope: store.ScopeBackup, Credentials: v1UploadGrant, RevealClass: reveal.ContentJSON, Request: binaryMessage(), Response: jsonMessage[v1BackupUploadResponse]()},
 	{OperationID: "finalizeBackupUpload", Method: http.MethodPost, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}/finalize", Scope: store.ScopeBackup, Credentials: v1UploadGrant, RevealClass: reveal.ContentJSON, Request: jsonMessage[v1BackupUploadFinalizeRequest](), Response: jsonMessage[v1BackupUploadResponse]()},
 	{OperationID: "cancelBackupUpload", Method: http.MethodDelete, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON},
+	{OperationID: "requestNotificationService", Method: http.MethodPost, Pattern: "/v1/notification-services", Credentials: []V1Credential{V1CredentialNotificationService}, RevealClass: reveal.ContentJSON, Request: jsonMessage[notificationServiceRequest](), Response: jsonMessage[notificationServiceResult]()},
+	{OperationID: "publishNotification", Method: http.MethodPost, Pattern: "/v1/notifications", Credentials: []V1Credential{V1CredentialNotificationService}, RevealClass: reveal.ContentJSON, Request: jsonMessage[notificationServicePost](), Response: jsonMessage[notificationServiceResult]()},
 	{OperationID: "subscribeEvents", Method: http.MethodGet, Pattern: "/v1/events", Scope: store.ScopeEventsSubscribe, Credentials: v1KeyOnly, RevealClass: reveal.EventFanout},
 }
 

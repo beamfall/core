@@ -58,7 +58,7 @@ func (f arrivalFixture) pass(at int64) []Notification {
 func (f arrivalFixture) arrivals(profile ProfileID) []Notification {
 	f.t.Helper()
 	rows, err := f.st.catalogR.QueryContext(f.t.Context(), `
-		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms, media_count
+		SELECT `+notificationColumns+`
 		FROM notification WHERE recipient_profile_id = ? AND kind = 'watchlist-arrival' ORDER BY created_at_ms`, profile)
 	if err != nil {
 		f.t.Fatal(err)

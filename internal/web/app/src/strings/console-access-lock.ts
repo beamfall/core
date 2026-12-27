@@ -1,5 +1,19 @@
 export const consoleAccessLockStrings = {
   en: {
+    serviceHeading: "Notification services",
+    serviceLead:
+      "Verify the full request ID with the service through a trusted channel. Applicants choose their own names. Approval allows one event type for up to 90 days.",
+    serviceEmpty: "No notification services have requested access.",
+    serviceUnavailable: "Could not load notification services.",
+    serviceRequestID: "Request ID",
+    serviceEventType: "Event type",
+    serviceApproved: "Approved",
+    servicePending: "Pending",
+    serviceDenied: "Denied",
+    serviceExpired: "Expired",
+    serviceApprovePrompt: "Approve this verified request for up to 90 days?",
+    serviceDenyPrompt: "Deny this notification request?",
+    serviceRevokePrompt: "Revoke access and cancel queued alerts?",
     // First admin password (CORE-1132): an owner who claimed the server without
     // choosing one sets it here and lands in the Console.
     consoleFirstPasswordTitle: "Set an admin password",
@@ -45,6 +59,20 @@ export const consoleAccessLockStrings = {
     activityLogUnavailable: "The activity log is unavailable right now.",
   },
   fr: {
+    serviceHeading: "Services de notification",
+    serviceLead:
+      "Vérifiez l’identifiant complet de la demande auprès du service par un canal fiable. Les demandeurs choisissent leur nom. L’autorisation couvre un seul type d’événement pendant 90 jours au maximum.",
+    serviceEmpty: "Aucun service de notification n’a demandé d’accès.",
+    serviceUnavailable: "Impossible de charger les services de notification.",
+    serviceRequestID: "Identifiant de la demande",
+    serviceEventType: "Type d’événement",
+    serviceApproved: "Approuvée",
+    servicePending: "En attente",
+    serviceDenied: "Refusée",
+    serviceExpired: "Expirée",
+    serviceApprovePrompt: "Approuver cette demande vérifiée pour 90 jours au maximum ?",
+    serviceDenyPrompt: "Refuser cette demande de notification ?",
+    serviceRevokePrompt: "Révoquer l’accès et annuler les alertes en attente ?",
     consoleFirstPasswordTitle: "Définir un mot de passe administrateur",
     consoleFirstPasswordLead:
       "Aucun mot de passe administrateur n’est défini. Choisissez-en un pour protéger les réglages du serveur et les outils réservés au propriétaire, et conservez-le dans votre gestionnaire de mots de passe.",
@@ -88,6 +116,20 @@ export const consoleAccessLockStrings = {
     activityLogUnavailable: "Le journal d’activité est indisponible pour le moment.",
   },
   de: {
+    serviceHeading: "Benachrichtigungsdienste",
+    serviceLead:
+      "Prüfe die vollständige Anfrage-ID über einen vertrauenswürdigen Kanal beim Dienst. Antragsteller wählen ihren Namen selbst. Die Freigabe gilt für einen Ereignistyp und bis zu 90 Tage.",
+    serviceEmpty: "Keine Anfragen von Benachrichtigungsdiensten.",
+    serviceUnavailable: "Benachrichtigungsdienste konnten nicht geladen werden.",
+    serviceRequestID: "Anfrage-ID",
+    serviceEventType: "Ereignistyp",
+    serviceApproved: "Genehmigt",
+    servicePending: "Ausstehend",
+    serviceDenied: "Abgelehnt",
+    serviceExpired: "Abgelaufen",
+    serviceApprovePrompt: "Diese geprüfte Anfrage für bis zu 90 Tage genehmigen?",
+    serviceDenyPrompt: "Diese Benachrichtigungsanfrage ablehnen?",
+    serviceRevokePrompt: "Zugriff entziehen und ausstehende Meldungen abbrechen?",
     consoleFirstPasswordTitle: "Admin-Passwort festlegen",
     consoleFirstPasswordLead:
       "Es wurde noch kein Admin-Passwort festgelegt. Wähle eines, um die Servereinstellungen und Tools nur für den Eigentümer zu schützen, und bewahre es in deinem Passwortmanager auf.",
@@ -131,6 +173,20 @@ export const consoleAccessLockStrings = {
     activityLogUnavailable: "Das Aktivitätsprotokoll ist derzeit nicht verfügbar.",
   },
   es: {
+    serviceHeading: "Servicios de notificaciones",
+    serviceLead:
+      "Verifica con el servicio el ID completo de la solicitud por un canal de confianza. Los solicitantes eligen su nombre. La aprobación permite un tipo de evento durante un máximo de 90 días.",
+    serviceEmpty: "Ningún servicio de notificaciones ha solicitado acceso.",
+    serviceUnavailable: "No se pudieron cargar los servicios de notificaciones.",
+    serviceRequestID: "ID de solicitud",
+    serviceEventType: "Tipo de evento",
+    serviceApproved: "Aprobada",
+    servicePending: "Pendiente",
+    serviceDenied: "Denegada",
+    serviceExpired: "Caducada",
+    serviceApprovePrompt: "¿Aprobar esta solicitud verificada por un máximo de 90 días?",
+    serviceDenyPrompt: "¿Denegar esta solicitud de notificaciones?",
+    serviceRevokePrompt: "¿Revocar el acceso y cancelar las alertas pendientes?",
     consoleFirstPasswordTitle: "Establece una contraseña de administrador",
     consoleFirstPasswordLead:
       "Todavía no se ha establecido una contraseña de administrador. Elige una para proteger los ajustes del servidor y las herramientas exclusivas del propietario, y guárdala en tu gestor de contraseñas.",
@@ -174,6 +230,20 @@ export const consoleAccessLockStrings = {
     activityLogUnavailable: "El registro de actividad no está disponible en este momento.",
   },
   pt: {
+    serviceHeading: "Serviços de notificações",
+    serviceLead:
+      "Verifique o ID completo da solicitação com o serviço por um canal confiável. Os solicitantes escolhem o próprio nome. A aprovação permite um tipo de evento por até 90 dias.",
+    serviceEmpty: "Nenhum serviço de notificações solicitou acesso.",
+    serviceUnavailable: "Não foi possível carregar os serviços de notificações.",
+    serviceRequestID: "ID da solicitação",
+    serviceEventType: "Tipo de evento",
+    serviceApproved: "Aprovada",
+    servicePending: "Pendente",
+    serviceDenied: "Negada",
+    serviceExpired: "Expirada",
+    serviceApprovePrompt: "Aprovar esta solicitação verificada por até 90 dias?",
+    serviceDenyPrompt: "Negar esta solicitação de notificações?",
+    serviceRevokePrompt: "Revogar o acesso e cancelar os alertas pendentes?",
     consoleFirstPasswordTitle: "Defina uma senha de administrador",
     consoleFirstPasswordLead:
       "Nenhuma senha de administrador foi definida ainda. Escolha uma para proteger as configurações do servidor e as ferramentas exclusivas do proprietário, e guarde-a no seu gerenciador de senhas.",

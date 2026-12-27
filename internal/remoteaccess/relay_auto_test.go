@@ -358,3 +358,82 @@ func TestRelayExplicitTCPDoesNotTryQUIC(t *testing.T) {
 		t.Fatalf("QUIC dials with transport tcp = %d, want 0", got)
 	}
 }
+
+func TestRelayCancelWhileAwaitingAck(t *testing.T) {
+	for _, transport := range []string{config.RelayTransportTCP, config.RelayTransportQUIC} {
+		t.Run(transport, func(t *testing.T) {
+			h := newAutoRelay(t)
+			h.client.cfg.Transport = transport
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			hello := make(chan struct{})
+			if transport == config.RelayTransportQUIC {
+				h.useQUICRelay(t, func(*quic.Conn, io.ReadWriter, *relayHello) { close(hello) })
+			} else {
+				client, peer := net.Pipe()
+				defer peer.Close()
+				h.client.dial = func(context.Context, string) (net.Conn, error) { return client, nil }
+				go func() {
+					if frame, err := readRelayFrame(peer); err == nil && frame.Type == relayFrameHello {
+						close(hello)
+					}
+				}()
+			}
+			result := make(chan error, 1)
+			go func() {
+				session, err := h.client.Connect(ctx)
+				if session != nil {
+					_ = session.Close()
+				}
+				result <- err
+			}()
+			select {
+			case <-hello:
+			case err := <-result:
+				t.Fatalf("Connect ended before hello: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("no hello")
+			}
+			cancel()
+			select {
+			case err := <-result:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("Connect = %v, want cancellation", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("registration still waiting for relay ack after cancellation")
+			}
+		})
+	}
+}
+
+// Cancel at the last byte, when the answer is complete but the registration
+// callback has not yet been detached.
+type cancelOnAnswer struct {
+	io.Writer
+	answer bytes.Buffer
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnAnswer) Read(p []byte) (int, error) {
+	n, err := c.answer.Read(p)
+	if c.answer.Len() == 0 {
+		c.cancel()
+	}
+	return n, err
+}
+
+func (*cancelOnAnswer) SetDeadline(time.Time) error { return nil }
+
+func TestRelayRefusalWinsOverProbeCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rw := &cancelOnAnswer{Writer: io.Discard, cancel: cancel}
+	if err := writeRelayFrame(&rw.answer, relayFrame{Type: relayFrameError, Error: "unauthorized"}); err != nil {
+		t.Fatal(err)
+	}
+	err := registerCarrier(ctx, rw, []string{"home.example.com"}, []byte("token"), nil)
+	if ctx.Err() == nil || !errors.Is(err, errRelayRejected) {
+		t.Fatalf("context = %v, registration = %v, want canceled context and relay refusal", ctx.Err(), err)
+	}
+}

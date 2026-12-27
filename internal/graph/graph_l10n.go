@@ -58,7 +58,7 @@ func storedNotificationTitle(kind store.NotificationKind) string {
 func notificationTitle(ctx context.Context, n store.Notification) string {
 	key, ok := notificationTitleKeys[n.Kind]
 	if !ok {
-		return n.Title
+		return l10n.NotificationSenderTitle(ctx, n.SenderKind, n.Title)
 	}
 	return l10n.Text(l10n.FromContext(ctx), key, nil)
 }

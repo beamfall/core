@@ -34,6 +34,8 @@ var adminAuditedRoutes = map[string]bool{
 	"POST /api/pairing-requests/approve": true,
 	"POST /api/pairing-requests/deny":    true,
 	// Console pre-warm policy.
+	"GET " + serviceAdminPath:         true,
+	"POST " + serviceAdminPath:        true,
 	"GET /api/console/prewarm-config": true,
 	"PUT /api/console/prewarm-config": true,
 	// Manager data exports and library writes.
@@ -78,6 +80,7 @@ func v1AutomationMutation(contract V1RouteContract) bool {
 		return false
 	}
 	return slices.Contains(contract.Credentials, V1CredentialScopedKey) ||
+		slices.Contains(contract.Credentials, V1CredentialNotificationService) ||
 		slices.Contains(contract.Credentials, V1CredentialUploadGrant)
 }
 
@@ -96,6 +99,9 @@ func auditRouteOperation(method, pattern string) string {
 func (s *Server) auditRoute(operation string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := auth.WithResolvedScopeNote(r.Context())
+		if r.URL.Path == "/v1/notifications" {
+			ctx = context.WithValue(ctx, serviceActorKey{}, new(string))
+		}
 		r = r.WithContext(ctx)
 		recorder := s.auditRecorder()
 		if err := recorder.RecordAudit(ctx, observability.AuditRecord{
@@ -145,10 +151,15 @@ func auditOutcomeForStatus(status int) observability.AuditOutcome {
 	}
 }
 
+type serviceActorKey struct{}
+
 // routeAuditActor names the credential the handler resolved: ids, the token
 // name and tier, never a secret. A request that resolved none, such as a
 // refused credential or a password sign-in, is recorded unauthenticated.
 func routeAuditActor(ctx context.Context) observability.AuditActor {
+	if actor, _ := ctx.Value(serviceActorKey{}).(*string); actor != nil && *actor != "" {
+		return observability.AuditActor{Authenticated: true, APIKeyID: *actor}
+	}
 	scope, ok := auth.ResolvedScopeFromContext(ctx)
 	if !ok {
 		return observability.AuditActor{}

@@ -83,6 +83,17 @@ export function SubscriptionNotificationSettings() {
         void save(settings);
       }}
     >
+      {canUseBrowser && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => void enableBrowser(settings.webPushKey)}
+        >
+          {t("notificationBrowserEnable")}
+        </Button>
+      )}
       <label className="flex items-center gap-2">
         <Checkbox
           checked={settings.enabled}
@@ -125,17 +136,6 @@ export function SubscriptionNotificationSettings() {
         <Button type="submit" size="sm" disabled={busy}>
           {t("save")}
         </Button>
-        {canUseBrowser && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void enableBrowser(settings.webPushKey)}
-          >
-            {t("notificationBrowserEnable")}
-          </Button>
-        )}
       </div>
       {message && (
         <p role="status" className="text-sm">

@@ -26,6 +26,10 @@ export function notificationKindLabel(kind: string, t: TFunction): string {
       return t("notificationKindWatchPartyRequest");
     case "item-report":
       return t("notificationKindItemReport");
+    case "message":
+      return t("notificationKindMessage");
+    case "event":
+      return t("notificationKindEvent");
     case "system":
       return t("notificationKindSystem");
     default:

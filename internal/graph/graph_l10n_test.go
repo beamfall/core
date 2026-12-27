@@ -216,3 +216,21 @@ func TestProfileLanguagePreferenceOutranksAcceptLanguage(t *testing.T) {
 		t.Fatalf("Vary = %q, want Accept-Language", vary)
 	}
 }
+
+func TestNotificationSenderLabelsFollowReader(t *testing.T) {
+	for _, tc := range []struct {
+		kind           store.NotificationKind
+		source, en, de string
+	}{
+		{store.NotificationEvent, "device", "Device", "Gerät"},
+		{store.NotificationMessage, "service", "Service", "Dienst"},
+	} {
+		const title = "Kitchen · Device · {title}"
+		n := store.Notification{Kind: tc.kind, SenderKind: tc.source, Title: title}
+		for locale, label := range map[string]string{"en": tc.en, "de": tc.de} {
+			if got := notificationTitle(l10n.WithLocale(t.Context(), locale), n); got != label+" · "+title {
+				t.Errorf("%s: %q", locale, got)
+			}
+		}
+	}
+}

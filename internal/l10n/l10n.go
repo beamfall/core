@@ -240,3 +240,18 @@ func (e *Error) Unwrap() error { return e.Err }
 
 // Localize renders the message in locale.
 func (e *Error) Localize(locale string) string { return Text(locale, e.Key, e.Args) }
+
+// NotificationSenderTitle attributes a message to its authenticated source
+// class in the reader's locale. The title already includes the sender name.
+func NotificationSenderTitle(ctx context.Context, source, title string) string {
+	var key Key
+	switch source {
+	case "device":
+		key = NotificationDeviceTitle
+	case "service":
+		key = NotificationServiceTitle
+	default:
+		return title
+	}
+	return Text(FromContext(ctx), key, Args{"title": title})
+}

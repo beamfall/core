@@ -279,6 +279,8 @@ var v1PublicLine = []string{
 	"PUT /v1/backups/{libraryID}/uploads/{uploadID}",
 	"POST /v1/backups/{libraryID}/uploads/{uploadID}/finalize",
 	"DELETE /v1/backups/{libraryID}/uploads/{uploadID}",
+	"POST /v1/notification-services",
+	"POST /v1/notifications",
 	"GET /v1/events",
 }
 

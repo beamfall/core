@@ -27,6 +27,7 @@ type NotificationPreference struct {
 // notificationPreferenceKinds is the closed vocabulary a Profile can tune, in
 // the order the settings page lists it.
 var notificationPreferenceKinds = []NotificationKind{
+	NotificationMessage, NotificationEvent,
 	NotificationSubscriptionNew,
 	NotificationWatchlistArrival,
 	NotificationAccessRequest,

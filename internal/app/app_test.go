@@ -60,6 +60,7 @@ import (
 	"github.com/beamfall/core/internal/pairing"
 	"github.com/beamfall/core/internal/playback/subtitleingest"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/privatetoken"
 	"github.com/beamfall/core/internal/remoteaccess"
 	"github.com/beamfall/core/internal/reveal"
 	scanpkg "github.com/beamfall/core/internal/scan"
@@ -481,10 +482,11 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 	// (CORE-3103), the native admin sign-in route (CORE-2540), the three
 	// Unified Media Manager routes (smart upload plan + folder cover upload/serve)
 	// and the three speculative playback pre-warm routes (playback-prewarm +
-	// console prewarm-config GET/PUT).
+	// console prewarm-config GET/PUT), plus six notification routes (CORE-5170)
+	// for device targets and send, service grant GET/POST and the two public POSTs.
 	// This constant is rebase-hidden coupling: git keeps it as common context,
 	// so every lane that adds a route must bump it explicitly.
-	if got, want := len(beamfall.Routes()), 116; got != want {
+	if got, want := len(beamfall.Routes()), 122; got != want {
 		t.Fatalf("len(Routes) = %d, want %d", got, want)
 	}
 	if got := len(beamfall.Surfaces().All()); got < 5 {
@@ -1240,7 +1242,7 @@ func TestRetentionSweepDeleteAfterPlayedRequiresAllFollowersAndSkipsFavorites(t 
 // trash.enabled toggle OFF, returning the store and its data dir.
 func openTrashDisabledStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(context.Background(), dataDir, store.Options{SeedDevelopmentData: true, TrashDisabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -3358,7 +3360,7 @@ func writeRelayToken(t *testing.T, dataDir, token string) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "relay-token"), []byte(token), 0o600); err != nil {
+	if err := privatetoken.Write(filepath.Join(dir, "relay-token"), []byte(token)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -3768,12 +3770,7 @@ func TestRunStopsRelayCarrierOnHTTPServerError(t *testing.T) {
 	cfg.RemoteAccess.Relay.Endpoint = relay.endpoint
 	cfg.RemoteAccess.Relay.PublicHost = "remote.example.com"
 	cfg.RemoteAccess.Relay.CAFile = relay.caFile
-	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "secrets"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cfg.DataDir, "secrets", "relay-token"), []byte("carrier-secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeRelayToken(t, cfg.DataDir, "carrier-secret")
 
 	beamfall, err := New(context.Background(), cfg, nil, nil)
 	if err != nil {
@@ -4006,20 +4003,28 @@ func TestAppSchedulesMaintenanceWithoutBootHerd(t *testing.T) {
 	}
 }
 
-func TestScanScheduleSpecAbortsWhenSchedulerContextCanceled(t *testing.T) {
+func scanScheduleFixture(t *testing.T) (*store.Store, store.Library, string) {
+	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	defer st.Close()
+	t.Cleanup(func() { _ = st.Close() })
 	library, err := st.CreateLibrary(ctx, "Local", false, "", "profile-default")
 	if err != nil {
 		t.Fatalf("create library: %v", err)
 	}
-	if err := st.SetLibraryRoots(ctx, library.ID, []string{t.TempDir()}); err != nil {
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, library.ID, []string{root}); err != nil {
 		t.Fatalf("set library roots: %v", err)
 	}
+	return st, library, root
+}
+
+func TestScanScheduleSpecAbortsWhenSchedulerContextCanceled(t *testing.T) {
+	ctx := context.Background()
+	st, library, _ := scanScheduleFixture(t)
 	spec := scanScheduleSpec(st, library.ID)
 	canceledCtx, cancel := context.WithCancel(ctx)
 	cancel()
@@ -4034,19 +4039,7 @@ func TestScanScheduleSpecAbortsWhenSchedulerContextCanceled(t *testing.T) {
 
 func TestScanScheduleSpecBuildsSharedScanJob(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer st.Close()
-	library, err := st.CreateLibrary(ctx, "Local", false, "", "profile-default")
-	if err != nil {
-		t.Fatalf("create library: %v", err)
-	}
-	root := t.TempDir()
-	if err := st.SetLibraryRoots(ctx, library.ID, []string{root}); err != nil {
-		t.Fatalf("set library roots: %v", err)
-	}
+	st, library, root := scanScheduleFixture(t)
 	now := time.Now().UTC()
 	want, err := newScanJob(library.ID, root, now)
 	if err != nil {
