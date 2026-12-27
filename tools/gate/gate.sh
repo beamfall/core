@@ -60,7 +60,50 @@ configure_sandbox_go
 gate_signal_group() {
   local signal="$1" group="$2"
   [ -n "$group" ] || return 0
-  kill -s "$signal" -- "-$group" 2>/dev/null || true
+  gate_group_alive "$group" || return 0
+  # Revalidate immediately before each signal, including escalation after
+  # the grace period. A recycled ID may now name an unrelated session.
+  gate_session_group "$group" "$signal" || true
+}
+
+# CORE-5216: set -m creates groups in the gate's session. A group can
+# outlive its leader, so inspect a remaining member in that case.
+gate_session_group() {
+  python3 - "$1" "${2:-}" <<'PYGROUP'
+import os
+import signal
+import subprocess
+import sys
+
+group = int(sys.argv[1])
+action = sys.argv[2]
+if group <= 1 or group == os.getpgrp():
+    sys.exit(1)
+
+def in_group(pid):
+    try:
+        return os.getpgid(pid) == group and os.getsid(pid) == os.getsid(0)
+    except ProcessLookupError:
+        return False
+
+try:
+    leader = os.getpgid(group)
+except ProcessLookupError:
+    leader = None
+if leader == group:
+    owned = in_group(group)
+else:
+    rows = subprocess.check_output(["ps", "-ax", "-o", "pid=,pgid="], text=True)
+    owned = any(int(pgid) == group and in_group(int(pid))
+                for pid, pgid in (line.split() for line in rows.splitlines() if line.strip()))
+if not owned:
+    sys.exit(1)
+if action:
+    try:
+        os.killpg(group, getattr(signal, "SIG" + action))
+    except ProcessLookupError:
+        pass
+PYGROUP
 }
 
 # GATE-PREFLIGHT-1: the cheap preflight lane (GATE_PREFLIGHT=1, i.e.
@@ -209,7 +252,15 @@ gate_cleanup_children() {
     [ -n "$group" ] || continue
     duplicate=0
     for held in "${groups[@]}"; do [ "$held" = "$group" ] && duplicate=1; done
-    [ "$duplicate" -eq 1 ] || groups[${#groups[@]}]="$group"
+    [ "$duplicate" -eq 0 ] || continue
+    # jobs -p may retain a completed entry through PID reuse. Only a
+    # live child leading its own group can bridge the pre-registration gap.
+    gate_group_alive "$group" || continue
+    local parent pgid
+    read -r parent pgid < <(ps -p "$group" -o ppid=,pgid= 2>/dev/null) || continue
+    [ "$parent" = "$$" ] && [ "$pgid" = "$group" ] || continue
+    gate_session_group "$group" || continue
+    groups[${#groups[@]}]="$group"
   done < <(jobs -p 2>/dev/null || true)
 
   for group in "${groups[@]}"; do
