@@ -1,13 +1,20 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/mediahttp"
+	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 	"github.com/beamfall/core/internal/subtitlesearch"
 )
 
@@ -130,4 +137,96 @@ func (m mapSecretSource) Secret(ref string) (string, error) {
 		return "", fs.ErrNotExist
 	}
 	return v, nil
+}
+
+func TestWireLiveSubtitleSearchEmptyMapsToDisabled404AndHotEnables(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	if err := st.EnrollDevice(ctx, store.Device{
+		ID: "dev-live-sub", Name: "Live Sub", Role: store.DeviceRoleManager,
+		SecretHash: store.HashDeviceSecret("live-sub-secret"),
+	}, store.Session{
+		ID: "sess-live-sub", DeviceID: "dev-live-sub", ProfileID: "profile-default",
+		ExpiresAt: store.SeedSessionExpiry,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := st.CreateLibrary(ctx, "Live Sub Lib", false, "demo", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: lib.ID, Class: store.MediaClassVideo, Path: "/lib/live.mkv", Title: "Live",
+		ContentFingerprint: "fp-live-sub", SizeBytes: 256, Container: "mkv", Codec: "h264",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := mediahttp.NewHandler(st, auth.NewService(st), nil, nil, nil)
+	svc := wireLiveSubtitleSearch(handler, nil, noSubtitleKey{}, nil, "wasm-", nil)
+
+	makeReq := func(method, path string, body any) *http.Request {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req := httptest.NewRequest(method, path, &buf)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Beamfall-Session", "sess-live-sub")
+		req.Header.Set("X-Beamfall-Device", "dev-live-sub")
+		req.Header.Set("X-Beamfall-Device-Secret", "live-sub-secret")
+		return req
+	}
+
+	// Empty live service reports disabled and answers 404 (not 502).
+	statusRec := httptest.NewRecorder()
+	handler.SubtitleSearchStatus(statusRec, makeReq(http.MethodGet, "/api/media/subtitle-search", nil))
+	var statusBody map[string]any
+	if err := json.Unmarshal(statusRec.Body.Bytes(), &statusBody); err != nil || statusBody["enabled"] != false {
+		t.Fatalf("empty status = %s (%v), want enabled=false", statusRec.Body, err)
+	}
+	searchRec := httptest.NewRecorder()
+	handler.SearchSubtitles(searchRec, makeReq(http.MethodPost, "/api/media/subtitle-search", map[string]any{"mediaId": media.ID}))
+	if searchRec.Code != http.StatusNotFound || !strings.Contains(searchRec.Body.String(), "not enabled") {
+		t.Fatalf("empty SearchSubtitles = %d %q, want 404 not enabled", searchRec.Code, searchRec.Body.String())
+	}
+	dlRec := httptest.NewRecorder()
+	handler.DownloadSubtitle(dlRec, makeReq(http.MethodPost, "/api/media/subtitle-download", map[string]any{
+		"mediaId": media.ID, "provider": "wasm-sub", "fileId": "f1", "language": "en",
+	}))
+	if dlRec.Code != http.StatusNotFound {
+		t.Fatalf("empty DownloadSubtitle = %d %q, want 404", dlRec.Code, dlRec.Body.String())
+	}
+
+	// Hot-register a dynamic provider -> 200.
+	reg := subtitlesearch.ProviderRegistration{
+		ID:      "wasm-sub",
+		Origins: []string{"https://subs.example"},
+		New: func(egress subtitlesearch.Egress, _ func(string) (string, error), _ string) subtitlesearch.Provider {
+			return testSubtitleProvider{
+				id:     "wasm-sub",
+				origin: "https://subs.example",
+				egress: egress,
+				keyRef: func(string) (string, error) { return "k", nil },
+			}
+		},
+	}
+	if err := svc.SetDynamicProviders("wasm-", []subtitlesearch.ProviderRegistration{reg}); err != nil {
+		t.Fatal(err)
+	}
+	searchOn := httptest.NewRecorder()
+	handler.SearchSubtitles(searchOn, makeReq(http.MethodPost, "/api/media/subtitle-search", map[string]any{"mediaId": media.ID}))
+	if searchOn.Code != http.StatusOK {
+		t.Fatalf("hot-enabled SearchSubtitles = %d %q, want 200", searchOn.Code, searchOn.Body.String())
+	}
+
+	// Clearing dynamic providers returns 404 disabled again.
+	if err := svc.SetDynamicProviders("wasm-", nil); err != nil {
+		t.Fatal(err)
+	}
+	searchOff := httptest.NewRecorder()
+	handler.SearchSubtitles(searchOff, makeReq(http.MethodPost, "/api/media/subtitle-search", map[string]any{"mediaId": media.ID}))
+	if searchOff.Code != http.StatusNotFound {
+		t.Fatalf("hot-disabled SearchSubtitles = %d %q, want 404", searchOff.Code, searchOff.Body.String())
+	}
 }
