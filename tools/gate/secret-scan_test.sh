@@ -68,6 +68,7 @@ routing = [
     'if [ "$host" != local ]; then',
     'exec env GATE_LATEST_ROUTED=1 python3 tools/gate/gate_latest.py -- script/gate-host.sh gate "$host"',
     "fi",
+    "unset GATE_HOST_ROUTE",
     "fi",
 ]
 canonical_entry = [*preamble, guard_condition, guard, "fi", *routing, *prerequisites, coordinator]

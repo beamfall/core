@@ -17,6 +17,9 @@ if [ "${GATE_HOST_ROUTE:-0}" = 1 ]; then
   if [ "$host" != local ]; then
     exec env GATE_LATEST_ROUTED=1 python3 tools/gate/gate_latest.py -- script/gate-host.sh gate "$host"
   fi
+  # CORE-5222: selection is complete. Local steps must see the same
+  # environment as preflight, which never requests host selection.
+  unset GATE_HOST_ROUTE
 fi
 
 if [ "${GATE_PREFLIGHT:-0}" != 1 ]; then

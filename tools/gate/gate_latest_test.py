@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -1690,6 +1691,50 @@ class EvidenceWrappedCanonicalGateTest(CoordinatorCase):
         self.assertEqual(self.wait_exit(process, "queued gate never ran"), 0)
         self.assertEqual(self.event_lines(), ["start", "capacity held", "end"])
         self.assert_no_body_survives()
+
+    def test_local_gate_reuses_preflight_after_host_selection(self) -> None:
+        # Exercise both canonical recipes and the real coordinator. Restrict
+        # the fixture body to one listed step, as in gate_step_reuse_test.sh.
+        source = (ROOT / "tools/gate/gate.sh").read_text(encoding="utf-8")
+        functions = source[source.index("gate_signal_group() {") : source.index("\nchanged_paths() {")]
+        (self.repository / "tools/gate/gate.sh").write_text(
+            "#!/usr/bin/env bash\nset -euo pipefail\n"
+            + functions
+            + """\nrun_step "support script tests" bash -c 'echo ran >>"$HOME/count"'\n""",
+            encoding="utf-8",
+        )
+        # Match the Tasks child environment. Keep the enclosing supervisor's
+        # tokens so cancellation still reaches the fixture's descendants.
+        environment = {
+            key: value for key, value in os.environ.items()
+            if key in ("PATH", "GOMODCACHE", "GOPATH", "GOTOOLCHAIN")
+            or key.startswith("BEAMFALL_PROCESS_SUPERVISOR_TOKEN_")
+            or key == "BEAMFALL_PROCESS_SUPERVISOR_SUBREAPER_IDENTITY"
+        }
+        environment.update(
+            HOME=str(self.directory), TMPDIR=str(self.repository.parent),
+            GOCACHE=str(self.directory / "gocache"),
+        )
+        evidence = self.repository / ".agent-evidence/gate-runs.jsonl"
+
+        def invoke(target: str, **extra: str) -> dict:
+            process = self.start(["make", target], {**environment, **extra})
+            code = self.wait_exit(process, f"{target} did not finish")
+            self.assertEqual(code, 0, process.stderr.read().decode(errors="replace"))
+            row = json.loads(evidence.read_text(encoding="utf-8").splitlines()[-1])
+            self.assertEqual(row["step"], "support script tests")
+            return row
+
+        producer = invoke("gate-preflight")
+        self.assertEqual((producer["kind"], producer["status"]), ("make-gate-preflight", "pass"))
+        consumer = invoke("gate")
+        self.assertEqual((consumer["kind"], consumer["status"]), ("make-gate", "reuse"))
+        self.assertIn(f"run={producer['run_id']} kind=make-gate-preflight ", consumer["command"])
+        self.assertEqual((self.directory / "count").read_text(), "ran\n")
+        # An unknown step input still invalidates the pass.
+        changed = invoke("gate-preflight", GATE_NEW_INPUT="different")
+        self.assertEqual(changed["status"], "pass")
+        self.assertEqual((self.directory / "count").read_text(), "ran\nran\n")
 
     def test_direct_gate_takes_repository_capacity(self) -> None:
         _holder, holder_release = self.start_capacity_holder()

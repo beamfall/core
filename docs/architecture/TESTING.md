@@ -269,14 +269,35 @@ and the AGPL symbol gate) add the index. An active `go.work` or a set `RELAY_VEC
 reuse. The output shows `REUSE <step>` and the evidence file gets a `reuse` row naming the run that
 produced the pass and its lane. Any change to those inputs runs the step.
 
-`make gate-preflight` and `make gate` share passes in both directions (CORE-1569): every preflight
-step runs the same command in the full gate, so a gate that follows a green preflight of the same
-tree reuses the preflight's listed steps instead of running them again. The environment is part of
-the key, so the two must run with the same one. `corvint-tasks gate run` passes the gate a reduced
-environment; a preflight meant to feed it runs as `env -u NODE_USE_SYSTEM_CA make gate-preflight`,
-or with whatever else the shell sets that the gate policy does not pass through. A step whose
-preflight variant ever checks less than its full-gate run is declared in
-`gate_step_reuse_mode_bound` and is then never shared between the two.
+`make gate-preflight` and the full gate share listed passes in both directions (CORE-1569).
+Local host selection consumes `GATE_HOST_ROUTE` before running steps (CORE-5222). Leave it
+to the Makefile. A step whose preflight variant checks less belongs in
+`gate_step_reuse_mode_bound` and is never shared between lanes.
+
+For a normal local landing, run preflight directly in the frozen checkout with the same
+environment the Tasks gate receives. Check the gate's current environment allowlist first.
+With the seven keys below, the landing owner can use this example from a clean shell with
+the shared Go cache and a capacity-checked temporary directory already exported.
+Use it only when no additional variables are required for this run. Keep any required
+overrides and accept a cache miss if they differ from the binding environment.
+
+```sh
+python3 - <<'PY'
+import os
+import subprocess
+
+keys = ("HOME", "PATH", "TMPDIR", "GOCACHE", "GOMODCACHE", "GOPATH", "GOTOOLCHAIN")
+env = {key: os.environ[key] for key in keys if key in os.environ}
+workspace = subprocess.check_output(["go", "env", "GOWORK"], env=env, text=True).strip()
+if workspace not in ("", "off"):
+    raise SystemExit("Active Go workspace in the Tasks environment")
+os.execvpe("make", ["make", "gate-preflight"], env)
+PY
+```
+
+After preflight passes, use the normal `corvint-tasks gate run` admission. Check the full
+gate's `REUSE` lines or `gate-runs.jsonl` for the producer's run ID and
+`kind=make-gate-preflight`. A prior full-gate hit has `kind=make-gate`.
 
 Release mode never reuses, `GATE_STEP_REUSE=0` turns reuse off, and steps that depend on state
 outside the worktree (the vulnerability check, the secret scan, the client DRM and App Store
