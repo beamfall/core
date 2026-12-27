@@ -84,10 +84,15 @@ As scope changes and before handoff or completion, update the affected Corvint T
 with feature references, progress, blockers and verification evidence by surface. Distinguish
 previews, merged work and release evidence. A closed ticket alone cannot prove device support.
 
-When coverage changes, update the registry and pipe the validated, complete matrix export to
-`corvint-tasks feature sync --stdin` from Core. Check `corvint-tasks feature list --summary`
-and read back the affected features and ticket references. Report stale links or a failed
-refresh on the owning ticket. Ticket-only updates need no reimport.
+When coverage changes, update the registry and run `GOWORK=off make coverage-ratchet` from Core.
+Export only with the full set of client and shared UI test sources present. Missing sources
+can turn supported cells into planned ones even when the cell count stays the same. If a
+source is missing or validation fails, preserve the previous matrix and record the blocker.
+
+Pipe the complete, validated export to `corvint-tasks feature sync --stdin` from Core. Check
+`corvint-tasks feature list --summary` and read back the affected feature states and ticket
+references. Report stale links or a failed refresh on the owning ticket. Ticket-only updates
+need no reimport.
 
 ## Corvint context
 
