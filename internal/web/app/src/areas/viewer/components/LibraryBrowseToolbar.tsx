@@ -1,5 +1,15 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Search, SlidersHorizontal, X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Menu, Popover } from "@/components/ui/astryx-primitives";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,6 +47,7 @@ import {
   type LibraryItemsFacets,
   type LibrarySort,
 } from "../lib/libraryBrowse";
+import { useRequestedSearchParams } from "../lib/useRequestedSearchParams";
 
 const ALL = "all";
 // Grouping values are free text from the library, so their option values are
@@ -395,24 +406,30 @@ export function LibraryBrowseEmpty({
   );
 }
 
-// The title search. The draft is the field's own while typing and reaches the
+const LibrarySearch = createContext<ReturnType<typeof useBrowseSearch> | null>(null);
+
+// The grid resets for each view, but all views of one Library share a search.
+// Keep the draft and its timer above the keyed grid, even while it is loading.
+export function LibrarySearchProvider({ children }: { children: ReactNode }) {
+  const { requestedParams, requestParams } = useRequestedSearchParams();
+  const search = useBrowseSearch(browseQuery(requestedParams.get("q")), (query) => {
+    const next = new URLSearchParams();
+    if (query) next.set("q", query);
+    for (const [key, value] of requestedParams) {
+      if (key !== "q") next.append(key, value);
+    }
+    requestParams(next);
+  });
+  return <LibrarySearch value={search}>{children}</LibrarySearch>;
+}
+
+// The title search. The draft is the viewer's own while typing and reaches the
 // URL once typing pauses, on Enter, or when focus leaves the field, trimmed; a
 // new value from elsewhere (a chip, Clear all, Back) replaces the draft. Leaving
 // commits so a pending draft lands before the control that took focus acts, and
 // never lands after it (a Clear all clicked mid-typing stays cleared).
-/** A debounced search box; History reuses it (CORE-3333). */
-export function BrowseSearch({
-  value,
-  label,
-  onCommit,
-}: {
-  value: string;
-  label: string;
-  onCommit: (query: string) => void;
-}) {
-  const t = useT();
-  const id = useId();
-  const inputRef = useRef<HTMLInputElement>(null);
+function useBrowseSearch(value: string, onCommit: (query: string) => void) {
+  const selection = useRef<Parameters<HTMLInputElement["setSelectionRange"]> | null>(null);
   const [text, setText] = useState(value);
   const [shown, setShown] = useState(value);
   const [pending, setPending] = useState<string[]>([]);
@@ -426,7 +443,7 @@ export function BrowseSearch({
   }
   // The latest commit, so a pending timer never writes an older browse state.
   const commitRef = useRef(onCommit);
-  useEffect(() => {
+  useLayoutEffect(() => {
     commitRef.current = onCommit;
   });
   const commit = useCallback(
@@ -438,11 +455,78 @@ export function BrowseSearch({
     },
     [value],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (browseQuery(text) === value) return;
     const timer = setTimeout(() => commit(browseQuery(text)), BROWSE_SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
+    // Back/Forward changes the browser URL before React can render the new
+    // route. Do not let a delayed replace overwrite that history entry.
+    function cancel() {
+      clearTimeout(timer);
+      setPending([]);
+      setText(value);
+    }
+    window.addEventListener("popstate", cancel);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("popstate", cancel);
+    };
   }, [text, value, commit]);
+  return { value, text, setText, commit, selection };
+}
+
+type BrowseSearchProps = {
+  value: string;
+  label: string;
+  onCommit: (query: string) => void;
+};
+
+export function BrowseSearch(props: BrowseSearchProps) {
+  const search = useContext(LibrarySearch);
+  return search ? (
+    <BrowseSearchField search={search} label={props.label} />
+  ) : (
+    <StandaloneSearch {...props} />
+  );
+}
+
+// History and combined libraries own their search outside the Library's views.
+function StandaloneSearch({ value, label, onCommit }: BrowseSearchProps) {
+  const search = useBrowseSearch(value, onCommit);
+  return <BrowseSearchField search={search} label={label} />;
+}
+
+function BrowseSearchField({
+  search: { value, text, setText, commit, selection },
+  label,
+}: {
+  search: ReturnType<typeof useBrowseSearch>;
+  label: string;
+}) {
+  const t = useT();
+  const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    if (selection.current) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(...selection.current);
+      selection.current = null;
+    }
+    return () => {
+      if (document.activeElement !== input) return;
+      selection.current = [
+        input.selectionStart,
+        input.selectionEnd,
+        input.selectionDirection ?? "none",
+      ];
+      // Only hand focus to a replacement in this commit. A view without a
+      // search box (Folders) must not steal focus on a later navigation.
+      queueMicrotask(() => {
+        selection.current = null;
+      });
+    };
+  }, [selection]);
 
   return (
     <div className="bf-browse-search">

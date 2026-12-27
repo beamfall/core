@@ -29,7 +29,11 @@ import {
   useHiddenKey,
   useHideWatched,
 } from "../actions";
-import { LibraryBrowseEmpty, LibraryBrowseToolbar } from "../components/LibraryBrowseToolbar";
+import {
+  LibraryBrowseEmpty,
+  LibraryBrowseToolbar,
+  LibrarySearchProvider,
+} from "../components/LibraryBrowseToolbar";
 import { LibraryDateRail } from "../components/LibraryDateRail";
 import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryDisplayToggle";
 import { LibraryLetterRail } from "../components/LibraryLetterRail";
@@ -130,19 +134,21 @@ export function LibraryBrowsePage() {
   const { libraryID } = node;
   return (
     <RequestedSearchParamsProvider key={libraryID}>
-      <LibraryViews
-        libraryID={libraryID}
-        nodeID={node.id}
-        title={node.title}
-        media={(switcher) => (
-          <LibraryBrowse
-            libraryID={libraryID}
-            nodeID={node.id}
-            title={node.title}
-            switcher={switcher}
-          />
-        )}
-      />
+      <LibrarySearchProvider>
+        <LibraryViews
+          libraryID={libraryID}
+          nodeID={node.id}
+          title={node.title}
+          media={(switcher) => (
+            <LibraryBrowse
+              libraryID={libraryID}
+              nodeID={node.id}
+              title={node.title}
+              switcher={switcher}
+            />
+          )}
+        />
+      </LibrarySearchProvider>
     </RequestedSearchParamsProvider>
   );
 }
