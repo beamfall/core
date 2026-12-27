@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/beamfall/core/internal/apptest/testbinary"
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
-	"github.com/beamfall/core/internal/testbinary"
 )
 
 var shimBinary = testbinary.New(".", "../../cmd/beamfall", "beamfall")

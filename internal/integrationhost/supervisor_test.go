@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/apptest/testbinary"
 	"github.com/beamfall/core/internal/causation"
 	"github.com/beamfall/core/internal/store"
-	"github.com/beamfall/core/internal/testbinary"
 )
 
 func TestFixtureWorkerDoesNotImportCoreServerPackages(t *testing.T) {

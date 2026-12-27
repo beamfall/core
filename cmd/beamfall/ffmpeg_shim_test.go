@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/beamfall/core/internal/apptest/testbinary"
 	"github.com/beamfall/core/internal/ffmpeg"
-	"github.com/beamfall/core/internal/testbinary"
 )
 
 // rlimitReport is the JSON the re-exec target prints so the parent can confirm

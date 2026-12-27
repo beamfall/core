@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/beamfall/core/internal/testbinary"
+	"github.com/beamfall/core/internal/apptest/testbinary"
 )
 
 // endpointReaderEnv makes the test binary an endpoint reader: it fetches the
