@@ -8,6 +8,7 @@ import (
 	"github.com/beamfall/core/internal/app"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 func TestLabelMapsConformanceFixture(t *testing.T) {
@@ -47,7 +48,7 @@ func TestLabelMapsConformanceFixture(t *testing.T) {
 		t.Fatalf("LabelMaps fixture = %s, want %s", got, want)
 	}
 
-	st, err := store.Open(context.Background(), t.TempDir(), store.Options{SeedProfile: store.SeedProfileConformance})
+	st, err := store.Open(context.Background(), storetest.MigratedDataDir(t), store.Options{SeedProfile: store.SeedProfileConformance})
 	if err != nil {
 		t.Fatal(err)
 	}

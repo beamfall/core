@@ -76,6 +76,35 @@ describe("ThemePrefsSync", () => {
     expect(mocks.fetchThemes).not.toHaveBeenCalled();
   });
 
+  it("preserves and applies a stored bfp plugin skin preset via fetchThemes", async () => {
+    const document =
+      '{"schema_version":3,"name":"Sunset","color_overrides":{"dark":{"bg-root":"#101018"}}}';
+    mocks.fetchClientPrefs.mockResolvedValue([
+      { key: "theme.preset", value: "bfp:demo.pack:sunset" },
+    ]);
+    mocks.fetchThemes.mockResolvedValue([
+      { themeID: "bfp:demo.pack:sunset", document, selected: true },
+    ]);
+    render(<ThemePrefsSync />);
+    await waitFor(() =>
+      expect(mocks.setSavedTheme).toHaveBeenCalledWith({
+        id: "bfp:demo.pack:sunset",
+        document,
+      }),
+    );
+    expect(mocks.setPreset).toHaveBeenCalledWith("bfp:demo.pack:sunset");
+  });
+
+  it("falls back to the default preset when a stored bfp plugin skin is no longer available", async () => {
+    mocks.fetchClientPrefs.mockResolvedValue([
+      { key: "theme.preset", value: "bfp:demo.pack:removed" },
+    ]);
+    mocks.fetchThemes.mockResolvedValue([]);
+    render(<ThemePrefsSync />);
+    await waitFor(() => expect(mocks.setSavedTheme).toHaveBeenCalledWith(null));
+    expect(mocks.setPreset).toHaveBeenCalledWith("beamfall");
+  });
+
   it("keeps the cached theme when the saved themes cannot be read", async () => {
     mocks.fetchClientPrefs.mockResolvedValue([{ key: "theme.selected", value: "t1" }]);
     mocks.fetchThemes.mockRejectedValue(new Error("offline"));

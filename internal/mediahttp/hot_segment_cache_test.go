@@ -2,29 +2,54 @@ package mediahttp
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
-	"runtime"
-	"strings"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 )
 
 func TestHotSegmentCacheCopiesOutsideLock(t *testing.T) {
-	_, file, _, _ := runtime.Caller(0)
-	source, err := os.ReadFile(filepath.Join(filepath.Dir(file), "hot_segment_cache.go"))
+	f, err := parser.ParseFile(token.NewFileSet(), "hot_segment_cache.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	begin := string(source[strings.Index(string(source), "func (c *hotSegmentCache) begin"):strings.Index(string(source), "func (l hotSegmentLease) done")])
-	if strings.Index(begin, "c.mu.Unlock()") > strings.LastIndex(begin, "cloneSegmentBytes") {
-		t.Fatal("begin copies cached bytes while holding the mutex")
+	// Only direct unlocks release the lock before the return expression runs.
+	want := map[string][]string{
+		"begin": {"c.mu.Lock", "c.mu.Unlock", "cloneSegmentBytes"},
+		"store": {"cloneSegmentBytes", "c.storeOwned"},
 	}
-	store := string(source[strings.Index(string(source), "func (c *hotSegmentCache) store"):strings.Index(string(source), "func (c *hotSegmentCache) stats")])
-	if strings.Index(store, "cloneSegmentBytes") > strings.Index(store, "c.mu.Lock()") {
-		t.Fatal("store copies caller bytes while holding the mutex")
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv == nil || types.ExprString(fn.Recv.List[0].Type) != "*hotSegmentCache" {
+			continue
+		}
+		name := fn.Name.Name
+		if want[name] == nil && name != "storeOwned" {
+			continue
+		}
+		var got []string
+		for n := range ast.Preorder(fn.Body) {
+			if d, ok := n.(*ast.DeferStmt); ok && name == "begin" && types.ExprString(d.Call.Fun) == "c.mu.Unlock" {
+				t.Fatal("begin defers unlock past the copy")
+			}
+			if c, ok := n.(*ast.CallExpr); ok {
+				id := types.ExprString(c.Fun)
+				if id == "cloneSegmentBytes" || (name != "storeOwned" && (id == "c.mu.Lock" || id == "c.mu.Unlock" || id == "c.storeOwned")) {
+					got = append(got, id)
+				}
+			}
+		}
+		if !slices.Equal(got, want[name]) {
+			t.Errorf("%s lock/copy sequence = %v, want %v", name, got, want[name])
+		}
+		delete(want, name)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing cache methods: %v", want)
 	}
 }
 

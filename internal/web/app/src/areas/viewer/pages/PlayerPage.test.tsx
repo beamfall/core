@@ -68,6 +68,7 @@ import { listenerMuted, setListenerMuted } from "../player/listenerMute";
 import { PlayerHost } from "../player/PlayerHost";
 import { PlayerTransport } from "../player/PlayerTransport";
 import { attachCaptionElements, captionElement, showCaptionElement } from "../player/streamTracks";
+import { TRACK_FADE_MS, volumeHeld } from "../player/trackFade";
 import {
   heardTime,
   isGaplessPlaying,
@@ -299,6 +300,19 @@ function playAudibly(video: HTMLMediaElement) {
     video.currentTime = 195;
     video.dispatchEvent(new Event("timeupdate"));
   });
+}
+
+// Keep DOM queries and media callbacks on real timers. Only the fade clock
+// stops so the test can relock or hide before the next animation frame.
+function controlFadeFrames() {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+async function finishFadeFrames() {
+  await act(async () => vi.advanceTimersByTimeAsync(TRACK_FADE_MS + 32));
 }
 
 describe("PlayerPage timestamp links", () => {
@@ -2274,19 +2288,14 @@ describe("PlayerPage server Play Queue", () => {
       renderQueue();
       await waitFor(() => expect(playingID()).toBe(b.id));
       const video = stageVideo();
+      expect(controls()?.repeat?.mode).toBe("one");
       playAudibly(video);
-      // The last seconds of B would bring up the card with repeat off.
-      Object.defineProperty(video, "duration", { configurable: true, value: 200 });
-      video.currentTime = 195;
-      act(() => {
-        video.dispatchEvent(new Event("timeupdate"));
-      });
-      // The item replays, so no card names the queue's next item; with repeat
-      // off the tests around this one show it.
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      });
       expect(screen.queryByRole("region", { name: /Playing next/ })).toBeNull();
+
+      // The same position must show the card once repeat-one is switched off.
+      act(() => controls()?.repeat?.onCycle());
+      expect(controls()?.repeat?.mode).toBe("off");
+      expect(await screen.findByRole("region", { name: /Playing next/ })).toBeInTheDocument();
     } finally {
       writePlayModes(DEFAULT_PLAY_MODES);
     }
@@ -2303,19 +2312,23 @@ describe("PlayerPage server Play Queue", () => {
     });
     const epoch = new AbortController();
     setIdentityEpochSignal(epoch.signal);
-    renderQueue();
-    await screen.findByRole("heading", { name: "B" });
-    const video = stageVideo();
-    playAudibly(video);
-    const card = await screen.findByRole("region", { name: /Playing next: C/ });
-    fireEvent.click(within(card).getByRole("button", { name: "Play now" }));
-    // The relock lands mid-fade, before anything renders again.
-    epoch.abort();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-    });
-    expect(playingID()).toBe(b.id);
-    setIdentityEpochSignal();
+    try {
+      renderQueue();
+      await screen.findByRole("heading", { name: "B" });
+      const video = stageVideo();
+      playAudibly(video);
+      const card = await screen.findByRole("region", { name: /Playing next: C/ });
+      controlFadeFrames();
+      fireEvent.click(within(card).getByRole("button", { name: "Play now" }));
+      expect(volumeHeld(video)).toBe(true);
+      // The relock lands mid-fade, before anything renders again.
+      epoch.abort();
+      await finishFadeFrames();
+      expect(playingID()).toBe(b.id);
+      expect(vi.mocked(usePlayer).mock.calls.map(([id]) => id)).not.toContain(c.id);
+    } finally {
+      setIdentityEpochSignal();
+    }
   });
 
   async function playNowThenLoseC(): Promise<HTMLVideoElement> {
@@ -3965,7 +3978,7 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
     expect(document.querySelector(".bf-audio-stage")).toBeNull();
   });
 
-  async function playNowAudibly(): Promise<HTMLVideoElement> {
+  async function playNowAudibly(controlFrames = false): Promise<HTMLVideoElement> {
     renderAdvance();
     const stage = document.querySelector<HTMLElement>(".bf-audio-stage");
     if (!stage) throw new Error("no audio stage");
@@ -3973,20 +3986,22 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
     const video = presentFirstFrame();
     playAudibly(video);
     const card = await screen.findByRole("region", { name: /Playing next/ });
+    if (controlFrames) controlFadeFrames();
     fireEvent.click(within(card).getByRole("button", { name: "Play now" }));
+    if (controlFrames) expect(volumeHeld(video)).toBe(true);
     return video;
   }
   const playingNow = () => vi.mocked(usePlayer).mock.calls.at(-1)?.[0];
 
   it("moves a Play now still fading out on at once, once, when the track ends under it", async () => {
-    const video = await playNowAudibly();
+    const video = await playNowAudibly(true);
     video.currentTime = 199;
     act(() => {
       video.dispatchEvent(new Event("ended"));
     });
     // The end moves the listener's skip on, not the queue's own next.
     await waitFor(() => expect(playingNow()).toBe("media-next"));
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
+    await finishFadeFrames();
     const ids = vi.mocked(usePlayer).mock.calls.map(([id]) => id);
     expect(ids.slice(ids.indexOf("media-next"))).not.toContain("media-alpha");
     expect(playingNow()).toBe("media-next");
@@ -3996,7 +4011,7 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     const random = vi.spyOn(Math, "random").mockReturnValue(0.3);
     try {
-      const video = await playNowAudibly();
+      const video = await playNowAudibly(true);
       // Shuffle mid-fade (this seed) would make the outgoing track's end play media-prev.
       act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.shuffle?.onToggle());
       // A hidden tab runs no animation frames: the skip cannot wait for them.
@@ -4011,7 +4026,7 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
       act(() => {
         document.dispatchEvent(new Event("visibilitychange"));
       });
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
+      await finishFadeFrames();
       const ids = vi.mocked(usePlayer).mock.calls.map(([id]) => id);
       expect(ids.slice(ids.indexOf("media-next"))).not.toContain("media-alpha");
       expect(playingNow()).toBe("media-next");

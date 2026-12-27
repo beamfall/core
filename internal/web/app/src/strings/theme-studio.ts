@@ -23,6 +23,12 @@ export const themeStudioStrings = {
     themeStudioUntitled: "Untitled theme",
     themeStudioCopyName: "{name} copy",
     themeStudioLegacy: "This theme uses an older format. You can delete it here, but not edit it.",
+    themeStudioPluginBadge: "Plugin skin",
+    themeStudioPluginReadOnly:
+      "Provided by an installed plugin. It is read-only and can be previewed or applied here.",
+    themeStudioApplySkin: "Apply skin",
+    themeStudioApplying: "Applying…",
+    themeStudioApplied: "Skin applied.",
     themeStudioLoadError: "Could not load your themes.",
     themeStudioRejected: "The theme was not accepted: {reason}",
     themeStudioEditorHeading: "Edit theme",
@@ -76,6 +82,12 @@ export const themeStudioStrings = {
     themeStudioCopyName: "Copie de {name}",
     themeStudioLegacy:
       "Ce thème utilise un ancien format. Vous pouvez le supprimer ici, mais pas le modifier.",
+    themeStudioPluginBadge: "Thème d'extension",
+    themeStudioPluginReadOnly:
+      "Fourni par une extension installée. Il est en lecture seule et peut être prévisualisé ou appliqué ici.",
+    themeStudioApplySkin: "Appliquer le thème",
+    themeStudioApplying: "Application…",
+    themeStudioApplied: "Thème appliqué.",
     themeStudioLoadError: "Impossible de charger vos thèmes.",
     themeStudioRejected: "Le thème n'a pas été accepté : {reason}",
     themeStudioEditorHeading: "Modifier le thème",
@@ -130,6 +142,12 @@ export const themeStudioStrings = {
     themeStudioCopyName: "{name} (Kopie)",
     themeStudioLegacy:
       "Dieses Theme nutzt ein älteres Format. Du kannst es hier löschen, aber nicht bearbeiten.",
+    themeStudioPluginBadge: "Plugin-Skin",
+    themeStudioPluginReadOnly:
+      "Von einem installierten Plugin bereitgestellt. Es ist schreibgeschützt und kann hier angesehen oder angewendet werden.",
+    themeStudioApplySkin: "Skin anwenden",
+    themeStudioApplying: "Wird angewendet…",
+    themeStudioApplied: "Skin angewendet.",
     themeStudioLoadError: "Deine Themes konnten nicht geladen werden.",
     themeStudioRejected: "Das Theme wurde nicht angenommen: {reason}",
     themeStudioEditorHeading: "Theme bearbeiten",
@@ -183,6 +201,12 @@ export const themeStudioStrings = {
     themeStudioCopyName: "Copia de {name}",
     themeStudioLegacy:
       "Este tema usa un formato anterior. Puedes eliminarlo aquí, pero no editarlo.",
+    themeStudioPluginBadge: "Aspecto de complemento",
+    themeStudioPluginReadOnly:
+      "Proporcionado por un complemento instalado. Es de solo lectura y se puede previsualizar o aplicar aquí.",
+    themeStudioApplySkin: "Aplicar aspecto",
+    themeStudioApplying: "Aplicando…",
+    themeStudioApplied: "Aspecto aplicado.",
     themeStudioLoadError: "No se pudieron cargar tus temas.",
     themeStudioRejected: "El tema no se aceptó: {reason}",
     themeStudioEditorHeading: "Editar tema",
@@ -234,6 +258,12 @@ export const themeStudioStrings = {
     themeStudioCopyName: "Cópia de {name}",
     themeStudioLegacy:
       "Este tema usa um formato antigo. Você pode excluí-lo aqui, mas não editá-lo.",
+    themeStudioPluginBadge: "Visual de plugin",
+    themeStudioPluginReadOnly:
+      "Fornecido por um plugin instalado. É somente leitura e pode ser visualizado ou aplicado aqui.",
+    themeStudioApplySkin: "Aplicar visual",
+    themeStudioApplying: "Aplicando…",
+    themeStudioApplied: "Visual aplicado.",
     themeStudioLoadError: "Não foi possível carregar seus temas.",
     themeStudioRejected: "O tema não foi aceito: {reason}",
     themeStudioEditorHeading: "Editar tema",

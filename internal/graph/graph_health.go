@@ -7,6 +7,7 @@ import (
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/identify"
+	"github.com/beamfall/core/internal/plugin/wasmrt"
 	"github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/store"
 )
@@ -250,6 +251,7 @@ func (h *Handler) remediateSelectedMediaIdentification(ctx context.Context, scop
 	if err != nil {
 		return err
 	}
+	ctx = wasmrt.WithProfileID(ctx, string(scope.ProfileID))
 	_, err = h.identify.AutoIdentify(ctx, mediaID, pluginID, file.ContentFingerprint, identify.ParsedMedia{
 		Title: media.Title,
 		Class: string(media.Class),

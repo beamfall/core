@@ -100,3 +100,50 @@ it("puts keyboard focus back on the matching command after a refresh", async () 
   await waitFor(() => expect(queryPluginSurface).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(screen.getByRole("button", { name: "Accept item" })).toHaveFocus());
 });
+
+it("forwards mediaID and entityID to query and action mutations", async () => {
+  vi.mocked(queryPluginSurface).mockResolvedValue({
+    items: [{ id: "row-1", title: "Companion note", actions: [{ id: "pin", label: "Pin note" }] }],
+  });
+  vi.mocked(invokePluginSurfaceAction).mockResolvedValueOnce({ ok: true, refresh: false });
+  render(
+    <I18nProvider>
+      <MemoryRouter>
+        <PluginSurfaceRenderer
+          surface={{
+            pluginID: "sample",
+            surfaceID: "detail",
+            placement: "entity-detail",
+            title: "Detail companion",
+            healthy: true,
+            adminOnly: false,
+            searchable: false,
+          }}
+          mediaID="media-42"
+          entityID="entity-7"
+        />
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+  const button = await screen.findByRole("button", { name: "Pin note" });
+  expect(queryPluginSurface).toHaveBeenCalledWith(
+    expect.objectContaining({
+      pluginID: "sample",
+      surfaceID: "detail",
+      mediaID: "media-42",
+      entityID: "entity-7",
+    }),
+  );
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(invokePluginSurfaceAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pluginID: "sample",
+        surfaceID: "detail",
+        actionID: "pin",
+        mediaID: "media-42",
+        entityID: "entity-7",
+      }),
+    ),
+  );
+});
