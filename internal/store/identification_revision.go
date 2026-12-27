@@ -48,6 +48,7 @@ type IdentificationCommit struct {
 	Provenance       MediaMetadataProvenance
 	Fields           []MediaField
 	ExternalIDs      []MediaExternalID
+	CustomTags       []string
 	ClearLocalLocks  []string
 	ExpectState      string
 	ExtraChangeCount int
@@ -95,7 +96,6 @@ type FixMatchCommit struct {
 	ClearRelations        []MediaRelationLink
 	ClearArtworkSlots     []string
 	CustomMetadata        bool
-	CustomTags            []string
 	ArtworkRevertJournals map[string]func() (string, error)
 }
 
@@ -354,7 +354,17 @@ func (s *Store) commitIdentification(ctx context.Context, id MediaID, commit Ide
 		}
 		changes += extraChanges
 	}
-	detail, err = withAppliedExternalIDsDetail(detail, ownedExternalIDs)
+	var ownedTags map[TagID]int64
+	// Tags exist only in the shared catalog. Never resolve private names there.
+	if !plane.encrypted {
+		var tagChanges int
+		tagChanges, ownedTags, err = reconcileIdentificationTagsTx(ctx, tx, id, commit.CustomTags, now)
+		if err != nil {
+			return IdentificationReceipt{}, err
+		}
+		changes += tagChanges
+	}
+	detail, err = withIdentificationOwnership(detail, ownedExternalIDs, ownedTags)
 	if err != nil {
 		return IdentificationReceipt{}, err
 	}
@@ -475,7 +485,7 @@ func previousAppliedExternalIDsTx(ctx context.Context, tx *sql.Tx, id MediaID) (
 	return nil, nil
 }
 
-func withAppliedExternalIDsDetail(detail string, owned []MediaExternalID) (string, error) {
+func withIdentificationOwnership(detail string, owned []MediaExternalID, tags map[TagID]int64) (string, error) {
 	payload := map[string]any{}
 	if strings.TrimSpace(detail) != "" {
 		if err := json.Unmarshal([]byte(detail), &payload); err != nil {
@@ -489,6 +499,9 @@ func withAppliedExternalIDsDetail(detail string, owned []MediaExternalID) (strin
 		encoded[i] = revisionExternalID(ext)
 	}
 	payload["appliedExternalIDs"] = encoded
+	if len(tags) != 0 {
+		payload["appliedTagRows"] = tags
+	}
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return "", err
@@ -714,10 +727,11 @@ func identificationDigest(kind string, commit IdentificationCommit, extra any) (
 		Provenance                MediaMetadataProvenance
 		Fields                    []MediaField
 		ExternalIDs               []MediaExternalID `json:",omitempty"`
+		CustomTags                []string          `json:",omitempty"`
 		Artwork                   map[string]string
 		Extra                     any `json:",omitempty"`
 	}{kind, m.Title, m.Summary, m.SortTitle, m.Year, m.ClearLocks, commit.ClearLocalLocks,
-		m.OperatorOrdinal, m.ClearOrdinal, m.OrdinalActor, commit.Provenance, commit.Fields, commit.ExternalIDs, m.Artwork, extra})
+		m.OperatorOrdinal, m.ClearOrdinal, m.OrdinalActor, commit.Provenance, commit.Fields, commit.ExternalIDs, commit.CustomTags, m.Artwork, extra})
 	if err != nil {
 		return "", err
 	}

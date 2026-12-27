@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/scrape"
@@ -366,12 +365,6 @@ func normalizeCustomMediaFields(in []store.MediaField) []store.MediaField {
 	return out
 }
 
-type mediaTagAssigner interface {
-	Tags(ctx context.Context, includeTrashed bool) ([]store.Tag, error)
-	CreateTag(ctx context.Context, name string, parentID store.TagID, now time.Time) (store.Tag, error)
-	AssignTag(ctx context.Context, tagID store.TagID, kind store.TagTargetKind, targetID string, filter store.LibraryFilter) (store.TagAssignment, error)
-}
-
 func normalizeCustomTags(raw []string) []string {
 	if len(raw) == 0 {
 		return nil
@@ -391,51 +384,6 @@ func normalizeCustomTags(raw []string) []string {
 		out = append(out, trimmed)
 	}
 	return out
-}
-
-func (s *Service) applyCustomTags(ctx context.Context, mediaID store.MediaID, tags []string) error {
-	if len(tags) == 0 {
-		return nil
-	}
-	assigner, ok := s.store.(mediaTagAssigner)
-	if !ok {
-		return nil
-	}
-	existing, err := assigner.Tags(ctx, false)
-	if err != nil {
-		return err
-	}
-	byName := make(map[string]store.TagID, len(existing))
-	for _, t := range existing {
-		byName[strings.ToLower(strings.TrimSpace(t.Name))] = t.ID
-	}
-	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
-	now := time.Now().UTC()
-	for _, name := range tags {
-		key := strings.ToLower(name)
-		tagID, ok := byName[key]
-		if !ok {
-			created, cErr := assigner.CreateTag(ctx, name, "", now)
-			if cErr != nil {
-				if refreshed, rErr := assigner.Tags(ctx, false); rErr == nil {
-					for _, rt := range refreshed {
-						byName[strings.ToLower(strings.TrimSpace(rt.Name))] = rt.ID
-					}
-					tagID, ok = byName[key]
-				}
-				if !ok {
-					return cErr
-				}
-			} else {
-				tagID = created.ID
-				byName[key] = tagID
-			}
-		}
-		if _, aErr := assigner.AssignTag(ctx, tagID, store.TagTargetMedia, string(mediaID), filter); aErr != nil {
-			return aErr
-		}
-	}
-	return nil
 }
 
 func (s *Service) persistCustomExternalIDs(ctx context.Context, mediaID store.MediaID, externalIDs map[string]string) {

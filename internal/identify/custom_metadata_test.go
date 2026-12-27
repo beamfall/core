@@ -850,7 +850,7 @@ func TestCustomMetadataPrunesScraperLinksAndAppliesTagsPreservingUserTags(t *tes
 		fetchDoc: identify.ExternalMetadataDocument{
 			ExternalID: "tag-1",
 			Title:      "Tags Film Resolved",
-			Tags:       []string{"Sci-Fi", "Indie"},
+			Tags:       []string{"Sci-Fi", "Indie", "favorite-keep"},
 		},
 	}
 	svc := identify.NewService(&recordingEngine{}, nil, st)
@@ -890,6 +890,53 @@ func TestCustomMetadataPrunesScraperLinksAndAppliesTagsPreservingUserTags(t *tes
 			t.Fatalf("TagAssignments = %v, missing %q", gotTags, want)
 		}
 	}
+	custom.fetchDoc.Tags = []string{"indie", "new-provider-tag"}
+	if err := svc.Refresh(ctx, media.ID); err != nil {
+		t.Fatal(err)
+	}
+	assigned, err = st.TagAssignments(ctx, store.TagTargetMedia, string(media.ID), filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assigned.Tags) != 3 {
+		t.Fatalf("replacement assignments = %+v", assigned.Tags)
+	}
+	var retained store.TagID
+	for _, tag := range assigned.Tags {
+		if tag.Name == "Indie" {
+			retained = tag.ID
+		}
+		if tag.Name == "Sci-Fi" {
+			t.Fatal("stale provider assignment survived refresh")
+		}
+	}
+	if retained == "" {
+		t.Fatal("case-insensitive match failed")
+	}
+	// A manual re-assignment of the same tag is a new link.
+	if _, err := st.UnassignTag(ctx, retained, store.TagTargetMedia, string(media.ID), filter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AssignTag(ctx, retained, store.TagTargetMedia, string(media.ID), filter); err != nil {
+		t.Fatal(err)
+	}
+	custom.fetchDoc.Tags = nil
+	if err := svc.Refresh(ctx, media.ID); err != nil {
+		t.Fatal(err)
+	}
+	assigned, err = st.TagAssignments(ctx, store.TagTargetMedia, string(media.ID), filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assigned.Tags) != 2 {
+		t.Fatalf("expected only user assignments, got %+v", assigned.Tags)
+	}
+	for _, tag := range assigned.Tags {
+		if tag.ID != userTag.ID && tag.ID != retained {
+			t.Fatalf("unwanted tag: %+v", tag)
+		}
+	}
+
 }
 
 type failingPruneEntityStore struct {
@@ -905,7 +952,7 @@ func (f *failingPruneEntityStore) PruneWrittenMediaRelations(ctx context.Context
 	return f.Store.PruneWrittenMediaRelations(ctx, mediaID, writerPrefix, keep, preserve)
 }
 
-func TestCustomMetadataFixMatchReplayRetriesPruneAndTags(t *testing.T) {
+func TestCustomMetadataFixMatchReplayRetriesPruneWithoutReapplyingTags(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
@@ -953,7 +1000,14 @@ func TestCustomMetadataFixMatchReplayRetriesPruneAndTags(t *testing.T) {
 	if _, err := svc.ApplyFixMatchRequestReceipt(ctx, req); err == nil {
 		t.Fatal("expected first ApplyFixMatchRequestReceipt to fail on prune")
 	}
-	// Unload/disable provider before replay: replay must still prune links and apply persisted audit.CustomTags.
+	// The tags committed before the prune failed. A replay must honor a subsequent user removal.
+	before, err := st.TagAssignments(ctx, store.TagTargetMedia, string(media.ID), filter)
+	if err != nil || len(before.Tags) != 1 || before.Tags[0].Name != "Neo-Noir" {
+		t.Fatalf("committed tags = %+v, %v", before, err)
+	}
+	if _, err := st.UnassignTag(ctx, before.Tags[0].ID, store.TagTargetMedia, string(media.ID), filter); err != nil {
+		t.Fatal(err)
+	}
 	delete(custom.providers, "wasm-tags")
 	svc.SetCustomMetadataSource(nil)
 	custom.fetchDoc.Tags = nil
@@ -976,7 +1030,7 @@ func TestCustomMetadataFixMatchReplayRetriesPruneAndTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(assigned.Tags) != 1 || assigned.Tags[0].Name != "Neo-Noir" {
-		t.Fatalf("TagAssignments = %+v, want [Neo-Noir] applied on replay", assigned.Tags)
+	if len(assigned.Tags) != 0 {
+		t.Fatalf("TagAssignments = %+v, want user removal preserved on replay", assigned.Tags)
 	}
 }
