@@ -686,6 +686,25 @@ def ticket_payload(feature, ticket_plan, server_full_id=None):
     }
 
 
+def ledger_key(record):
+    """Return one consistent native/legacy identity, "" for manual work, or None if unknown."""
+    if not isinstance(record, dict):
+        return None
+    external, body = record.get("externalKey"), record.get("body")
+    if external is not None and (not isinstance(external, str) or external != external.strip()):
+        return None
+    if not isinstance(body, str):
+        return external if body is None and external else None
+    keys = {external} if external else set()
+    for line in body.splitlines():
+        if line.startswith("Ledger key:"):
+            marker = line.removeprefix("Ledger key:").strip()
+            if not marker or line != f"Ledger key: {marker}":
+                return None
+            keys.add(marker)
+    return next(iter(keys), "") if len(keys) <= 1 else None
+
+
 class Tasks:
     """Thin corvint-tasks client; `run` is replaceable in tests."""
 
@@ -720,7 +739,6 @@ class Tasks:
 
     def tickets_with_key(self, key):
         """Find exact ledger markers and native keys, including closed tickets."""
-        marker = f"Ledger key: {key}"
         found = {}
         for flag in ("--text", "--key"):
             res = self.run([
@@ -734,30 +752,49 @@ class Tasks:
             if (res.get("page") or {}).get("truncated"):
                 raise RuntimeError(f"ticket search {key}: incomplete result")
             for item in res.get("items", []):
-                record = item.get("record") or {}
-                external = record.get("externalKey")
-                markers = {line for line in (record.get("body") or "").splitlines()
-                           if line.startswith("Ledger key: ")}
-                if marker not in markers and external != key:
+                identity = ledger_key(item.get("record"))
+                if identity is None:
+                    return None
+                if identity != key:
                     continue
-                if (external and external != key) or markers - {marker}:
-                    return None  # The marker and native key identify different work.
                 ticket_id = item["ticketId"]
                 found[ticket_id] = (ticket_id, item.get("status"), item.get("title"))
         return list(found.values())
 
-    def ticket_dependencies(self, ticket_id):
+    def _ticket_record(self, ticket_id):
         res = self.run(["ticket", "show", ticket_id])
-        items = res.get("items") or []
-        if res.get("outcome") != "OK" or len(items) != 1 or items[0].get("ticketId") != ticket_id:
+        if not isinstance(res, dict):
             return None
-        return (items[0].get("record") or {}).get("dependencies")
+        items = res.get("items")
+        if (
+            res.get("outcome") != "OK"
+            or not isinstance(items, list)
+            or len(items) != 1
+            or not isinstance(items[0], dict)
+        ):
+            return None
+        actual = items[0].get("ticketId")
+        # Duplicate warnings can identify a ticket by its short ID. A stored
+        # dependency always supplies a full ID and must match exactly.
+        if not isinstance(actual, str) or not FULL_TICKET_ID_RE.fullmatch(actual):
+            return None
+        if ticket_id not in (actual, short_id(actual)):
+            return None
+        record = items[0].get("record")
+        return record if isinstance(record, dict) else None
+
+    def ticket_dependencies(self, ticket_id):
+        record = self._ticket_record(ticket_id)
+        return None if record is None else record.get("dependencies")
+
+    def ticket_key(self, ticket_id):
+        return ledger_key(self._ticket_record(ticket_id))
 
     def is_intake_ticket(self, ticket_id):
-        res = self.run(["ticket", "show", ticket_id])
-        items = res.get("items") or [{}]
-        body = ((items[0].get("record") or {}).get("body")) or ""
-        return any(line.startswith("Ledger key: feature:") for line in body.splitlines())
+        record = self._ticket_record(ticket_id)
+        key = ledger_key(record)
+        # A native key alone is not sufficient to override duplicate detection.
+        return bool(key and key.startswith("feature:") and f"Ledger key: {key}" in (record.get("body") or "").splitlines())
 
     def create(self, request_id, payload, not_duplicate_of=()):
         args = ["ticket", "create", "--request-id", request_id, "--payload-stdin"]
@@ -781,13 +818,37 @@ class Tasks:
 
 
 def ensure_one_ticket(tasks, key, payload, log):
-    """Check the persisted dependency, including replays and races with ensure."""
+    """Check the stored surface links after lookup, native ensure or fallback create."""
     result = _resolve_ticket(tasks, key, payload, log)
+    prefix, _, target = key.rpartition(":")
+    if not result or target == SERVER_TARGET:
+        return result
+
+    stored = tasks.ticket_dependencies(result["fullTicketId"])
+    if not isinstance(stored, list):
+        log(f"HOLD {key}: cannot verify persisted dependencies")
+        return None
     required = payload.get("dependencies")
-    if result and required:
-        stored = tasks.ticket_dependencies(result["fullTicketId"])
-        if not isinstance(stored, list) or any(dep not in stored for dep in required):
+    if required:
+        if any(dep not in stored for dep in required):
             log(f"HOLD {key}: cannot verify the requested server dependency")
+            return None
+        return result
+
+    # A retry can drop --include server after the surface tickets were created.
+    # Only this feature's server link conflicts. Other prerequisites are valid.
+    server_key = f"{prefix}:{SERVER_TARGET}"
+    for dep in stored:
+        dep_id = dep.get("ticketId") if isinstance(dep, dict) else None
+        if not isinstance(dep_id, str) or not FULL_TICKET_ID_RE.fullmatch(dep_id):
+            log(f"HOLD {key}: cannot verify persisted dependency linkage")
+            return None
+        identity = tasks.ticket_key(dep_id)
+        if identity is None:
+            log(f"HOLD {key}: cannot verify persisted dependency {dep_id}")
+            return None
+        if identity == server_key:
+            log(f"HOLD {key}: persisted dependency {dep_id} still targets {server_key}")
             return None
     return result
 

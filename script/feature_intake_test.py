@@ -89,6 +89,9 @@ class FakeTasks:
     def ticket_dependencies(self, ticket_id):
         return self.dependencies.get(ticket_id, [])
 
+    def ticket_key(self, ticket_id):
+        return next((key for key, tid in self._by_key.items() if tid == ticket_id), None)
+
     def tickets_with_key(self, key):
         if key in self.existing:
             return self.existing[key]
@@ -361,18 +364,101 @@ class YamlAndCliTest(unittest.TestCase):
                     self.assertFalse(tasks.ensures)
         self.assertEqual(fi.parse_registry_meta(REGISTRY.replace("\n", "\r\n")), fi.parse_registry_meta(REGISTRY))
 
-    def test_partial_retry_with_new_server_dependency_held(self):
+    def test_interrupted_intake_requires_matching_server_links(self):
         args = ["--id", "demo", "--area", "photo-backup", "--summary", "Demo.", "--apply", "--json"]
-        for supports in (True, False):
-            tasks = FakeTasks(supports_ensure=supports)
-            with mock.patch.object(fi, "publish_entry", side_effect=InterruptedError):
-                with self.assertRaises(InterruptedError):
-                    self.run_cli(args, tasks)
-            code, out, err = self.run_cli(args + ["--include", "server"], tasks)
-            self.assertEqual(code, 1, err)
-            self.assertTrue(json.loads(out)["held"])
-            self.assertEqual(self.reg.read_text(), REGISTRY)
-            self.mock_sync.assert_not_called()
+        server = ["--include", "server"]
+        for native in (True, False):
+            # Native ensure may find a ticket after the initial search missed it.
+            # The fallback finds the old body marker in the search itself.
+            for first, retry in ((server, []), ([], server), ([], []), (server, server)):
+                with self.subTest(native=native, first=first, retry=retry):
+                    self.reg.write_text(REGISTRY)
+                    self.mock_sync.reset_mock()
+                    tasks = FakeTasks(supports_ensure=native)
+                    with mock.patch.object(fi, "publish_entry", side_effect=InterruptedError):
+                        with self.assertRaises(InterruptedError):
+                            self.run_cli(args + first, tasks)
+                    code, out, err = self.run_cli(args + retry, tasks)
+                    data = json.loads(out)
+                    if first != retry:
+                        self.assertEqual(code, 1, err)
+                        self.assertEqual(data["held"], ["feature:demo:iphone", "feature:demo:androidmobile"])
+                        self.assertEqual(self.reg.read_text(), REGISTRY)
+                        self.mock_sync.assert_not_called()
+                    else:
+                        self.assertEqual(code, 0, err)
+                        self.assertEqual([t["status"] for t in data["tickets"]], ["reused"] * (3 if retry else 2))
+                        self.assertIn("  - id: demo\n", self.reg.read_text())
+                        self.mock_sync.assert_called_once()
+
+    def test_duplicate_override_requires_consistent_intake_marker(self):
+        tasks = fi.Tasks(self.tmp.name)
+        key = "feature:demo:server"
+        marker = f"Ledger key: {key}"
+        for record, allow in (
+            ({"body": marker}, True),
+            ({"externalKey": key, "body": "Manual ticket"}, False),
+            ({"externalKey": "feature:other:server", "body": marker}, False),
+        ):
+            response = {"outcome": "OK", "items": [{"ticketId": "ticket:core:main:CORE-9001", "record": record}]}
+            with self.subTest(record=record), mock.patch.object(tasks, "run", return_value=response):
+                self.assertEqual(tasks.is_intake_ticket("CORE-9001"), allow)
+                self.assertFalse(tasks.is_intake_ticket("CORE-9002"))
+
+    def test_surface_retry_validates_persisted_dependency_identity(self):
+        key = "feature:demo:iphone"
+        surface = "ticket:core:main:CORE-9002"
+        dep = "ticket:core:main:CORE-9001"
+        manual = "ticket:core:main:CORE-9003"
+        payload = {"title": "Demo (iPhone)", "dependencies": []}
+        tasks = fi.Tasks(self.tmp.name)
+
+        def shown(tid, record):
+            return {"outcome": "OK", "items": [{"ticketId": tid, "record": record}]}
+
+        def resolve(dependencies, response):
+            records = {
+                surface: shown(surface, {"dependencies": dependencies}),
+                dep: response,
+                manual: shown(manual, {"body": "Manual prerequisite."}),
+            }
+
+            def show(cmd):
+                self.assertEqual(cmd[:2], ["ticket", "show"])
+                return records[cmd[2]]
+
+            with mock.patch.object(tasks, "tickets_with_key", return_value=[(surface, "OPEN", payload["title"])]), \
+                 mock.patch.object(tasks, "run", side_effect=show):
+                logs = []
+                result = fi.ensure_one_ticket(tasks, key, payload, logs.append)
+                if not result:
+                    self.assertTrue(logs[0].startswith(f"HOLD {key}:"), logs)
+                return result
+
+        for bad in (None, ["bad"], [{}], [{"ticketId": ""}], [{"ticketId": f" {dep} "}]):
+            with self.subTest(dependencies=bad):
+                self.assertIsNone(resolve(bad, None))
+
+        links = [{"ticketId": manual}, {"ticketId": dep}]
+        server = "feature:demo:server"
+        for bad in (
+            {"outcome": "ERROR"}, {"outcome": "OK", "items": []},
+            shown(manual, {"body": ""}), shown(dep, None), shown(dep, {}),
+            shown(dep, {"body": 123}), shown(dep, {"externalKey": ["bad"]}),
+            shown(dep, {"externalKey": " feature:other:server "}),
+            shown(dep, {"body": "Ledger key: "}),
+            shown(dep, {"externalKey": "feature:other:server", "body": "Ledger key: feature:third:server"}),
+            shown(dep, {"body": "Ledger key: feature:a:server\nLedger key: feature:b:server"}),
+            shown(dep, {"externalKey": server, "body": "Edited body"}),
+            shown(dep, {"body": f"Ledger key: {server}\nServer ticket."}),
+        ):
+            with self.subTest(response=bad):
+                self.assertIsNone(resolve(links, bad))
+
+        other = "feature:other:server"
+        for record in ({"body": "Manual prerequisite."}, {"externalKey": other, "body": f"Ledger key: {other}"}):
+            with self.subTest(unrelated=record):
+                self.assertTrue(resolve(links, shown(dep, record))["reused"])
 
     def test_dry_run_does_not_modify_registry_or_call_tasks(self):
         tasks = FakeTasks()
