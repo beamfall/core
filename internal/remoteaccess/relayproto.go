@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -72,6 +73,31 @@ func (s *relayQUICSession) Close() error { return s.conn.CloseWithError(0, "") }
 type relayQUICStream struct {
 	*quic.Stream
 	conn *quic.Conn
+
+	// quic-go forbids Close after CancelWrite. Serialize the normal FIN
+	// (including deferred cleanup) with cancellation, never with Write.
+	closeMu sync.Mutex
+	aborted bool
+}
+
+func (s *relayQUICStream) Close() error {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	if s.aborted {
+		return nil
+	}
+	return s.Stream.Close()
+}
+
+func (s *relayQUICStream) abort() {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	if s.aborted {
+		return
+	}
+	s.aborted = true
+	s.CancelRead(0)
+	s.CancelWrite(0)
 }
 
 func (s *relayQUICStream) LocalAddr() net.Addr  { return s.conn.LocalAddr() }
