@@ -122,6 +122,7 @@ const (
 	ReasonMissingVocabulary      ReasonCode = "missing-vocabulary"
 	ReasonUnsupportedAPIMajor    ReasonCode = "unsupported-api-major"
 	ReasonUnsupportedCapability  ReasonCode = "unknown-capability"
+	ReasonClientUpdateAvailable  ReasonCode = "client-update-available"
 )
 
 const (
@@ -259,7 +260,30 @@ func Evaluate(contract ClientContract, enrollment Enrollment, policy Policy) Res
 			ReasonCode: ReasonUnsupportedCapability,
 		}
 	}
+	if contract.Surface == string(SurfaceIOSViewer) && policy.hasViewerUpdate(contract.BuildID, enrollment) {
+		return Result{Decision: DecisionCompatible, ReasonCode: ReasonClientUpdateAvailable}
+	}
 	return Result{Decision: DecisionCompatible}
+}
+
+// hasViewerUpdate runs only after provenance and compatibility checks. A newer
+// release must be available to this enrollment, but need not be bound to it yet.
+// The caller's display version and operator development builds are not releases.
+func (p Policy) hasViewerUpdate(buildID string, enrollment Enrollment) bool {
+	current := p.Builds.match(buildID)
+	if len(current) != 1 || current[0].Dev {
+		return false
+	}
+	for _, candidate := range p.Builds.Builds {
+		if candidate.Surface != current[0].Surface || candidate.Sequence <= current[0].Sequence ||
+			candidate.Dev || p.RevokedBuilds[candidate.BuildID] || !buildEntitles(candidate, enrollment) {
+			continue
+		}
+		if validateFirstPartyBuild(candidate) == nil && len(p.Builds.match(candidate.BuildID)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // ContractHash returns a stable hash of the normalized contract and derived distribution.

@@ -487,3 +487,44 @@ func TestHandshakeRebindRequiresADistributionEntitledBuild(t *testing.T) {
 	assertUnknownBuild(t, compatHandshakeRecord(t, srv, storeOnly.contract(), device.authorize))
 	assertDeviceBuilds(t, srv, device.DeviceID, nil)
 }
+
+// feature:server-authoritative-compat@server
+func TestIOSViewerUpdateClearsAtUpgradeHandshake(t *testing.T) {
+	build := func(sequence int) nativeBuild {
+		b := shippedViewerBuild(sequence)
+		b.Surface = string(capabilities.SurfaceIOSViewer)
+		b.BuildID = fmt.Sprintf("ios-shipped-%d", sequence)
+		b.ArtifactHash = compatTestArtifactHash(b.BuildID)
+		return b
+	}
+	older, current := build(2), build(3)
+	linkNativeBuilds(t, nil, older, current)
+	srv, _ := newTestServerWithStore(t)
+	contract := older.contract()
+	device := enrollFirstPartyDevice(t, srv, capabilities.EnrollmentRoleViewer, &contract)
+	assertRecorded := func(response compatHandshakeResponse) {
+		t.Helper()
+		subject := "session:" + device.SessionID
+		record, err := srv.compat.registry.Resolve(subject, capabilities.ResolveKey{
+			Subject:         subject,
+			Distribution:    capabilities.DistributionDirect,
+			AuthFingerprint: compatAuthFingerprintFor(t, srv, device.authorize),
+			Generation:      srv.compat.snapshot().Generation,
+			DerivedSurface:  string(capabilities.SurfaceIOSViewer),
+		}, srv.compat.now())
+		if err != nil || record.DecisionID != response.DecisionID || string(record.Result.ReasonCode) != response.ReasonCode {
+			t.Fatalf("stored compatibility differs from the handshake: reason %q, err %v", record.Result.ReasonCode, err)
+		}
+	}
+	first := compatHandshakeRecord(t, srv, contract, device.authorize)
+	if first.Decision != string(capabilities.DecisionCompatible) || first.ReasonCode != string(capabilities.ReasonClientUpdateAvailable) || first.DecisionID == "" {
+		t.Fatalf("older release handshake = %+v", first)
+	}
+	assertRecorded(first)
+	next := compatHandshakeRecord(t, srv, current.contract(), device.authorize)
+	if next.Decision != string(capabilities.DecisionCompatible) || next.ReasonCode != "" || next.DecisionID == "" || next.DecisionID == first.DecisionID {
+		t.Fatalf("updated release handshake = %+v", next)
+	}
+	assertRecorded(next)
+	assertDeviceBuilds(t, srv, device.DeviceID, map[store.DeviceSurface]string{store.DeviceSurface(capabilities.SurfaceIOSViewer): current.BuildID})
+}

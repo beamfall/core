@@ -52,6 +52,7 @@ var (
 		"missing-vocabulary",
 		"unsupported-api-major",
 		"unknown-capability",
+		"client-update-available",
 	}
 	clientCompatMessageClasses = []string{
 		"compat-bootstrap",
@@ -435,8 +436,8 @@ func TestClientCompatPublishedArtifact(t *testing.T) {
 	root := repoRoot(t)
 	var artifact clientCompatArtifact
 	readCompatJSON(t, filepath.Join(root, "contracts/compat/v1/client-contract-revision-range.json"), &artifact)
-	if artifact.SchemaVersion != 1 || artifact.ContractVersion != "1.0.0" {
-		t.Fatalf("artifact version = %d/%q, want 1/1.0.0", artifact.SchemaVersion, artifact.ContractVersion)
+	if artifact.SchemaVersion != 1 || artifact.ContractVersion != "1.1.0" {
+		t.Fatalf("artifact version = %d/%q, want 1/1.1.0", artifact.SchemaVersion, artifact.ContractVersion)
 	}
 	assertStrings(t, "surface vocabulary", artifact.SurfaceVocabulary, clientCompatSurfaces)
 	assertStrings(t, "distribution vocabulary", artifact.DistributionVocabulary, []string{"direct", "appStore"})

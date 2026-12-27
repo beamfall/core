@@ -625,3 +625,68 @@ func TestRegistryRebindAuthOnlyMovesTheResolvedRecord(t *testing.T) {
 		}
 	})
 }
+
+func TestIOSViewerUpdateRequiresANewerEligibleRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*BuildRecord)
+		want   ReasonCode
+	}{
+		{"newer", func(*BuildRecord) {}, ReasonClientUpdateAvailable},
+		{"same", func(b *BuildRecord) { b.Sequence = testBuildSequence }, ""},
+		{"older", func(b *BuildRecord) { b.Sequence = testBuildSequence - 1 }, ""},
+		{"dev", func(b *BuildRecord) { b.Dev = true }, ""},
+		{"other surface", func(b *BuildRecord) { b.Surface = SurfaceAndroidViewer }, ""},
+		{"other distribution", func(b *BuildRecord) { b.Distributions = []Distribution{DistributionDirect} }, ""},
+		{"other role", func(b *BuildRecord) { b.Roles = []EnrollmentRole{EnrollmentRoleManager} }, ""},
+		{"malformed", func(b *BuildRecord) { b.ArtifactHash = "bad" }, ""},
+		{"revoked", func(b *BuildRecord) { b.BuildID = "revoked" }, ""},
+		{"ambiguous", func(b *BuildRecord) { b.BuildID = testBuildID(SurfaceAndroidViewer) }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := testPolicy()
+			contract := testContract(SurfaceIOSViewer)
+			contract.AppVersion = "9999.0.0"
+			release := policy.Builds.match(contract.BuildID)[0]
+			release.BuildID = "next-release"
+			release.ArtifactHash = testArtifactHash(release.BuildID)
+			release.Sequence++
+			tc.change(&release)
+			policy.Builds.Builds = append(policy.Builds.Builds, release)
+			got := Evaluate(contract, testEnrollment(DistributionAppStore), policy)
+			if got.Decision != DecisionCompatible || got.ReasonCode != tc.want {
+				t.Fatalf("got %+v, want compatible with reason %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIOSViewerUpdatePreservesStrongerDecisions(t *testing.T) {
+	policy := testPolicy()
+	contract := testContract(SurfaceIOSViewer)
+	enrollment := testEnrollment(DistributionDirect)
+	release := policy.Builds.match(contract.BuildID)[0]
+	release.BuildID = "next-release"
+	release.ArtifactHash = testArtifactHash(release.BuildID)
+	release.Sequence++
+	policy.Builds.Builds = append(policy.Builds.Builds, release)
+	degraded := contract
+	degraded.RequestedCapabilities = []string{"unavailable"}
+	if got := Evaluate(degraded, enrollment, policy); got.Decision != DecisionDegraded || got.ReasonCode != ReasonUnsupportedCapability {
+		t.Fatalf("degraded build got %+v", got)
+	}
+	devPolicy := policy
+	devPolicy.Builds = policy.Builds.Clone()
+	for i := range devPolicy.Builds.Builds {
+		if devPolicy.Builds.Builds[i].BuildID == contract.BuildID {
+			devPolicy.Builds.Builds[i].Dev = true
+		}
+	}
+	if got := Evaluate(contract, enrollment, devPolicy); got.Decision != DecisionCompatible || got.ReasonCode != "" {
+		t.Fatalf("developer build got %+v", got)
+	}
+	policy.Builds.MinimumSequence[SurfaceIOSViewer] = release.Sequence
+	if got := Evaluate(contract, enrollment, policy); got.Servable() || got.ReasonCode != ReasonUnknownBuild {
+		t.Fatalf("superseded build got %+v", got)
+	}
+}

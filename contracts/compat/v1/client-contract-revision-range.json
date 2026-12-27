@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "1.0.0",
+  "contractVersion": "1.1.0",
   "surfaceVocabulary": [
     "core-web-ui",
     "macos-manager",
@@ -56,7 +56,8 @@
     "missing-rendering-stamp",
     "missing-vocabulary",
     "unsupported-api-major",
-    "unknown-capability"
+    "unknown-capability",
+    "client-update-available"
   ],
   "messageClassVocabulary": [
     "compat-bootstrap",
