@@ -20,6 +20,7 @@ import { expect, test } from "./lib/test";
 const TRACK: SyntheticTrack = {
   id: "media-visualizer-one",
   title: "Visualizer One",
+  poster: "/web/manifest-icon-192.png",
   frequency: 220,
   seconds: 20,
 };
@@ -57,11 +58,25 @@ test("an audio item plays with an Oscillux visual in the stage", async ({ page }
     .toBeGreaterThan(1);
 
   const canvas = page.locator("[data-visualizer-slot] canvas");
-  const mode = page.getByRole("combobox", { name: "Listening mode" });
-  await expect(mode).toHaveValue("artwork");
+  const modes = page.getByRole("group", { name: "Listening mode" });
+  await expect(modes.getByRole("button", { name: "Artwork" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await expect(canvas).toHaveCount(0);
-  await mode.selectOption("visualizer");
+  const metadata = page.locator(".bf-audio-stage .bf-audio-meta");
+  await expect(metadata).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const artworkBounds = await metadata.boundingBox();
+  await modes.getByRole("button", { name: "Ambient" }).click();
   await expect(canvas).toBeVisible();
+  expect(await metadata.boundingBox()).toEqual(artworkBounds);
+  await modes.getByRole("button", { name: "Artwork" }).click();
+  await expect(canvas).toHaveCount(0);
+  expect(await metadata.boundingBox()).toEqual(artworkBounds);
+  await modes.getByRole("button", { name: "Visualizer" }).click();
+  await expect(canvas).toBeVisible();
+  expect(await metadata.boundingBox()).toEqual(artworkBounds);
   // A new canvas already has a 300 x 150 backing store. Wait for fitCanvas
   // to size a displayed frame instead of capturing the empty startup state.
   await expect

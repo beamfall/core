@@ -1,6 +1,7 @@
 import { Ban, Pin, PinOff, X } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
+import { formatDuration } from "../lib/trackList";
 import type { PlayQueueItem } from "../lib/watchQueue";
 
 // Measure `row` relative to the `.bf-queue-drawer-tracklist` scroll content origin.
@@ -56,6 +57,7 @@ export const UpNextDrawer = memo(function UpNextDrawer({
   onClose: () => void;
 }) {
   const t = useT();
+  const listID = useId();
   const rows = useMemo(() => {
     const at = items.findIndex((item) => item.id === currentID);
     const nowItem = at >= 0 ? items[at] : undefined;
@@ -193,7 +195,11 @@ export const UpNextDrawer = memo(function UpNextDrawer({
           />
         )}
         <ol className="bf-queue-drawer-list">
-          {rows.map(({ item, state, number }) => {
+          {rows.map(({ item, state, number }, index) => {
+            const duration = Number.isFinite(item.durationSeconds)
+              ? formatDuration(item.durationSeconds)
+              : "";
+            const durationID = duration ? `${listID}-time-${index}` : undefined;
             const skipped = skippedIDs?.has(item.id) ?? false;
             const skipTitle = skipped ? t("stopSkipping") : t("alwaysSkip");
             const skipLabel = skipped
@@ -210,6 +216,8 @@ export const UpNextDrawer = memo(function UpNextDrawer({
                   type="button"
                   className="bf-queue-drawer-row"
                   data-state={state}
+                  aria-label={item.title}
+                  aria-describedby={durationID}
                   aria-current={state === "now" ? "true" : undefined}
                   disabled={state === "now"}
                   onClick={() => onPick(item)}
@@ -217,7 +225,14 @@ export const UpNextDrawer = memo(function UpNextDrawer({
                   <span className="bf-queue-drawer-num" aria-hidden="true">
                     {number}
                   </span>
-                  <span className="bf-queue-drawer-title">{item.title}</span>
+                  <span className="bf-queue-drawer-title" title={item.title}>
+                    {item.title}
+                  </span>
+                  {duration && (
+                    <span id={durationID} className="bf-queue-drawer-duration" dir="ltr">
+                      {duration}
+                    </span>
+                  )}
                 </button>
                 {onToggleSkip && (
                   <button

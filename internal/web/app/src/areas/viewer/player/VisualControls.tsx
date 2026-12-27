@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { memo } from "react";
+import { Segmented } from "@/components/ui/segmented";
 import { NativeSelect } from "@/components/ui/select";
 import { useT } from "@/lib/i18n";
 import {
@@ -12,6 +13,14 @@ import {
 } from "./visualizer/visualChoice";
 import { visualById } from "./visualizer/visuals";
 
+function listeningModes(t: ReturnType<typeof useT>) {
+  return [
+    { value: "artwork", label: t("listeningArtwork") },
+    { value: "ambient", label: t("listeningAmbient") },
+    { value: "visualizer", label: t("visualChoice") },
+  ];
+}
+
 export function ListeningModeSelect({ className }: { className: string }) {
   const t = useT();
   const choice = useVisualChoice();
@@ -22,9 +31,11 @@ export function ListeningModeSelect({ className }: { className: string }) {
       value={modeFor(choice)}
       onValueChange={setListeningMode}
     >
-      <option value="artwork">{t("listeningArtwork")}</option>
-      <option value="ambient">{t("listeningAmbient")}</option>
-      <option value="visualizer">{t("visualChoice")}</option>
+      {listeningModes(t).map(({ value, label }) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))}
     </NativeSelect>
   );
 }
@@ -36,10 +47,15 @@ export const VisualControls = memo(function VisualControls() {
   if (!canVisualize()) return null;
   const name = visualById(choice)?.name ?? visualById(shown ?? "")?.name;
   return (
-    <div role="group" aria-label={t("listeningMode")} className="bf-visual-controls">
-      <ListeningModeSelect className="bf-visual-mode" />
+    <div className="bf-visual-controls">
+      <Segmented
+        label={t("listeningMode")}
+        value={modeFor(choice)}
+        options={listeningModes(t)}
+        onChange={setListeningMode}
+      />
       {modeFor(choice) === "visualizer" && (
-        <>
+        <div className="bf-visual-stepper">
           <button
             type="button"
             onClick={() => stepVisual(-1)}
@@ -59,7 +75,7 @@ export const VisualControls = memo(function VisualControls() {
           >
             <ChevronRight aria-hidden="true" />
           </button>
-        </>
+        </div>
       )}
     </div>
   );

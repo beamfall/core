@@ -12,6 +12,8 @@ import type { Page, Route } from "@playwright/test";
 export interface SyntheticTrack {
   id: string;
   title: string;
+  /** Same-origin artwork for listening modes that require a cover. */
+  poster?: string;
   /** Tone pitch in Hz; distinct per track so a spec can tell them apart. */
   frequency: number;
   seconds: number;
@@ -156,8 +158,9 @@ export async function routeSyntheticAlbum(
     } | null;
     const track = byID.get(body?.variables?.id ?? "");
     if (!body?.query?.startsWith("query Media(") || !track) return route.fallback();
+    const artworkSlots = track.poster ? { poster: track.poster } : {};
     await route.fulfill({
-      json: { data: { media: { id: track.id, title: track.title, artworkSlots: {}, credits } } },
+      json: { data: { media: { id: track.id, title: track.title, artworkSlots, credits } } },
     });
   });
 

@@ -286,6 +286,36 @@ describe("UpNextDrawer", () => {
     }
   });
 
+  it("shows each playlist length on its track, including after reordering, and omits missing times", () => {
+    const tracks = [
+      { id: "1", title: "One", durationSeconds: 203 },
+      { id: "2", title: "Two", durationSeconds: 0 },
+      { id: "3", title: "Three", durationSeconds: 3723 },
+      { id: "4", title: "Four" },
+    ];
+    const pick = vi.fn();
+    render(
+      <I18nProvider initialLocale="en">
+        <UpNextDrawer
+          items={tracks}
+          upcoming={[tracks[2]!, tracks[3]!, tracks[1]!]}
+          currentID="1"
+          onPick={pick}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    const current = screen.getByRole("button", { name: "One" });
+    expect(current).toHaveAccessibleDescription("3:23");
+    expect(current).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: "Three" })).toHaveAccessibleDescription("1:02:03");
+    expect(screen.getByRole("button", { name: "Two" })).not.toHaveAccessibleDescription();
+    expect(screen.getByRole("button", { name: "Four" })).not.toHaveAccessibleDescription();
+    expect(screen.queryByText("0:00")).toBeNull();
+    fireEvent.click(screen.getByText("1:02:03"));
+    expect(pick).toHaveBeenCalledWith(tracks[2]);
+  });
+
   it("renders a pin toggle with aria-pressed and invokes onPinToggle", () => {
     const onPinToggle = vi.fn();
     const { rerender } = render(

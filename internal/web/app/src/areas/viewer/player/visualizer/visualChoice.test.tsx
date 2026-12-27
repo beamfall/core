@@ -1,4 +1,5 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 
@@ -302,7 +303,8 @@ describe("visualizer off and stepping (CORE-2814)", () => {
     expect(getVisualChoice()).toBe(VISUALS[2].id);
   });
 
-  it("changes modes and steps from the transport", () => {
+  it("offers all three modes directly and keeps the last visual through keyboard mode changes", async () => {
+    const user = userEvent.setup();
     vi.stubGlobal("WebGL2RenderingContext", class {});
     vi.stubGlobal("AudioContext", class {});
     vi.stubGlobal("ResizeObserver", class {});
@@ -311,15 +313,24 @@ describe("visualizer off and stepping (CORE-2814)", () => {
         <VisualControls />
       </I18nProvider>,
     );
-    const mode = screen.getByRole("combobox", { name: "Listening mode" });
+    const modes = screen.getByRole("group", { name: "Listening mode" });
+    const selected = (name: string) => screen.getByRole("button", { name, pressed: true });
+    expect(modes.contains(selected("Artwork"))).toBe(true);
     expect(screen.queryByRole("button", { name: "Next visual" })).toBeNull();
-    fireEvent.change(mode, { target: { value: "visualizer" } });
+    await user.click(screen.getByRole("button", { name: "Ambient" }));
+    expect(getVisualChoice()).toBe("cover-drift");
+    expect(document.activeElement).toBe(selected("Ambient"));
+    await user.keyboard("{Tab}{Enter}");
+    expect(document.activeElement).toBe(selected("Visualizer"));
     fireEvent.click(screen.getByRole("button", { name: "Next visual" }));
     expect(getVisualChoice()).toBe("ribbons");
     fireEvent.click(screen.getByRole("button", { name: "Previous visual" }));
     expect(getVisualChoice()).toBe("waveform");
-    fireEvent.change(mode, { target: { value: "artwork" } });
+    await user.click(screen.getByRole("button", { name: "Artwork" }));
     expect(getVisualChoice()).toBe("off");
+    expect(screen.queryByRole("button", { name: "Next visual" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Visualizer" }));
+    expect(getVisualChoice()).toBe("waveform");
   });
 
   it("renders no transport control where the browser cannot draw a visual", () => {
