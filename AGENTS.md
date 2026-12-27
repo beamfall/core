@@ -81,10 +81,13 @@ Check titles too, since older tickets may lack feature links. Use feature intake
 features and reuse the ticket for the same outcome.
 
 As scope changes and before handoff or completion, update the affected Corvint Tasks tickets
-with feature references, progress, blockers and verification evidence by surface. Keep the
-registry and Tasks feature view in sync when coverage changes. Verify both with a fresh
-read and report any stale links or unavailable sync. Distinguish previews, merged work and
-release evidence. A closed ticket alone cannot prove device support.
+with feature references, progress, blockers and verification evidence by surface. Distinguish
+previews, merged work and release evidence. A closed ticket alone cannot prove device support.
+
+When coverage changes, update the registry and pipe the validated, complete matrix export to
+`corvint-tasks feature sync --stdin` from Core. Check `corvint-tasks feature list --summary`
+and read back the affected features and ticket references. Report stale links or a failed
+refresh on the owning ticket. Ticket-only updates need no reimport.
 
 ## Corvint context
 
