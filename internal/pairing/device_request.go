@@ -93,6 +93,9 @@ type DeviceRequest struct {
 // ExpiresInSeconds is the lifetime left on the server's clock; a device whose
 // own clock is wrong counts down from it rather than from ExpiresAt.
 type DeviceRequestResponse struct {
+	// AutoApproved lets the client skip displaying a code until polling.
+	// The poll still checks eligibility before issuing credentials.
+	AutoApproved        bool   `json:"autoApproved,omitempty"`
 	Code                string `json:"code"`
 	RequestSecret       string `json:"requestSecret"`
 	ExpiresAt           string `json:"expiresAt"`
@@ -178,6 +181,7 @@ type deviceRequestEntry struct {
 	// lanAutoJoin marks an approval made by the LAN Viewer auto-join setting
 	// rather than by an admin; lanAutoJoinOrigin is the address it came from.
 	lanAutoJoin       bool
+	viewerWindow      *store.LANViewerWindow
 	lanAutoJoinOrigin string
 }
 
@@ -314,7 +318,8 @@ func (s *Service) RequestDevicePairing(ctx context.Context, req DeviceRequest) (
 		status:            DeviceRequestPending,
 	}
 	if role == store.DeviceRoleViewer && req.IsLAN && req.LANAutoJoinOrigin {
-		owner, ok, err := s.lanAutoJoinProfile(ctx)
+		entry.viewerWindow = s.store.LANViewerWindow(now)
+		owner, ok, err := s.lanAutoJoinProfile(ctx, entry.viewerWindow)
 		if err != nil {
 			return DeviceRequestResponse{}, err
 		}
@@ -447,6 +452,7 @@ func (s *Service) mintDeviceRequestCodeLocked() (string, error) {
 
 func deviceRequestResponse(entry *deviceRequestEntry, secret string, now time.Time) DeviceRequestResponse {
 	return DeviceRequestResponse{
+		AutoApproved:        entry.lanAutoJoin,
 		Code:                entry.code,
 		RequestSecret:       secret,
 		ExpiresAt:           entry.expiresAt.Format(time.RFC3339),
@@ -581,9 +587,9 @@ func (s *Service) enrollApprovedRequest(ctx context.Context, entry deviceRequest
 		if entry.approvedRole != store.DeviceRoleViewer || !req.IsLAN || !req.LANAutoJoinOrigin {
 			return EnrollResponse{}, errLANAutoJoinWithdrawn
 		}
-		if _, ok, err := s.lanAutoJoinProfile(ctx); err != nil {
+		if owner, ok, err := s.lanAutoJoinProfile(ctx, entry.viewerWindow); err != nil {
 			return EnrollResponse{}, err
-		} else if !ok {
+		} else if !ok || owner != entry.approvedProfile {
 			return EnrollResponse{}, errLANAutoJoinWithdrawn
 		}
 	}
@@ -917,12 +923,13 @@ func untrustedLabel(value string, maxRunes int) (string, error) {
 // one-tap admin Approve would choose by default. It does not apply while the
 // setting is off, while Viewer pairing codes are disabled, or when there is no
 // enabled owner Profile.
-func (s *Service) lanAutoJoinProfile(ctx context.Context) (store.ProfileID, bool, error) {
+func (s *Service) lanAutoJoinProfile(ctx context.Context, window *store.LANViewerWindow) (store.ProfileID, bool, error) {
 	cfg, err := s.store.ConsoleConfig(ctx)
 	if err != nil {
 		return "", false, err
 	}
-	if !cfg.LANViewerAutoJoin || cfg.ViewerPairingCodesDisabled {
+	if cfg.ViewerPairingCodesDisabled || (!cfg.LANViewerAutoJoin && window == nil) ||
+		(window != nil && window != s.store.LANViewerWindow(s.now())) {
 		return "", false, nil
 	}
 	owner, err := s.store.OwnerProfile(ctx)
@@ -946,6 +953,7 @@ func (e *deviceRequestEntry) withdrawLANAutoJoin() {
 	e.approvedRole = ""
 	e.approvedPlayerDisplayName = ""
 	e.lanAutoJoin = false
+	e.viewerWindow = nil
 	e.lanAutoJoinOrigin = ""
 }
 

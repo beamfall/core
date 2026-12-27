@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ControlRow, ErrorState, Fieldset } from "@/components/beamfall/workbench";
+import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { fetchConsoleConfig, setConsoleConfig } from "@/lib/graphql";
@@ -26,15 +27,29 @@ function ViewerAccessConfig() {
   const { data, failed, setData } = useAsync(fetchConsoleConfig);
   const [saveFailed, setSaveFailed] = useState(false);
 
+  const [saving, setSaving] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const until = Date.parse(data?.lanViewerSetupUntil ?? "");
+  const active = until > now;
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, until - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [active, until]);
+
   async function save(patch: {
     viewerPairingCodesDisabled?: boolean;
     lanViewerAutoJoin?: boolean;
+    lanViewerSetup?: boolean;
   }) {
+    setSaving(true);
     setSaveFailed(false);
     try {
       setData(await setConsoleConfig(patch));
     } catch {
       setSaveFailed(true);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -46,12 +61,16 @@ function ViewerAccessConfig() {
       collapsible
       defaultOpen={failed || saveFailed}
       status={
-        data
-          ? t("signInJoinStatus", {
-              codes: state(!data.viewerPairingCodesDisabled),
-              network: state(data.lanViewerAutoJoin ?? true),
+        active
+          ? t("viewerSetupStatus", {
+              time: new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
             })
-          : undefined
+          : data
+            ? t("signInJoinStatus", {
+                codes: state(!data.viewerPairingCodesDisabled),
+                network: state(data.lanViewerAutoJoin ?? false),
+              })
+            : undefined
       }
     >
       {failed ? (
@@ -66,20 +85,35 @@ function ViewerAccessConfig() {
               <Switch
                 aria-label={t("viewerPairingCodesAllowed")}
                 checked={data ? !data.viewerPairingCodesDisabled : false}
-                disabled={!data}
+                disabled={!data || saving || active}
                 onCheckedChange={(v) => void save({ viewerPairingCodesDisabled: !v })}
               />
             }
           />
+          {!data?.lanViewerAutoJoin && !data?.viewerPairingCodesDisabled && (
+            <ControlRow
+              label="viewerSetup"
+              help="viewerSetupHelp"
+              control={
+                <Button
+                  type="button"
+                  disabled={!data || saving}
+                  onClick={() => void save({ lanViewerSetup: !active })}
+                >
+                  {t(active ? "viewerSetupEnd" : "viewerSetupStart")}
+                </Button>
+              }
+            />
+          )}
           <ControlRow
             label="lanViewerAutoJoin"
             setting="console.config.lanViewerAutoJoin"
-            help="lanViewerAutoJoinHelp"
+            help={active ? undefined : "lanViewerAutoJoinHelp"}
             control={
               <Switch
                 aria-label={t("lanViewerAutoJoin")}
-                checked={data?.lanViewerAutoJoin ?? true}
-                disabled={!data}
+                checked={data?.lanViewerAutoJoin ?? false}
+                disabled={!data || saving || active}
                 onCheckedChange={(v) => void save({ lanViewerAutoJoin: v })}
               />
             }

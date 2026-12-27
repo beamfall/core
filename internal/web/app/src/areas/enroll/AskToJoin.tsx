@@ -107,7 +107,8 @@ export function useAskToJoin(): AskToJoin {
       const received = performance.now();
       const seconds =
         ticket.pollIntervalSeconds > 0 ? ticket.pollIntervalSeconds : DEFAULT_POLL_SECONDS;
-      setState({ phase: "waiting", code: ticket.code, renewing: false });
+      const showCode = () => setState({ phase: "waiting", code: ticket.code, renewing: false });
+      if (!ticket.autoApproved) showCode();
 
       const schedule = () => {
         // A regenerate is taking over: it starts the polling for the new code.
@@ -132,6 +133,7 @@ export function useAskToJoin(): AskToJoin {
           } else if (answer.status === "denied") {
             fail("denied");
           } else {
+            if (ticket.autoApproved) showCode();
             schedule();
           }
         } catch (err) {

@@ -52,7 +52,8 @@ type ConsoleConfigInfo struct {
 	// then connect as a Viewer. It never grants manager, never applies to
 	// relay or off-LAN requests, and is refused while Viewer pairing codes
 	// are disabled.
-	LANViewerAutoJoin bool `json:"lanViewerAutoJoin"`
+	LANViewerAutoJoin   bool   `json:"lanViewerAutoJoin"`
+	LANViewerSetupUntil string `json:"lanViewerSetupUntil"`
 	// EventsRetentionDays is the operator-owned events.db compaction window.
 	EventsRetentionDays int `json:"eventsRetentionDays"`
 	// DeviceExpiryDays is the idle pairing lifetime. Zero disables revocation.
@@ -242,6 +243,7 @@ func (h *Handler) consoleConfig(ctx context.Context, _ auth.Scope, _ request) (C
 		RemoteEnrollmentEnabled:    cfg.RemoteEnrollmentEnabled,
 		ViewerPairingCodesDisabled: cfg.ViewerPairingCodesDisabled,
 		LANViewerAutoJoin:          cfg.LANViewerAutoJoin,
+		LANViewerSetupUntil:        h.store.LANViewerSetupUntil(time.Now()),
 		EventsRetentionDays:        cfg.EventsRetentionDays,
 		DeviceExpiryDays:           cfg.DeviceExpiryDays,
 		SessionLifetimeDays:        cfg.SessionLifetimeDays,
@@ -424,6 +426,7 @@ func (h *Handler) setConsoleConfig(ctx context.Context, scope auth.Scope, req re
 		patch.StripPhotoMetadata = &enabled
 		has = true
 	}
+	start, setSetup := v.Bool("lanViewerSetup")
 	libraryIcon, setLibraryIcon := v.String("libraryIcon")
 	if err := v.Err(); err != nil {
 		return ConsoleConfigInfo{}, err
@@ -431,10 +434,22 @@ func (h *Handler) setConsoleConfig(ctx context.Context, scope auth.Scope, req re
 	if setLibraryIcon {
 		// A Library icon is its own audited write (CORE-1200): it never rides
 		// along with other settings, so one call cannot half-apply.
-		if has {
+		if has || setSetup {
 			return ConsoleConfigInfo{}, clientError("libraryIcon cannot be combined with other console config")
 		}
 		if err := h.setLibraryIcon(ctx, scope, trimmedVariable(req, "libraryID"), libraryIcon); err != nil {
+			return ConsoleConfigInfo{}, err
+		}
+		return h.consoleConfig(ctx, scope, req)
+	}
+	if setSetup {
+		if has {
+			return ConsoleConfigInfo{}, clientError("change local setup separately")
+		}
+		if err := h.store.SetLANViewerSetup(ctx, start, time.Now()); err != nil {
+			return ConsoleConfigInfo{}, err
+		}
+		if err := h.logActivity(ctx, scope, store.ActivityConfigUpdate, "console", "", ""); err != nil {
 			return ConsoleConfigInfo{}, err
 		}
 		return h.consoleConfig(ctx, scope, req)

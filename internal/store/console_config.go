@@ -501,8 +501,16 @@ func (s *Store) SetConsoleConfig(ctx context.Context, patch ConsoleConfigPatch, 
 			return ConsoleConfig{}, err
 		}
 	}
+	changesJoinPolicy := patch.LANViewerAutoJoin != nil || patch.ViewerPairingCodesDisabled != nil
+	if changesJoinPolicy {
+		s.viewerSetupMu.Lock()
+		defer s.viewerSetupMu.Unlock()
+	}
 	if err := s.setServerConfigValues(ctx, writes, now); err != nil {
 		return ConsoleConfig{}, err
+	}
+	if patch.LANViewerAutoJoin != nil || (patch.ViewerPairingCodesDisabled != nil && *patch.ViewerPairingCodesDisabled) {
+		s.viewerSetup = nil
 	}
 	cfg, err := s.ConsoleConfig(ctx)
 	if err != nil {
@@ -1280,4 +1288,47 @@ func (s *Store) SetPluginActivation(ctx context.Context, pluginID string, active
 			updated_at_ms = excluded.updated_at_ms`,
 		pluginID, boolInt(active), timeToMillis(now))
 	return err
+}
+
+// LANViewerWindow identifies one uninterrupted setup period. A fresh window
+// must never revive uncollected approvals from an earlier one.
+type LANViewerWindow struct{ until time.Time }
+
+func (s *Store) LANViewerWindow(now time.Time) *LANViewerWindow {
+	s.viewerSetupMu.Lock()
+	defer s.viewerSetupMu.Unlock()
+	w := s.viewerSetup
+	if w == nil || !now.Before(w.until) {
+		return nil
+	}
+	return w
+}
+
+func (s *Store) LANViewerSetupUntil(now time.Time) string {
+	if w := s.LANViewerWindow(now); w != nil {
+		return w.until.UTC().Format(time.RFC3339Nano)
+	}
+	return ""
+}
+
+func (s *Store) SetLANViewerSetup(ctx context.Context, start bool, now time.Time) error {
+	s.viewerSetupMu.Lock()
+	defer s.viewerSetupMu.Unlock()
+	if !start {
+		s.viewerSetup = nil
+		return nil
+	}
+	cfg, err := s.ConsoleConfig(ctx)
+	if err != nil {
+		return err
+	}
+	if cfg.LANViewerAutoJoin || cfg.ViewerPairingCodesDisabled {
+		return errors.New("local setup requires Viewer codes enabled and permanent auto-join disabled")
+	}
+	current := s.viewerSetup
+	if current != nil && now.Before(current.until) {
+		return nil
+	}
+	s.viewerSetup = &LANViewerWindow{until: now.Add(time.Hour)}
+	return nil
 }

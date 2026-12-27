@@ -181,3 +181,23 @@ describe("Viewer pairing-code switch", () => {
     expect(toggle).toBeChecked();
   });
 });
+
+it("opens and ends local setup without enabling permanent auto-join", async () => {
+  const user = userEvent.setup();
+  const closed = { ...savedConsole, lanViewerAutoJoin: false, lanViewerSetupUntil: "" };
+  vi.mocked(fetchConsoleConfig).mockResolvedValue(closed);
+  vi.mocked(setConsoleConfig)
+    .mockResolvedValueOnce({
+      ...closed,
+      lanViewerSetupUntil: new Date(Date.now() + 3600000).toISOString(),
+    })
+    .mockResolvedValueOnce(closed);
+  renderRules();
+  await user.click(screen.getByRole("heading", { name: "How new devices join" }));
+  await user.click(await screen.findByRole("button", { name: "Allow for 1 hour" }));
+  expect(setConsoleConfig).toHaveBeenCalledWith({ lanViewerSetup: true });
+  expect(await screen.findByText(/Local setup until/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "End setup" }));
+  expect(setConsoleConfig).toHaveBeenLastCalledWith({ lanViewerSetup: false });
+  expect(await screen.findByRole("button", { name: "Allow for 1 hour" })).toBeEnabled();
+});

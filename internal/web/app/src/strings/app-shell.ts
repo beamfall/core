@@ -23,9 +23,9 @@ export const appShellStrings = {
     webBrowser: "Web Browser",
     connect: "Connect",
     // CORE-2070: ask to join without a pairing code.
-    askToJoin: "Ask to join",
+    askToJoin: "Join this server",
     askToJoinHint:
-      "No code? Ask, and the server's owner can let this browser in from server settings.",
+      "During local setup, you can join without a code. Otherwise, the server owner may need to approve this browser.",
     askToJoinCodeLabel: "Your code",
     askToJoinApproveInConsole: "On the server, open Server and approve this code.",
     askToJoinWaiting: "Waiting for approval…",
@@ -101,9 +101,9 @@ export const appShellStrings = {
     deviceName: "Nom de l’appareil",
     webBrowser: "Navigateur Web",
     connect: "Connecter",
-    askToJoin: "Demander à rejoindre",
+    askToJoin: "Rejoindre ce serveur",
     askToJoinHint:
-      "Pas de code ? Faites une demande : le propriétaire du serveur peut autoriser ce navigateur depuis les réglages du serveur.",
+      "Pendant la configuration locale, aucun code n’est requis. Sinon, le propriétaire peut devoir approuver ce navigateur.",
     askToJoinCodeLabel: "Votre code",
     askToJoinApproveInConsole: "Sur le serveur, ouvrez Serveur et approuvez ce code.",
     askToJoinWaiting: "En attente d’approbation…",
@@ -181,9 +181,9 @@ export const appShellStrings = {
     deviceName: "Gerätename",
     webBrowser: "Webbrowser",
     connect: "Verbinden",
-    askToJoin: "Beitritt anfragen",
+    askToJoin: "Diesem Server beitreten",
     askToJoinHint:
-      "Kein Code? Frag an, dann kann der Eigentümer des Servers diesen Browser in den Servereinstellungen zulassen.",
+      "Während der lokalen Einrichtung brauchst du keinen Code. Sonst muss der Eigentümer diesen Browser eventuell zulassen.",
     askToJoinCodeLabel: "Dein Code",
     askToJoinApproveInConsole:
       "Öffne auf dem Server den Bereich „Server“ und bestätige diesen Code.",
@@ -263,9 +263,9 @@ export const appShellStrings = {
     deviceName: "Nombre del dispositivo",
     webBrowser: "Navegador web",
     connect: "Conectar",
-    askToJoin: "Pedir acceso",
+    askToJoin: "Unirse a este servidor",
     askToJoinHint:
-      "¿No tienes código? Pide acceso y el propietario del servidor puede admitir este navegador desde los ajustes del servidor.",
+      "Durante la configuración local puedes unirte sin código. En otros casos, el propietario puede tener que aprobar este navegador.",
     askToJoinCodeLabel: "Tu código",
     askToJoinApproveInConsole: "En el servidor, abre Servidor y aprueba este código.",
     askToJoinWaiting: "Esperando aprobación…",
@@ -343,9 +343,9 @@ export const appShellStrings = {
     deviceName: "Nome do dispositivo",
     webBrowser: "Navegador Web",
     connect: "Conectar",
-    askToJoin: "Pedir acesso",
+    askToJoin: "Entrar neste servidor",
     askToJoinHint:
-      "Sem código? Peça acesso e o proprietário do servidor pode liberar este navegador pelas configurações do servidor.",
+      "Durante a configuração local, você pode entrar sem código. Caso contrário, o proprietário pode precisar aprovar este navegador.",
     askToJoinCodeLabel: "Seu código",
     askToJoinApproveInConsole: "No servidor, abra Servidor e aprove este código.",
     askToJoinWaiting: "Aguardando aprovação…",
