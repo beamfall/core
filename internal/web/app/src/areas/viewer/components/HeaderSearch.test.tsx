@@ -83,6 +83,10 @@ describe("HeaderSearch", () => {
     other.focus();
     fireEvent.keyDown(other, { key: "/" });
     expect(other).toHaveFocus();
+    fireEvent.compositionStart(other);
+    expect(fireEvent.keyDown(other, { key: "k", ctrlKey: true, isComposing: true })).toBe(true);
+    expect(other).toHaveFocus();
+    fireEvent.compositionEnd(other);
     fireEvent.keyDown(other, { key: "k", ctrlKey: true });
     expect(field).toHaveFocus();
     field.blur();
@@ -106,6 +110,26 @@ describe("HeaderSearch", () => {
     expect(within(groups[0]).getAllByRole("gridcell")).toHaveLength(2);
     expect(within(groups[1]).getAllByRole("gridcell")).toHaveLength(1);
     expect(screen.getByRole("status")).toHaveTextContent("2 results for “s”");
+  });
+
+  it("keeps ArrowRight on a result without a Play cell (CORE-1229)", async () => {
+    vi.mocked(searchResult).mockResolvedValue({
+      mode: "keyword",
+      items: [ITEMS[1], { ...ITEMS[1], id: "e2", title: "Stars" }],
+      restrictedResultsPresent: false,
+    });
+    const user = userEvent.setup();
+    renderSearch();
+    const field = screen.getByRole("combobox", { name: "Search" });
+    await user.type(field, "s");
+    await screen.findByRole("grid");
+    await user.keyboard("{ArrowDown}");
+    const first = screen.getByText("Space").closest("[role=gridcell]");
+    expect(first).toHaveAttribute("id", field.getAttribute("aria-activedescendant"));
+    await user.keyboard("{ArrowRight}");
+    expect(first).toHaveAttribute("id", field.getAttribute("aria-activedescendant"));
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(screen.getByTestId("where")).toHaveTextContent("/entity/e2");
   });
 
   it("opens the picked row on Enter and plays it from the Play control", async () => {
@@ -164,6 +188,37 @@ describe("HeaderSearch", () => {
     renderSearch();
     await user.type(screen.getByRole("combobox", { name: "Search" }), "big buck{Enter}");
     expect(screen.getByTestId("where")).toHaveTextContent("/search?q=big%20buck");
+  });
+
+  it("keeps Enter available for confirming composed text before opening search", async () => {
+    const user = userEvent.setup();
+    renderSearch();
+    const field = screen.getByRole("combobox", { name: "Search" });
+    await user.type(field, "海");
+    fireEvent.compositionStart(field);
+    fireEvent.compositionUpdate(field, { data: "きし" });
+    expect(fireEvent.keyDown(field, { key: "Escape", isComposing: true })).toBe(true);
+    expect(field).toHaveValue("海");
+    expect(fireEvent.keyDown(field, { key: "Enter", isComposing: true })).toBe(true);
+    expect(screen.getByTestId("where").textContent).toBe("/");
+    fireEvent.compositionEnd(field, { data: "岸" });
+    fireEvent.change(field, { target: { value: "海岸" } });
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("where").textContent).toBe("/search?q=" + encodeURIComponent("海岸"));
+  });
+
+  it("does not accept a highlighted suggestion while composing", async () => {
+    const user = userEvent.setup();
+    renderSearch();
+    const field = screen.getByRole("combobox", { name: "Search" });
+    await user.type(field, "s");
+    await screen.findByRole("grid");
+    await user.keyboard("{ArrowDown}");
+    expect(field).toHaveAttribute("aria-activedescendant");
+    fireEvent.compositionStart(field);
+    expect(fireEvent.keyDown(field, { key: "Enter", isComposing: true })).toBe(true);
+    expect(screen.getByTestId("where").textContent).toBe("/");
+    fireEvent.compositionEnd(field);
   });
 
   it("names the query when nothing matches", async () => {

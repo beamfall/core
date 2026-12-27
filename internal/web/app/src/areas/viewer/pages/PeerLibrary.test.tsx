@@ -1,8 +1,8 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import * as directory from "@/lib/circleDirectory";
 import * as manage from "@/lib/graphql/manage";
@@ -357,6 +357,71 @@ it("uses a peer-only plugin's layout and keeps every pivot scoped to that librar
   expect(await screen.findByRole("link", { name: "Classic" })).toBeVisible();
   for (const [url] of read.mock.calls)
     expect(url).toMatch(/^\/circles\/catalog\?library=special&index=/);
+});
+
+it("keeps the current shared view, query and history when its pressed chip is activated", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal("fetch", async (url: string) =>
+    Response.json({
+      index: new URL(url, "http://localhost").searchParams.get("index"),
+      library: "films",
+      plugin: "filmtv",
+      cards: [],
+      more: false,
+      total: 1,
+      items: [{ libraryID: "films", id: "movie", title: "A Movie", mediaClass: "video" }],
+    }),
+  );
+  function History() {
+    const { key, search } = useLocation();
+    const navigate = useNavigate();
+    return (
+      <>
+        <output data-testid="address">
+          {key}
+          {search}
+        </output>
+        <button type="button" onClick={() => navigate(-1)}>
+          Back
+        </button>
+      </>
+    );
+  }
+  const params = "?view=media&q=Movie&watch=unwatched&sort=year";
+  render(
+    <I18nProvider initialLocale="en">
+      <MemoryRouter initialEntries={["/shared/Production/films/all" + params]}>
+        <Routes>
+          <Route path="/shared/:source/:library/:pivot?" element={<SharedLibraryPage />} />
+        </Routes>
+        <History />
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+  expect(await screen.findByRole("link", { name: /A Movie/ })).toBeVisible();
+  const views = screen.getByRole("group", { name: "Browse by" });
+  const selected = within(views).getByRole("button", { pressed: true });
+  const address = screen.getByTestId("address");
+  const initial = address.textContent;
+  expect(initial).toContain(params);
+  await user.click(selected);
+  expect(address.textContent).toBe(initial);
+  await user.keyboard("{Enter}");
+  expect(address.textContent).toBe(initial);
+  await user.click(within(views).getByRole("button", { name: "Shows" }));
+  expect(address.textContent).not.toBe(initial);
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(address.textContent).toBe(initial);
+  const field = screen.getByRole("searchbox");
+  expect(field).toHaveValue("Movie");
+  await user.type(field, "s");
+  await user.click(
+    within(screen.getByRole("group", { name: "Browse by" })).getByRole("button", { pressed: true }),
+  );
+  expect(screen.getByRole("searchbox")).toHaveValue("Movies");
+  expect(address).toHaveTextContent("q=Movies");
+  expect(address).toHaveTextContent("sort=year");
+  expect(address).toHaveTextContent("watch=unwatched");
 });
 
 it("opens the media grid for a films-only library without overriding an explicit Shows view", async () => {

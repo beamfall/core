@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+import { type ReactNode, Suspense, use } from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchClientPrefs, fetchSemanticCapability, searchResult } from "@/lib/graphql";
 import type { HomeMediaView } from "@/lib/graphql/types";
@@ -94,6 +94,84 @@ describe("SearchPage mode exposure", () => {
     expect(searchResult).toHaveBeenLastCalledWith("hello", "keyword", expect.any(AbortSignal));
     expect(screen.getByRole("heading", { name: "Search results" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("1 result for “hello”");
+  });
+
+  it("keeps every letter while the route is pending and leaves search in one Back", async () => {
+    const user = userEvent.setup();
+    // Hold URL changes open while more keystrokes reach the same input.
+    const pending = vi.fn();
+    let release = () => {};
+    let slow = true;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    function SlowRoute() {
+      const { pathname, search } = useLocation();
+      const navigate = useNavigate();
+      const query = new URLSearchParams(search).get("q");
+      if (slow && query && query !== "me") {
+        pending(query);
+        use(ready);
+      }
+      return (
+        <>
+          <output data-testid="url">
+            {pathname}
+            {search}
+          </output>
+          <button type="button" onClick={() => navigate(-1)}>
+            Back
+          </button>
+          <button type="button" onClick={() => navigate(1)}>
+            Forward
+          </button>
+        </>
+      );
+    }
+
+    const initial = "/search?mode=listen&q=me&shared=old";
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/home", initial]}>
+          <Suspense>
+            <SearchPage />
+            <SlowRoute />
+          </Suspense>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    const field = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search" });
+    async function type(text: string) {
+      for (const letter of text) {
+        await act(async () => {
+          fireEvent.input(field, { target: { value: field.value + letter } });
+        });
+      }
+    }
+    const url = screen.getByTestId("url");
+    expect(field).toHaveValue("me");
+    field.focus();
+    await type("a");
+    expect(pending).toHaveBeenCalledWith("mea");
+    expect(url.textContent).toBe(initial);
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue("mea");
+    await type("dow");
+    expect(field).toHaveValue("meadow");
+    expect(url.textContent).toBe(initial);
+    await act(async () => {
+      slow = false;
+      release();
+      await ready;
+    });
+    await waitFor(() => expect(url.textContent).toBe("/search?mode=listen&q=meadow"));
+    expect(field).toHaveValue("meadow");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(url.textContent).toBe("/home");
+    expect(field).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Forward" }));
+    expect(field).toHaveValue("meadow");
   });
 
   it("runs the search named in the URL and clears it", async () => {

@@ -726,7 +726,10 @@ function Collection({
     kinds,
     allLabel,
     legacyKind ?? requested ?? (query || id ? "media" : null),
-    (view) => setParams({ ...(filter ? { source: filter } : {}), view }),
+    (next) => {
+      if (next === chosenView?.id) return;
+      setParams({ ...(filter ? { source: filter } : {}), view: next });
+    },
   );
   const view = tab === "all" ? chosenView?.id : undefined;
   const shelf =

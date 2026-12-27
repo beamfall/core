@@ -236,7 +236,7 @@ function isEditable(target: EventTarget | null): boolean {
 export function useSearchShortcut(field: RefObject<HTMLInputElement | null>): void {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.altKey) return;
+      if (event.defaultPrevented || event.isComposing || event.altKey) return;
       const command = event.metaKey || event.ctrlKey;
       const palette = command && !event.shiftKey && event.key.toLowerCase() === "k";
       const slash = !command && event.key === "/" && !isEditable(event.target);

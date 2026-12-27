@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useSearchParams } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import {
@@ -49,6 +48,7 @@ import {
   searchRowDetail,
 } from "../lib/searchRows";
 import { useLiveSearch, useSearchShortcut } from "../lib/useLiveSearch";
+import { useOptimisticSearchParams } from "../lib/useRequestedSearchParams";
 import { playQueueOf } from "../lib/watchQueue";
 import { SharedResults, usePeerSearch } from "./SharedLibraryPage";
 
@@ -81,7 +81,8 @@ export function SearchPage() {
     setMode: setLensMode,
   } = useExperienceLens();
   const modeLabel = useExperienceModeLabel();
-  const [params, setParams] = useSearchParams();
+  // A route can still be rendering the previous query when another key arrives.
+  const { requestedParams: params, requestParams } = useOptimisticSearchParams();
   const query = params.get("q") ?? "";
   const [mode, setMode] = useState<SearchMode>("keyword");
   const [caps, setCaps] = useState<SemanticCapabilityInfo[]>([]);
@@ -127,7 +128,7 @@ export function SearchPage() {
     nextParams.delete("shared");
     if (next) nextParams.set("q", next);
     else nextParams.delete("q");
-    setParams(nextParams, { replace: true });
+    requestParams(nextParams);
   }
 
   function clear() {
