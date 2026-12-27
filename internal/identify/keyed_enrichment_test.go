@@ -125,7 +125,7 @@ func keyedEnricher(endpoint, id, kind, key, lookup string, rank int, artworkMap,
 // request at all.
 func TestKeyedEnrichmentFillsSlotsInPrecedence(t *testing.T) {
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	art := artwork.NewService(st, nil, dataDir)
 	provider := newKeyedProvider(t)
@@ -273,7 +273,7 @@ func TestKeyedEnrichmentFillsSlotsInPrecedence(t *testing.T) {
 // run again once the key is fixed, and the job itself succeeds.
 func TestKeyedEnrichmentStopsOnRejectedKey(t *testing.T) {
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	art := artwork.NewService(st, nil, dataDir)
 	requests := 0

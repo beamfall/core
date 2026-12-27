@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"slices"
 	"strings"
@@ -109,17 +108,28 @@ func TestRenderReportsRefusedOptions(t *testing.T) {
 	}
 }
 
+type cancelOnFrame struct{ cancel context.CancelFunc }
+
+func (w cancelOnFrame) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		w.cancel()
+	}
+	return len(p), nil
+}
+
 func TestRenderStopsWhenTheContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan error, 1)
 	go func() {
 		// An endless sink: only the cancel can stop this render.
-		done <- Render(ctx, bytes.NewReader(track(600)), io.Discard, Options{Width: 320, Height: 240, FPS: 30, Tempo: 1})
+		done <- Render(ctx, bytes.NewReader(track(600)), cancelOnFrame{cancel}, Options{Width: 320, Height: 240, FPS: 30, Tempo: 1})
 	}()
-	time.Sleep(200 * time.Millisecond)
-	cancel()
 	select {
 	case err := <-done:
+		if ctx.Err() != context.Canceled {
+			t.Fatal("render ended before the first frame triggered cancellation")
+		}
 		if err != nil {
 			t.Fatalf("Render = %v, want nil after cancel", err)
 		}
