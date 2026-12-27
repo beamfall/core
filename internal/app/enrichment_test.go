@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 const enrichmentKind = store.EmbeddingKind("fixture-embedding")
@@ -106,7 +107,7 @@ func enrichSeedMedia(t *testing.T, st *store.Store, libraryID, path, title, summ
 
 func enrichOpenSeed(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir(), store.Options{SeedProfile: store.SeedProfileConformance})
+	st, err := store.Open(context.Background(), storetest.MigratedDataDir(t), store.Options{SeedProfile: store.SeedProfileConformance})
 	if err != nil {
 		t.Fatal(err)
 	}
