@@ -118,6 +118,12 @@ export function hasBrowseFilters(state: LibraryBrowseState): boolean {
   return !!browseQuery(state.query) || hasFilters(state);
 }
 
+type EmptyBrowseResult = {
+  state: LibraryBrowseState;
+  source?: string;
+  clearPersonal?: () => void;
+};
+
 // The browse toolbar of a Library (CORE-1190, one row since CORE-2568): the
 // title search, the view switcher, a Filters button that opens the filters in
 // a popover (a bottom sheet on a phone), one Sort menu for the field and the
@@ -140,7 +146,7 @@ export function LibraryBrowseToolbar({
 }: {
   state: LibraryBrowseState;
   /** Applied state for an empty result. The controls can already show a newer request. */
-  emptyState?: LibraryBrowseState;
+  emptyState?: EmptyBrowseResult;
   facets: LibraryItemsFacets;
   audioOnly: boolean | null;
   onUpdate: (patch: Partial<LibraryBrowseState>) => void;
@@ -377,12 +383,15 @@ export function LibraryBrowseToolbar({
       )}
       {emptyState && (
         <LibraryBrowseEmpty
-          state={emptyState}
+          result={emptyState}
           onClearSearch={() => {
             searchInput.current?.focus();
             onUpdate({ query: "" });
           }}
-          onClearFilters={() => removeFilters(CLEARED_FILTER_FIELDS)}
+          onClearFilters={() => {
+            emptyState.clearPersonal?.();
+            removeFilters(CLEARED_FILTER_FIELDS);
+          }}
         />
       )}
     </>
@@ -394,24 +403,27 @@ export function LibraryBrowseToolbar({
  * nothing, with the controls that widen it, or that the Library is empty.
  */
 function LibraryBrowseEmpty({
-  state,
+  result: { state, source, clearPersonal },
   onClearSearch,
   onClearFilters,
 }: {
-  state: LibraryBrowseState;
+  result: EmptyBrowseResult;
   onClearSearch: () => void;
   onClearFilters: () => void;
 }) {
   const t = useT();
   const query = browseQuery(state.query);
-  const filtered = hasFilters(state);
+  const filtered = hasFilters(state) || !!clearPersonal;
   let message = t("libraryEmptyLead");
   if (query && filtered) message = t("libraryBrowseNoFilteredSearchMatches", { query });
+  else if (query && source) message = t("libraryBrowseNoSourceMatches", { query, source });
   else if (query) message = t("libraryBrowseNoSearchMatches", { query });
   else if (filtered) message = t("libraryBrowseNoMatches");
   return (
-    <div role="status" className="bf-empty flex flex-col gap-3 [overflow-wrap:anywhere]">
-      <p className="text-sm text-[var(--text-secondary)]">{message}</p>
+    <div className="bf-empty flex flex-col gap-3 [overflow-wrap:anywhere]">
+      <p role="status" className="text-sm text-[var(--text-secondary)]">
+        {message}
+      </p>
       {(query || filtered) && (
         <div className="bf-browse-recovery flex flex-wrap justify-center gap-2">
           {query && (

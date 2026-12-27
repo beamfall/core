@@ -169,6 +169,8 @@ it("widens an empty search without dropping its server, query or order", async (
   expect(screen.queryByText("No matching titles")).toBeNull();
   await userEvent.setup().click(screen.getByRole("button", { name: "Clear filters" }));
   expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
+  expect(await screen.findByText("No matches for “First” on Production.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
   expect(screen.getByRole("searchbox", { name: "Search Books" })).toHaveValue("First");
   expect(screen.getByRole("combobox", { name: "Source" })).toHaveTextContent("Production");
   expect(screen.getByRole("button", { name: "Sort by Year, Ascending" })).toBeInTheDocument();
@@ -272,54 +274,72 @@ it("waits for linked watch history and lets the viewer retry it without clearing
   }
 });
 
-it("does not announce an empty search while local favorites are loading", async () => {
-  const user = userEvent.setup();
-  let finish!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  const personal = vi.spyOn(actions, "usePersonal").mockReturnValue({
-    get: () => ({}),
-    lists: [],
-    load: vi.fn(),
-    retry: vi.fn(),
-    update: vi.fn(),
-    pending: () => false,
-    failed: () => false,
-  });
-  const lists = vi.spyOn(manage, "fetchCollections").mockResolvedValue([]);
-  const feed = vi
-    .spyOn(viewer, "fetchSourceItems")
-    .mockImplementation(async ({ kind, libraryID }) => {
-      if (kind !== "favorites" || libraryID !== "a") return [];
-      await pending;
-      return [{ ...first.item, kind: "media", libraryID }];
+it.each([true, false])(
+  "waits for Favorites and keeps search and server when widening (favorite: %s)",
+  async (favorite) => {
+    const user = userEvent.setup();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
     });
-  try {
-    open("/merged/test/all?q=First", <Page index="ready" rows={[[first]]} />);
-    expect(screen.getByRole("link", { name: /^First/ })).toBeInTheDocument();
-    await user.click(screen.getByRole("combobox", { name: "My library" }));
-    await user.click(await screen.findByRole("option", { name: "Favorites" }));
-    expect(feed).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "favorites", libraryID: "a" }),
-      expect.any(AbortSignal),
-    );
-    expect(screen.queryByRole("link", { name: /^First/ })).toBeNull();
-    const grid = screen.getByRole("list", { name: "Books" });
-    expect(grid).toHaveAttribute("aria-busy", "true");
-    expect(screen.queryByText(/Nothing in this library matches/)).toBeNull();
-    expect(screen.queryByText("0 items")).toBeNull();
-    finish();
-    expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
-    expect(grid).toHaveAttribute("aria-busy", "false");
-    expect(screen.getByRole("searchbox", { name: "Search Books" })).toHaveValue("First");
-  } finally {
-    finish();
-    feed.mockRestore();
-    lists.mockRestore();
-    personal.mockRestore();
-  }
-});
+    const personal = vi.spyOn(actions, "usePersonal").mockReturnValue({
+      get: () => ({}),
+      lists: [],
+      load: vi.fn(),
+      retry: vi.fn(),
+      update: vi.fn(),
+      pending: () => false,
+      failed: () => false,
+    });
+    const lists = vi.spyOn(manage, "fetchCollections").mockResolvedValue([]);
+    const feed = vi
+      .spyOn(viewer, "fetchSourceItems")
+      .mockImplementation(async ({ kind, libraryID }) => {
+        if (kind !== "favorites" || libraryID !== "a") return [];
+        await pending;
+        return favorite ? [{ ...first.item, kind: "media", libraryID }] : [];
+      });
+    try {
+      const params = new URLSearchParams({
+        source: memberKey(members[0]),
+        q: "First",
+        sort: "year",
+      });
+      open("/merged/test/all?" + params, <Page index="ready" rows={[[first]]} />);
+      expect(screen.getByRole("link", { name: /^First/ })).toBeInTheDocument();
+      await user.click(screen.getByRole("combobox", { name: "My library" }));
+      await user.click(await screen.findByRole("option", { name: "Favorites" }));
+      expect(feed).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "favorites", libraryID: "a" }),
+        expect.any(AbortSignal),
+      );
+      expect(screen.queryByRole("link", { name: /^First/ })).toBeNull();
+      const grid = screen.getByRole("list", { name: "Books" });
+      expect(grid).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByText(/Nothing in this library matches/)).toBeNull();
+      expect(screen.queryByText("0 items")).toBeNull();
+      finish();
+      if (!favorite) {
+        expect(
+          await screen.findByText("No matches for “First” with these filters."),
+        ).toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "Clear filters" }));
+        expect(screen.getByRole("combobox", { name: "My library" })).toHaveTextContent("Any");
+        expect(screen.getByRole("combobox", { name: "Source" })).toHaveTextContent("Books");
+        expect(screen.getByRole("button", { name: "Sort by Year, Ascending" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
+      }
+      expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+      expect(grid).toHaveAttribute("aria-busy", "false");
+      expect(screen.getByRole("searchbox", { name: "Search Books" })).toHaveValue("First");
+    } finally {
+      finish();
+      feed.mockRestore();
+      lists.mockRestore();
+      personal.mockRestore();
+    }
+  },
+);
 
 it("sorts without mutating source groups or changing the preferred copy", () => {
   const rows = [[first], [second]];

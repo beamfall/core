@@ -478,7 +478,9 @@ describe("Library browse", { timeout: 20_000 }, () => {
       await screen.findByText("No matches for “Item” with these filters."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    const widen = screen.getByRole("button", { name: "Clear filters" });
+    expect(widen.closest('[role="status"]')).toBeNull();
+    await user.click(widen);
     expect(screen.queryByText(/Nothing in this library matches/)).toBeNull();
     expect(screen.queryByText("0 items")).toBeNull();
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
@@ -487,6 +489,41 @@ describe("Library browse", { timeout: 20_000 }, () => {
     expect(screen.getByRole("searchbox", { name: "Search Films" })).toHaveValue("Item");
     expect(screen.getByRole("button", { name: "Sort by Year, Ascending" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
+  });
+
+  it("finishes a search replaced by an engagement refresh, even with no matches", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let searches = 0;
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => {
+      const page = pageFor(request);
+      if (!request.state.query) return page;
+      if (++searches === 1) {
+        await pending;
+        return page;
+      }
+      return { ...page, total: 0, items: [], letters: [] };
+    });
+    renderBrowse("/n/films/all");
+    expect(await screen.findByRole("link", { name: "Item 0" })).toBeInTheDocument();
+    const field = screen.getByRole("searchbox", { name: "Search Films" });
+    fireEvent.change(field, { target: { value: "missing" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(searches).toBe(1));
+    act(() => notifyEngagementChanged());
+    await waitFor(() => expect(searches).toBe(2));
+    await act(async () => {
+      release();
+      await pending;
+    });
+    expect(
+      await screen.findByText("Nothing in this library matches “missing”."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("0 items")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Item 0" })).toBeNull();
+    expect(field).toHaveValue("missing");
   });
 
   it("drops the watching controls from an all-audio library (CORE-2327)", async () => {

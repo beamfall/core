@@ -606,7 +606,7 @@ function LibraryEntityGrid({
       <LibraryBrowseToolbar
         state={requested}
         facets={facets.facets}
-        emptyState={total === 0 && !failed ? state : undefined}
+        emptyState={total === 0 && !failed ? { state } : undefined}
         audioOnly={facets.audioOnly}
         onUpdate={update}
         libraryName={heading}

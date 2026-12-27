@@ -327,7 +327,9 @@ function LibraryBrowse({
     if (!epochMoved && !toggled && !hid) return;
     seenEpochRef.current = engagementEpoch;
     seenHideRef.current = hideWatched.version;
-    if (!followsEngagement && !hid && !(toggled && unfiltered)) {
+    // A search in progress still owns the previous page cache. Restart it
+    // through loadPage so its replacement also finishes the pending reset.
+    if (!pendingResetRef.current && !followsEngagement && !hid && !(toggled && unfiltered)) {
       // Order and membership hold, but the cards' watched marks and progress
       // are stale: re-read the loaded and in-flight pages and swap them in place.
       generationRef.current += 1;
@@ -616,7 +618,7 @@ function LibraryBrowse({
         <LibraryBrowseToolbar
           state={requested}
           facets={facets}
-          emptyState={total === 0 && !failed ? state : undefined}
+          emptyState={total === 0 && !failed ? { state } : undefined}
           audioOnly={audioOnly}
           onUpdate={update}
           libraryName={heading}

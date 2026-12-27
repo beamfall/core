@@ -849,12 +849,19 @@ export function MergedLibrary({
       ? rawRows.flat().filter((copy) => copy.source !== local)
       : [],
   );
+  const personalPending = resolved.pending || linked.pending || (native.pending && !native.retry);
   const browseReady =
     settled && !native.pending && !native.retry && !linked.pending && !linked.retry;
   const noMatches = browseReady && items.length === 0;
-  const emptyState =
-    noMatches && indexed && hasBrowseFilters(indexed.state) ? indexed.state : undefined;
   const activeSource = members.find((m) => memberKey(m) === source);
+  const emptyState =
+    noMatches && indexed && (filterPersonal || hasBrowseFilters(indexed.state))
+      ? {
+          state: indexed.state,
+          source: activeSource?.source === local ? t("circleDevelopment") : activeSource?.source,
+          clearPersonal: filterPersonal ? () => choosePersonal("") : undefined,
+        }
+      : undefined;
   return (
     <div className="flex flex-col gap-5">
       <LibraryHeading
@@ -865,13 +872,11 @@ export function MergedLibrary({
               sourceSelect
             ) : null
           ) : showLibrary && !entitySection && view !== "folders" ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              {browseReady
-                ? t("libraryBrowseCount", { count: items.length })
-                : !busy && (linked.pending || resolved.pending || (native.pending && !native.retry))
-                  ? t("loading")
-                  : null}
-            </p>
+            (browseReady || (complete && !busy && personalPending)) && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {browseReady ? t("libraryBrowseCount", { count: items.length }) : t("loading")}
+              </p>
+            )
           ) : (
             <PosterSizeControl className="ml-auto" />
           )
@@ -1161,9 +1166,7 @@ export function MergedLibrary({
           <ul
             className={libraryViewClass(mode)}
             aria-label={title}
-            aria-busy={
-              busy || resolved.pending || linked.pending || (native.pending && !native.retry)
-            }
+            aria-busy={busy || personalPending}
           >
             {items.map((row) => card(row))}
           </ul>
