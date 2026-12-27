@@ -631,6 +631,26 @@ func (s *wasmOutboxEventSource) NotifyLibraryScanned(ctx context.Context, librar
 	})
 }
 
+func (snap wasmSessionSnapshot) event(name string, now time.Time) wasmEventItem {
+	return wasmEventItem{
+		Event:      name,
+		MediaID:    string(snap.media.ID),
+		LibraryID:  snap.media.LibraryID,
+		ProfileID:  string(snap.row.ProfileID),
+		OccurredAt: now,
+		Payload: map[string]any{
+			"sessionID":   string(snap.row.SessionID),
+			"mediaID":     string(snap.media.ID),
+			"libraryID":   string(snap.media.LibraryID),
+			"title":       snap.media.Title,
+			"year":        snap.media.Year,
+			"class":       string(snap.media.Class),
+			"profileName": snap.row.ProfileName,
+			"deviceName":  snap.row.DeviceName,
+		},
+	}
+}
+
 func (s *wasmOutboxEventSource) pollPlayback(ctx context.Context) error {
 	now := s.now().UTC()
 	rows, err := s.catalog.ActiveSessions(ctx, now, wasmUnrevealedFilter)
@@ -665,37 +685,44 @@ func (s *wasmOutboxEventSource) pollPlayback(ctx context.Context) error {
 
 	var lookupErr error
 	if primed {
-		if s.hasSubscribers("playback.started") {
-			for _, key := range sortedSessionKeys(current) {
-				if _, existed := previous[key]; !existed {
-					snap := current[key]
-					s.queue.Enqueue(wasmEventItem{
-						Event:      "playback.started",
-						MediaID:    string(snap.media.ID),
-						LibraryID:  snap.media.LibraryID,
-						ProfileID:  string(snap.row.ProfileID),
-						OccurredAt: now,
-						Payload: map[string]any{
-							"sessionID":   string(snap.row.SessionID),
-							"mediaID":     string(snap.media.ID),
-							"libraryID":   string(snap.media.LibraryID),
-							"title":       snap.media.Title,
-							"year":        snap.media.Year,
-							"class":       string(snap.media.Class),
-							"profileName": snap.row.ProfileName,
-							"deviceName":  snap.row.DeviceName,
-						},
-					})
+		starts := s.hasSubscribers("playback.started")
+		stops := s.hasSubscribers("playback.stopped")
+		for _, key := range sortedSessionKeys(current) {
+			snap := current[key]
+			if prev, ok := previous[key]; ok {
+				if prev.row.ProfileID == snap.row.ProfileID {
+					continue
+				}
+				// A profile switch ends the old playback before starting the new one.
+				// Recheck visibility once for both events and retry them together.
+				media, visible, err := s.visibleSessionMedia(ctx, prev)
+				if err != nil {
+					current[key] = prev
+					lookupErr = err
+					continue
+				}
+				if !visible {
+					delete(current, key)
+					hidden[key] = true
+					continue
+				}
+				snap.media = media
+				current[key] = snap
+				if stops {
+					s.queue.Enqueue(prev.event("playback.stopped", now))
 				}
 			}
+			if starts {
+				s.queue.Enqueue(snap.event("playback.started", now))
+			}
 		}
-		if s.hasSubscribers("playback.stopped") {
+		if stops {
 			for _, key := range sortedSessionKeys(previous) {
 				if _, still := current[key]; still || hidden[key] {
 					continue
 				}
 				snap := previous[key]
-				visible, visErr := s.sessionStillVisible(ctx, snap)
+				_, visible, visErr := s.visibleSessionMedia(ctx, snap)
 				if visErr != nil {
 					current[key] = snap
 					lookupErr = visErr
@@ -704,23 +731,7 @@ func (s *wasmOutboxEventSource) pollPlayback(ctx context.Context) error {
 				if !visible {
 					continue
 				}
-				s.queue.Enqueue(wasmEventItem{
-					Event:      "playback.stopped",
-					MediaID:    string(snap.media.ID),
-					LibraryID:  snap.media.LibraryID,
-					ProfileID:  string(snap.row.ProfileID),
-					OccurredAt: now,
-					Payload: map[string]any{
-						"sessionID":   string(snap.row.SessionID),
-						"mediaID":     string(snap.media.ID),
-						"libraryID":   string(snap.media.LibraryID),
-						"title":       snap.media.Title,
-						"year":        snap.media.Year,
-						"class":       string(snap.media.Class),
-						"profileName": snap.row.ProfileName,
-						"deviceName":  snap.row.DeviceName,
-					},
-				})
+				s.queue.Enqueue(snap.event("playback.stopped", now))
 			}
 		}
 	}
@@ -732,22 +743,22 @@ func (s *wasmOutboxEventSource) pollPlayback(ctx context.Context) error {
 	return lookupErr
 }
 
-func (s *wasmOutboxEventSource) sessionStillVisible(ctx context.Context, snap wasmSessionSnapshot) (bool, error) {
+func (s *wasmOutboxEventSource) visibleSessionMedia(ctx context.Context, snap wasmSessionSnapshot) (store.Media, bool, error) {
 	if s.isSealed(snap.row.LibraryID) || s.isSealed(snap.media.LibraryID) {
-		return false, nil
+		return store.Media{}, false, nil
 	}
 	m, err := s.catalog.Media(ctx, snap.row.MediaID, wasmUnrevealedFilter)
 	var notFound store.ValidationError
 	if errors.As(err, &notFound) {
-		return false, nil
+		return store.Media{}, false, nil
 	}
 	if err != nil {
-		return false, err
+		return store.Media{}, false, err
 	}
 	if !s.libraryPermitted(ctx, m.LibraryID) || strings.TrimSpace(m.Title) == "" {
-		return false, nil
+		return store.Media{}, false, nil
 	}
-	return true, nil
+	return m, true, nil
 }
 
 func sortedSessionKeys(m map[string]wasmSessionSnapshot) []string {

@@ -177,6 +177,16 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 			}
 		}
 	}
+	// The directory batch excludes images. Resolve them before the artwork
+	// skip check, and reuse the same result when importing accepted photos.
+	if decision.fromDirectory && decision.audioParts {
+		for _, candidate := range candidates {
+			if imageClassForPath(candidate) {
+				parsed, accepted, _ := s.parseFilenameOnly(candidate, decision.probes[candidate])
+				decision.parsed[candidate], decision.accepted[candidate] = parsed, accepted
+			}
+		}
+	}
 	if !decision.fromDirectory {
 		if !hasContext {
 			// Remember the declined batch, but leave per-file parsing enabled.
@@ -286,7 +296,7 @@ func (s *scanWalkState) parseFilename(path string, probe ParseProbe) (ParsedMedi
 
 func (s *scanWalkState) parseFilenameOnly(path string, probe ParseProbe) (ParsedMedia, bool, bool) {
 	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil {
-		if !decision.fromDirectory || !imageClassForPath(path) {
+		if _, cached := decision.parsed[path]; cached || !decision.fromDirectory || !imageClassForPath(path) {
 			return decision.parsed[path], decision.accepted[path], false
 		}
 	}

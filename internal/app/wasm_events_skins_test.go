@@ -367,6 +367,71 @@ func TestWASMOutboxEventSourceAllEventsAndTailSeed(t *testing.T) {
 	}
 }
 
+func TestWASMOutboxEventSourcePlaybackProfileSwitch(t *testing.T) {
+	const start, stop = "playback.started", "playback.stopped"
+	for _, tc := range []struct {
+		name   string
+		events []string
+	}{
+		{"both", []string{stop, start}},
+		{"start only", []string{start}},
+		{"stop only", []string{stop}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			subs := &stubEventSubscribers{}
+			for _, event := range tc.events {
+				subs.set(event, "watcher")
+			}
+			cat := &fakeWASMEventCatalog{
+				media:   map[store.MediaID]store.Media{"m": {ID: "m", LibraryID: "lib", Title: "Playing"}},
+				visible: map[store.LibraryID]bool{"lib": true},
+				sessions: []store.ActiveSession{{
+					SessionID: "s", MediaID: "m", LibraryID: "lib", Title: "Playing",
+					ProfileID: "a", ProfileName: "Alice",
+				}},
+			}
+			// Inspect enqueue order before the dispatch workers can consume events.
+			q := newWASMEventQueueWithDispatch(8, 1, subs, nil, nil)
+			src := newWASMOutboxEventSource(cat, subs, q, nil, nil)
+			poll := func() {
+				t.Helper()
+				if err := src.PollOnce(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			poll()
+			cat.sessions[0].ProfileID, cat.sessions[0].ProfileName = "b", "Bob"
+			cat.mediaErr = map[store.MediaID]error{"m": errors.New("db busy")}
+			if err := src.PollOnce(ctx); err == nil || len(q.ch) != 0 {
+				t.Fatalf("expected a retry without events, got err=%v queued=%d", err, len(q.ch))
+			}
+			cat.mediaErr = nil
+			poll()
+			poll()
+			if got := len(q.ch); got != len(tc.events) {
+				t.Fatalf("queued %d events, want %v", got, tc.events)
+			}
+			for _, event := range tc.events {
+				id, name := "a", "Alice"
+				if event == start {
+					id, name = "b", "Bob"
+				}
+				item := <-q.ch
+				if item.Event != event || item.ProfileID != id || item.Payload["profileName"] != name {
+					t.Fatalf("got %+v, want %s for %s (%s)", item, event, name, id)
+				}
+			}
+			cat.sessions[0].ProfileID = "c"
+			cat.visible["lib"] = false
+			poll()
+			if len(q.ch) != 0 {
+				t.Fatal("profile switch in hidden library emitted an event")
+			}
+		})
+	}
+}
+
 func TestBFPSkinToThemeDocumentAndActiveEntries(t *testing.T) {
 	skin := plugin.BFPManifestSkin{
 		ID:   "midnight",

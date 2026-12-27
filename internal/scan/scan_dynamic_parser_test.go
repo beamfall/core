@@ -210,6 +210,11 @@ func (p *mediaAndImageDirParser) ParseDirectory(dir string, probes map[string]Pa
 }
 
 func TestDynamicDirectoryParserPreservesPerFileImageParsing(t *testing.T) {
+	t.Run("video", func(t *testing.T) { checkBatchImage(t, nil) })
+	t.Run("audio parts", func(t *testing.T) { checkBatchImage(t, taggedPartsProber{}) })
+}
+
+func checkBatchImage(t *testing.T, prober Prober) {
 	t.Cleanup(func() { SetDynamicParserLookup(nil) })
 
 	ctx := context.Background()
@@ -232,14 +237,14 @@ func TestDynamicDirectoryParserPreservesPerFileImageParsing(t *testing.T) {
 		return nil, false
 	})
 
-	if _, err := Scan(ctx, st, nil, nil, nil, nil, nil, Request{LibraryID: lib.ID, Root: root}); err != nil {
+	if _, err := Scan(ctx, st, prober, nil, nil, nil, nil, Request{LibraryID: lib.ID, Root: root}); err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
 	if dp.batchCalls != 1 {
 		t.Fatalf("ParseDirectory calls = %d, want 1", dp.batchCalls)
 	}
-	if dp.imageCalls == 0 {
-		t.Fatal("expected image file in batch directory to still be parsed via Parse")
+	if dp.imageCalls != 1 {
+		t.Fatalf("image calls = %d, want 1", dp.imageCalls)
 	}
 	items, err := st.SourceItems(ctx, store.LibraryFilter{AllowedIDs: []store.LibraryID{lib.ID}}, store.SourceQuery{Kind: "recently-added"})
 	if err != nil {
