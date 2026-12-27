@@ -30,9 +30,34 @@ type Store = {
 const Context = createContext<ReturnType<typeof personalState> | null>(null);
 const empty = () => () => {};
 const zero = () => 0;
-export function usePersonal(plugin?: string | null, copies?: Copy[]): Store | undefined {
+function usePersonalDatabase() {
   const db = useContext(Context);
   useSyncExternalStore(db?.subscribe ?? empty, db?.version ?? zero, zero);
+  return db;
+}
+
+// The page requests these records in an effect. From the very first render,
+// distinguish a missing record from a loaded one with no personal activity.
+// Retry only missing reads, never a failed edit to a record already on screen.
+export function usePersonalReadiness(plugin: string | null | undefined, copies: Copy[]) {
+  const db = usePersonalDatabase();
+  if (!db || !plugin || !covered(plugin)) return { pending: false };
+  let pending = false;
+  const failed: string[] = [];
+  for (const copy of copies) {
+    const key = personalKey(plugin, copy);
+    if (db.records.has(key)) continue;
+    if (db.failed.has(key)) failed.push(key);
+    else pending = true;
+  }
+  return {
+    pending,
+    retry: failed.length ? () => void db.load(failed).catch(() => {}) : undefined,
+  };
+}
+
+export function usePersonal(plugin?: string | null, copies?: Copy[]): Store | undefined {
+  const db = usePersonalDatabase();
   const store = useMemo(() => {
     if (!plugin || !covered(plugin) || !db) return;
     const key = (copy: Copy) => personalKey(plugin, copy);

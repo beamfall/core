@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
+import { type ComponentProps, Suspense, use } from "react";
 import { MemoryRouter, Route, Routes, useParams, useSearchParams } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import * as api from "@/lib/api";
@@ -39,6 +39,7 @@ function MergedLibrary(props: Omit<ComponentProps<typeof Grid>, "selection">) {
 vi.mock("@/lib/session", () => ({
   useViewerIdentity: () => null,
   useSession: () => ({
+    session: { profileID: "viewer", revealed: false },
     manifest: {
       navigation: [{ id: "books", libraryID: "a", view: "layout", layoutID: "books" }],
       layouts: [
@@ -82,21 +83,23 @@ const second = {
 function Page({
   index,
   rows = [[first], [second]],
+  owners = members,
 }: {
   index?: "loading" | "ready";
   rows?: ComponentProps<typeof Grid>["rows"];
+  owners?: typeof members;
 }) {
   const { pivot } = useParams();
   const [params] = useSearchParams();
   const indexed = index
-    ? { ...combineIndexes(members, []), state: parseBrowseState(params), jump: () => {} }
+    ? { ...combineIndexes(owners, []), state: parseBrowseState(params), jump: () => {} }
     : undefined;
   return (
     <MergedLibrary
       group="test"
       allLabel="All Books"
       title="Books"
-      members={members}
+      members={owners}
       indexed={indexed}
       rows={rows}
       tab={pivot ?? ""}
@@ -169,6 +172,104 @@ it("widens an empty search without dropping its server, query or order", async (
   expect(screen.getByRole("searchbox", { name: "Search Books" })).toHaveValue("First");
   expect(screen.getByRole("combobox", { name: "Source" })).toHaveTextContent("Production");
   expect(screen.getByRole("button", { name: "Sort by Year, Ascending" })).toBeInTheDocument();
+});
+
+it("keeps a blurred search when a filter is removed during the same slow navigation", async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const requested = vi.fn();
+  let slow = true;
+  function SlowRoute() {
+    const [params] = useSearchParams();
+    if (slow && params.has("q")) {
+      requested(params.get("q"), params.get("watch"));
+      use(pending);
+    }
+    return <output data-testid="url">{params.toString()}</output>;
+  }
+  const user = userEvent.setup();
+  open(
+    "/merged/test/all?view=media&watch=watched",
+    <Suspense>
+      <Page index="ready" />
+      <SlowRoute />
+    </Suspense>,
+  );
+  const field = screen.getByRole("searchbox", { name: "Search Books" });
+  await user.type(field, "First");
+  await act(async () => {
+    field.blur();
+  });
+  expect(requested).toHaveBeenCalledWith("First", "watched");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter: Watched" }));
+  });
+  await act(async () => {
+    slow = false;
+    finish();
+    await pending;
+  });
+  await waitFor(() => expect(screen.getByTestId("url")).not.toHaveTextContent("watch="));
+  const params = new URLSearchParams(screen.getByTestId("url").textContent ?? "");
+  expect(params.get("q")).toBe("First");
+  expect(params.get("view")).toBe("media");
+  expect(screen.getByRole("searchbox", { name: "Search Books" })).toHaveValue("First");
+});
+
+it("waits for linked watch history and lets the viewer retry it without clearing filters", async () => {
+  const linked = {
+    ...first,
+    source: "Production",
+    item: { ...first.item, libraryID: "b" },
+  };
+  const owners = [{ ...members[1], pluginID: "audiobook" }];
+  function LinkedPage() {
+    actions.usePersonal("audiobook", [linked]);
+    return <Page index="ready" owners={owners} rows={[[linked]]} />;
+  }
+
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const read = vi
+    .fn()
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(Response.json([{ watched: true }]));
+  vi.stubGlobal("fetch", read);
+  try {
+    open(
+      "/merged/test/all?view=media&q=First&watch=watched",
+      <actions.SourceActions>
+        <LinkedPage />
+      </actions.SourceActions>,
+    );
+    await waitFor(() => expect(read).toHaveBeenCalledWith("/circles/personal", expect.anything()));
+    const grid = screen.getByRole("list", { name: "Books" });
+    expect(grid).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByText("0 items")).toBeNull();
+    expect(screen.queryByText(/No matches/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    finish(new Response(null, { status: 503 }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not load your activity for some titles.",
+    );
+    const retry = screen.getByRole("button", { name: "Try again" });
+    expect(grid).toHaveAttribute("aria-busy", "false");
+    expect(screen.queryByText(/No matches/)).toBeNull();
+    expect(screen.queryByText("0 items")).toBeNull();
+    await userEvent.click(retry);
+    expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search Books" })).toHaveValue("First");
+    expect(screen.getByRole("button", { name: "Remove filter: Watched" })).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    finish(Response.json([{}]));
+    vi.unstubAllGlobals();
+  }
 });
 
 it("does not announce an empty search while local favorites are loading", async () => {

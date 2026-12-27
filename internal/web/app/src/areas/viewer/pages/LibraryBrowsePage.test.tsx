@@ -460,7 +460,12 @@ describe("Library browse", { timeout: 20_000 }, () => {
   });
 
   it("explains a filtered search with no matches and can widen it without losing the query", async () => {
+    let finish!: () => void;
+    const widening = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     vi.mocked(fetchLibraryItems).mockImplementation(async (request) => {
+      if (!request.state.watch) await widening;
       const page = pageFor(request);
       return request.state.watch && request.state.query
         ? { ...page, total: 0, items: [], letters: [] }
@@ -474,6 +479,10 @@ describe("Library browse", { timeout: 20_000 }, () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.queryByText(/Nothing in this library matches/)).toBeNull();
+    expect(screen.queryByText("0 items")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    finish();
     expect(await screen.findByRole("link", { name: "Item 0" })).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Search Films" })).toHaveValue("Item");
     expect(screen.getByRole("button", { name: "Sort by Year, Ascending" })).toBeInTheDocument();

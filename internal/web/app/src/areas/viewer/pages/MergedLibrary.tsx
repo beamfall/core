@@ -1,6 +1,7 @@
 import { Pause, Play } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { type Entry, local, type Member, memberKey, useDirectory } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
@@ -9,7 +10,7 @@ import { fetchMedia, fetchMutes } from "@/lib/graphql/viewer";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { useEngagementEpoch } from "../actions/engagementSync";
-import { usePersonal } from "../actions/SourceActions";
+import { usePersonal, usePersonalReadiness } from "../actions/SourceActions";
 import {
   BrowseFilters,
   BrowseSearch,
@@ -37,15 +38,17 @@ import {
   type LibraryBrowseState,
   type LibraryViewMode,
   libraryViewClass,
+  parseBrowseState,
 } from "../lib/libraryBrowse";
 import { isUnknownMedia } from "../lib/mediaDetail";
 import { type Containers, useContainers, useRelatedAlbums } from "../lib/mergedContainers";
 import { feedIDs, nativeMatches } from "../lib/nativeMatches";
 import { matchedPersonal, type Personal, viewerCopy } from "../lib/personalState";
 import { loadPlaylists } from "../lib/playlists";
-import { type combineIndexes, sharedSorts as sorts } from "../lib/sourceCatalog";
+import { type combineIndexes, comparableState, sharedSorts as sorts } from "../lib/sourceCatalog";
 import { compareParts, entryKey } from "../lib/sourcePlayback";
 import { albumTrackRows, isAudioListing, listedRow } from "../lib/trackList";
+import { useOptimisticSearchParams } from "../lib/useRequestedSearchParams";
 import { useSourceQueue } from "../player/SourceQueue";
 import { CircleCover } from "./CirclesPage";
 import { MergedSongbook } from "./MergedSongbook";
@@ -630,7 +633,7 @@ export function MergedLibrary({
   const t = useT();
   const locale = useDisplayLocale();
   const route = useParams();
-  const [params, setParams] = useSearchParams();
+  const { searchParams: params, requestedParams, requestParams } = useOptimisticSearchParams();
   const base = group
     ? "/merged/" + encodeURIComponent(group)
     : "/shared/" +
@@ -718,7 +721,7 @@ export function MergedLibrary({
   const link = (pivot: string) =>
     base + (pivot ? "/" + pivot : "") + (source ? "?" + new URLSearchParams({ source }) : "");
   const update = (patch: Record<string, string | undefined>) => {
-    const next = new URLSearchParams(params);
+    const next = new URLSearchParams(requestedParams);
     if ("source" in patch) {
       next.delete("folder");
       next.delete("parent");
@@ -728,13 +731,14 @@ export function MergedLibrary({
     for (const [key, value] of Object.entries(patch))
       if (value) next.set(key, value);
       else next.delete(key);
-    setParams(next, { replace: true });
+    requestParams(next);
   };
+  const requestedSource = group ? requestedParams.get("source") : null;
   const sourceSelect = group && (
     <BrowseSelect
       id="merged-server"
       label={t("infoSource")}
-      value={source || "all"}
+      value={requestedSource || "all"}
       onChange={(v) => update({ source: v === "all" ? "" : v })}
       options={[
         { value: "all", label: t("circleAllServers") },
@@ -825,8 +829,28 @@ export function MergedLibrary({
   }
   const facets = tab === "collections" || tab === "categories";
   const count = Number(!!source) + Number(!!watch);
-  // A complete index can still be waiting for a personal list such as Favorites.
-  const browseReady = settled && !native.pending && !native.retry;
+  // Blur can submit the search just before a filter click. Build both changes
+  // from the requested URL while the grid still shows the applied one.
+  const requestedMembers = requestedSource
+    ? members.filter((m) => memberKey(m) === requestedSource)
+    : members;
+  const requested =
+    requestedParams === params
+      ? indexed?.state
+      : comparableState(
+          parseBrowseState(requestedParams),
+          requestedMembers.length,
+          requestedMembers.some((m) => m.source !== local),
+        );
+  // The index does not include the viewer's linked watch history or lists.
+  const linked = usePersonalReadiness(
+    members[0]?.pluginID,
+    personal && showLibrary && !entitySection && view !== "folders"
+      ? rawRows.flat().filter((copy) => copy.source !== local)
+      : [],
+  );
+  const browseReady =
+    settled && !native.pending && !native.retry && !linked.pending && !linked.retry;
   const noMatches = browseReady && items.length === 0;
   const emptyState =
     noMatches && indexed && hasBrowseFilters(indexed.state) ? indexed.state : undefined;
@@ -841,11 +865,13 @@ export function MergedLibrary({
               sourceSelect
             ) : null
           ) : showLibrary && !entitySection && view !== "folders" ? (
-            browseReady && (
-              <p role="status" className="text-sm text-muted-foreground">
-                {t("libraryBrowseCount", { count: items.length })}
-              </p>
-            )
+            <p role="status" className="text-sm text-muted-foreground">
+              {browseReady
+                ? t("libraryBrowseCount", { count: items.length })
+                : !busy && (linked.pending || resolved.pending || (native.pending && !native.retry))
+                  ? t("loading")
+                  : null}
+            </p>
           ) : (
             <PosterSizeControl className="ml-auto" />
           )
@@ -884,16 +910,22 @@ export function MergedLibrary({
           libraryID={localMembers[0]?.id ?? ""}
         />
       )}
-      {(resolved.retry || native.retry) && !(songbook && !tab) && (
-        <Button
-          className="self-start"
-          onClick={() => {
-            resolved.retry?.();
-            native.retry?.();
-          }}
-        >
-          {t("tryAgain")}
-        </Button>
+      {(resolved.retry || native.retry || linked.retry) && !(songbook && !tab) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <InlineAlert tone="danger">
+            {t(linked.retry ? "libraryBrowseActivityFailed" : "libraryBrowseLoadFailed")}
+          </InlineAlert>
+          <Button
+            variant="outline"
+            onClick={() => {
+              resolved.retry?.();
+              native.retry?.();
+              linked.retry?.();
+            }}
+          >
+            {t("tryAgain")}
+          </Button>
+        </div>
       )}
       {songbook && !tab ? (
         scoped.length > 0 && (
@@ -1051,7 +1083,7 @@ export function MergedLibrary({
             </div>
           )}
           {queueActions(items)}
-          {indexed ? (
+          {indexed && requested ? (
             <>
               <LibraryBrowseToolbar
                 allowedSorts={
@@ -1063,7 +1095,7 @@ export function MergedLibrary({
                         )
                       : undefined
                 }
-                state={indexed.state}
+                state={requested}
                 emptyState={emptyState}
                 facets={indexed.facets}
                 audioOnly={square}
@@ -1076,10 +1108,10 @@ export function MergedLibrary({
                   </>
                 }
                 onUpdate={(patch) => {
-                  const next = browseStateParams({ ...indexed.state, ...patch });
-                  if (source) next.set("source", source);
+                  const next = browseStateParams({ ...requested, ...patch });
+                  if (requestedSource) next.set("source", requestedSource);
                   next.set("view", "media");
-                  setParams(next, { replace: true });
+                  requestParams(next);
                 }}
               />
               {indexed.letters.length > 1 &&
@@ -1095,7 +1127,7 @@ export function MergedLibrary({
           ) : (
             <div className="bf-browse-toolbar">
               <BrowseSearch
-                value={query}
+                value={requestedParams.get("q") ?? ""}
                 label={t("libraryBrowseSearchLabel", { library: title })}
                 onCommit={(q) => update({ q })}
               />
@@ -1129,7 +1161,9 @@ export function MergedLibrary({
           <ul
             className={libraryViewClass(mode)}
             aria-label={title}
-            aria-busy={busy || resolved.pending || (native.pending && !native.retry)}
+            aria-busy={
+              busy || resolved.pending || linked.pending || (native.pending && !native.retry)
+            }
           >
             {items.map((row) => card(row))}
           </ul>
