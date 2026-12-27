@@ -24,7 +24,6 @@ import (
 
 const (
 	defaultWASMEventQueueCap    = 256
-	defaultWASMEventWorkers     = 2
 	defaultWASMEventCallTimeout = 10 * time.Second
 	defaultWASMEventWarnEvery   = 10 * time.Second
 	defaultWASMEventPollEvery   = 2 * time.Second
@@ -57,13 +56,12 @@ type wasmEventCatalog interface {
 }
 
 // wasmEventQueue dispatches plugin events through a bounded buffered channel
-// and fixed worker pool so callers never block and shutdown drains pending work
+// and one consumer so callers never block and shutdown drains pending work
 // within the caller's deadline.
 type wasmEventQueue struct {
 	dispatch    func(ctx context.Context, item wasmEventItem)
 	subscribers wasmEventSubscriberChecker
 	logger      *slog.Logger
-	workers     int
 	ch          chan wasmEventItem
 	dropped     atomic.Uint64
 
@@ -88,21 +86,17 @@ func newWASMEventQueue(dispatcher *wasmEventDispatcher, logger *slog.Logger) *wa
 			dispatcher.DispatchEventAt(ctx, item.Event, item.OccurredAt, item.MediaID, item.LibraryID, item.ProfileID, item.Payload)
 		}
 	}
-	return newWASMEventQueueWithDispatch(defaultWASMEventQueueCap, defaultWASMEventWorkers, subs, dispatch, logger)
+	return newWASMEventQueueWithDispatch(defaultWASMEventQueueCap, subs, dispatch, logger)
 }
 
 func newWASMEventQueueWithDispatch(
 	capacity int,
-	workers int,
 	subs wasmEventSubscriberChecker,
 	dispatch func(ctx context.Context, item wasmEventItem),
 	logger *slog.Logger,
 ) *wasmEventQueue {
 	if capacity <= 0 {
 		capacity = defaultWASMEventQueueCap
-	}
-	if workers <= 0 {
-		workers = defaultWASMEventWorkers
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -111,12 +105,11 @@ func newWASMEventQueueWithDispatch(
 		dispatch:    dispatch,
 		subscribers: subs,
 		logger:      logger,
-		workers:     workers,
 		ch:          make(chan wasmEventItem, capacity),
 	}
 }
 
-// Start launches the fixed worker pool. It is safe to call more than once.
+// Start launches the dispatch worker. It is safe to call more than once.
 func (q *wasmEventQueue) Start(ctx context.Context) {
 	if q == nil {
 		return
@@ -129,21 +122,20 @@ func (q *wasmEventQueue) Start(ctx context.Context) {
 	baseCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	q.started = true
 	q.cancelWorkers = cancel
-	for range q.workers {
-		q.wg.Add(1)
-		go func() {
-			defer q.wg.Done()
-			for item := range q.ch {
-				if baseCtx.Err() != nil {
-					return
-				}
-				if q.dispatch == nil {
-					continue
-				}
-				q.dispatch(baseCtx, item)
+	// A second consumer could deliver a new start before the previous stop.
+	q.wg.Add(1)
+	go func() {
+		defer q.wg.Done()
+		for item := range q.ch {
+			if baseCtx.Err() != nil {
+				return
 			}
-		}()
-	}
+			if q.dispatch == nil {
+				continue
+			}
+			q.dispatch(baseCtx, item)
+		}
+	}()
 	q.mu.Unlock()
 }
 

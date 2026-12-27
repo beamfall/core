@@ -122,7 +122,7 @@ func (f *fakeWASMEventCatalog) ActiveSessions(_ context.Context, _ time.Time, _ 
 func TestWASMEventQueueBoundedDropAndShutdownDrain(t *testing.T) {
 	var processed atomic.Int64
 	release := make(chan struct{})
-	q := newWASMEventQueueWithDispatch(2, 1, nil, func(_ context.Context, _ wasmEventItem) {
+	q := newWASMEventQueueWithDispatch(2, nil, func(_ context.Context, _ wasmEventItem) {
 		<-release
 		processed.Add(1)
 	}, slog.Default())
@@ -164,7 +164,7 @@ func TestWASMEventQueueStopCancelsAndJoinsBeforeDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var dispatched atomic.Int64
 		exited := make(chan struct{})
-		q := newWASMEventQueueWithDispatch(2, 1, nil, func(ctx context.Context, _ wasmEventItem) {
+		q := newWASMEventQueueWithDispatch(2, nil, func(ctx context.Context, _ wasmEventItem) {
 			if dispatched.Add(1) == 1 {
 				<-ctx.Done()
 				time.Sleep(time.Millisecond) // Simulate cleanup after cancellation.
@@ -196,7 +196,7 @@ func TestWASMEventQueueStopCancelsAndJoinsBeforeDeadline(t *testing.T) {
 
 func TestWASMEventQueueWatchedObserver(t *testing.T) {
 	subs := &stubEventSubscribers{}
-	q := newWASMEventQueueWithDispatch(4, 1, subs, nil, slog.Default())
+	q := newWASMEventQueueWithDispatch(4, subs, nil, slog.Default())
 
 	tr := graph.WatchedTransition{
 		ProfileID: "p1",
@@ -252,7 +252,7 @@ func TestWASMOutboxEventSourceAllEventsAndTailSeed(t *testing.T) {
 
 	var gotMu sync.Mutex
 	var got []wasmEventItem
-	q := newWASMEventQueueWithDispatch(32, 1, subs, func(_ context.Context, item wasmEventItem) {
+	q := newWASMEventQueueWithDispatch(32, subs, func(_ context.Context, item wasmEventItem) {
 		gotMu.Lock()
 		got = append(got, item)
 		gotMu.Unlock()
@@ -400,7 +400,7 @@ func TestWASMOutboxEventSourcePlaybackProfileSwitch(t *testing.T) {
 				}},
 			}
 			// Inspect enqueue order before the dispatch workers can consume events.
-			q := newWASMEventQueueWithDispatch(8, 1, subs, nil, nil)
+			q := newWASMEventQueueWithDispatch(8, subs, nil, nil)
 			src := newWASMOutboxEventSource(cat, subs, q, nil, nil)
 			poll := func() {
 				t.Helper()
@@ -651,7 +651,7 @@ func TestWASMOutboxEventSourceRecoversFromCursorTooOld(t *testing.T) {
 
 	var gotMu sync.Mutex
 	var got []wasmEventItem
-	q := newWASMEventQueueWithDispatch(16, 1, subs, func(_ context.Context, item wasmEventItem) {
+	q := newWASMEventQueueWithDispatch(16, subs, func(_ context.Context, item wasmEventItem) {
 		gotMu.Lock()
 		got = append(got, item)
 		gotMu.Unlock()
@@ -948,4 +948,30 @@ func TestBFPSkinCatalogConcurrentRefreshAndRead(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestWASMEventQueuePreservesPlaybackDeliveryOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		delivered := make(chan string, 2)
+		q := newWASMEventQueueWithDispatch(2, nil, func(_ context.Context, item wasmEventItem) {
+			if item.Event == "playback.stopped" {
+				<-release
+			}
+			delivered <- item.Event
+		}, nil)
+		if !q.Enqueue(wasmEventItem{Event: "playback.stopped"}) || !q.Enqueue(wasmEventItem{Event: "playback.started"}) {
+			t.Fatal("failed to enqueue playback transition")
+		}
+		q.Start(t.Context())
+		synctest.Wait()
+		early := len(delivered)
+		close(release)
+		if err := q.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if early != 0 || len(delivered) != 2 || <-delivered != "playback.stopped" || <-delivered != "playback.started" {
+			t.Fatalf("playback dispatch out of order, %d deliveries before stop completed", early)
+		}
+	})
 }
