@@ -437,3 +437,60 @@ func TestRelayRefusalWinsOverProbeCancellation(t *testing.T) {
 		t.Fatalf("context = %v, registration = %v, want canceled context and relay refusal", ctx.Err(), err)
 	}
 }
+
+// A relay that stops reading must not pin a splice worker during teardown.
+func TestRelayQUICAbortReleasesBlockedWrite(t *testing.T) {
+	h := newAutoRelay(t)
+	started := make(chan error, 1)
+	h.useQUICRelay(t, func(_ *quic.Conn, stream io.ReadWriter, _ *relayHello) {
+		_, err := io.ReadFull(stream, make([]byte, 1))
+		started <- err
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := h.client.dialQUIC(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseWithError(0, "")
+	raw, err := conn.OpenStreamSync(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := &relayQUICStream{Stream: raw, conn: conn}
+	if err := writeRelayFrame(stream, relayFrame{Type: relayFrameHello, Hello: &relayHello{Version: relayProtoVersion}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Exceed the receive window and prove the peer received payload before aborting.
+	payload := make([]byte, relayQUICConfig().MaxStreamReceiveWindow+1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := stream.Write(payload)
+		done <- err
+	}()
+	select {
+	case err := <-started:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("peer never received payload")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("write finished before abort: %v", err)
+	default:
+	}
+	abortConn(stream)
+	abortConn(stream)
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("aborted write succeeded")
+		}
+	case <-time.After(2 * time.Second):
+		_ = stream.SetWriteDeadline(time.Now())
+		t.Fatal("QUIC write still blocked after abort")
+	}
+}
