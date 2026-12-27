@@ -6,7 +6,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"testing"
 )
 
@@ -56,15 +55,12 @@ func TestProbeReadsLegacyTags(t *testing.T) {
 	if _, err := exec.LookPath("ffprobe"); err != nil {
 		t.Skip("ffprobe not installed")
 	}
-	dir := t.TempDir()
-	bare := filepath.Join(dir, "bare.mp3")
-	if out, err := exec.Command(ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "sine=d=0.5", // #nosec G204 -- test fixture
-		"-map_metadata", "-1", "-id3v2_version", "0", bare).CombinedOutput(); err != nil {
-		t.Fatalf("encode: %v: %s", err, out)
-	}
-	audio, err := os.ReadFile(bare)
-	if err != nil {
-		t.Fatal(err)
+	var audio, encodeErr bytes.Buffer
+	encode := exec.Command(ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "sine=d=0.5", // #nosec G204 -- test fixture
+		"-map_metadata", "-1", "-id3v2_version", "0", "-f", "mp3", "pipe:1")
+	encode.Stdout, encode.Stderr = &audio, &encodeErr
+	if err := encode.Run(); err != nil {
+		t.Fatalf("encode: %v: %s", err, encodeErr.Bytes())
 	}
 	ctx := context.Background()
 	for name, tc := range map[string]struct{ title, artist, wantTitle, wantArtist string }{
@@ -73,9 +69,18 @@ func TestProbeReadsLegacyTags(t *testing.T) {
 		"mixed":       {"\x93Caf\xe9\x94", "Udo Jürgens", "“Café”", "Udo Jürgens"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "tagged.mp3")
-			if err := os.WriteFile(path, append(bytes.Clone(audio), id3v1(tc.title, tc.artist)...), 0o600); err != nil {
+			tagged, err := os.CreateTemp(t.TempDir(), "tagged-*.mp3")
+			if err != nil {
 				t.Fatal(err)
+			}
+			path := tagged.Name()
+			_, writeErr := tagged.Write(append(bytes.Clone(audio.Bytes()), id3v1(tc.title, tc.artist)...))
+			closeErr := tagged.Close()
+			if writeErr != nil {
+				t.Fatal(writeErr)
+			}
+			if closeErr != nil {
+				t.Fatal(closeErr)
 			}
 			check := func(reader string, tags map[string]string, err error) {
 				t.Helper()
