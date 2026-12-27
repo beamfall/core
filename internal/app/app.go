@@ -3167,8 +3167,8 @@ func (a *App) runRelayCarrier(ctx context.Context) {
 const (
 	relayCarrierBackoffMin = time.Second
 	relayCarrierBackoffMax = 60 * time.Second
-	// A carrier session must survive this long before the backoff resets.
-	relayCarrierHealthyDuration  = 30 * time.Second
+	// Reset after useful service, but keep backing off on rapid disconnects.
+	relayCarrierHealthyDuration  = 10 * time.Second
 	relayCarrierHealthyRedialMax = 250 * time.Millisecond
 	relayCarrierInvalidHelloMin  = 5 * time.Minute
 	relayCarrierInvalidHelloMax  = 10 * time.Minute
