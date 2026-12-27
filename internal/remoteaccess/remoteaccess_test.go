@@ -822,8 +822,15 @@ func TestRelayQUICConnectAndCarry(t *testing.T) {
 func TestRelayQUICConfigMatchesProducer(t *testing.T) {
 	cfg := relayQUICConfig()
 	if cfg.MaxStreamReceiveWindow != 8*1024*1024 || cfg.MaxConnectionReceiveWindow != 64*1024*1024 ||
-		cfg.MaxIncomingStreams != 1024 || cfg.KeepAlivePeriod != 15*time.Second {
+		cfg.MaxIncomingStreams != 1024 {
 		t.Fatalf("QUIC config drifted from producer: %+v", cfg)
+	}
+}
+
+func TestRelayQUICIdleDetection(t *testing.T) {
+	cfg := relayQUICConfig()
+	if cfg.MaxIdleTimeout != 8*time.Second || cfg.KeepAlivePeriod != 2*time.Second {
+		t.Fatalf("QUIC idle timeout and keepalive = %v, %v, want 8s, 2s", cfg.MaxIdleTimeout, cfg.KeepAlivePeriod)
 	}
 }
 

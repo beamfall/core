@@ -47,14 +47,15 @@ type relaySession interface {
 	Close() error
 }
 
-// relayQUICConfig pins the consumer to the producer's NGAUDIT-X-QUIC flow
-// control and keepalive contract.
+// Match the standalone tunnel client's flow control and idle detection.
+// QUIC keepalives distinguish a quiet application from a vanished relay.
 func relayQUICConfig() *quic.Config {
 	return &quic.Config{
 		MaxStreamReceiveWindow:     8 * 1024 * 1024,
 		MaxConnectionReceiveWindow: 64 * 1024 * 1024,
 		MaxIncomingStreams:         1024,
-		KeepAlivePeriod:            15 * time.Second,
+		MaxIdleTimeout:             8 * time.Second,
+		KeepAlivePeriod:            2 * time.Second,
 	}
 }
 
