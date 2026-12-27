@@ -149,7 +149,9 @@ describe("Library browse", { timeout: 20_000 }, () => {
     expect(screen.getByRole("button", { name: "Play all" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Shuffle" })).toBeEnabled();
 
-    await user.click(screen.getByRole("button", { name: "Sort by Year, Descending" }));
+    const sort = screen.getByRole("button", { name: "Sort by Year, Descending" });
+    expect(sort).toHaveTextContent("Sort by Year");
+    await user.click(sort);
     await user.click(await screen.findByRole("menuitemradio", { name: "Ascending" }));
     expect(screen.getByTestId("where")).toHaveTextContent("/n/films/all?sort=year");
     expect(screen.getByRole("button", { name: "Sort by Year, Ascending" })).toBeInTheDocument();
@@ -178,10 +180,12 @@ describe("Library browse", { timeout: 20_000 }, () => {
     );
 
     expect(await screen.findByText("3 items")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Remove filter: Unwatched" }));
+    screen.getByRole("button", { name: "Remove filter: Unwatched" }).focus();
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/n/films/all"));
     expect(await screen.findByText("1,200 items")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Remove filter/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
   });
 
   it("keeps newer input when an earlier search commit arrives late", async () => {
@@ -249,6 +253,7 @@ describe("Library browse", { timeout: 20_000 }, () => {
     ).toBeInTheDocument();
     await user.click(screen.getAllByRole("button", { name: "Clear search" }).at(-1) as HTMLElement);
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/n\/films\/all$/));
+    expect(search).toHaveFocus();
     expect(search).toHaveValue("");
   });
 
@@ -428,12 +433,51 @@ describe("Library browse", { timeout: 20_000 }, () => {
     expect(button).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("combobox", { name: "Decade" })).toHaveTextContent("1990s");
 
-    await user.click(within(panel).getByRole("button", { name: "Clear all" }));
+    await user.click(within(panel).getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/n\/films\/all$/));
     expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Filters" })).toBeNull());
     expect(button).toHaveFocus();
+  });
+
+  it("clears only filters in the panel and returns to the toolbar with the search intact", async () => {
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => pageFor(request));
+    const user = userEvent.setup();
+    renderBrowse("/n/films/all?q=Item&watch=unwatched");
+
+    const trigger = await screen.findByRole("button", { name: "Filters, 1 active" });
+    expect(trigger).toHaveTextContent("Filters 1");
+    const panel = await openFilters(user);
+    const clear = within(panel).getByRole("button", { name: "Clear filters" });
+    await user.click(clear);
+    await waitFor(() => expect(clear).toBeDisabled());
+    expect(within(panel).getByRole("button", { name: "Done" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.getByRole("searchbox", { name: "Search Films" })).toHaveValue("Item");
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/n\/films\/all\?q=Item$/);
+  });
+
+  it("explains a filtered search with no matches and can widen it without losing the query", async () => {
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => {
+      const page = pageFor(request);
+      return request.state.watch && request.state.query
+        ? { ...page, total: 0, items: [], letters: [] }
+        : page;
+    });
+    const user = userEvent.setup();
+    renderBrowse("/n/films/all?q=Item&sort=year&watch=watched");
+
+    expect(
+      await screen.findByText("No matches for “Item” with these filters."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByRole("link", { name: "Item 0" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search Films" })).toHaveValue("Item");
+    expect(screen.getByRole("button", { name: "Sort by Year, Ascending" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
   });
 
   it("drops the watching controls from an all-audio library (CORE-2327)", async () => {

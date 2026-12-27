@@ -28,6 +28,7 @@ export const libraryPivotStrings = {
     libraryBrowseSearchLabel: "Search {library}",
     libraryBrowseSearchClear: "Clear search",
     libraryBrowseNoSearchMatches: "Nothing in this library matches “{query}”.",
+    libraryBrowseNoFilteredSearchMatches: "No matches for “{query}” with these filters.",
     libraryBrowseFilters: "Filters",
     libraryBrowseFiltersButton:
       "{count, plural, =0 {Filters} one {Filters, # active} other {Filters, # active}}",
@@ -62,6 +63,7 @@ export const libraryPivotStrings = {
     libraryBrowseSearchLabel: "Rechercher dans {library}",
     libraryBrowseSearchClear: "Effacer la recherche",
     libraryBrowseNoSearchMatches: "Rien dans cette bibliothèque ne correspond à « {query} ».",
+    libraryBrowseNoFilteredSearchMatches: "Aucun résultat pour « {query} » avec ces filtres.",
     libraryBrowseFilters: "Filtres",
     libraryBrowseFiltersButton:
       "{count, plural, =0 {Filtres} one {Filtres, # actif} other {Filtres, # actifs}}",
@@ -96,6 +98,7 @@ export const libraryPivotStrings = {
     libraryBrowseSearchLabel: "{library} durchsuchen",
     libraryBrowseSearchClear: "Suche löschen",
     libraryBrowseNoSearchMatches: "Nichts in dieser Bibliothek passt zu „{query}“.",
+    libraryBrowseNoFilteredSearchMatches: "Keine Treffer für „{query}“ mit diesen Filtern.",
     libraryBrowseFilters: "Filter",
     libraryBrowseFiltersButton:
       "{count, plural, =0 {Filter} one {Filter, # aktiv} other {Filter, # aktiv}}",
@@ -130,6 +133,7 @@ export const libraryPivotStrings = {
     libraryBrowseSearchLabel: "Buscar en {library}",
     libraryBrowseSearchClear: "Borrar búsqueda",
     libraryBrowseNoSearchMatches: "Nada en esta biblioteca coincide con «{query}».",
+    libraryBrowseNoFilteredSearchMatches: "No hay resultados para «{query}» con estos filtros.",
     libraryBrowseFilters: "Filtros",
     libraryBrowseFiltersButton:
       "{count, plural, =0 {Filtros} one {Filtros, # activo} other {Filtros, # activos}}",
@@ -164,6 +168,7 @@ export const libraryPivotStrings = {
     libraryBrowseSearchLabel: "Pesquisar em {library}",
     libraryBrowseSearchClear: "Limpar pesquisa",
     libraryBrowseNoSearchMatches: "Nada nesta biblioteca corresponde a «{query}».",
+    libraryBrowseNoFilteredSearchMatches: "Nenhum resultado para «{query}» com estes filtros.",
     libraryBrowseFilters: "Filtros",
     libraryBrowseFiltersButton:
       "{count, plural, =0 {Filtros} one {Filtros, # ativo} other {Filtros, # ativos}}",

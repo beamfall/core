@@ -29,7 +29,7 @@ import {
   useHiddenKey,
   useHideWatched,
 } from "../actions";
-import { LibraryBrowseEmpty, LibraryBrowseToolbar } from "../components/LibraryBrowseToolbar";
+import { LibraryBrowseToolbar } from "../components/LibraryBrowseToolbar";
 import { LibraryDateRail } from "../components/LibraryDateRail";
 import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryDisplayToggle";
 import { LibraryLetterRail } from "../components/LibraryLetterRail";
@@ -605,6 +605,7 @@ function LibraryBrowse({
         <LibraryBrowseToolbar
           state={requested}
           facets={facets}
+          emptyState={total === 0 && !failed ? state : undefined}
           audioOnly={audioOnly}
           onUpdate={update}
           libraryName={heading}
@@ -661,7 +662,6 @@ function LibraryBrowse({
             </Button>
           </div>
         )}
-        {total === 0 && !failed && <LibraryBrowseEmpty state={state} onUpdate={update} />}
 
         {showInitialSkeleton && (
           <div aria-hidden className="bf-grid">

@@ -12,7 +12,7 @@ import {
   useHiddenKey,
   useHideWatched,
 } from "../actions";
-import { LibraryBrowseEmpty, LibraryBrowseToolbar } from "../components/LibraryBrowseToolbar";
+import { LibraryBrowseToolbar } from "../components/LibraryBrowseToolbar";
 import { LibraryLetterRail } from "../components/LibraryLetterRail";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { MediaItemCard } from "../components/MediaItemCard";
@@ -606,6 +606,7 @@ function LibraryEntityGrid({
       <LibraryBrowseToolbar
         state={requested}
         facets={facets.facets}
+        emptyState={total === 0 && !failed ? state : undefined}
         audioOnly={facets.audioOnly}
         onUpdate={update}
         libraryName={heading}
@@ -625,7 +626,6 @@ function LibraryEntityGrid({
           </Button>
         </div>
       )}
-      {total === 0 && !failed && <LibraryBrowseEmpty state={state} onUpdate={update} />}
       <div className="flex items-start gap-2">
         <ul
           ref={listRef}
