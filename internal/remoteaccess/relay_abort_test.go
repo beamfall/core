@@ -10,9 +10,7 @@ import (
 	"github.com/hashicorp/yamux"
 )
 
-// yamuxStreamPair returns the client-side and server-side ends of one stream
-// over a real in-memory yamux session pair.
-func yamuxStreamPair(t *testing.T) (relaySide, coreSide *yamux.Stream) {
+func yamuxSessionPair(t *testing.T) (*yamux.Session, *yamux.Session) {
 	t.Helper()
 	a, b := net.Pipe()
 	cfg := yamux.DefaultConfig()
@@ -26,6 +24,15 @@ func yamuxStreamPair(t *testing.T) (relaySide, coreSide *yamux.Stream) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = relay.Close(); _ = core.Close() })
+	return relay, core
+}
+
+// yamuxStreamPair returns the client-side and server-side ends of one stream
+// over a real in-memory yamux session pair.
+func yamuxStreamPair(t *testing.T) (relaySide, coreSide *yamux.Stream) {
+	t.Helper()
+	relay, core := yamuxSessionPair(t)
+	var err error
 	accepted := make(chan *yamux.Stream, 1)
 	go func() {
 		s, err := core.AcceptStream()
@@ -111,4 +118,48 @@ func TestHandleStreamJoinsPromptlyAfterContextCancel(t *testing.T) {
 	}
 	cancel()
 	waitHandleStream(t, done, "context cancel")
+}
+
+// A backend that ignores a request FIN must not hold up reconnect after
+// the entire carrier disappears.
+func TestRelayCarryReturnsAfterCarrierLossWithSilentBackend(t *testing.T) {
+	backend, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	relay, core := yamuxSessionPair(t)
+	client := &RelayClient{}
+	client.SetBackendAddr(backend.Addr().String())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- client.Carry(ctx, core) }()
+	stream, err := relay.OpenStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	_ = backend.SetDeadline(deadline)
+	conn, err := backend.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(deadline)
+	if _, err := conn.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("backend expected FIN, got %v", err)
+	}
+	_ = relay.Close()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("unexpected carrier loss reported as clean shutdown")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("silent backend prevented Carry returning after carrier loss")
+	}
 }

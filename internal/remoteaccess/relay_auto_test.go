@@ -406,3 +406,34 @@ func TestRelayCancelWhileAwaitingAck(t *testing.T) {
 		})
 	}
 }
+
+// Cancel at the last byte, when the answer is complete but the registration
+// callback has not yet been detached.
+type cancelOnAnswer struct {
+	io.Writer
+	answer bytes.Buffer
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnAnswer) Read(p []byte) (int, error) {
+	n, err := c.answer.Read(p)
+	if c.answer.Len() == 0 {
+		c.cancel()
+	}
+	return n, err
+}
+
+func (*cancelOnAnswer) SetDeadline(time.Time) error { return nil }
+
+func TestRelayRefusalWinsOverProbeCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rw := &cancelOnAnswer{Writer: io.Discard, cancel: cancel}
+	if err := writeRelayFrame(&rw.answer, relayFrame{Type: relayFrameError, Error: "unauthorized"}); err != nil {
+		t.Fatal(err)
+	}
+	err := registerCarrier(ctx, rw, []string{"home.example.com"}, []byte("token"), nil)
+	if ctx.Err() == nil || !errors.Is(err, errRelayRejected) {
+		t.Fatalf("context = %v, registration = %v, want canceled context and relay refusal", ctx.Err(), err)
+	}
+}

@@ -436,6 +436,10 @@ func registerCarrier(ctx context.Context, rw interface {
 	stop := context.AfterFunc(ctx, func() { _ = rw.SetDeadline(time.Now()) })
 	err := relayHandshake(rw, hostnames, token, secret)
 	if !stop() {
+		// A definitive refusal must still suppress automatic TCP fallback.
+		if relayAnswered(err) {
+			return err
+		}
 		// Cancellation won. The caller discards this carrier, so a late
 		// deadline cannot race a successful handoff.
 		return ctx.Err()
@@ -572,6 +576,7 @@ func (c *RelayClient) Carry(ctx context.Context, session relaySession) error {
 	if maxStreams <= 0 {
 		maxStreams = defaultMaxRelayStreams
 	}
+	streamCtx, cancelStreams := context.WithCancel(ctx)
 	streamSlots := make(chan struct{}, maxStreams)
 	var wg sync.WaitGroup
 	var carryErr error
@@ -598,9 +603,12 @@ func (c *RelayClient) Carry(ctx context.Context, session relaySession) error {
 				<-streamSlots
 				wg.Done()
 			}()
-			c.handleStream(ctx, stream, backend, generation)
+			c.handleStream(streamCtx, stream, backend, generation)
 		}()
 	}
+	// A backend can ignore a half-close indefinitely. Once Accept ends the
+	// carrier cannot forward its response, so unblock copies before joining.
+	cancelStreams()
 	wg.Wait()
 	_ = session.Close()
 	// The carrier is no longer forwarding. Reflect that honestly: a clean
