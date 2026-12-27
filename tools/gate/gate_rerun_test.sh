@@ -301,7 +301,23 @@ Path(sys.argv[2]).write_text(
     + text[start:end]
     + r'''
 gate_full_rss_start
-python3 -c 'import time; payload = bytearray(16 * 1024 * 1024); time.sleep(0.5)'
+# CORE-4873: keep real resident pages alive until the asynchronous sampler
+# has seen the load, including on busy hosts. Do not fabricate a reading.
+python3 - "$GATE_FULL_RSS_FILE" <<'PYRSS'
+from pathlib import Path
+import sys
+import time
+
+peak = Path(sys.argv[1])
+payload = bytearray(24 * 1024 * 1024)
+for offset in range(0, len(payload), 4096):
+    payload[offset] = 1
+deadline = time.monotonic() + 12
+while int(peak.read_text()) <= 16384:
+    if time.monotonic() >= deadline:
+        raise SystemExit("full-gate sampler missed the resident payload")
+    time.sleep(0.05)
+PYRSS
 gate_full_rss_stop 0
 '''
 )
