@@ -399,7 +399,7 @@ func TestWASMOutboxEventSourcePlaybackProfileSwitch(t *testing.T) {
 					ProfileID: "a", ProfileName: "Alice",
 				}},
 			}
-			// Inspect enqueue order before the dispatch workers can consume events.
+			// Inspect enqueue order before the dispatch worker can consume events.
 			q := newWASMEventQueueWithDispatch(8, subs, nil, nil)
 			src := newWASMOutboxEventSource(cat, subs, q, nil, nil)
 			poll := func() {
@@ -453,6 +453,30 @@ func TestWASMOutboxEventSourcePlaybackProfileSwitch(t *testing.T) {
 				item := <-q.ch
 				if item.Event != event || item.ProfileID != id || item.Payload["profileName"] != name {
 					t.Fatalf("got %+v, want %s for %s (%s)", item, event, name, id)
+				}
+			}
+			// A new item on the same session must follow the old item's stop.
+			cat.media["next"] = store.Media{ID: "next", LibraryID: "lib", Title: "Next"}
+			row.MediaID, row.Title = "next", "Next"
+			if tc.name == "both" {
+				cat.mediaErr = map[store.MediaID]error{"m": busy}
+				if err := src.PollOnce(ctx); !errors.Is(err, busy) || len(q.ch) != 0 {
+					t.Fatalf("new playback overtook a pending stop: err=%v queued=%d", err, len(q.ch))
+				}
+				cat.mediaErr = nil
+			}
+			poll()
+			poll()
+			if len(q.ch) != len(tc.events) {
+				t.Fatalf("media change queued %d events, want %v", len(q.ch), tc.events)
+			}
+			for _, event := range tc.events {
+				want := "m"
+				if event == start {
+					want = "next"
+				}
+				if item := <-q.ch; item.Event != event || item.MediaID != want || item.ProfileID != "b" {
+					t.Fatalf("media change got %+v, want %s for %s", item, event, want)
 				}
 			}
 			cat.sessions[0].ProfileID = "c"

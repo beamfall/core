@@ -706,9 +706,40 @@ func (s *wasmOutboxEventSource) pollPlayback(ctx context.Context) error {
 	if primed {
 		starts := s.hasSubscribers("playback.started")
 		stops := s.hasSubscribers("playback.stopped")
+		// A media switch changes the key, so finish ended items before starts.
+		pendingStop := make(map[store.SessionID]bool)
+		if stops {
+			for _, key := range sortedSessionKeys(previous) {
+				if _, still := current[key]; still || hidden[key] {
+					continue
+				}
+				snap := previous[key]
+				_, visible, visErr := s.visibleSessionMedia(ctx, snap)
+				if visErr != nil {
+					current[key] = snap
+					pendingStop[snap.row.SessionID] = true
+					lookupErr = visErr
+					continue
+				}
+				if !visible {
+					continue
+				}
+				s.queue.Enqueue(snap.event("playback.stopped", now))
+			}
+		}
 		for _, key := range sortedSessionKeys(current) {
 			snap := current[key]
-			if prev, ok := previous[key]; ok {
+			prev, existed := previous[key]
+			if pendingStop[snap.row.SessionID] {
+				// Retry the transition together, without delaying other sessions.
+				if existed {
+					current[key] = prev
+				} else {
+					delete(current, key)
+				}
+				continue
+			}
+			if existed {
 				if prev.row.ProfileID == snap.row.ProfileID {
 					continue
 				}
@@ -733,24 +764,6 @@ func (s *wasmOutboxEventSource) pollPlayback(ctx context.Context) error {
 			}
 			if starts {
 				s.queue.Enqueue(snap.event("playback.started", now))
-			}
-		}
-		if stops {
-			for _, key := range sortedSessionKeys(previous) {
-				if _, still := current[key]; still || hidden[key] {
-					continue
-				}
-				snap := previous[key]
-				_, visible, visErr := s.visibleSessionMedia(ctx, snap)
-				if visErr != nil {
-					current[key] = snap
-					lookupErr = visErr
-					continue
-				}
-				if !visible {
-					continue
-				}
-				s.queue.Enqueue(snap.event("playback.stopped", now))
 			}
 		}
 	}
