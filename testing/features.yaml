@@ -2515,7 +2515,7 @@ features:
     tickets:
       tvos: CORE-4331
       iphone: CORE-4361
-      ipad: CORE-4378
+      ipad: CORE-5218
       macos: CORE-4406
     release:
       tvos: "1.0"
