@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/beamfall/core/internal/privatetoken"
 	"github.com/beamfall/core/internal/serverrole"
 )
 
@@ -1276,19 +1277,11 @@ func loadOrCreateStreamTokenKey(dataDir string) ([]byte, error) {
 	return key, nil
 }
 
-// readStreamTokenKey reads and decodes a published key, refusing one whose
-// mode is wider than owner read/write.
+// readStreamTokenKey decodes a published key only after validating permissions.
 func readStreamTokenKey(path string) ([]byte, error) {
-	data, err := os.ReadFile(path) // #nosec G304 -- path is the stream key inside the operator-configured data dir
+	data, err := privatetoken.ReadStreamKey(path)
 	if err != nil {
 		return nil, err
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode().Perm() != 0o600 {
-		return nil, fmt.Errorf("%s must be mode 0600", path)
 	}
 	return decodeKey(string(data))
 }
@@ -1300,16 +1293,12 @@ func readStreamTokenKey(path string) ([]byte, error) {
 // sees a partial key and two boots can never end on different keys
 // (CORE-0699). It reports whether this call's key won.
 func publishStreamTokenKey(dataDir, path, encoded string) (bool, error) {
-	tmp, err := os.CreateTemp(dataDir, ".stream-token.key.*")
+	tmp, err := privatetoken.CreateStreamTemp(dataDir)
 	if err != nil {
 		return false, err
 	}
 	tmpPath := tmp.Name()
 	defer func() { _ = os.Remove(tmpPath) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return false, err
-	}
 	if _, err := tmp.WriteString(encoded); err != nil {
 		_ = tmp.Close()
 		return false, err

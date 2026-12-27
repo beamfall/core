@@ -21,6 +21,7 @@ import (
 	"github.com/quic-go/quic-go"
 
 	"github.com/beamfall/core/internal/config"
+	"github.com/beamfall/core/internal/privatetoken"
 )
 
 // RelayState is the honest relay-carrier connection state surfaced to the
@@ -711,30 +712,10 @@ func (c *RelayClient) clearBackendDialError(generation uint64) {
 	}
 }
 
-// resolveToken reads the shared HMAC secret from <secretDir>/relay-token (the
-// same value as relayd --token-file). It refuses a group/other-readable file
-// (invariant 5) and an empty file. Errors name the expected path and mode
-// 0600, and never contain the secret's contents. Leading and trailing white
-// space is trimmed, as relayd does; the bytes are used raw, never
-// base64-decoded, and never sent.
+// resolveToken reads the operator-provisioned shared secret. Windows checks
+// the file's DACL while POSIX systems use the permission bits.
 func (c *RelayClient) resolveToken() ([]byte, error) {
-	path := filepath.Join(c.secretDir, relayTokenFile)
-	info, err := os.Stat(path) // #nosec G703 -- path is the operator-configured secret dir/CA path, read as-is by design
-	if err != nil {
-		return nil, fmt.Errorf("relay token unavailable at %s (expected mode 0600)", path)
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("relay token file %s must be mode 0600 — refusing group/other-accessible secret", path)
-	}
-	data, err := os.ReadFile(path) // #nosec G304 G703 -- path is the operator-configured secret dir/CA path, read as-is by design
-	if err != nil {
-		return nil, fmt.Errorf("relay token file %s unreadable (expected mode 0600)", path)
-	}
-	token := []byte(strings.TrimSpace(string(data)))
-	if len(token) == 0 {
-		return nil, fmt.Errorf("relay token file %s is empty (expected mode 0600)", path)
-	}
-	return token, nil
+	return privatetoken.ReadForDial(filepath.Join(c.secretDir, relayTokenFile))
 }
 
 // dialTLS13 dials the relay over TLS 1.3 (ADR-0018 §1: TLS 1.3 over TCP). The

@@ -23,13 +23,7 @@ func TestLoadCreatesStreamTokenKeyFile0600(t *testing.T) {
 	if len(cfg.StreamTokenKey) != 32 {
 		t.Fatalf("len(StreamTokenKey) = %d, want 32", len(cfg.StreamTokenKey))
 	}
-	info, err := os.Stat(filepath.Join(dataDir, "stream-token.key"))
-	if err != nil {
-		t.Fatalf("stat key file: %v", err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("key file mode = %v, want 0600", info.Mode().Perm())
-	}
+	assertStreamKeyPrivate(t, dataDir)
 }
 
 func TestJellyfinCompatDefaultsOffAndValidatesCIDRs(t *testing.T) {

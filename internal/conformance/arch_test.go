@@ -26,8 +26,9 @@ var archWhitelist = map[string][]string{
 	"apptest":           {"app", "config", "plugin", "store"}, // in-process E2E test harness (mirrors store/storetest, but top-level): boots the app composition root over httptest for the I/O E2E track. Test-support only.
 	"ioe2e":             {},                                   // I/O E2E journey package: only io_e2e-tagged *_test.go files (imports apptest/ffmpeg from tests, which the arch walk skips) + an empty untagged doc.go. No production imports.
 	"capabilities":      {},                                   // leaf; compile/runtime capability self-report for clients and CI manifest checks (POWERTOOLS-5)
-	"config":            {"serverrole"},                       // bootstrap config carries the ADR-0123 §2 attached/main Role
+	"config":            {"serverrole", "privatetoken"},       // bootstrap config carries the ADR-0123 §2 attached/main Role and uses protected owner-only credential/key file helpers (CORE-5188)
 	"partyqueue":        {},                                   // leaf; pure ordering and wait-estimate math for a shared request rotation (CORE-1662), stdlib only
+	"privatetoken":      {},                                   // leaf; protected owner-only relay credential and stream-key file helpers (CORE-5188), stdlib + x/sys/windows only, no internal deps
 	"providerfetch":     {},                                   // leaf; opaque host-issued structured provider request capabilities; transport and secret store are consumer seams
 	"providerclient":    {"providerfetch"},                    // dormant composition adapter: validates internal receipts before projecting the provider-neutral document client seam
 	"searchquery":       {},                                   // leaf; shared raw interactive-search text budget, stdlib only
@@ -109,9 +110,9 @@ var archWhitelist = map[string][]string{
 	"watcher":      {"store", "scan"},
 	"schedule":     {"store"},
 	"manifest":     {"store", "plugin", "auth", "l10n"},
-	"web":          {},                     // leaf; the go:embed shim only
-	"remoteaccess": {"config"},             // direct-HTTPS/ACME + relay carrier; reads config, owns autocert (ADR-0012/0018/0025)
-	"moderation":   {"store", "jsonstate"}, // App Store Guideline 1.2 UGC substrate (NATIVEMGR-4): file-backed report/block/contact store; imports store only for its ProfileID/DeviceID id types (no schema/graph)
+	"web":          {},                         // leaf; the go:embed shim only
+	"remoteaccess": {"config", "privatetoken"}, // direct-HTTPS/ACME + relay carrier; reads config, uses privatetoken, owns autocert (ADR-0012/0018/0025, CORE-5188)
+	"moderation":   {"store", "jsonstate"},     // App Store Guideline 1.2 UGC substrate (NATIVEMGR-4): file-backed report/block/contact store; imports store only for its ProfileID/DeviceID id types (no schema/graph)
 	"server":       {"auth", "beam", "capabilities", "l10n", "manifest", "moderation", "observability", "oidc", "pairing", "mediahttp", "playback", "reveal", "searchquery", "store", "streamtoken", "web"},
 }
 
