@@ -312,6 +312,33 @@ type MetadataFetchResponse struct {
 	Tags        []string               `json:"tags,omitempty"`
 }
 
+// UnmarshalJSON isolates malformed dates to one fetch result field. Catalog
+// write requests still use the strict CatalogMetadataField decoder.
+func (r *MetadataFetchResponse) UnmarshalJSON(data []byte) error {
+	type response MetadataFetchResponse
+	var decoded struct {
+		response
+		Fields []struct {
+			CatalogMetadataField
+			Date json.RawMessage `json:"date"`
+		} `json:"fields"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*r = MetadataFetchResponse(decoded.response)
+	for _, entry := range decoded.Fields {
+		field := entry.CatalogMetadataField
+		if len(entry.Date) != 0 {
+			if err := json.Unmarshal(entry.Date, &field.Date); err != nil {
+				continue
+			}
+		}
+		r.Fields = append(r.Fields, field)
+	}
+	return nil
+}
+
 // The eight ABI v1 operations added in plugin-sdk v0.7.14 alias the canonical
 // wasmguest/abiv1 wire types directly so host and guest cannot drift.
 

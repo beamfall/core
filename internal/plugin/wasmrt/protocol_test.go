@@ -383,3 +383,68 @@ func TestWriteSidecarAcceptsWorstCaseEscapedXMLWithinMaxSidecarBytes(t *testing.
 		t.Fatalf("WriteSidecar escaped XML failed host input limit instead of reaching guest: %v", err)
 	}
 }
+
+func TestMetadataFetchResponseUnmarshalMixedFields(t *testing.T) {
+	const in = `{
+		"externalID": "x1",
+		"title": "T",
+		"year": 1999,
+		"tags": ["a", "b"],
+		"externalIDs": {"example": "tt1"},
+		"fields": [
+			{"name": "released", "type": "date", "date": "2020-05-06T07:08:09Z"},
+			{"name": "bad", "type": "date", "date": "not-a-date", "text": "dropped"},
+			{"name": "badnum", "type": "date", "date": 12345},
+			{"name": "nulldate", "type": "date", "date": null, "text": "2021-01-02"},
+			{"name": "nodate", "type": "date", "text": "fallback"},
+			{"name": "rating", "type": "number", "number": 7.5},
+			{"name": "flag", "type": "flag", "flag": true}
+		]
+	}`
+
+	var got MetadataFetchResponse
+	if err := json.Unmarshal([]byte(in), &got); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if got.ExternalID != "x1" || got.Title != "T" || got.Year != 1999 ||
+		len(got.Tags) != 2 || got.ExternalIDs["example"] != "tt1" {
+		t.Fatalf("non-field members wrong: %+v", got)
+	}
+
+	var names []string
+	for _, f := range got.Fields {
+		names = append(names, f.Name)
+	}
+	want := []string{"released", "nulldate", "nodate", "rating", "flag"}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("fields = %v, want %v", names, want)
+	}
+
+	wantTime := time.Date(2020, 5, 6, 7, 8, 9, 0, time.UTC)
+	if d := got.Fields[0].Date; d == nil || !d.Equal(wantTime) {
+		t.Fatalf("released date = %v, want %v", d, wantTime)
+	}
+	if got.Fields[1].Date != nil || got.Fields[1].Text != "2021-01-02" {
+		t.Fatalf("null date should use Text fallback: %+v", got.Fields[1])
+	}
+	if got.Fields[2].Date != nil || got.Fields[2].Text != "fallback" {
+		t.Fatalf("absent date should use Text fallback: %+v", got.Fields[2])
+	}
+	if got.Fields[3].Number != 7.5 || !got.Fields[4].Flag {
+		t.Fatalf("number or flag lost: %+v", got.Fields)
+	}
+}
+
+func TestMetadataFetchResponseUnmarshalOtherTypeErrorsStrict(t *testing.T) {
+	for _, in := range []string{
+		`{"year": "nineteen"}`,
+		`{"fields": [{"name": "n", "type": "number", "number": "x"}]}`,
+		`{"fields": [{"name": 5, "type": "text"}]}`,
+		`{"tags": "notalist"}`,
+	} {
+		var got MetadataFetchResponse
+		if err := json.Unmarshal([]byte(in), &got); err == nil {
+			t.Errorf("expected error for %s", in)
+		}
+	}
+}
