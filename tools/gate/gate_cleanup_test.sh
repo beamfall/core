@@ -643,6 +643,41 @@ for i, line in enumerate(lines):
 if lines[-2].strip() != "GATE_EXIT_OK=1":
     sys.exit("gate.sh final success path does not set GATE_EXIT_OK=1")
 PY
+# CORE-5216: a stale Bash job entry can point at a recycled group in a
+# different session. Exercise both discovery and signal-time revalidation.
+python3 - "$ROOT/tools/gate/gate.sh" "$TMP" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+gate = Path(sys.argv[1]).read_text()
+fixture = Path(sys.argv[2]) / "foreign-group.sh"
+marker = fixture.with_suffix(".marker")
+fixture.write_text("set -euo pipefail\n" + gate[gate.index("gate_signal_group() {"):gate.index("\nrun_parallel_step() {")] + """
+foreign=$1
+marker=$2
+jobs() {
+  printf '%s\\n' "$foreign" >"$marker"
+  printf '%s\\n' "$foreign"
+}
+gate_signal_group TERM "$foreign"
+exit 0
+""")
+target = subprocess.Popen(["sleep", "60"], start_new_session=True)
+try:
+    assert os.getsid(target.pid) == os.getpgid(target.pid) == target.pid
+    assert os.getsid(0) != target.pid
+    result = subprocess.run(["bash", str(fixture), str(target.pid), str(marker)],
+                            timeout=15, capture_output=True, text=True)
+    assert marker.read_text().strip() == str(target.pid), "stale job injection did not run"
+    assert result.returncode == 0, result.stderr
+    assert target.poll() is None, "gate signalled a process in another session"
+finally:
+    target.kill()
+    target.wait(timeout=5)
+PY
+
 # CORE-0845: a group still alive at a green exit must fail the gate with an
 # inventory that names its owner, and must be reaped.
 python3 - "$ROOT/tools/gate/gate.sh" "$TMP/residual-green.sh" <<'PY'

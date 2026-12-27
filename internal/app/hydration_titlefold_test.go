@@ -12,6 +12,7 @@ import (
 	"github.com/beamfall/core/internal/artwork"
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // foldedAlbumMapper is scopedAlbumMapper with the container's title read from
@@ -51,7 +52,7 @@ func TestTitleFoldRepairKeepsOldestAfterMetadataChangesPunctuation(t *testing.T)
 func testFoldRepair(t *testing.T, oldest, newest string) {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
