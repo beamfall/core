@@ -84,12 +84,14 @@ As scope changes and before handoff or completion, update the affected Corvint T
 with feature references, progress, blockers and verification evidence by surface. Distinguish
 previews, merged work and release evidence. A closed ticket alone cannot prove device support.
 
-When coverage changes, update the registry. Confirm all client and shared UI test sources
-are present. Missing sources can turn supported cells into planned ones without changing
-the cell count. If any are missing, preserve the previous matrix and record the blocker.
+When coverage changes, update the registry. Verify that all client and shared UI test
+sources are present and record the source commits on the ticket. Even a full checkout
+can lack newer preview proofs. If inputs are missing, validation fails or a cell disappears
+or loses support, preserve the live matrix and resolve the discrepancy before importing.
 
-Run the following from the Core checkout being measured. Set `exporter_src` to a clean Core
-checkout whose `cmd/featurecheck` supports `-matrix-json` (use the
+Refresh the matrix from the Core checkout being measured with `jq` available.
+Set `exporter_src` to a clean Core checkout whose `cmd/featurecheck` supports
+`-matrix-json` (use the
 [verified exporter revision](https://github.com/beamfall/core/tree/387fb2121ce4fc9e2b6e2c868341f2771bae49b7/cmd/featurecheck)
 until that flag reaches main). Only the tool is built there. The ratchet and export both
 read the current checkout.
@@ -99,9 +101,18 @@ read the current checkout.
   set -eu
   GOWORK=off make coverage-ratchet
   tmp=$(mktemp -d)
-  trap 'command rm -f "$tmp/featurecheck" "$tmp/matrix.json" && rmdir "$tmp"' EXIT
+  trap 'command rm -f "$tmp/featurecheck" "$tmp/matrix.json" "$tmp/current.json" && rmdir "$tmp"' EXIT
   (cd "$exporter_src" && GOWORK=off go build -o "$tmp/featurecheck" ./cmd/featurecheck)
   "$tmp/featurecheck" -matrix-json >"$tmp/matrix.json"
+  corvint-tasks feature list >"$tmp/current.json"
+  jq -e --slurpfile current "$tmp/current.json" '
+    INDEX(.features[]; .featureId) as $next
+    | [$current[0].items[] | .featureId as $id | .surfaces | to_entries[]
+       | $next[$id].surfaces[.key].state as $new
+       | select($new == null or (.value.state == "supported" and $new != "supported"))
+       | "\($id)@\(.key)"]
+    | if length == 0 then true else error("Check lost coverage for " + join(", ")) end
+  ' "$tmp/matrix.json" >/dev/null
   corvint-tasks feature sync --stdin <"$tmp/matrix.json"
   corvint-tasks feature list --summary
 )
