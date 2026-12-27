@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/beamfall/core/internal/graph"
@@ -149,6 +150,38 @@ func TestWASMEventQueueBoundedDropAndShutdownDrain(t *testing.T) {
 	if q.Enqueue(wasmEventItem{Event: "media.added", MediaID: "m4"}) {
 		t.Fatal("expected enqueue after Stop to return false")
 	}
+}
+
+func TestWASMEventQueueStopCancelsAndJoinsBeforeDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var dispatched atomic.Int64
+		exited := make(chan struct{})
+		q := newWASMEventQueueWithDispatch(2, 1, nil, func(ctx context.Context, _ wasmEventItem) {
+			if dispatched.Add(1) == 1 {
+				<-ctx.Done()
+				time.Sleep(time.Millisecond) // Simulate cleanup after cancellation.
+				close(exited)
+			}
+		}, slog.Default())
+		if !q.Enqueue(wasmEventItem{}) || !q.Enqueue(wasmEventItem{}) {
+			t.Fatal("failed to queue both events")
+		}
+		q.Start(t.Context())
+		synctest.Wait()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := q.Stop(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Stop = %v, want drain timeout", err)
+		}
+		select {
+		case <-exited:
+		default:
+			t.Fatal("Stop returned before dispatch exited")
+		}
+		if ctx.Err() != nil || dispatched.Load() != 1 {
+			t.Fatalf("deadline error = %v, dispatched = %d, want nil and 1", ctx.Err(), dispatched.Load())
+		}
+	})
 }
 
 func TestWASMEventQueueWatchedObserver(t *testing.T) {

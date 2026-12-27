@@ -134,6 +134,9 @@ func (q *wasmEventQueue) Start(ctx context.Context) {
 		go func() {
 			defer q.wg.Done()
 			for item := range q.ch {
+				if baseCtx.Err() != nil {
+					return
+				}
 				if q.dispatch == nil {
 					continue
 				}
@@ -164,17 +167,30 @@ func (q *wasmEventQueue) Stop(ctx context.Context) error {
 		close(done)
 	}()
 
+	// Reserve the last tenth of the deadline for in-flight calls to unwind.
+	// App's worker join bound still guards a non-cooperative subscriber.
+	drainCtx := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		var stop context.CancelFunc
+		drainCtx, stop = context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/10))
+		defer stop()
+	}
 	select {
 	case <-done:
 		if cancel != nil {
 			cancel()
 		}
 		return nil
-	case <-ctx.Done():
+	case <-drainCtx.Done():
 		if cancel != nil {
 			cancel()
 		}
-		return ctx.Err()
+		select {
+		case <-done:
+			return drainCtx.Err()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }
 

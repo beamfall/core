@@ -1665,6 +1665,9 @@ func (d *wasmEventDispatcher) DispatchEventAt(ctx context.Context, event string,
 		Payload:    payload,
 	}
 	for _, id := range subscribers {
+		if ctx.Err() != nil {
+			return
+		}
 		// Re-check seal/visibility between subscribers in case the owner sealed
 		// the Library while an earlier subscriber was running.
 		if !d.isLibraryPermitted(ctx, libraryID) {

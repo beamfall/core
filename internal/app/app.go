@@ -2832,8 +2832,12 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 			}
 			stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(jobsCtx), 5*time.Second)
 			defer stopCancel()
-			if err := a.wasmQueue.Stop(stopCtx); err != nil && a.logger != nil {
-				a.logger.Warn("WASM event queue shutdown drain timed out", "error", err)
+			if err := a.wasmQueue.Stop(stopCtx); err != nil {
+				if a.logger != nil {
+					a.logger.Warn("WASM event queue shutdown drain timed out", "error", err)
+				}
+				// Keep late workers in the app's bounded join before store teardown.
+				a.wasmQueue.wg.Wait()
 			}
 		}()
 	}
