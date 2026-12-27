@@ -360,7 +360,7 @@ func (c *RelayClient) connectTCP(ctx context.Context, hostnames []string, token,
 	if err != nil {
 		return nil, true, err
 	}
-	session, err := c.registerTCP(conn, hostnames, token, secret)
+	session, err := c.registerTCP(ctx, conn, hostnames, token, secret)
 	if err != nil {
 		_ = conn.Close()
 		return nil, false, err
@@ -392,21 +392,17 @@ func (c *RelayClient) holdOffQUIC() {
 	c.mu.Unlock()
 }
 
-// register authenticates the carrier, registers the public host, and starts the
+// registerTCP authenticates the carrier, registers the public host, and starts the
 // yamux multiplexer. It writes the length-prefixed JSON hello
 // frame (minted carrier token + the public host as the routed hostname), reads
 // the relay's ack, and on acceptance upgrades the same TLS carrier to a yamux
 // client session. A non-ack frame (e.g. error, or a bad version the relay
 // refused) is a rejected carrier. The token rides the encrypted carrier and is
 // never logged here or elsewhere; secret is used only for redaction.
-func (c *RelayClient) registerTCP(conn net.Conn, hostnames []string, token, secret []byte) (*yamux.Session, error) {
-	// Bound the handshake so a silent or slow relay cannot pin the dial
-	// goroutine forever; cleared before yamux (which carries no deadline).
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	if err := relayHandshake(conn, hostnames, token, secret); err != nil {
+func (c *RelayClient) registerTCP(ctx context.Context, conn net.Conn, hostnames []string, token, secret []byte) (*yamux.Session, error) {
+	if err := registerCarrier(ctx, conn, hostnames, token, secret); err != nil {
 		return nil, err
 	}
-	_ = conn.SetDeadline(time.Time{})
 	session, err := yamux.Client(conn, relayYamuxConfig(c.cfg.YamuxStreamWindowBytes))
 	if err != nil {
 		return nil, fmt.Errorf("start yamux client: %w", err)
@@ -419,16 +415,39 @@ func (c *RelayClient) registerQUIC(ctx context.Context, conn *quic.Conn, hostnam
 	if err != nil {
 		return nil, fmt.Errorf("open quic carrier handshake stream: %w", err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
-		deadline = ctxDeadline
-	}
-	_ = stream.SetDeadline(deadline)
-	if err := relayHandshake(stream, hostnames, token, secret); err != nil {
+	if err := registerCarrier(ctx, stream, hostnames, token, secret); err != nil {
 		return nil, err
 	}
-	_ = stream.SetDeadline(time.Time{})
 	return &relayQUICSession{conn: conn}, nil
+}
+
+// Registration owns the deadlines only until the carrier is handed off.
+// A canceled dial context must never interrupt an established session.
+func registerCarrier(ctx context.Context, rw interface {
+	io.ReadWriter
+	SetDeadline(time.Time) error
+}, hostnames []string, token, secret []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := rw.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = rw.SetDeadline(time.Now()) })
+	err := relayHandshake(rw, hostnames, token, secret)
+	if !stop() {
+		// A definitive refusal must still suppress automatic TCP fallback.
+		if relayAnswered(err) {
+			return err
+		}
+		// Cancellation won. The caller discards this carrier, so a late
+		// deadline cannot race a successful handoff.
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	return rw.SetDeadline(time.Time{})
 }
 
 // relayHandshake sends the hello for hostnames (the same list the token was minted
@@ -557,6 +576,7 @@ func (c *RelayClient) Carry(ctx context.Context, session relaySession) error {
 	if maxStreams <= 0 {
 		maxStreams = defaultMaxRelayStreams
 	}
+	streamCtx, cancelStreams := context.WithCancel(ctx)
 	streamSlots := make(chan struct{}, maxStreams)
 	var wg sync.WaitGroup
 	var carryErr error
@@ -583,9 +603,12 @@ func (c *RelayClient) Carry(ctx context.Context, session relaySession) error {
 				<-streamSlots
 				wg.Done()
 			}()
-			c.handleStream(ctx, stream, backend, generation)
+			c.handleStream(streamCtx, stream, backend, generation)
 		}()
 	}
+	// A backend can ignore a half-close indefinitely. Once Accept ends the
+	// carrier cannot forward its response, so unblock copies before joining.
+	cancelStreams()
 	wg.Wait()
 	_ = session.Close()
 	// The carrier is no longer forwarding. Reflect that honestly: a clean
