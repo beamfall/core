@@ -273,19 +273,35 @@ describe("Library search during navigation (CORE-4980)", () => {
     expect(screen.getByRole("searchbox")).not.toHaveFocus();
   });
 
-  it.each(["earlier", ""])(
-    "lets Back win over the timer when the destination search is %j",
-    async (query) => {
+  it.each([
+    { query: "earlier", blur: false },
+    { query: "", blur: false },
+    { query: "earlier", blur: true },
+  ])(
+    "lets Back win over the draft with destination $query and blur=$blur",
+    async ({ query, blur }) => {
       const previous = `/n/tunes/all?view=record${query ? `&q=${query}` : ""}`;
       const start = "/n/tunes/all?view=maker";
       const page = await slowView(start, previous);
       const input = screen.getByRole("searchbox");
       input.focus();
       fireEvent.change(input, { target: { value: "unfinished" } });
+      // A browser can blur the old input after popstate but before the
+      // destination renders. jsdom keeps it focused unless we do this.
+      const leave = vi.fn(() => {
+        const destination = window.location.pathname + window.location.search;
+        input.blur();
+        return destination;
+      });
+      if (blur) window.addEventListener("popstate", leave, { once: true });
       await act(async () => {
         window.history.back();
         await vi.advanceTimersByTimeAsync(10);
       });
+      if (blur) {
+        expect(leave).toHaveReturnedWith(previous);
+        expect(input).not.toHaveFocus();
+      }
       expect(page.pending).toHaveBeenCalledWith(previous);
       expect(input).toBeInTheDocument();
       await page.pause();

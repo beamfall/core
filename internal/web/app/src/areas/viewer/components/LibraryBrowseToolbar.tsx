@@ -430,6 +430,7 @@ export function LibrarySearchProvider({ children }: { children: ReactNode }) {
 // never lands after it (a Clear all clicked mid-typing stays cleared).
 function useBrowseSearch(value: string, onCommit: (query: string) => void) {
   const selection = useRef<Parameters<HTMLInputElement["setSelectionRange"]> | null>(null);
+  const flush = useRef<(() => void) | null>(null);
   const [text, setText] = useState(value);
   const [shown, setShown] = useState(value);
   const [pending, setPending] = useState<string[]>([]);
@@ -456,22 +457,32 @@ function useBrowseSearch(value: string, onCommit: (query: string) => void) {
     [value],
   );
   useLayoutEffect(() => {
-    if (browseQuery(text) === value) return;
-    const timer = setTimeout(() => commit(browseQuery(text)), BROWSE_SEARCH_DEBOUNCE_MS);
-    // Back/Forward changes the browser URL before React can render the new
-    // route. Do not let a delayed replace overwrite that history entry.
+    const query = browseQuery(text);
+    if (query === value) return;
     function cancel() {
       clearTimeout(timer);
+      flush.current = null;
+    }
+    function submit() {
+      cancel();
+      commit(query);
+    }
+    const timer = setTimeout(submit, BROWSE_SEARCH_DEBOUNCE_MS);
+    flush.current = submit;
+    // History moves before the destination paints. The browser can blur the
+    // old field in between, so invalidate both ways to submit synchronously.
+    function onPopState() {
+      cancel();
       setPending([]);
       setText(value);
     }
-    window.addEventListener("popstate", cancel);
+    window.addEventListener("popstate", onPopState);
     return () => {
-      clearTimeout(timer);
-      window.removeEventListener("popstate", cancel);
+      cancel();
+      window.removeEventListener("popstate", onPopState);
     };
   }, [text, value, commit]);
-  return { value, text, setText, commit, selection };
+  return { text, setText, commit, flush, selection };
 }
 
 type BrowseSearchProps = {
@@ -496,7 +507,7 @@ function StandaloneSearch({ value, label, onCommit }: BrowseSearchProps) {
 }
 
 function BrowseSearchField({
-  search: { value, text, setText, commit, selection },
+  search: { text, setText, commit, flush, selection },
   label,
 }: {
   search: ReturnType<typeof useBrowseSearch>;
@@ -567,9 +578,7 @@ function BrowseSearchField({
         onKeyDown={(event) => {
           if (event.key === "Enter") commit(browseQuery(text));
         }}
-        onBlur={() => {
-          if (browseQuery(text) !== value) commit(browseQuery(text));
-        }}
+        onBlur={() => flush.current?.()}
         className="h-8 pr-8 pl-8"
       />
       {text && (
