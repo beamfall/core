@@ -2148,7 +2148,7 @@ func (p *wasmScanParser) ParseDirectory(_ string, probes map[string]scanpkg.Pars
 			parsed[paths[i]] = res.Parsed
 		}
 	}
-	return parsed, "", true
+	return parsed, "", len(parsed) != 0
 }
 
 func wasmDynamicParserLookup(host *wasmrt.Host, logger *slog.Logger) func(string, store.LibraryID) (scanpkg.FilenameParser, bool) {

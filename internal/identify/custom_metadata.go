@@ -150,11 +150,11 @@ type mediaIdentificationCommitter interface {
 // encodeCustomCandidateID embeds a custom metadata provider's scheme into the
 // opaque Candidate.ID so Search -> Apply -> Refresh stays completely stateless
 // across restarts, cache pressure, and providers returning the same raw ID
-// under different schemes. Schemeless IDs pass through unchanged.
+// under different schemes. Only schemeless IDs with the reserved prefix need escaping.
 func encodeCustomCandidateID(scheme, externalID string) string {
 	sch := strings.ToLower(strings.TrimSpace(scheme))
 	ext := strings.TrimSpace(externalID)
-	if sch == "" || ext == "" {
+	if ext == "" || (sch == "" && !strings.HasPrefix(ext, customCandidateSchemePrefix)) {
 		return ext
 	}
 	return customCandidateSchemePrefix + url.QueryEscape(sch) + ":" + ext
@@ -169,6 +169,9 @@ func decodeCustomCandidateID(candidateID string) (scheme, externalID string, ok 
 		return "", trimmed, false
 	}
 	escapedScheme, ext, hasSep := strings.Cut(rest, ":")
+	if hasSep && escapedScheme == "" && strings.HasPrefix(ext, customCandidateSchemePrefix) {
+		return "", ext, true
+	}
 	if !hasSep || escapedScheme == "" || ext == "" {
 		return "", trimmed, false
 	}
@@ -291,11 +294,8 @@ func (s *Service) lookupCustomMetadata(ctx context.Context, src CustomMetadataSo
 		return scrape.Result{}, nil, nil, nil, err
 	}
 	result = resultFromExternalDocument(rawID, doc)
-	if hasEncoded && decodedScheme != "" {
-		if _, _, alreadyEncoded := decodeCustomCandidateID(result.ID); !alreadyEncoded {
-			result.ID = encodeCustomCandidateID(decodedScheme, result.ID)
-		}
-	}
+	// The provider and fallback both supply raw IDs, even when they resemble an envelope.
+	result.ID = encodeCustomCandidateID(decodedScheme, result.ID)
 	fields = normalizeCustomMediaFields(doc.Fields)
 	if len(doc.ExternalIDs) > 0 {
 		externalIDs = maps.Clone(doc.ExternalIDs)

@@ -550,6 +550,9 @@ func TestCustomMetadataEncodedCandidateIDDisambiguatesSchemesAndColons(t *testin
 				{ExternalID: "42", Scheme: "tvdb", Title: "Dual TVDB", Year: 2024},
 				{ExternalID: "plain-99", Scheme: "", Title: "Schemeless", Year: 2024},
 				{ExternalID: "urn:foo:123", Scheme: "custom:ns", Title: "Colon ID", Year: 2024},
+				{ExternalID: "bfscheme:tmdb:42", Title: "Reserved"},
+				{ExternalID: "bfscheme::bfscheme:tmdb:42", Title: "Nested"},
+				{ExternalID: "bfscheme:tmdb:42", Scheme: "custom", Title: "Scoped"},
 			}, nil
 		},
 		fetchDoc: identify.ExternalMetadataDocument{Title: "Resolved", Year: 2024},
@@ -559,7 +562,7 @@ func TestCustomMetadataEncodedCandidateIDDisambiguatesSchemesAndColons(t *testin
 	searchSvc := identify.NewService(&recordingEngine{}, nil, st)
 	searchSvc.SetCustomMetadataSource(custom)
 	cands, err := searchSvc.Search(ctx, "wasm-multi", identify.DefaultCustomMetadataScraperID, "Dual", media.ID)
-	if err != nil || len(cands) != 4 {
+	if err != nil || len(cands) != 7 {
 		t.Fatalf("Search = (%+v, %v)", cands, err)
 	}
 	if cands[0].ID == cands[1].ID {
@@ -577,6 +580,9 @@ func TestCustomMetadataEncodedCandidateIDDisambiguatesSchemesAndColons(t *testin
 		{"tvdb", "42"},
 		{"", "plain-99"},
 		{"custom:ns", "urn:foo:123"},
+		{"", "bfscheme:tmdb:42"},
+		{"", "bfscheme::bfscheme:tmdb:42"},
+		{"custom", "bfscheme:tmdb:42"},
 	}
 	for i, want := range wants {
 		before := len(custom.fetchCalls)

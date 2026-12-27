@@ -1300,7 +1300,7 @@ func main() {
 		results := make([]map[string]any, len(p.Items))
 		for i, it := range p.Items {
 			results[i] = map[string]any{
-				"matched": true,
+				"matched": lib != "lib-decline",
 				"parsed":  map[string]any{"title": lib + ":" + it.Path},
 			}
 		}
@@ -1430,6 +1430,15 @@ func TestWASMBridgeBatchParserScorerAndCustomMetadata(t *testing.T) {
 	if parsed["/media/a.mkv"].Title != "lib-parse:/media/a.mkv" || parsed["/media/b.mkv"].Title != "lib-parse:/media/b.mkv" {
 		t.Fatalf("unexpected batch parsed titles: %+v", parsed)
 	}
+	declining, ok := parserLookup("bridge-addon", "lib-decline")
+	if !ok {
+		t.Fatal("missing declining parser")
+	}
+	if _, _, handled := declining.(scanpkg.DirectoryFilenameParser).ParseDirectory("/media", map[string]scanpkg.ParseProbe{
+		"/media/a.mkv": {}, "/media/b.mkv": {},
+	}, false); handled {
+		t.Fatal("unmatched batch must allow single-file fallback")
+	}
 	if _, _, handled := dirParser.ParseDirectory("/media", nil, false); handled {
 		t.Fatal("empty ParseDirectory should return handled=false")
 	}
@@ -1490,12 +1499,12 @@ func TestWASMBridgeBatchParserScorerAndCustomMetadata(t *testing.T) {
 	}
 
 	// Verify batch operations each ran once with the expected libraryIDs.
-	if diag, ok := host.Diagnostics("bridge-addon"); !ok || diag.TotalCalls != 4 {
-		t.Fatalf("expected exactly 4 total WASM calls (1 batch parse, 1 batch score, 1 search, 1 fetch), got %+v (ok=%v)", diag, ok)
+	if diag, ok := host.Diagnostics("bridge-addon"); !ok || diag.TotalCalls != 5 {
+		t.Fatalf("expected exactly 5 total WASM calls (2 batch parses, 1 batch score, 1 search, 1 fetch), got %+v (ok=%v)", diag, ok)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	for _, want := range []string{"lib-parse", "lib-score", "lib-meta"} {
+	for _, want := range []string{"lib-parse", "lib-decline", "lib-score", "lib-meta"} {
 		if !slices.Contains(seenLib, want) {
 			t.Fatalf("expected ConfigLookup to observe libraryID %q, got %v", want, seenLib)
 		}
