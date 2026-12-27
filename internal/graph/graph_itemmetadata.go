@@ -8,6 +8,7 @@ import (
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/identify"
+	"github.com/beamfall/core/internal/plugin/wasmrt"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -126,6 +127,7 @@ func (h *Handler) refreshMediaMetadata(ctx context.Context, scope auth.Scope, re
 	if _, err := h.store.Media(ctx, mediaID, scope.LibraryFilter()); err != nil {
 		return MediaMetadataInfo{}, clientError("unknown media")
 	}
+	ctx = wasmrt.WithProfileID(ctx, string(scope.ProfileID))
 	if err := h.identify.Refresh(ctx, mediaID); err != nil {
 		if errors.Is(err, identify.ErrNothingToRefresh) {
 			return MediaMetadataInfo{}, clientError("no identification to refresh; use Fix Match first")

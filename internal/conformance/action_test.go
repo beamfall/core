@@ -61,39 +61,8 @@ func TestEveryActionHasBehaviorTest(t *testing.T) {
 		t.Fatal("no internal/graph/*_test.go files found to scan for mutation coverage")
 	}
 
-	lines := strings.Split(blob.String(), "\n")
-	// A line is "in a mutation context" if it contains the keyword "mutation",
-	// or is within the windowFollow lines after such a line — covering
-	// multi-line / concatenated mutation documents.
-	const windowFollow = 6
-	inMutationContext := make([]bool, len(lines))
-	remaining := 0
-	for i, line := range lines {
-		if strings.Contains(strings.ToLower(line), "mutation") {
-			remaining = windowFollow
-		}
-		if remaining > 0 {
-			inMutationContext[i] = true
-			remaining--
-		}
-	}
-
 	mutations := graph.MutationFields()
-	detected := make(map[string]bool, len(mutations))
-	for _, field := range mutations {
-		// Whole-identifier, case-insensitive: the GraphQL field name is
-		// camelCase in the body, lowercase in the registry key.
-		re := regexp.MustCompile(`(?i)(^|[^a-zA-Z0-9_])` + regexp.QuoteMeta(field) + `($|[^a-zA-Z0-9_])`)
-		for i, line := range lines {
-			if !inMutationContext[i] {
-				continue
-			}
-			if re.MatchString(line) {
-				detected[field] = true
-				break
-			}
-		}
-	}
+	detected := mutationIdentifiers(blob.String())
 
 	var undetected []string
 	for _, field := range mutations {
@@ -127,4 +96,26 @@ func TestEveryActionHasBehaviorTest(t *testing.T) {
 			t.Errorf("allowlistedActions has %q but the scan DID detect a test for it; remove the unnecessary allowlist entry", field)
 		}
 	}
+}
+
+// mutationIdentifiers indexes the candidate lines once for all registry fields.
+// Match whole identifiers with the same case folding as the original (?i) scan.
+func mutationIdentifiers(source string) map[string]bool {
+	identifier := regexp.MustCompile(`(?i)[a-z0-9_]+`)
+	detected := make(map[string]bool)
+	remaining := 0
+	for line := range strings.SplitSeq(source, "\n") {
+		if strings.Contains(strings.ToLower(line), "mutation") {
+			remaining = 6 // The opening line and the next five.
+		}
+		if remaining == 0 {
+			continue
+		}
+		remaining--
+		for _, name := range identifier.FindAllString(line, -1) {
+			// Fold long s and Kelvin sign to the same ASCII keys as (?i).
+			detected[strings.ToLower(strings.ToUpper(name))] = true
+		}
+	}
+	return detected
 }

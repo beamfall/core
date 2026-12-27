@@ -592,8 +592,9 @@ func copySplitMediaMetadataAndLinksTx(ctx context.Context, tx *sql.Tx, srcID, ds
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO media_tag(media_id, tag_id)
-			SELECT ?, tag_id FROM media_tag WHERE media_id = ?
+			INSERT OR IGNORE INTO media_tag(rowid, media_id, tag_id)
+			SELECT `+mediaTagRowBase+` + row_number() OVER (ORDER BY tag_id), ?, tag_id
+			FROM media_tag WHERE media_id = ?
 		`, dstID, srcID); err != nil {
 			return err
 		}

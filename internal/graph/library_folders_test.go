@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 const libraryFolderTestQuery = `query($libraryID: String!, $path: String, $limit: Int, $offset: Int) {
@@ -24,7 +25,7 @@ const libraryFolderTestQuery = `query($libraryID: String!, $path: String, $limit
 // rooted at its own folder (<data>/seed-media/demo/library-demo-open).
 func newFolderLibraryHandler(t *testing.T) (handler *Handler, root string) {
 	t.Helper()
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(context.Background(), dataDir, store.Options{SeedProfile: store.SeedProfileDemo})
 	if err != nil {
 		t.Fatal(err)

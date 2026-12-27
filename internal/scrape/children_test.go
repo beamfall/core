@@ -233,3 +233,133 @@ func TestListChildrenRefusesCrossOriginRedirect(t *testing.T) {
 		t.Fatal("cross-origin redirect was accepted")
 	}
 }
+
+func TestListChildrenOffsetPagination(t *testing.T) {
+	t.Run("paginates flat list until short page", func(t *testing.T) {
+		var mu sync.Mutex
+		var requests []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			requests = append(requests, r.URL.RequestURI())
+			mu.Unlock()
+			switch r.URL.Query().Get("offset") {
+			case "0":
+				fmt.Fprint(w, `[{"id":"1","n":"a"},{"id":"2","n":"b"}]`)
+			case "2":
+				fmt.Fprint(w, `[{"id":"3","n":"c"},{"id":"4","n":"d"}]`)
+			case "4":
+				fmt.Fprint(w, `[{"id":"5","n":"e"}]`)
+			default:
+				t.Errorf("unexpected offset request: %s", r.URL.RequestURI())
+				fmt.Fprint(w, `[]`)
+			}
+		}))
+		defer server.Close()
+
+		spec := plugin.ScraperSpec{
+			ID: "paged", Kind: "http-json", Endpoint: server.URL,
+			Children: []sdk.ChildListing{{
+				Level: "track", ListTemplate: "/items/{id}?offset={offset}", ItemsPath: "$",
+				Key: "id", Label: "n", PageSize: 2,
+			}},
+		}
+		rows, err := New(WithInsecureLoopback()).ListChildren(t.Context(), spec, 1, "alb", nil, Variables{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 5 || rows[0].Key != "1" || rows[4].Key != "5" {
+			t.Fatalf("rows = %+v, want 5 items 1..5", rows)
+		}
+		wantReqs := []string{"/items/alb?offset=0", "/items/alb?offset=2", "/items/alb?offset=4"}
+		if !slices.Equal(requests, wantReqs) {
+			t.Fatalf("requests = %v, want %v", requests, wantReqs)
+		}
+	})
+
+	t.Run("stops at MaxItems without extra request", func(t *testing.T) {
+		var mu sync.Mutex
+		var requests []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			requests = append(requests, r.URL.RequestURI())
+			mu.Unlock()
+			switch r.URL.Query().Get("offset") {
+			case "0":
+				fmt.Fprint(w, `[{"id":"1"},{"id":"2"}]`)
+			case "2":
+				fmt.Fprint(w, `[{"id":"3"},{"id":"4"}]`)
+			default:
+				t.Errorf("fetched past MaxItems: %s", r.URL.RequestURI())
+				fmt.Fprint(w, `[]`)
+			}
+		}))
+		defer server.Close()
+
+		spec := plugin.ScraperSpec{
+			ID: "capped", Kind: "http-json", Endpoint: server.URL,
+			Children: []sdk.ChildListing{{
+				Level: "track", ListTemplate: "/items/{id}?offset={offset}", ItemsPath: "$",
+				Key: "id", Label: "id", PageSize: 2, MaxItems: 3,
+			}},
+		}
+		rows, err := New(WithInsecureLoopback()).ListChildren(t.Context(), spec, 1, "alb", nil, Variables{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 3 {
+			t.Fatalf("len(rows) = %d, want 3", len(rows))
+		}
+		wantReqs := []string{"/items/alb?offset=0", "/items/alb?offset=2"}
+		if !slices.Equal(requests, wantReqs) {
+			t.Fatalf("requests = %v, want %v", requests, wantReqs)
+		}
+	})
+
+	t.Run("grouped list remains single request", func(t *testing.T) {
+		var count int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			count++
+			fmt.Fprint(w, `[{"tracks":[{"id":"1"},{"id":"2"}]}]`)
+		}))
+		defer server.Close()
+
+		spec := plugin.ScraperSpec{
+			ID: "grouped", Kind: "http-json", Endpoint: server.URL,
+			Children: []sdk.ChildListing{{
+				Level: "track", ListTemplate: "/items/{id}?offset={offset}",
+				GroupsPath: "$", ItemsPath: "tracks", Key: "id", Label: "id", PageSize: 2,
+			}},
+		}
+		rows, err := New(WithInsecureLoopback()).ListChildren(t.Context(), spec, 1, "alb", nil, Variables{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 2 || count != 1 {
+			t.Fatalf("rows=%d requests=%d, want 2 rows and 1 request", len(rows), count)
+		}
+	})
+
+	t.Run("stops if full page produces no valid rows", func(t *testing.T) {
+		var count int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			count++
+			fmt.Fprint(w, `[{"bad":true},{"bad":true}]`)
+		}))
+		defer server.Close()
+
+		spec := plugin.ScraperSpec{
+			ID: "empty-mapped", Kind: "http-json", Endpoint: server.URL,
+			Children: []sdk.ChildListing{{
+				Level: "track", ListTemplate: "/items/{id}?offset={offset}", ItemsPath: "$",
+				Key: "id", Label: "id", PageSize: 2,
+			}},
+		}
+		rows, err := New(WithInsecureLoopback()).ListChildren(t.Context(), spec, 1, "alb", nil, Variables{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 0 || count != 1 {
+			t.Fatalf("rows=%d requests=%d, want 0 rows and 1 request", len(rows), count)
+		}
+	})
+}

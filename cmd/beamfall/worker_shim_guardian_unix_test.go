@@ -70,11 +70,7 @@ func TestWorkerShimRejectsMissingGuardianLifetime(t *testing.T) {
 func TestWorkerShimExecWaitsForGuardianReadiness(t *testing.T) {
 	dir := t.TempDir()
 	beamfall := filepath.Join(dir, "beamfall")
-	// #nosec G204 -- go is fixed; output is this test's private temporary directory.
-	build := exec.Command("go", "build", "-o", beamfall, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build beamfall: %v\n%s", err, out)
-	}
+	shimBinary.Copy(t, beamfall)
 	marker := filepath.Join(dir, "artifact-started")
 	artifact := filepath.Join(dir, "worker")
 	script := "#!/bin/sh\nprintf 'started\\n' > \"$1\"\n/bin/sleep 30\n"
@@ -172,11 +168,7 @@ func TestWorkerShimGuardianKillsMidForkChildren(t *testing.T) {
 	}
 	dir := t.TempDir()
 	beamfall := filepath.Join(dir, "beamfall")
-	// #nosec G204 -- go is fixed; output is this test's private temporary directory.
-	build := exec.Command("go", "build", "-o", beamfall, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build beamfall: %v\n%s", err, out)
-	}
+	shimBinary.Copy(t, beamfall)
 	artifact := filepath.Join(dir, "worker")
 	// The worker holds the witness FIFO named by $1 open, so every process it
 	// forks does too, and reports readiness once TERM is ignored. Each child is
