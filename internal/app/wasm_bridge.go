@@ -891,6 +891,8 @@ func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID,
 	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, auditProfile, libraryID); err != nil {
 		return "", err
 	}
+	endWrite := guard.beginWrite()
+	defer endWrite()
 	batch, err := a.st.BulkEditApplyAll(ctx, ids, storeFields, snapped, now)
 	if err != nil {
 		return "", err
@@ -1473,12 +1475,21 @@ type wasmEventSeqOrigin struct {
 }
 
 type wasmEventLoopGuard struct {
-	mu    sync.Mutex
-	bySeq map[int64]wasmEventSeqOrigin
+	writeMu sync.RWMutex
+	mu      sync.Mutex
+	bySeq   map[int64]wasmEventSeqOrigin
 }
 
 func newWASMEventLoopGuard() *wasmEventLoopGuard {
 	return &wasmEventLoopGuard{bySeq: map[int64]wasmEventSeqOrigin{}}
+}
+
+func (g *wasmEventLoopGuard) beginWrite() func() {
+	if g == nil {
+		return func() {}
+	}
+	g.writeMu.Lock()
+	return g.writeMu.Unlock
 }
 
 func (g *wasmEventLoopGuard) pruneLocked() {
@@ -1519,6 +1530,8 @@ func (g *wasmEventLoopGuard) claimSeqOrigin(seq int64, mediaID store.MediaID) (s
 	if g == nil || seq <= 0 || mediaID == "" {
 		return "", 0, false
 	}
+	g.writeMu.RLock()
+	defer g.writeMu.RUnlock()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	rec, ok := g.bySeq[seq]
