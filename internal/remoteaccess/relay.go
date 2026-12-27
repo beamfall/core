@@ -689,6 +689,12 @@ func (c *RelayClient) handleStream(ctx context.Context, stream net.Conn, backend
 // only sends a local FIN and does not wake a Read parked on a quiet peer, so a
 // read deadline in the past is set first to unblock the surviving copy.
 func abortConn(c net.Conn) {
+	// A QUIC FIN cannot interrupt a flow-controlled Write, and quic-go
+	// prohibits sending one concurrently with Write.
+	if stream, ok := c.(*relayQUICStream); ok {
+		stream.abort()
+		return
+	}
 	_ = c.SetReadDeadline(time.Now())
 	_ = c.Close()
 }
