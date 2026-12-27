@@ -443,6 +443,34 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(fill?.style.width).toBe(`${(5 / 72) * 100}%`);
   });
 
+  it("sizes segments by length, using the known mean for missing tracks without changing picks", () => {
+    const queueItems = [100, 200, 1, undefined, 0, Number.NaN].map((durationSeconds, i) => ({
+      id: String(i),
+      title: `Track ${i + 1}`,
+      durationSeconds,
+    }));
+    const onPick = vi.fn();
+    const { getAllByRole } = render(
+      <AudioStage
+        title="Track 1"
+        trackKey="0"
+        queueIndex={0}
+        queueTotal={queueItems.length}
+        queueItems={queueItems}
+        onPickQueueItem={onPick}
+        artworkURL=""
+        credits={[]}
+      />,
+    );
+    const buttons = getAllByRole("button", { name: /· Track/ });
+    const weights = buttons.map((button) => Number(button.style.flexGrow || 1));
+    expect(weights[1] / weights[0]).toBeCloseTo(2);
+    expect(weights[2] / weights[0]).toBeCloseTo(0.01);
+    for (const weight of weights.slice(3)) expect(weight / weights[0]).toBeCloseTo(301 / 300);
+    fireEvent.click(buttons[2]!);
+    expect(onPick).toHaveBeenCalledWith(queueItems[2]);
+  });
+
   it("renders interactive segment buttons with song tooltips and picks a track on click", () => {
     const queueItems = [
       { id: "m1", title: "First Song", mediaClass: "audio" },
@@ -477,6 +505,7 @@ describe("AudioStage track change (CORE-2218)", () => {
       ...container.querySelectorAll<HTMLButtonElement>(".bf-audio-queue-segment-btn"),
     ];
     expect(buttons).toHaveLength(3);
+    expect(new Set(buttons.map((button) => button.style.flexGrow)).size).toBe(1);
     expect(buttons.map((b) => b.dataset.state)).toEqual(["before", "now", "next"]);
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
       "1 · First Song",

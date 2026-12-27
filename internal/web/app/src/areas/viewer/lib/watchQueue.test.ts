@@ -29,6 +29,26 @@ const item = (id: string, kind: string) =>
   ({ id, title: `T-${id}`, kind }) as unknown as SourceItem;
 
 describe("watchQueue (CORE-1143)", () => {
+  it("keeps only usable durations through the current viewer’s navigation state", () => {
+    const durations = [0.5, 246, undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY];
+    const source = durations.map((durationSeconds, i) => ({
+      ...item(String(i), "media"),
+      durationSeconds,
+    }));
+    const queue = playQueueOf(source);
+    const expected = [0.5, 246, undefined, undefined, undefined, undefined, undefined];
+    expect(queue.map((track) => track.durationSeconds)).toEqual(expected);
+    const state = {
+      queue: [...source, { id: "x", title: "X", durationSeconds: "3" }],
+      queueIdentity: "v",
+    };
+    expect(readPlayerNavState(state, "v").queue?.map((track) => track.durationSeconds)).toEqual([
+      ...expected,
+      undefined,
+    ]);
+    expect(readPlayerNavState(state, "another viewer").queue).toBeUndefined();
+  });
+
   it("keeps only playable Media items, in order", () => {
     expect(playQueueOf([item("a", "media"), item("e", "entity"), item("b", "media")])).toEqual([
       { id: "a", title: "T-a" },

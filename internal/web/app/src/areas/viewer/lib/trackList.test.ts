@@ -5,6 +5,7 @@ import { viewerIdentityKey } from "@/lib/viewerCache";
 import {
   albumTrackRows,
   appearsOn,
+  audioQueue,
   formatDuration,
   hasKnownNonAudio,
   isAudioListing,
@@ -66,6 +67,17 @@ describe("track list rules", () => {
       [2, "Track Two", "Test Artist, Guest Artist", 59],
       [3, "Track Three", undefined, undefined],
     ]);
+  });
+
+  it("carries album runtimes in playback order even when only the detail rows know them", () => {
+    const tracks = albumTrackRows(items, rows, new Set());
+    const queue = audioQueue(tracks.map((track) => track.item));
+    expect(queue.map((track) => [track.id, track.durationSeconds])).toEqual([
+      ["t1", 201],
+      ["t2", 59],
+      ["t3", undefined],
+    ]);
+    expect(items[0]).not.toHaveProperty("durationSeconds");
   });
 
   it("groups by stored sequence and numbers each group by its stored index", () => {

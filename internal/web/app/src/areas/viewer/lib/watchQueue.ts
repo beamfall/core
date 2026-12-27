@@ -18,6 +18,8 @@ import { pinNextInShuffleOrder } from "../player/nowPlaying";
 export interface PlayQueueItem {
   id: string;
   title: string;
+  /** Known runtime from the listing, used to size the audio queue segments. */
+  durationSeconds?: number;
   /**
    * The Media's class ("audio", "video", ...) when known: from the row that
    * listed it (search results report it) or learned from playback-info.
@@ -148,6 +150,17 @@ export function sectionQueue(
   return PER_CONTAINER_SOURCES.has(sourceKind ?? "") ? undefined : playQueueOf(items);
 }
 
+// Listings and restored history must carry the same small set of queue fields.
+function queueEntry({ id, title, mediaClass, playsAlone, durationSeconds }: PlayQueueItem) {
+  const entry: PlayQueueItem = { id, title };
+  if (typeof mediaClass === "string" && mediaClass) entry.mediaClass = mediaClass;
+  if (playsAlone === true) entry.playsAlone = true;
+  if (durationSeconds && Number.isFinite(durationSeconds) && durationSeconds > 0) {
+    entry.durationSeconds = durationSeconds;
+  }
+  return entry;
+}
+
 /**
  * The playable items of a list, in order, as a queue: kind "media" and not
  * locked. A locked item (a certification ceiling blocks it) stays on the page
@@ -159,10 +172,7 @@ export function playQueueOf(
   const queue: PlayQueueItem[] = [];
   for (const item of items) {
     if (item.kind !== "media" || item.locked) continue;
-    const entry: PlayQueueItem = { id: item.id, title: item.title };
-    if (item.mediaClass) entry.mediaClass = item.mediaClass;
-    if (item.playsAlone) entry.playsAlone = true;
-    queue.push(entry);
+    queue.push(queueEntry(item));
   }
   return queue;
 }
@@ -293,12 +303,7 @@ export function readPlayerNavState(state: unknown, identity: string | null): Pla
               typeof (item as PlayQueueItem).id === "string" &&
               typeof (item as PlayQueueItem).title === "string",
           )
-          .map(({ id, title, mediaClass, playsAlone }) => {
-            const entry: PlayQueueItem = { id, title };
-            if (typeof mediaClass === "string" && mediaClass) entry.mediaClass = mediaClass;
-            if (playsAlone === true) entry.playsAlone = true;
-            return entry;
-          })
+          .map(queueEntry)
       : undefined;
   const tracks = readStartTracks(raw.tracks);
   return {

@@ -1905,7 +1905,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   display: flex;
   flex: 1 1 0%;
   align-items: center;
-  min-width: 0;
+  min-width: 24px;
   height: 28px;
   padding: 0 2px;
   margin: 0;

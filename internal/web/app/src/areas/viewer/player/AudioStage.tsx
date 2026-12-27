@@ -410,6 +410,19 @@ function resolveQueueProgress(
 
 const MAX_QUEUE_SEGMENTS = 60;
 const DENSE_QUEUE_SEGMENTS_AFTER = 24;
+const MIN_SEGMENT_WIDTH = 24; // Matches the button minimum in player-deferred.css.
+
+// The mean gets one share, so a missing runtime uses the default flex-grow
+// of 1. Flexbox gives short tracks their minimum before sharing the rest.
+function segmentWeights(items: readonly PlayQueueItem[]) {
+  const durations = items.map(({ durationSeconds: seconds }) =>
+    seconds && seconds > 0 && Number.isFinite(seconds) ? seconds : 0,
+  );
+  const known = durations.filter((seconds) => seconds > 0);
+  if (!known.length) return undefined;
+  const mean = known.reduce((sum, seconds) => sum + seconds, 0) / known.length;
+  return durations.map((seconds) => (seconds ? seconds / mean : undefined));
+}
 
 function QueueProgressBar({
   index,
@@ -437,7 +450,8 @@ function QueueProgressBar({
     if (!interactive || !bar || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry?.contentRect.width) return;
-      const willSegment = total <= MAX_QUEUE_SEGMENTS && total * 24 <= entry.contentRect.width;
+      const willSegment =
+        total <= MAX_QUEUE_SEGMENTS && total * MIN_SEGMENT_WIDTH <= entry.contentRect.width;
       restoreFocus.current =
         willSegment !== (bar.getAttribute("role") === "group") &&
         bar.contains(document.activeElement);
@@ -448,7 +462,8 @@ function QueueProgressBar({
   }, [interactive, total]);
 
   const segmented =
-    total <= MAX_QUEUE_SEGMENTS && (!interactive || available === null || total * 24 <= available);
+    total <= MAX_QUEUE_SEGMENTS &&
+    (!interactive || available === null || total * MIN_SEGMENT_WIDTH <= available);
   useLayoutEffect(() => {
     const bar = barRef.current;
     if (!restoreFocus.current || !bar) return;
@@ -460,6 +475,7 @@ function QueueProgressBar({
 
   if (segmented) {
     const dense = total > DENSE_QUEUE_SEGMENTS_AFTER ? "true" : undefined;
+    const weights = items?.length === total ? segmentWeights(items) : undefined;
     if (interactive && items && onPick) {
       return (
         <div
@@ -477,6 +493,7 @@ function QueueProgressBar({
                 key={`${item.id}-${i}`}
                 type="button"
                 className="bf-audio-queue-segment-btn"
+                style={{ flexGrow: weights?.[i] }}
                 data-state={state}
                 aria-label={tip}
                 aria-current={state === "now" ? "true" : undefined}
@@ -501,6 +518,7 @@ function QueueProgressBar({
           <span
             key={i}
             className="bf-audio-queue-segment"
+            style={{ flexGrow: weights?.[i] }}
             data-state={i < index ? "before" : i === index ? "now" : "next"}
           />
         ))}

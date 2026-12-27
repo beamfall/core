@@ -221,7 +221,14 @@ function trackRow(
   if (row?.credits) track.credits = row.credits;
   if (group !== undefined) track.group = group;
   if (differs) track.artist = people.join(", ");
-  if (row?.durationSeconds) track.durationSeconds = row.durationSeconds;
+  if (row?.durationSeconds) {
+    track.durationSeconds = row.durationSeconds;
+    // A direct link can learn the runtime only from the detail row. Album
+    // playback and individual track links both queue the underlying item.
+    if (row.durationSeconds > 0 && row.durationSeconds !== item.durationSeconds) {
+      track.item = { ...item, durationSeconds: row.durationSeconds };
+    }
+  }
   return track;
 }
 
