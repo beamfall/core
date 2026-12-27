@@ -201,3 +201,17 @@ it("opens and ends local setup without enabling permanent auto-join", async () =
   expect(setConsoleConfig).toHaveBeenLastCalledWith({ lanViewerSetup: false });
   expect(await screen.findByRole("button", { name: "Allow for 1 hour" })).toBeEnabled();
 });
+
+it("keeps End setup available after a lost reply even if the browser clock is ahead", async () => {
+  const user = userEvent.setup();
+  renderRules();
+  await user.click(screen.getByRole("heading", { name: "How new devices join" }));
+  const start = await screen.findByRole("button", { name: "Allow for 1 hour" });
+  vi.mocked(setConsoleConfig).mockRejectedValueOnce(new Error("lost reply"));
+  vi.mocked(fetchConsoleConfig).mockResolvedValue({
+    ...savedConsole,
+    lanViewerSetupUntil: new Date(Date.now() - 60000).toISOString(),
+  });
+  await user.click(start);
+  expect(await screen.findByRole("button", { name: "End setup" })).toBeEnabled();
+});

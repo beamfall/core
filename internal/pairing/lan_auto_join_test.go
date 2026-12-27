@@ -284,3 +284,15 @@ func TestLANViewerSetupWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestLANViewerSetupClockBounds(t *testing.T) {
+	h := newDeviceRequestHarness(t)
+	for _, offset := range []time.Duration{-time.Second, time.Hour} {
+		if err := h.st.SetLANViewerSetup(context.Background(), true, h.now); err != nil {
+			t.Fatal(err)
+		}
+		if h.st.LANViewerWindow(h.now.Add(offset)) != nil || h.st.LANViewerWindow(h.now) != nil {
+			t.Fatalf("window survived out-of-range clock %s", offset)
+		}
+	}
+}

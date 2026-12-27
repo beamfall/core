@@ -1294,14 +1294,20 @@ func (s *Store) SetPluginActivation(ctx context.Context, pluginID string, active
 // must never revive uncollected approvals from an earlier one.
 type LANViewerWindow struct{ until time.Time }
 
+// Check elapsed and wall time. A sleeping host can pause its monotonic
+// clock, and a clock rollback must not reopen an expired window.
+func (w *LANViewerWindow) active(now time.Time) bool {
+	return w != nil && now.Before(w.until) && now.UTC().Before(w.until.UTC()) &&
+		!now.UTC().Before(w.until.UTC().Add(-time.Hour))
+}
+
 func (s *Store) LANViewerWindow(now time.Time) *LANViewerWindow {
 	s.viewerSetupMu.Lock()
 	defer s.viewerSetupMu.Unlock()
-	w := s.viewerSetup
-	if w == nil || !now.Before(w.until) {
-		return nil
+	if !s.viewerSetup.active(now) {
+		s.viewerSetup = nil
 	}
-	return w
+	return s.viewerSetup
 }
 
 func (s *Store) LANViewerSetupUntil(now time.Time) string {
@@ -1325,8 +1331,7 @@ func (s *Store) SetLANViewerSetup(ctx context.Context, start bool, now time.Time
 	if cfg.LANViewerAutoJoin || cfg.ViewerPairingCodesDisabled {
 		return errors.New("local setup requires Viewer codes enabled and permanent auto-join disabled")
 	}
-	current := s.viewerSetup
-	if current != nil && now.Before(current.until) {
+	if s.viewerSetup.active(now) {
 		return nil
 	}
 	s.viewerSetup = &LANViewerWindow{until: now.Add(time.Hour)}

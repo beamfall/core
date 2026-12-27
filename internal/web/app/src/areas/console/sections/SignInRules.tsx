@@ -24,18 +24,21 @@ export function SignInRules() {
 // already names the group, so the legend is for assistive tech only.
 function ViewerAccessConfig() {
   const t = useT();
-  const { data, failed, setData } = useAsync(fetchConsoleConfig);
+  const { data, failed, loading, refresh, mutate } = useAsync(fetchConsoleConfig);
   const [saveFailed, setSaveFailed] = useState(false);
 
   const [saving, setSaving] = useState(false);
-  const [now, setNow] = useState(Date.now);
+  // Only Core can say the window has closed. Local clock skew must
+  // never take away the administrator's End setup action.
   const until = Date.parse(data?.lanViewerSetupUntil ?? "");
-  const active = until > now;
+  const active = Number.isFinite(until);
   useEffect(() => {
-    if (!active) return;
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, until - Date.now()));
+    if (!active || saving || loading || failed) return;
+    const remaining = until - Date.now();
+    const delay = remaining > 0 ? Math.min(remaining, 60_000) : 30_000;
+    const timer = window.setTimeout(() => void refresh(), delay);
     return () => window.clearTimeout(timer);
-  }, [active, until]);
+  }, [active, until, saving, loading, failed, refresh]);
 
   async function save(patch: {
     viewerPairingCodesDisabled?: boolean;
@@ -45,9 +48,10 @@ function ViewerAccessConfig() {
     setSaving(true);
     setSaveFailed(false);
     try {
-      setData(await setConsoleConfig(patch));
+      mutate(await setConsoleConfig(patch));
     } catch {
       setSaveFailed(true);
+      if (patch.lanViewerSetup !== undefined) await refresh();
     } finally {
       setSaving(false);
     }
@@ -61,16 +65,21 @@ function ViewerAccessConfig() {
       collapsible
       defaultOpen={failed || saveFailed}
       status={
-        active
-          ? t("viewerSetupStatus", {
-              time: new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
-            })
-          : data
-            ? t("signInJoinStatus", {
-                codes: state(!data.viewerPairingCodesDisabled),
-                network: state(data.lanViewerAutoJoin ?? false),
+        failed
+          ? undefined
+          : active
+            ? t("viewerSetupStatus", {
+                time: new Date(until).toLocaleTimeString([], {
+                  hour: "numeric",
+                  minute: "2-digit",
+                }),
               })
-            : undefined
+            : data
+              ? t("signInJoinStatus", {
+                  codes: state(!data.viewerPairingCodesDisabled),
+                  network: state(data.lanViewerAutoJoin ?? false),
+                })
+              : undefined
       }
     >
       {failed ? (
