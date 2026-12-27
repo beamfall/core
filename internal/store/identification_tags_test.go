@@ -68,3 +68,56 @@ func TestIdentificationTagRollbackAndReplacement(t *testing.T) {
 		t.Fatalf("replacement definitions=%d links=%d error=%v", definitions, links, err)
 	}
 }
+
+func TestIdentificationTagManualOwnership(t *testing.T) {
+	for _, mode := range []string{"reassign", "bulk", "claim"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			st, media := seededSharedMedia(t)
+			defer st.Close()
+			filter := LibraryFilter{AllLibraries: true, Revealed: true}
+			title := "first"
+			commit := IdentificationCommit{
+				Metadata:   MediaMetadata{Title: &title},
+				Provenance: MediaMetadataProvenance{PluginID: "fixture", ScraperID: "custom", CandidateID: "one"},
+				CustomTags: []string{"owned"},
+			}
+			if _, err := st.CommitMediaIdentification(ctx, media.ID, commit); err != nil {
+				t.Fatal(err)
+			}
+			var tag TagID
+			var row int64
+			if err := st.catalogR.QueryRowContext(ctx, "SELECT tag_id,rowid FROM media_tag WHERE media_id=?", media.ID).Scan(&tag, &row); err != nil || row >= 0 {
+				t.Fatalf("provider row %d: %v", row, err)
+			}
+			// The next automatic rowid after removing the provider link would reuse its identity.
+			if _, err := st.catalogW.ExecContext(ctx, "INSERT INTO tag(id,name,created_at_ms,updated_at_ms) VALUES ('adjacent','adjacent',1,1)"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.catalogW.ExecContext(ctx, "INSERT INTO media_tag(rowid,media_id,tag_id) VALUES (?,?,'adjacent')", row-1, media.ID); err != nil {
+				t.Fatal(err)
+			}
+			if mode != "claim" {
+				if _, err := st.UnassignTag(ctx, tag, TagTargetMedia, string(media.ID), filter); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "bulk" {
+				if _, err := st.BulkAssignTags(ctx, []TagID{tag}, TagTargetMedia, []string{string(media.ID)}, TagBulkAdd, filter); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := st.AssignTag(ctx, tag, TagTargetMedia, string(media.ID), filter); err != nil {
+				t.Fatal(err)
+			}
+			commit.CustomTags = nil
+			commit.Provenance.CandidateID = "two"
+			if _, err := st.CommitMediaIdentification(ctx, media.ID, commit); err != nil {
+				t.Fatal(err)
+			}
+			var count int
+			if err := st.catalogR.QueryRowContext(ctx, "SELECT count(*) FROM media_tag WHERE media_id=? AND tag_id=?", media.ID, tag).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("manual assignment lost: count=%d err=%v", count, err)
+			}
+		})
+	}
+}

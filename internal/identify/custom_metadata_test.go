@@ -548,7 +548,7 @@ func TestCustomMetadataEncodedCandidateIDDisambiguatesSchemesAndColons(t *testin
 			return []identify.ExternalMetadataCandidate{
 				{ExternalID: "42", Scheme: "tmdb", Title: "Dual TMDB", Year: 2024},
 				{ExternalID: "42", Scheme: "tvdb", Title: "Dual TVDB", Year: 2024},
-				{ExternalID: "plain-99", Scheme: "", Title: "Schemeless", Year: 2024},
+				{ExternalID: "42", Scheme: "", Title: "Schemeless", Year: 2024},
 				{ExternalID: "urn:foo:123", Scheme: "custom:ns", Title: "Colon ID", Year: 2024},
 				{ExternalID: "bfscheme:tmdb:42", Title: "Reserved"},
 				{ExternalID: "bfscheme::bfscheme:tmdb:42", Title: "Nested"},
@@ -568,17 +568,13 @@ func TestCustomMetadataEncodedCandidateIDDisambiguatesSchemesAndColons(t *testin
 	if cands[0].ID == cands[1].ID {
 		t.Fatalf("same raw ID under tmdb and tvdb must produce distinct Candidate.IDs: %+v", cands[:2])
 	}
-	if cands[2].ID != "plain-99" {
-		t.Fatalf("schemeless candidate ID mutated: got %q, want %q", cands[2].ID, "plain-99")
-	}
-
 	// Lookup on fresh Service #2 (simulating restart) resolves every scheme and raw ID exactly.
 	lookupSvc := identify.NewService(&recordingEngine{}, nil, st)
 	lookupSvc.SetCustomMetadataSource(custom)
 	wants := []struct{ scheme, extID string }{
 		{"tmdb", "42"},
 		{"tvdb", "42"},
-		{"", "plain-99"},
+		{"", "42"},
 		{"custom:ns", "urn:foo:123"},
 		{"", "bfscheme:tmdb:42"},
 		{"", "bfscheme::bfscheme:tmdb:42"},
@@ -623,6 +619,13 @@ func TestCustomMetadataEncodedCandidateIDDisambiguatesSchemesAndColons(t *testin
 	}
 	// A stored ID from an earlier match must not change a schemeless selection.
 	lookupSvc.SetExternalIDStore(st)
+	before = len(custom.fetchCalls)
+	if _, err := lookupSvc.Lookup(ctx, "wasm-multi", identify.DefaultCustomMetadataScraperID, cands[2].ID, media.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := custom.fetchCalls[before]; got.scheme != "" || got.externalID != "42" {
+		t.Fatalf("explicit schemeless lookup = (%q, %q)", got.scheme, got.externalID)
+	}
 	if err := st.AddMediaExternalID(ctx, media.ID, "custom", "bfscheme:tmdb:42"); err != nil {
 		t.Fatal(err)
 	}

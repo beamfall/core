@@ -43,7 +43,7 @@ func reconcileIdentificationTagsTx(ctx context.Context, tx *sql.Tx, id MediaID, 
 		// rewrite changes it, conservatively relinquish ownership.
 		var row int64
 		err = tx.QueryRowContext(ctx, `INSERT INTO media_tag(rowid, media_id, tag_id)
-            VALUES (-abs(random()), ?, ?) ON CONFLICT(media_id,tag_id) DO NOTHING RETURNING rowid`, id, tagID).Scan(&row)
+            VALUES (-1 - abs(random() % 9223372036854775807), ?, ?) ON CONFLICT(media_id,tag_id) DO NOTHING RETURNING rowid`, id, tagID).Scan(&row)
 		if errors.Is(err, sql.ErrNoRows) {
 			if prior, ok := previous.Rows[tagID]; ok {
 				if err := tx.QueryRowContext(ctx, `SELECT rowid FROM media_tag WHERE media_id=? AND tag_id=?`, id, tagID).Scan(&row); err != nil {

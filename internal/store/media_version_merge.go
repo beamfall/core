@@ -458,10 +458,7 @@ func finishVersionMergeTx(ctx context.Context, tx *sql.Tx, loser MediaID, state 
 		WHERE media_id = ? AND NOT EXISTS (
 		  SELECT 1 FROM media_tag WHERE tag_id = t.tag_id AND media_id = ?)
 		ORDER BY tag_id
-	`, `
-		INSERT INTO media_tag(tag_id, media_id)
-		SELECT tag_id, ? FROM media_tag WHERE tag_id = ? AND media_id = ?
-	`, loser, survivor); err != nil {
+	`, copyMediaTagSQL, loser, survivor); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `
