@@ -84,15 +84,31 @@ As scope changes and before handoff or completion, update the affected Corvint T
 with feature references, progress, blockers and verification evidence by surface. Distinguish
 previews, merged work and release evidence. A closed ticket alone cannot prove device support.
 
-When coverage changes, update the registry and run `GOWORK=off make coverage-ratchet` from Core.
-Export only with the full set of client and shared UI test sources present. Missing sources
-can turn supported cells into planned ones even when the cell count stays the same. If a
-source is missing or validation fails, preserve the previous matrix and record the blocker.
+When coverage changes, update the registry. Confirm all client and shared UI test sources
+are present. Missing sources can turn supported cells into planned ones without changing
+the cell count. If any are missing, preserve the previous matrix and record the blocker.
 
-Pipe the complete, validated export to `corvint-tasks feature sync --stdin` from Core. Check
-`corvint-tasks feature list --summary` and read back the affected feature states and ticket
-references. Report stale links or a failed refresh on the owning ticket. Ticket-only updates
-need no reimport.
+Run the following from the Core checkout being measured. Set `exporter_src` to a clean Core
+checkout whose `cmd/featurecheck` supports `-matrix-json` (use the
+[verified exporter revision](https://github.com/beamfall/core/tree/387fb2121ce4fc9e2b6e2c868341f2771bae49b7/cmd/featurecheck)
+until that flag reaches main). Only the tool is built there. The ratchet and export both
+read the current checkout.
+
+```sh
+(
+  set -eu
+  GOWORK=off make coverage-ratchet
+  tmp=$(mktemp -d)
+  trap 'command rm -f "$tmp/featurecheck" "$tmp/matrix.json" && rmdir "$tmp"' EXIT
+  (cd "$exporter_src" && GOWORK=off go build -o "$tmp/featurecheck" ./cmd/featurecheck)
+  "$tmp/featurecheck" -matrix-json >"$tmp/matrix.json"
+  corvint-tasks feature sync --stdin <"$tmp/matrix.json"
+  corvint-tasks feature list --summary
+)
+```
+
+Read back the affected feature states and ticket references. Report stale links or a failed
+refresh on the owning ticket. Ticket-only updates need no reimport.
 
 ## Corvint context
 
