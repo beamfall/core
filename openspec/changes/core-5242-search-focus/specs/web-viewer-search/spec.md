@@ -13,3 +13,8 @@ Full-page search SHALL default to Watch when available and there is no explicit 
 
 - **WHEN** the viewer selects All or Listen
 - **THEN** the chosen scope is applied and can be restored from the URL
+
+#### Scenario: A person has credits in more than one library
+
+- **WHEN** a featured person has visible credits in Films and TV
+- **THEN** the card says Films & TV. When only one library contributes visible credits, the card says only that library's name.
