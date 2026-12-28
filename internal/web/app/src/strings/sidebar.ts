@@ -50,6 +50,7 @@ export const sidebarStrings = {
     sidebarMoved: "{name} moved to position {position} of {count}",
     sidebarSaveFailed: "Your sidebar could not be saved. Try again.",
     sidebarDragHint: "Drag to reorder",
+    sidebarLinkName: "Sidebar name for {name}",
     sidebarResize: "Resize sidebar",
     sidebarResizeHint: "Drag or click to resize, double-click to reset",
     sidebarWidthTitle: "Sidebar width",

@@ -198,14 +198,23 @@ function EditBindings({ close }: { close: () => void }) {
 export type OrderSection = (
   group: `circle:${string}`,
   label: string,
-  entries: { key: string; label: string; node: ReactNode }[],
+  entries: {
+    key: string;
+    label: string;
+    node: ReactNode | ((label: string) => ReactNode);
+    outOfMode?: boolean;
+  }[],
 ) => { tool?: ReactNode; content: ReactNode; editing?: boolean };
 const defaultSection: OrderSection = (group, _label, entries) => ({
   content:
     group === "circle:sections" ? (
-      entries.map((e) => e.node)
+      entries.map((e) => (typeof e.node === "function" ? e.node(e.label) : e.node))
     ) : (
-      <ul className="bf-side-list">{entries.map((e) => e.node)}</ul>
+      <ul className="bf-side-list">
+        {entries
+          .filter((e) => !e.outOfMode)
+          .map((e) => (typeof e.node === "function" ? e.node(e.label) : e.node))}
+      </ul>
     ),
 });
 export function SharedSidebar({
@@ -245,7 +254,13 @@ export function SharedSidebar({
     const { modality } = classifyLibraryModality(member);
     return modality === null || modality === mode;
   }
-  function row(to: string, label: string, source?: string, pluginID?: string | null) {
+  function row(
+    to: string,
+    label: string,
+    source?: string,
+    pluginID?: string | null,
+    displayLabel = label,
+  ) {
     const library = pluginID
       ? (manifest?.libraries?.find((l) => l.pluginID === pluginID && l.title === label && l.icon) ??
         manifest?.libraries?.find((l) => l.pluginID === pluginID && l.icon))
@@ -258,8 +273,8 @@ export function SharedSidebar({
         <Link
           className={"bf-side-link" + (active ? " is-active" : "")}
           aria-current={active ? "page" : undefined}
-          aria-label={source ? label + " · " + source : label}
-          title={source ? label + " · " + source : label}
+          aria-label={source ? displayLabel + " · " + source : displayLabel}
+          title={source ? displayLabel + " · " + source : displayLabel}
           to={withExperienceModeParam(to, mode)}
           onClick={onNavigate}
         >
@@ -282,24 +297,26 @@ export function SharedSidebar({
               )}
             </span>
           )}
-          <span className="bf-side-label">{label}</span>
+          <span className="bf-side-label">{displayLabel}</span>
         </Link>
       </li>
     );
   }
-  const visibleBindings = mergedLibraries(members, bindings).filter((binding) => {
+  const groups = mergedLibraries(members, bindings);
+  function bindingInMode(binding: Binding) {
     if (mode === "all" || open("/merged/" + binding.id)) return true;
     const sources = resolveBinding(binding, members);
     // Keep saved routes available when their sources are temporarily offline.
     return sources.length === 0 || sources.some(matchesLens);
-  });
+  }
   const merged = orderSection(
     "circle:merged",
     t("circleMergedLibraries"),
-    visibleBindings.map((b) => ({
+    groups.map((b) => ({
       key: b.id,
       label: b.name,
-      node: row("/merged/" + b.id, b.name, undefined, b.plugin),
+      outOfMode: !bindingInMode(b),
+      node: (label) => row("/merged/" + b.id, b.name, undefined, b.plugin, label),
     })),
   );
   const settings = (
@@ -352,11 +369,12 @@ export function SharedSidebar({
       `circle:peer:${serverID}`,
       name,
       members
-        .filter((m) => m.source === name && matchesLens(m))
+        .filter((m) => m.source === name)
         .map((m) => ({
           key: m.id,
           label: m.title,
-          node: row(memberPath(m), m.title, name, m.pluginID),
+          outOfMode: !matchesLens(m),
+          node: (label) => row(memberPath(m), m.title, name, m.pluginID, label),
         })),
     );
     return {
@@ -387,7 +405,7 @@ export function SharedSidebar({
     };
   });
   const sections = orderSection("circle:sections", t("circleReorderSections"), [
-    ...(mode === "all" || visibleBindings.length > 0 || bindingState === "failed"
+    ...(mode === "all" || groups.some(bindingInMode) || merged.editing || bindingState === "failed"
       ? [{ key: "merged", label: t("circleMergedLibraries"), node: mergedSection }]
       : []),
     ...serverSections,

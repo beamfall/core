@@ -112,10 +112,15 @@ it("edits the automatic and server lists independently and preserves local choic
     );
     rerender(view(next));
     edit("Production");
+    const name = () => screen.getByRole("textbox", { name: "Sidebar name for Samples" });
+    fireEvent.change(name(), { target: { value: "Discarded" } });
     fireEvent.click(screen.getByRole("button", { name: "Move Second up" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(save).toHaveBeenCalledTimes(1);
     edit("Production");
+    expect(name()).toHaveValue("");
+    fireEvent.change(name(), { target: { value: "  My Samples  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Hide Second" }));
     fireEvent.click(screen.getByRole("button", { name: "Move Second up" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
@@ -123,6 +128,22 @@ it("edits the automatic and server lists independently and preserves local choic
       ...next.sectionOrders,
       "circle:peer:production": ["other", "library"],
     });
+    const stored = parseSidebarPrefs(serializeSidebarPrefs(save.mock.calls[1][0]));
+    expect(stored.sectionNames).toEqual({ "circle:peer:production": { library: "My Samples" } });
+    rerender(view(stored));
+    expect(screen.getByRole("link", { name: "My Samples · Production" })).toHaveAttribute(
+      "href",
+      "/shared/Production/library",
+    );
+    expect(screen.getByRole("link", { name: "Samples" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Second · Production" })).toBeNull();
+    edit("Production");
+    expect(name()).toHaveValue("My Samples");
+    fireEvent.change(name(), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show Second" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(3));
+    expect(save.mock.calls[2][0].sectionNames).toBeUndefined();
   } finally {
     state.members.splice(2);
   }

@@ -53,6 +53,7 @@ import {
   PERSONAL_ENTRIES,
   type PersonalEntry,
   resolveSidebarLibraries,
+  SIDEBAR_LINK_NAME_LIMIT,
   type SidebarLayoutItem,
   type SidebarLibraryGroup,
   type SidebarLibraryPrefs,
@@ -401,6 +402,9 @@ export function LibrarySidebar({
                 !sameOrder([...finalDraft.concealed], prefs.hiddenLibraries?.[group] ?? []);
               if (finalDraft.concealed && visibilityChanged)
                 applyVisibility(next, group, finalDraft.concealed);
+              const namesChanged = finalDraft.names
+                ? applySectionNames(next, group, finalDraft.names)
+                : false;
               const moved = !sameOrder(order, finalDraft.startLibraryOrder);
               if (moved) {
                 const offline = (prefs.sectionOrders?.[group] ?? []).filter(
@@ -411,6 +415,7 @@ export function LibrarySidebar({
               if (
                 moved ||
                 visibilityChanged ||
+                namesChanged ||
                 !sameOrder(next.hiddenServers ?? [], prefs.hiddenServers ?? [])
               )
                 await onSavePrefs(next);
@@ -489,6 +494,11 @@ export function LibrarySidebar({
       order: prefs.sectionOrders?.[group] ?? [],
       hidden: [],
     });
+    const aliases = prefs.sectionNames?.[group] ?? {};
+    const renderEntry = (entry: (typeof entries)[number]) =>
+      typeof entry.node === "function"
+        ? entry.node(Object.hasOwn(aliases, entry.key) ? aliases[entry.key] : entry.label)
+        : entry.node;
     const draft = canEditAny && editing?.group === group ? editing.draft : null;
     const live =
       draft && draft.startLibraryOrder.every((key) => entries.some((e) => e.key === key));
@@ -504,6 +514,7 @@ export function LibrarySidebar({
           () => ({
             ...startSimpleDraft(pinned, [], (e) => e.key),
             hidden: hiddenServers,
+            names: group === "circle:sections" ? undefined : new Map(Object.entries(aliases)),
             concealed:
               group === "circle:sections" ? undefined : new Set(prefs.hiddenLibraries?.[group]),
           }),
@@ -517,12 +528,13 @@ export function LibrarySidebar({
               {t("sidebarCancel")}
             </button>
           ) : group === "circle:sections" ? (
-            pinned.filter((e) => e.key === "merged" || !hiddenServers.has(e.key)).map((e) => e.node)
+            pinned.filter((e) => e.key === "merged" || !hiddenServers.has(e.key)).map(renderEntry)
           ) : (
             <ul className="bf-side-list">
               {pinned
                 .filter((e) => !prefs.hiddenLibraries?.[group]?.includes(e.key))
-                .map((e) => e.node)}
+                .filter((e) => !e.outOfMode)
+                .map(renderEntry)}
             </ul>
           )}
           {saveError(group)}
@@ -733,6 +745,7 @@ interface EditDraft {
   nodes: EditNode[];
   hidden: Set<string>;
   concealed?: Set<string>;
+  names?: Map<string, string>;
   /** The flattened library order the editor opened with; detects no-op moves. */
   startLibraryOrder: string[];
 }
@@ -847,6 +860,29 @@ function applyVisibility(next: SidebarLibraryPrefs, group: string, ids: Set<stri
   if (Object.keys(lists).length) next.hiddenLibraries = lists;
   else delete next.hiddenLibraries;
 }
+function applySectionNames(
+  prefs: SidebarLibraryPrefs,
+  group: string,
+  draft: Map<string, string>,
+): boolean {
+  const saved = prefs.sectionNames?.[group] ?? {};
+  const names = [...draft].flatMap(([id, value]) => {
+    const name = value.trim();
+    return name ? [[id, name] as const] : [];
+  });
+  if (
+    Object.keys(saved).length === names.length &&
+    names.every(([id, name]) => Object.hasOwn(saved, id) && saved[id] === name)
+  )
+    return false;
+  const sections = { ...prefs.sectionNames };
+  if (names.length) sections[group] = Object.fromEntries(names);
+  else delete sections[group];
+  if (Object.keys(sections).length) prefs.sectionNames = sections;
+  else delete prefs.sectionNames;
+  return true;
+}
+
 function buildLibraryPrefsFromDraft(
   draft: EditDraft,
   existingPrefs: SidebarLibraryPrefs,
@@ -879,6 +915,7 @@ function buildLibraryPrefsFromDraft(
   if (draft.concealed) applyVisibility(next, "libraries", draft.concealed);
   if (existingPrefs.hiddenServers) next.hiddenServers = existingPrefs.hiddenServers;
   if (existingPrefs.sectionOrders) next.sectionOrders = existingPrefs.sectionOrders;
+  if (existingPrefs.sectionNames) next.sectionNames = existingPrefs.sectionNames;
   if (existingPrefs.personal) next.personal = existingPrefs.personal;
   if (groups.length > 0 || hasDividers) {
     if (groups.length > 0) next.groups = groups;
@@ -1266,15 +1303,31 @@ function SidebarEditor({
         <span aria-hidden className="bf-side-grip" title={t("sidebarDragHint")}>
           <GripVertical className="size-4" />
         </span>
-        <span
-          className={
-            serverVisibility || action
-              ? "bf-side-label whitespace-normal! break-words"
-              : "bf-side-label"
-          }
-        >
-          {title}
-        </span>
+        {draft.names ? (
+          <Input
+            aria-label={t("sidebarLinkName", { name: title })}
+            placeholder={title}
+            value={draft.names.get(libraryID) ?? ""}
+            maxLength={SIDEBAR_LINK_NAME_LIMIT}
+            disabled={saving}
+            className="h-8 min-w-0 flex-1"
+            onChange={(event) => {
+              const names = new Map(draft.names);
+              names.set(libraryID, event.target.value);
+              onChange({ ...draft, names });
+            }}
+          />
+        ) : (
+          <span
+            className={
+              serverVisibility || action
+                ? "bf-side-label whitespace-normal! break-words"
+                : "bf-side-label"
+            }
+          >
+            {title}
+          </span>
+        )}
         <span className={action && allowPin ? "flex flex-col" : "contents"}>
           {groupPicker(libraryID, title, currentGroupID)}
           {allowPin && (
