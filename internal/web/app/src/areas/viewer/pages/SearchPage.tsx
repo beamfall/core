@@ -35,10 +35,12 @@ import type {
   ClientPref,
   PluginSurfaceDescriptor,
   SearchMode,
+  SearchResultItem,
   SemanticCapabilityInfo,
   SourceItem,
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useI18n } from "@/lib/i18n";
+import { useSession } from "@/lib/session";
 import type { StringKey } from "@/strings";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { PluginSurfaceRenderer } from "../components/PluginSurfaceRenderer";
@@ -291,24 +293,11 @@ export function SearchPage() {
             </div>
             {live.moreFailed && <InlineAlert tone="danger">{t("searchUnavailable")}</InlineAlert>}
             {featuredPerson && (
-              <section aria-label={featuredPerson.title} className="flex flex-col gap-3">
-                <ul className="bf-grid">
-                  <MediaItemCard
-                    item={{
-                      ...featuredPerson,
-                      summary: searchRowDetail(featuredPerson) || featuredPerson.summary,
-                    }}
-                    posInSet={1}
-                    setSize={1}
-                    priority
-                  />
-                </ul>
-                <SearchPersonCredits
-                  key={featuredPerson.id}
-                  entityID={featuredPerson.id}
-                  lens={activeLens}
-                />
-              </section>
+              <SearchPersonCredits
+                key={featuredPerson.id}
+                person={featuredPerson}
+                lens={activeLens}
+              />
             )}
             {groups.map((group, groupIndex) => (
               <section key={group.key} aria-label={group.label} className="flex flex-col gap-2">
@@ -389,13 +378,14 @@ export function SearchPage() {
   );
 }
 
-// A calm centered zero-state for the search surface — reuses the Viewer's
-function SearchPersonCredits({ entityID, lens }: { entityID: string; lens: ExperienceMode }) {
-  const { t } = useI18n();
+/** A featured credit card gets its library label from all visible credits. */
+function SearchPersonCredits({ person, lens }: { person: SearchResultItem; lens: ExperienceMode }) {
+  const { t, locale } = useI18n();
+  const { manifest } = useSession();
   const [credits, setCredits] = useState<SourceItem[]>([]);
   useEffect(() => {
     const request = new AbortController();
-    void fetchMediaForEntity(entityID, request.signal, { rollUp: true })
+    void fetchMediaForEntity(person.id, request.signal, { rollUp: true })
       .then((items) => {
         if (!request.signal.aborted) setCredits(items);
       })
@@ -403,22 +393,51 @@ function SearchPersonCredits({ entityID, lens }: { entityID: string; lens: Exper
         // The person card still links to the full credits when this preview fails.
       });
     return () => request.abort();
-  }, [entityID]);
+  }, [person.id]);
 
-  const visible = credits.filter((item) => itemMatchesLens(item, lens)).slice(0, 8);
-  if (!visible.length) return null;
+  const visible = credits.filter((item) => itemMatchesLens(item, lens));
+  const libraryIDs = new Set(visible.map((item) => item.libraryID));
+  const libraryTitles = [
+    ...new Set(
+      (manifest?.libraries ?? [])
+        .filter((library) => libraryIDs.has(library.id))
+        .map((library) => library.title),
+    ),
+  ].sort((a, b) => a.localeCompare(b, locale));
+  const preview = visible.slice(0, 8);
+
   return (
-    <section aria-label={t("personAppearsIn")} className="flex flex-col gap-2">
-      <h3 className="text-base font-semibold text-[var(--text-primary)]">{t("personAppearsIn")}</h3>
+    <section aria-label={person.title} className="flex flex-col gap-3">
       <ul className="bf-grid">
-        {visible.map((item, index) => (
-          <MediaItemCard key={item.id} item={item} posInSet={index + 1} setSize={visible.length} />
-        ))}
+        <MediaItemCard
+          item={{ ...person, summary: libraryTitles.join(" & ") || undefined }}
+          posInSet={1}
+          setSize={1}
+          priority
+        />
       </ul>
+      {preview.length > 0 && (
+        <section aria-label={t("personAppearsIn")} className="flex flex-col gap-2">
+          <h3 className="text-base font-semibold text-[var(--text-primary)]">
+            {t("personAppearsIn")}
+          </h3>
+          <ul className="bf-grid">
+            {preview.map((item, index) => (
+              <MediaItemCard
+                key={item.id}
+                item={item}
+                posInSet={index + 1}
+                setSize={preview.length}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
     </section>
   );
 }
 
+// A calm centered zero-state for the search surface — reuses the Viewer's
 // `.bf-empty` card (chrome.css, "never a grey void") so the pre-query and
 // no-matches states read as intentional rather than a floating box over black.
 function SearchEmpty({ title, lead, action }: { title: string; lead: string; action?: ReactNode }) {

@@ -20,8 +20,16 @@ vi.mock("@/components/chrome/AppShell", () => ({
 }));
 vi.mock("../components/ViewerActions", () => ({ ViewerActions: () => null }));
 vi.mock("../components/MediaItemCard", () => ({
-  MediaItemCard: ({ item, queue }: { item: { title: string }; queue?: { id: string }[] }) => (
-    <li data-queue={queue?.map((entry) => entry.id).join(",")}>{item.title}</li>
+  MediaItemCard: ({
+    item,
+    queue,
+  }: {
+    item: { title: string; summary?: string };
+    queue?: { id: string }[];
+  }) => (
+    <li data-library-label={item.summary} data-queue={queue?.map((entry) => entry.id).join(",")}>
+      {item.title}
+    </li>
   ),
 }));
 
@@ -35,6 +43,14 @@ let mediaView: HomeMediaView = "all";
 vi.mock("@/lib/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/session")>()),
   useHomeMediaView: () => mediaView,
+  useSession: () => ({
+    manifest: {
+      libraries: [
+        { id: "films", title: "Films" },
+        { id: "tv", title: "TV" },
+      ],
+    },
+  }),
 }));
 
 // Radix Select drives pointer-capture / scrollIntoView APIs that jsdom does not
@@ -95,17 +111,44 @@ describe("SearchPage mode exposure", () => {
       ],
     });
     vi.mocked(fetchMediaForEntity).mockResolvedValue([
-      { id: "film", kind: "media", title: "Foxcatcher" },
-      { id: "tv", kind: "entity", title: "Rooster" },
+      { id: "film", kind: "media", title: "Foxcatcher", libraryID: "films" },
+      { id: "tv", kind: "entity", title: "Rooster", libraryID: "tv" },
     ]);
     renderPage("/search?q=steve+carell");
     expect(await screen.findByText("Rooster")).toBeInTheDocument();
+    expect(screen.getByText("Steve Carell")).toHaveAttribute("data-library-label", "Films & TV");
     expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       "Steve Carell",
       "Foxcatcher",
       "Rooster",
       "Another result",
     ]);
+  });
+
+  it("uses only the library with visible credits instead of the representative library", async () => {
+    vi.mocked(searchResult).mockResolvedValue({
+      mode: "keyword",
+      restrictedResultsPresent: false,
+      items: [
+        {
+          id: "steve",
+          kind: "entity",
+          entityKind: "person",
+          title: "Steve Carell",
+          libraryID: "films",
+          libraryTitle: "Films",
+          mode: "keyword",
+          score: 0,
+        },
+      ],
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      { id: "tv1", kind: "media", title: "The Office", libraryID: "tv" },
+      { id: "tv2", kind: "entity", title: "Rooster", libraryID: "tv" },
+    ]);
+    renderPage("/search?q=steve+carell");
+    expect(await screen.findByText("The Office")).toBeInTheDocument();
+    expect(screen.getByText("Steve Carell")).toHaveAttribute("data-library-label", "TV");
   });
 
   it("hides the mode toggle when only keyword is available", async () => {
