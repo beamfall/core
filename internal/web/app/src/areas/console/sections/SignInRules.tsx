@@ -33,12 +33,12 @@ function ViewerAccessConfig() {
   const until = Date.parse(data?.lanViewerSetupUntil ?? "");
   const active = Number.isFinite(until);
   useEffect(() => {
-    if (!active || saving || loading || failed) return;
+    if (!active || saving || loading) return;
     const remaining = until - Date.now();
     const delay = remaining > 0 ? Math.min(remaining, 60_000) : 30_000;
     const timer = window.setTimeout(() => void refresh(), delay);
     return () => window.clearTimeout(timer);
-  }, [active, until, saving, loading, failed, refresh]);
+  }, [active, until, saving, loading, refresh]);
 
   async function save(patch: {
     viewerPairingCodesDisabled?: boolean;
@@ -82,9 +82,8 @@ function ViewerAccessConfig() {
               : undefined
       }
     >
-      {failed ? (
-        <ErrorState message="consoleConfigUnavailable" />
-      ) : (
+      {failed && <ErrorState message="consoleConfigUnavailable" onRetry={() => void refresh()} />}
+      {(!failed || active) && (
         <Fieldset title="signInJoinHeading" hideTitle>
           <ControlRow
             label="viewerPairingCodesAllowed"

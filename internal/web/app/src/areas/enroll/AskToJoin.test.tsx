@@ -88,6 +88,19 @@ describe("Ask to join", () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
   });
 
+  it("allows cancellation while a code-free join retries a failed poll", async () => {
+    vi.mocked(requestToJoin).mockResolvedValue({ ...ticket(), autoApproved: true });
+    vi.mocked(pollJoinRequest).mockRejectedValue(new ApiError("offline", 503));
+    await ask();
+    await waitFor(() => expect(pollJoinRequest).toHaveBeenCalled());
+    expect(screen.getByText("Connecting…")).toBeVisible();
+    expect(screen.queryByText("K7M2QX4D")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New code" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(cancelJoinRequest).toHaveBeenCalledWith(HANDLE);
+    expect(screen.getByRole("button", { name: "Join this server" })).toBeEnabled();
+  });
+
   it("shows the code when setup ends before the first poll", async () => {
     vi.mocked(requestToJoin).mockResolvedValue({ ...ticket(), autoApproved: true });
     await ask();
