@@ -43,8 +43,8 @@ MAX_REQUEST_ID_BYTES = 64
 MAX_TITLE_BYTES = 512
 
 FEATURE_ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-RELEASE_RE = re.compile(r"^\d+\.\d+(\.\d+)?$")
 # ASCII digits only, matching cmd/featurecheck's `[0-9]` (Python's \d accepts Unicode digits).
+RELEASE_RE = re.compile(r"^[0-9]+\.[0-9]+(\.[0-9]+)?$")
 OWNER_DECISION_RE = re.compile(r"\(owner [0-9]{4}-[0-9]{2}-[0-9]{2}\)")
 TICKET_ID_RE = re.compile(r"([A-Z][A-Z0-9]*-\d+)$")
 FULL_TICKET_ID_RE = re.compile(r"ticket:[a-z0-9_-]+:[a-z0-9_-]+:[A-Z][A-Z0-9]*-\d+")
@@ -250,11 +250,11 @@ def build_plan(
     registry_text,
 ):
     """Validate inputs and compute the full intake plan without side effects."""
-    if not FEATURE_ID_RE.match(feature_id):
+    if not FEATURE_ID_RE.fullmatch(feature_id):
         raise ValueError(
             f"invalid feature id {feature_id!r}: must match {FEATURE_ID_RE.pattern}"
         )
-    if not FEATURE_ID_RE.match(area):
+    if not FEATURE_ID_RE.fullmatch(area):
         raise ValueError(
             f"invalid area {area!r}: must match {FEATURE_ID_RE.pattern}"
         )
@@ -271,7 +271,7 @@ def build_plan(
             raise ValueError("--title must be single-line")
     if priority not in VALID_PRIORITIES:
         raise ValueError(f"invalid priority {priority!r}: want one of {', '.join(VALID_PRIORITIES)}")
-    if release is not None and not RELEASE_RE.match(release):
+    if release is not None and not RELEASE_RE.fullmatch(release):
         raise ValueError(f"invalid --release {release!r}: want X.Y or X.Y.Z")
     if add_to_release and not release:
         raise ValueError("--add-to-release requires --release VER")

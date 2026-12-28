@@ -291,7 +291,14 @@ class ValidationTest(unittest.TestCase):
     def test_rejects_invalid_release(self):
         self.expect_err("invalid --release", release="v1.0")
         self.expect_err("invalid --release", release="1")
+        self.expect_err("invalid --release", release="1.0\n")
+        self.expect_err("invalid --release", release="\uff11.\uff10")
+        self.expect_err("invalid --release", release="\u0661.\u0660")
         self.expect_err("--add-to-release requires --release", add_to_release=True)
+
+    def test_rejects_trailing_newline_in_id_and_area(self):
+        self.expect_err("invalid feature id", feature_id="new-feature\n")
+        self.expect_err("invalid area", area="playback\n")
 
     def test_safe_request_id_respects_64_byte_limit(self):
         long_key = "feature:" + "a" * 80 + ":androidmobile"
@@ -322,6 +329,27 @@ class YamlAndCliTest(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err):
             code = fi.main(argv, tasks=tasks)
         return code, out.getvalue(), err.getvalue()
+
+    def test_rejects_trailing_newline_and_unicode_release_before_side_effects(self):
+        base = ["--id", "demo", "--area", "playback", "--summary", "Demo.", "--apply"]
+        cases = (
+            (["--id", "demo\n", "--area", "playback", "--summary", "Demo.", "--apply"], "invalid feature id"),
+            (["--id", "demo", "--area", "playback\n", "--summary", "Demo.", "--apply"], "invalid area"),
+            (base + ["--release", "1.0\n"], "invalid --release"),
+            (base + ["--release", "\uff11.\uff10"], "invalid --release"),
+        )
+        for argv, want_err in cases:
+            with self.subTest(argv=argv):
+                self.reg.write_text(REGISTRY)
+                self.mock_sync.reset_mock()
+                tasks = FakeTasks()
+                code, _, err = self.run_cli(argv, tasks)
+                self.assertEqual(code, 2)
+                self.assertIn(want_err, err)
+                self.assertEqual(self.reg.read_text(), REGISTRY)
+                self.assertFalse(tasks.ensures)
+                self.assertFalse(tasks.creates)
+                self.mock_sync.assert_not_called()
 
     def test_comment_cannot_hide_parity_or_duplicate_id(self):
         args = ["--id", "example", "--area", "manage", "--summary", "Demo.", "--apply"]
