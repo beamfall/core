@@ -166,6 +166,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"PartyStage":                              {},
 	"PlayerDevicesInLiveParty":                {},
 	"SessionRestrictedStreamMediaIDs":         {},
+	"LANViewerSetupUntil":                     {}, // Reads the in-memory setup deadline.
 	"LatestAccessRequestForProfileMedia":      {},
 	"LibraryEncrypted":                        {},
 	"MediaOperatorOrdinal":                    {},
@@ -346,6 +347,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"SetFollowNewEntryRoute":                  {},
 	"SetIntegrationWorker":                    {},
 	"SetIntegrationWorkerState":               {},
+	"SetLANViewerSetup":                       {}, // Changes only the in-memory enrollment window.
 	"SetLibraryAIIndexing":                    {},
 	"SetLibraryBacking":                       {},
 	"SetLibraryIcon":                          {},
