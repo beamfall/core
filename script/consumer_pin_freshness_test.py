@@ -219,6 +219,14 @@ def obligation_by_id(obligation_id: str) -> dict:
 
 
 def control_all_current(root: Path) -> None:
+    registry = json.loads((CORE / "contracts/registry.json").read_text(encoding="utf-8"))
+    wire = next(row for row in registry["boundaries"] if row["boundary"] == "client-core-wire")
+    pin = obligation_by_id("apple-ui-wire-contract-pin")["byteCopies"][0]
+    expect(
+        "Apple wire pin checks the registered Core publication",
+        pin["producer"] == wire["artifact"],
+        f"Expected {wire['artifact']}, got {pin['producer']}",
+    )
     build_workspace(root)
     completed = run_check(root, "--all")
     expect(
