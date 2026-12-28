@@ -45,6 +45,9 @@ func (s *Store) collapseCreditSearchHits(ctx context.Context, items []SourceItem
 		}
 	}
 	seen := make(map[string]bool)
+	for i := range items {
+		items[i].verifiedSearchCredit = keys[items[i].ID] != "" && s.encryptedDBs[items[i].LibraryID] == nil
+	}
 	return slices.DeleteFunc(items, func(item SourceItem) bool {
 		if s.encryptedDBs[item.LibraryID] != nil {
 			return false

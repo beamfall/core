@@ -23,3 +23,8 @@ Core SHALL use authoritative, namespaced source IDs to distinguish imported cred
 
 - **WHEN** a verified re-identification would replace a locked or manually removed credit under the old name-based key
 - **THEN** the refresh preserves that decision instead of creating an equivalent new link under the provider ID
+
+#### Scenario: Combined credit counts
+
+- **WHEN** a Search card represents verified credits from several libraries on the same catalog plane
+- **THEN** its unplayed count reflects unique credited items in the current Search scope

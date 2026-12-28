@@ -62,9 +62,15 @@ func TestVerifiedCreditSearchAndPage(t *testing.T) {
 		if len(hits) != 3 || !slices.Contains(hitIDs, "entity-other-credit") || !slices.Contains(hitIDs, "entity-unresolved-credit") {
 			t.Fatalf("search should keep distinct and unresolved identities: %v", hitIDs)
 		}
+		if err := st.AnnotateEngagement(ctx, "profile-default", filter, hits, nil); err != nil {
+			t.Fatal(err)
+		}
 		for _, hit := range hits {
 			if hit.ID == "entity-other-credit" || hit.ID == "entity-unresolved-credit" {
 				continue
+			}
+			if hit.Engagement == nil || hit.Engagement.TotalCount != 1+boolToInt(revealed) {
+				t.Errorf("revealed=%t: incorrect Search credit count: %+v", revealed, hit.Engagement)
 			}
 			credits, err := st.MediaForEntityPage(ctx, EntityID(hit.ID), filter)
 			if err != nil {

@@ -112,14 +112,19 @@ func (s *Store) AnnotateEngagement(ctx context.Context, profileID ProfileID, fil
 func (s *Store) loadCardMembersLocked(ctx context.Context, filter LibraryFilter, profileID ProfileID, containers map[EngagementContainerKey]EngagementContainerRelations, items []SourceItem) error {
 	var roots []string
 	var rolledUp []SourceItem
+	var verified []SourceItem
 	for _, item := range items {
 		if item.rollUp != nil {
 			rolledUp = append(rolledUp, item)
 		} else if item.Kind == "entity" {
-			roots = append(roots, string(item.ID))
+			if item.verifiedSearchCredit {
+				verified = append(verified, item)
+			} else {
+				roots = append(roots, string(item.ID))
+			}
 		}
 	}
-	if len(roots) == 0 && len(rolledUp) == 0 {
+	if len(roots) == 0 && len(rolledUp) == 0 && len(verified) == 0 {
 		return nil
 	}
 	var filterMembers sourceBatchFilter
@@ -144,6 +149,20 @@ func (s *Store) loadCardMembersLocked(ctx context.Context, filter LibraryFilter,
 	}
 	if err := s.loadRolledUpChildrenLocked(ctx, filter, rolledUp, children); err != nil {
 		return err
+	}
+	for _, item := range verified {
+		entityID := EntityID(item.ID)
+		credits, err := s.mediaForEntitySQL(ctx, entityID, filter, -1, 0, &SourceQuery{Kind: "entity-media", EntityID: entityID})
+		if IsEntityNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		key := cardMemberKey{entityID: string(entityID)}
+		for _, credit := range credits {
+			children[key] = append(children[key], credit.ID)
+		}
 	}
 	children, err = s.visibleCardChildrenLocked(ctx, filter, filterMembers, children)
 	if err != nil {

@@ -1025,10 +1025,12 @@ type SourceItem struct {
 	// layoutMembers holds the card membership resolved in the Source scope.
 	// A non-nil empty slice is a resolved empty card.
 	layoutMembers []MediaID
-	Kind          string
-	Title         string
-	Summary       string
-	Restricted    bool
+	// verifiedSearchCredit allows the Search card to count all visible credit aliases.
+	verifiedSearchCredit bool
+	Kind                 string
+	Title                string
+	Summary              string
+	Restricted           bool
 	// MediaClass is a media-kind item's playback class ("audio", "video"),
 	// set by AnnotateMediaClass; an entity item carries the class its linked
 	// Media share (CORE-2362). Empty for unknown or mixed classes.
