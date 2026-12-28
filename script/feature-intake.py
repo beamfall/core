@@ -333,6 +333,11 @@ def build_plan(
         applies_set = set(explicit_applies)
         unsupported = {}
         warnings = [w for w in warnings if "full-parity surface" not in w and "owner " not in w]
+    elif area in WEB_ONLY_AREAS and any(t != "web" for t in explicit_includes):
+        # Adding server or a native client invalidates the web-only premise; leave
+        # non-included surfaces undecided unless explicitly excluded below.
+        unsupported = {}
+        warnings = [w for w in warnings if f"web-only area {area!r}" not in w]
 
     explicit_applies_set = set(explicit_applies)
     explicit_includes_set = set(explicit_includes)

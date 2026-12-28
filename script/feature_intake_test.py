@@ -176,6 +176,35 @@ class InferenceTest(unittest.TestCase):
             self.assertNotIn("server", p["feature"]["unsupported"])
             self.assertTrue(any("owner 2026-11-18" in w for w in p["warnings"]))
 
+    def test_web_only_area_include_server_or_native_clears_inferred_exclusions(self):
+        for area, inc, want_applies in (
+            ("account", ["server"], ["server", "web"]),
+            ("marketing", ["macos"], ["web", "macos"]),
+        ):
+            p = self.plan(area=area, includes=inc)
+            self.assertEqual(p["feature"]["applies"], want_applies, (area, inc))
+            self.assertEqual(p["feature"]["unsupported"], {}, (area, inc))
+            self.assertFalse(any("owner 2026-11-18" in w for w in p["warnings"]), (area, inc))
+
+        # Explicit exclusions still apply on top, with fullParity requiring an owner decision.
+        p_non_parity = self.plan(area="account", includes=["server"], excludes=["tvos=No TV."])
+        self.assertEqual(p_non_parity["feature"]["applies"], ["server", "web"])
+        self.assertEqual(p_non_parity["feature"]["unsupported"], {"tvos": "No TV."})
+
+        with self.assertRaisesRegex(ValueError, "owner decision"):
+            self.plan(area="account", includes=["server"], excludes=["macos=No desktop."])
+
+        p_parity = self.plan(
+            area="account",
+            includes=["server"],
+            excludes=["macos=Desktop deferred (owner 2026-12-28)."],
+        )
+        self.assertEqual(p_parity["feature"]["applies"], ["server", "web"])
+        self.assertEqual(
+            p_parity["feature"]["unsupported"],
+            {"macos": "Desktop deferred (owner 2026-12-28)."},
+        )
+
     def test_mobile_only_area(self):
         p = self.plan(area="photo-backup")
         self.assertEqual(p["feature"]["applies"], ["iphone", "androidmobile"])
