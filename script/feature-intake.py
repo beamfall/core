@@ -67,6 +67,9 @@ FEATURE_ID_RE = re.compile(r"\A[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 RELEASE_RE = re.compile(r"\A[0-9]+\.[0-9]+(?:\.[0-9]+)?\Z")
 OWNER_DECISION_RE = re.compile(r"\(owner [0-9]{4}-[0-9]{2}-[0-9]{2}\)")
 TICKET_ID_RE = SHORT_TICKET_ID_RE
+# Python splitlines() line separators (CR, LF, VT, FF, FS, GS, RS, NEL, U+2028, U+2029)
+# plus remaining unsafe YAML C0 controls, excluding horizontal tab (\t).
+SINGLE_LINE_UNSAFE_RE = re.compile(r"[\x00-\x08\x0a-\x1f\x85\u2028\u2029]")
 
 DECISION_ORDER = ["unsupported", "tickets", "release", "distributions"]
 VALID_PRIORITIES = ("P0", "P1", "P2", "P3")
@@ -127,6 +130,12 @@ def split_csv(values):
     return out
 
 
+def validate_single_line(value, label):
+    """Reject Python splitlines separators and unsafe YAML C0 controls (allowing tab)."""
+    if SINGLE_LINE_UNSAFE_RE.search(value):
+        raise ValueError(f"{label} must be single-line")
+
+
 def parse_excludes(raw_excludes):
     """Parse repeatable TARGET=REASON entries, rejecting malformed or duplicate ones."""
     excludes = {}
@@ -138,8 +147,7 @@ def parse_excludes(raw_excludes):
         reason = reason.strip()
         if not target or not reason:
             raise ValueError(f"--exclude must have non-empty TARGET and REASON, got {entry!r}")
-        if "\n" in reason or "\r" in reason:
-            raise ValueError(f"--exclude reason for {target!r} must be single-line")
+        validate_single_line(reason, f"--exclude reason for {target!r}")
         if target in excludes:
             raise ValueError(f"duplicate --exclude for target {target!r}")
         excludes[target] = reason
@@ -280,14 +288,12 @@ def build_plan(
     summary = (summary or "").strip()
     if not summary:
         raise ValueError("--summary must be non-empty")
-    if "\n" in summary or "\r" in summary:
-        raise ValueError("--summary must be single-line")
+    validate_single_line(summary, "--summary")
     if title is not None:
         title = title.strip()
         if not title:
             raise ValueError("--title must be non-empty when provided")
-        if "\n" in title or "\r" in title:
-            raise ValueError("--title must be single-line")
+        validate_single_line(title, "--title")
     if priority not in VALID_PRIORITIES:
         raise ValueError(f"invalid priority {priority!r}: want one of {', '.join(VALID_PRIORITIES)}")
     if release is not None and not RELEASE_RE.fullmatch(release):

@@ -329,6 +329,42 @@ class ValidationTest(unittest.TestCase):
         self.expect_err("invalid feature id", feature_id="new-feature\n")
         self.expect_err("invalid area", area="playback\n")
 
+    def test_rejects_line_separators_and_c0_controls_in_summary_title_and_exclude(self):
+        unsafe = (
+            "\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029",
+            "\x00", "\x08", "\x1b", "\x1f",
+        )
+        for ch in unsafe:
+            text = f"First{ch}Second"
+            with self.subTest(ch=repr(ch)):
+                self.expect_err(r"\A--summary must be single-line\Z", summary=text)
+                self.expect_err(r"\A--title must be single-line\Z", title=text)
+                self.expect_err(
+                    r"\A--exclude reason for 'tvos' must be single-line\Z",
+                    excludes=[f"tvos={text}"],
+                )
+
+    def test_allows_tab_and_valid_unicode_in_summary_title_and_exclude(self):
+        for text in ("First\tSecond", "First\t# note", "Café — résumé 日本語 🎬"):
+            with self.subTest(text=text):
+                p = fi.build_plan(
+                    feature_id="new-feature",
+                    area="playback",
+                    summary=text,
+                    title=text,
+                    adrs=["0240"],
+                    release=None,
+                    priority="P2",
+                    applies_override=None,
+                    includes=None,
+                    excludes=[f"tvos={text}"],
+                    add_to_release=False,
+                    registry_text=REGISTRY,
+                )
+                self.assertEqual(p["feature"]["summary"], text)
+                self.assertEqual(p["feature"]["title"], text)
+                self.assertEqual(p["feature"]["unsupported"]["tvos"], text)
+
     def test_safe_request_id_respects_64_byte_limit(self):
         long_key = "feature:" + "a" * 80 + ":androidmobile"
         rid = fi.safe_request_id(long_key)
@@ -366,6 +402,32 @@ class YamlAndCliTest(unittest.TestCase):
             (["--id", "demo", "--area", "playback\n", "--summary", "Demo.", "--apply"], "invalid area"),
             (base + ["--release", "1.0\n"], "invalid --release"),
             (base + ["--release", "\uff11.\uff10"], "invalid --release"),
+        )
+        for argv, want_err in cases:
+            with self.subTest(argv=argv):
+                self.reg.write_text(REGISTRY)
+                self.mock_sync.reset_mock()
+                tasks = FakeTasks()
+                code, _, err = self.run_cli(argv, tasks)
+                self.assertEqual(code, 2)
+                self.assertIn(want_err, err)
+                self.assertEqual(self.reg.read_text(), REGISTRY)
+                self.assertFalse(tasks.ensures)
+                self.assertFalse(tasks.creates)
+                self.mock_sync.assert_not_called()
+
+    def test_rejects_unicode_separators_and_c0_before_side_effects(self):
+        base = ["--id", "demo", "--area", "playback"]
+        cases = (
+            (base + ["--summary", "First\u2028Second", "--apply"], "--summary must be single-line"),
+            (base + ["--summary", "Demo.", "--title", "First\u2029Second", "--apply"], "--title must be single-line"),
+            (
+                base + ["--summary", "Demo.", "--exclude", "tvos=First\u2028Second", "--apply"],
+                "--exclude reason for 'tvos' must be single-line",
+            ),
+            (base + ["--summary", "First\x85Second", "--apply"], "--summary must be single-line"),
+            (base + ["--summary", "First\x0bSecond", "--apply"], "--summary must be single-line"),
+            (base + ["--summary", "First\x00Second", "--apply"], "--summary must be single-line"),
         )
         for argv, want_err in cases:
             with self.subTest(argv=argv):
