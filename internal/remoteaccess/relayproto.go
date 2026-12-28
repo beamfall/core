@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -46,14 +47,15 @@ type relaySession interface {
 	Close() error
 }
 
-// relayQUICConfig pins the consumer to the producer's NGAUDIT-X-QUIC flow
-// control and keepalive contract.
+// Match the standalone tunnel client's flow control and idle detection.
+// QUIC keepalives distinguish a quiet application from a vanished relay.
 func relayQUICConfig() *quic.Config {
 	return &quic.Config{
 		MaxStreamReceiveWindow:     8 * 1024 * 1024,
 		MaxConnectionReceiveWindow: 64 * 1024 * 1024,
 		MaxIncomingStreams:         1024,
-		KeepAlivePeriod:            15 * time.Second,
+		MaxIdleTimeout:             8 * time.Second,
+		KeepAlivePeriod:            2 * time.Second,
 	}
 }
 
@@ -72,6 +74,31 @@ func (s *relayQUICSession) Close() error { return s.conn.CloseWithError(0, "") }
 type relayQUICStream struct {
 	*quic.Stream
 	conn *quic.Conn
+
+	// quic-go forbids Close after CancelWrite. Serialize the normal FIN
+	// (including deferred cleanup) with cancellation, never with Write.
+	closeMu sync.Mutex
+	aborted bool
+}
+
+func (s *relayQUICStream) Close() error {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	if s.aborted {
+		return nil
+	}
+	return s.Stream.Close()
+}
+
+func (s *relayQUICStream) abort() {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	if s.aborted {
+		return
+	}
+	s.aborted = true
+	s.CancelRead(0)
+	s.CancelWrite(0)
 }
 
 func (s *relayQUICStream) LocalAddr() net.Addr  { return s.conn.LocalAddr() }

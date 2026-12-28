@@ -270,6 +270,9 @@ func TestBuildBFPWithOptionsAndValidation(t *testing.T) {
 		"action",
 		"event",
 		"extension",
+		"importer",
+		"library-setup",
+		"live-source",
 		"metadata",
 		"outbound",
 		"parser",
@@ -278,6 +281,7 @@ func TestBuildBFPWithOptionsAndValidation(t *testing.T) {
 		"read-playback-state",
 		"schedule",
 		"scorer",
+		"scrobble",
 		"state",
 		"subtitle",
 		"surface",
@@ -597,5 +601,45 @@ func TestBFPManifestSkinsAndScheduleEventValidation(t *testing.T) {
 	}
 	if len(AllowedBFPEvents()) != 7 {
 		t.Fatalf("AllowedBFPEvents len = %d, want 7", len(AllowedBFPEvents()))
+	}
+}
+
+func TestBFPV0714CapabilitiesAllowedAndSorted(t *testing.T) {
+	caps := AllowedBFPCapabilities()
+	for _, want := range []string{"importer", "library-setup", "live-source", "scrobble"} {
+		found := false
+		for _, c := range caps {
+			if c == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("AllowedBFPCapabilities() missing %q: %v", want, caps)
+		}
+	}
+	for i := 1; i < len(caps); i++ {
+		if caps[i-1] >= caps[i] {
+			t.Fatalf("AllowedBFPCapabilities() not strictly sorted at %d: %q >= %q", i, caps[i-1], caps[i])
+		}
+	}
+	bundle := sampleBFPBundle()
+	fakeWasm := []byte{0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00}
+	archive, err := BuildBFP(bundle, fakeWasm, []string{"scrobble", "live-source", "library-setup", "importer"})
+	if err != nil {
+		t.Fatalf("BuildBFP with v0.7.14 capabilities: %v", err)
+	}
+	pkg, err := ParseBFP(archive)
+	if err != nil {
+		t.Fatalf("ParseBFP with v0.7.14 capabilities: %v", err)
+	}
+	wantCaps := []string{"importer", "library-setup", "live-source", "scrobble"}
+	if len(pkg.Manifest.Capabilities) != len(wantCaps) {
+		t.Fatalf("Capabilities = %v, want %v", pkg.Manifest.Capabilities, wantCaps)
+	}
+	for i := range wantCaps {
+		if pkg.Manifest.Capabilities[i] != wantCaps[i] {
+			t.Fatalf("Capabilities[%d] = %q, want %q", i, pkg.Manifest.Capabilities[i], wantCaps[i])
+		}
 	}
 }

@@ -54,8 +54,18 @@ export const DEFAULT_APPEARANCE: Appearance = { scheme: "dark", preset: THEME_DE
 
 const BASE = basePalettesFromHex(THEME_BASE_HEX);
 
+export const PLUGIN_SKIN_PREFIX = "bfp:";
+
 export function isPresetId(value: unknown): value is string {
   return typeof value === "string" && THEME_PRESETS.some((preset) => preset.id === value);
+}
+
+export function isPluginSkinId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.startsWith(PLUGIN_SKIN_PREFIX) &&
+    value.length > PLUGIN_SKIN_PREFIX.length
+  );
 }
 
 const isSchemePreference = (value: unknown): value is SchemePreference =>
@@ -96,7 +106,10 @@ export function loadAppearance(storage: Storage | undefined = safeStorage()): Ap
   const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   return {
     scheme: isSchemePreference(record.scheme) ? record.scheme : DEFAULT_APPEARANCE.scheme,
-    preset: isPresetId(record.preset) ? record.preset : DEFAULT_APPEARANCE.preset,
+    preset:
+      isPresetId(record.preset) || isPluginSkinId(record.preset)
+        ? record.preset
+        : DEFAULT_APPEARANCE.preset,
     ...(isAccent(record.accent) ? { accent: record.accent } : {}),
     ...(isSavedTheme(record.saved)
       ? { saved: { id: record.saved.id, document: record.saved.document } }

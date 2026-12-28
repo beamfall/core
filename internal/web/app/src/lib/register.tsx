@@ -14,6 +14,7 @@ import {
   applyPalettes,
   applyScheme,
   isAccent,
+  isPluginSkinId,
   isPresetId,
   isThemeRejection,
   loadAppearance,
@@ -111,7 +112,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const setTheme = useCallback((next: Theme) => update({ scheme: next }), [update]);
   const setPreset = useCallback(
     (preset: string) => {
-      if (!isPresetId(preset)) return;
+      if (!isPresetId(preset) && !isPluginSkinId(preset)) return;
       setDocument(null);
       update({ preset, saved: undefined });
     },

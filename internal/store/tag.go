@@ -238,6 +238,25 @@ func (s *Store) RestoreTag(ctx context.Context, id TagID, now time.Time) (Tag, e
 	return s.liveTagSQL(ctx, id)
 }
 
+// Automatic SQLite rowids can be negative when only provider links remain.
+// Keep manual and copied links positive, even on reassignment after removal.
+const mediaTagRowBase = `(SELECT max(0, coalesce(max(rowid), 0)) FROM media_tag)`
+
+const copyMediaTagSQL = `
+	INSERT INTO media_tag(rowid, tag_id, media_id)
+	SELECT ` + mediaTagRowBase + ` + 1, tag_id, ? FROM media_tag WHERE tag_id = ? AND media_id = ?`
+
+func assignTagSQL(table, targetColumn string) string {
+	if table == "media_tag" {
+		// Explicitly adding an existing provider tag transfers it to the user.
+		return `INSERT INTO media_tag(rowid, media_id, tag_id)
+			VALUES (` + mediaTagRowBase + ` + 1, ?, ?)
+			ON CONFLICT(media_id, tag_id) DO UPDATE SET rowid = excluded.rowid
+			WHERE media_tag.rowid < 0`
+	}
+	return `INSERT OR IGNORE INTO ` + table + `(` + targetColumn + `, tag_id) VALUES (?, ?)`
+}
+
 // AssignTag attaches one live Tag to one visible target.
 func (s *Store) AssignTag(ctx context.Context, tagID TagID, kind TagTargetKind, targetID string, filter LibraryFilter) (TagAssignment, error) {
 	return s.changeOneTagAssignment(ctx, tagID, kind, targetID, filter, true)
@@ -318,7 +337,7 @@ func (s *Store) BulkAssignTags(ctx context.Context, tagIDs []TagID, kind TagTarg
 		for _, tag := range tags {
 			switch mode {
 			case TagBulkAdd, TagBulkReplace:
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO `+table+`(`+targetColumn+`, tag_id) VALUES (?, ?)`, target.ID, tag.ID); err != nil {
+				if _, err := tx.ExecContext(ctx, assignTagSQL(table, targetColumn), target.ID, tag.ID); err != nil {
 					return TagBulkAssignmentResult{}, err
 				}
 			case TagBulkRemove:
@@ -355,7 +374,7 @@ func (s *Store) changeOneTagAssignment(ctx context.Context, tagID TagID, kind Ta
 		return TagAssignment{}, err
 	}
 	if assign {
-		_, err = s.catalogW.ExecContext(ctx, `INSERT OR IGNORE INTO `+table+`(`+targetColumn+`, tag_id) VALUES (?, ?)`, target.ID, tagID)
+		_, err = s.catalogW.ExecContext(ctx, assignTagSQL(table, targetColumn), target.ID, tagID)
 	} else {
 		_, err = s.catalogW.ExecContext(ctx, `DELETE FROM `+table+` WHERE `+targetColumn+` = ? AND tag_id = ?`, target.ID, tagID)
 	}
