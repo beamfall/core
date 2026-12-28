@@ -379,6 +379,11 @@ type CreditIdentity struct {
 	Kind      string
 	Paths     []string
 	IDPath    string
+
+	// ItemLookupTemplate and ItemPaths select credit lists on a separate
+	// item document. Multiple lists can feed one entity map.
+	ItemLookupTemplate string
+	ItemPaths          map[string][]string
 }
 
 type Variables struct {
@@ -682,7 +687,11 @@ func (e *Engine) lookupDocument(ctx context.Context, spec plugin.ScraperSpec, te
 	}
 	fieldMap, artworkMap := e.referenceMaps(ctx, spec, config, spec.FieldMap), e.referenceMaps(ctx, spec, config, spec.ArtworkMap)
 	result := mapJSON(spec, fieldMap, artworkMap, root, v, config)
-	result.Entities, result.SkippedEntityMaps, err = e.resolveEntityMaps(ctx, spec, root, v, config)
+	itemCredits, err := e.lookupItemCredits(ctx, spec, id, v, config)
+	if err != nil {
+		return Result{}, err
+	}
+	result.Entities, result.SkippedEntityMaps, err = e.resolveEntityMaps(ctx, spec, root, v, config, itemCredits)
 	if err != nil {
 		return Result{}, err
 	}
@@ -700,6 +709,33 @@ func (e *Engine) lookupDocument(ctx context.Context, spec plugin.ScraperSpec, te
 		}
 	}
 	return result, nil
+}
+
+// lookupItemCredits collects all configured lists before mapping any credits.
+// A failed lookup must preserve existing credits, so it fails the match.
+func (e *Engine) lookupItemCredits(ctx context.Context, spec plugin.ScraperSpec, id string, v Variables, config map[string]string) (map[string][]any, error) {
+	rule := v.CreditIdentity
+	if rule.ItemLookupTemplate == "" || v.namesUnknownOrdinal(rule.ItemLookupTemplate) {
+		return nil, nil
+	}
+	root, err := e.fetchJSONDocument(ctx, spec, rule.ItemLookupTemplate, "{id}", id, v, config, 0)
+	if err != nil {
+		return nil, err
+	}
+	credits := make(map[string][]any, len(rule.ItemPaths))
+	for destination, paths := range rule.ItemPaths {
+		var combined []any
+		for _, path := range paths {
+			node, _ := resolveJSONNode(root, path)
+			list, ok := node.([]any)
+			if !ok {
+				return nil, fmt.Errorf("scrape: scraper %q returned an invalid item credit list %q", spec.ID, path)
+			}
+			combined = append(combined, list...)
+		}
+		credits[destination] = combined
+	}
+	return credits, nil
 }
 
 // overlayItemLookup fetches the scraper's per-item document for the record id
@@ -1086,7 +1122,7 @@ func logSkippedField(spec plugin.ScraperSpec, field, fieldType, value string) {
 // posture. Validation already keeps EntityMaps off rss specs, whose documents
 // are not JSON. It also returns the indices of the maps it skipped because
 // their Path names an unknown ordinal.
-func (e *Engine) resolveEntityMaps(ctx context.Context, spec plugin.ScraperSpec, root any, vars Variables, config map[string]string) ([]EntityResult, []int, error) {
+func (e *Engine) resolveEntityMaps(ctx context.Context, spec plugin.ScraperSpec, root any, vars Variables, config map[string]string, itemCredits map[string][]any) ([]EntityResult, []int, error) {
 	var entities []EntityResult
 	var skipped []int
 	for mapIndex, entityMap := range spec.EntityMaps {
@@ -1095,11 +1131,27 @@ func (e *Engine) resolveEntityMaps(ctx context.Context, spec plugin.ScraperSpec,
 			skipped = append(skipped, mapIndex)
 			continue
 		}
-		node, ok := resolveJSONNode(root, path)
-		if !ok {
+		var node any
+		if _, scoped := vars.CreditIdentity.ItemPaths[entityMap.Path]; scoped {
+			if itemCredits == nil {
+				skipped = append(skipped, mapIndex)
+				continue
+			}
+			node = itemCredits[entityMap.Path]
+		} else if node, ok = resolveJSONNode(root, path); !ok {
 			continue
 		}
 		if entityMap.Container {
+			// An item credit list cannot populate a container's credit links.
+			for relation, sibling := range entityMap.ContainerRelations {
+				for _, itemMap := range spec.EntityMaps {
+					if _, scoped := vars.CreditIdentity.ItemPaths[itemMap.Path]; scoped && sibling == itemMap.Relation {
+						entityMap.ContainerRelations = maps.Clone(entityMap.ContainerRelations)
+						delete(entityMap.ContainerRelations, relation)
+						break
+					}
+				}
+			}
 			if entity, ok := containerEntityResult(spec, entityMap, node, config); ok {
 				entity.SequenceScoped = mapNamesSequence(entityMap)
 				entity.SequenceScopedLinks = sequenceScopedLinks(spec, entityMap)

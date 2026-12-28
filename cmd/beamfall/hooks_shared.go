@@ -60,10 +60,16 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 			Namespace: "tmdb:person", Kind: "person", IDPath: "id",
 			Paths: []string{"credits.cast", "credits.crew"},
 		}
+		itemCreditIdentity := creditIdentity
+		itemCreditIdentity.ItemLookupTemplate = "/tv/{id}/season/{sequence}/episode/{index}/credits"
+		itemCreditIdentity.ItemPaths = map[string][]string{
+			"credits.cast": {"cast", "guest_stars"},
+			"credits.crew": {"crew"},
+		}
 		hooks.IdentifyScorers[filmtv.PluginID] = app.IdentifyScorerHook{
 			CreditIdentities: map[string]scrape.CreditIdentity{
 				"tmdb-movie": creditIdentity,
-				"tmdb-tv":    creditIdentity,
+				"tmdb-tv":    itemCreditIdentity,
 			},
 			Scorer: filmtv.NewScorer(), Threshold: filmtv.AutoApplyThreshold,
 			CandidateScorers: newFilmTVEpisodeOrder(),
