@@ -1301,23 +1301,25 @@ func (w *LANViewerWindow) active(now time.Time) bool {
 		!now.UTC().Before(w.until.UTC().Add(-time.Hour))
 }
 
-func (s *Store) LANViewerWindow(now time.Time) *LANViewerWindow {
+// Sample the clock under the setup lock. A request timestamp captured before
+// setup opened could otherwise look like a rollback and invalidate it.
+func (s *Store) LANViewerWindow(clock func() time.Time) *LANViewerWindow {
 	s.viewerSetupMu.Lock()
 	defer s.viewerSetupMu.Unlock()
-	if !s.viewerSetup.active(now) {
+	if !s.viewerSetup.active(clock()) {
 		s.viewerSetup = nil
 	}
 	return s.viewerSetup
 }
 
-func (s *Store) LANViewerSetupUntil(now time.Time) string {
-	if w := s.LANViewerWindow(now); w != nil {
+func (s *Store) LANViewerSetupUntil() string {
+	if w := s.LANViewerWindow(time.Now); w != nil {
 		return w.until.UTC().Format(time.RFC3339Nano)
 	}
 	return ""
 }
 
-func (s *Store) SetLANViewerSetup(ctx context.Context, start bool, now time.Time) error {
+func (s *Store) SetLANViewerSetup(ctx context.Context, start bool, clock func() time.Time) error {
 	s.viewerSetupMu.Lock()
 	defer s.viewerSetupMu.Unlock()
 	if !start {
@@ -1331,6 +1333,7 @@ func (s *Store) SetLANViewerSetup(ctx context.Context, start bool, now time.Time
 	if cfg.LANViewerAutoJoin || cfg.ViewerPairingCodesDisabled {
 		return errors.New("local setup requires Viewer codes enabled and permanent auto-join disabled")
 	}
+	now := clock()
 	if s.viewerSetup.active(now) {
 		return nil
 	}

@@ -243,7 +243,7 @@ func (h *Handler) consoleConfig(ctx context.Context, _ auth.Scope, _ request) (C
 		RemoteEnrollmentEnabled:    cfg.RemoteEnrollmentEnabled,
 		ViewerPairingCodesDisabled: cfg.ViewerPairingCodesDisabled,
 		LANViewerAutoJoin:          cfg.LANViewerAutoJoin,
-		LANViewerSetupUntil:        h.store.LANViewerSetupUntil(time.Now()),
+		LANViewerSetupUntil:        h.store.LANViewerSetupUntil(),
 		EventsRetentionDays:        cfg.EventsRetentionDays,
 		DeviceExpiryDays:           cfg.DeviceExpiryDays,
 		SessionLifetimeDays:        cfg.SessionLifetimeDays,
@@ -446,7 +446,7 @@ func (h *Handler) setConsoleConfig(ctx context.Context, scope auth.Scope, req re
 		if has {
 			return ConsoleConfigInfo{}, clientError("change local setup separately")
 		}
-		if err := h.store.SetLANViewerSetup(ctx, start, time.Now()); err != nil {
+		if err := h.store.SetLANViewerSetup(ctx, start, time.Now); err != nil {
 			return ConsoleConfigInfo{}, err
 		}
 		if err := h.logActivity(ctx, scope, store.ActivityConfigUpdate, "console", "", ""); err != nil {

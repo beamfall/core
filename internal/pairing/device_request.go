@@ -318,7 +318,7 @@ func (s *Service) RequestDevicePairing(ctx context.Context, req DeviceRequest) (
 		status:            DeviceRequestPending,
 	}
 	if role == store.DeviceRoleViewer && req.IsLAN && req.LANAutoJoinOrigin {
-		entry.viewerWindow = s.store.LANViewerWindow(now)
+		entry.viewerWindow = s.store.LANViewerWindow(s.now)
 		owner, ok, err := s.lanAutoJoinProfile(ctx, entry.viewerWindow)
 		if err != nil {
 			return DeviceRequestResponse{}, err
@@ -929,7 +929,7 @@ func (s *Service) lanAutoJoinProfile(ctx context.Context, window *store.LANViewe
 		return "", false, err
 	}
 	if cfg.ViewerPairingCodesDisabled || (!cfg.LANViewerAutoJoin && window == nil) ||
-		(window != nil && window != s.store.LANViewerWindow(s.now())) {
+		(window != nil && window != s.store.LANViewerWindow(s.now)) {
 		return "", false, nil
 	}
 	owner, err := s.store.OwnerProfile(ctx)

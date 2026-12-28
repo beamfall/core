@@ -243,7 +243,7 @@ func TestLANViewerSetupWindow(t *testing.T) {
 			setLANViewerAutoJoin(t, h, false)
 			setup := func(start bool) {
 				t.Helper()
-				if err := h.st.SetLANViewerSetup(context.Background(), start, h.now); err != nil {
+				if err := h.st.SetLANViewerSetup(context.Background(), start, h.service.now); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -288,11 +288,36 @@ func TestLANViewerSetupWindow(t *testing.T) {
 func TestLANViewerSetupClockBounds(t *testing.T) {
 	h := newDeviceRequestHarness(t)
 	for _, offset := range []time.Duration{-time.Second, time.Hour} {
-		if err := h.st.SetLANViewerSetup(context.Background(), true, h.now); err != nil {
+		if err := h.st.SetLANViewerSetup(context.Background(), true, h.service.now); err != nil {
 			t.Fatal(err)
 		}
-		if h.st.LANViewerWindow(h.now.Add(offset)) != nil || h.st.LANViewerWindow(h.now) != nil {
+		if h.st.LANViewerWindow(func() time.Time { return h.now.Add(offset) }) != nil || h.st.LANViewerWindow(h.service.now) != nil {
 			t.Fatalf("window survived out-of-range clock %s", offset)
 		}
+	}
+}
+
+func TestLANViewerSetupOpensDuringRequest(t *testing.T) {
+	h := newLANAutoJoinHarness(t)
+	setLANViewerAutoJoin(t, h, false)
+	// The initial throttle timestamp predates the administrator opening setup.
+	clock := h.service.now
+	opened := false
+	h.service.now = func() time.Time {
+		sampled := clock()
+		if !opened {
+			opened = true
+			h.now = h.now.Add(time.Second)
+			if err := h.st.SetLANViewerSetup(context.Background(), true, clock); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return sampled
+	}
+	if _, err := h.lanJoin("192.168.1.40:5000", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !opened || h.st.LANViewerWindow(clock) == nil {
+		t.Fatal("a request in progress cleared newly opened setup")
 	}
 }
