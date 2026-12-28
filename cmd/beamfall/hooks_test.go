@@ -330,7 +330,7 @@ func TestMusicDeclaresArtistFolderOwner(t *testing.T) {
 }
 
 func TestFirstPartyEntityBrowseRules(t *testing.T) {
-	want := []app.EntityBrowseRule{bookAuthorBrowseRule(), {
+	want := []app.EntityBrowseRule{filmTVCreditBrowseRule(), bookAuthorBrowseRule(), {
 		PluginID: music.PluginID, Kind: "artist", Sources: []app.EntityBrowseSource{
 			{Relation: "album-artist", FromKind: "album"},
 			{Relation: "appears-on", ExcludeMediaRelation: "album-track"},

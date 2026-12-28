@@ -397,7 +397,7 @@ func containerRelationRows(library store.LibraryID, target store.EntityID, decla
 		if !ok || relation.ToKind != link.Kind {
 			continue
 		}
-		to := entityIDForName(library, link.Kind, link.Name)
+		to := hydratedEntityID(library, scrape.EntityResult{Kind: link.Kind, Name: link.Name, CreditSourceID: link.CreditSourceID})
 		key := [2]string{link.Relation, string(to)}
 		if i, dup := seen[key]; dup {
 			if cur := rows[i].SortOrder; link.SortOrder != nil && (cur == nil || *link.SortOrder < *cur) {

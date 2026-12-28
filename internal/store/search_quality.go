@@ -652,12 +652,35 @@ func (s *Store) entityMediaSearchLocked(ctx context.Context, filter LibraryFilte
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.visibleEntitySQLFrom(ctx, plane.reader, entityID, filter); err != nil {
+	entity, err := s.visibleEntitySQLFrom(ctx, plane.reader, entityID, filter)
+	if err != nil {
 		return nil, err
 	}
+	relationSQL, args := entityRelatedMediaSQL, []any{entityID}
+	if !s.entityKindPolicies[entity.Kind].Container && s.encryptedDBs[entity.LibraryID] == nil {
+		libraries, err := loadLibraries(ctx, s.catalogR)
+		if err != nil {
+			return nil, err
+		}
+		var visible []LibraryID
+		for _, library := range libraries {
+			if libraryVisible(library, filter) {
+				visible = append(visible, library.ID)
+			}
+		}
+		ids, err := s.creditEntityIDs(ctx, entity, visible)
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) > 1 {
+			in, values := entityIDPlaceholders(ids)
+			relationSQL = `SELECT r.to_media_id FROM entity_relation r WHERE r.from_entity_id IN (` + in + `) AND r.to_media_id IS NOT NULL`
+			args = values
+		}
+	}
 	scope := archiveSearchScope{
-		fields: ` AND m.id IN (` + entityRelatedMediaSQL + `)`,
-		args:   []any{entityID},
+		fields: ` AND m.id IN (` + relationSQL + `)`,
+		args:   args,
 	}
 	if limit < 0 {
 		limit = SearchCandidateLimit

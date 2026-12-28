@@ -236,6 +236,7 @@ type Service struct {
 	// the candidate to apply; both empty until the composition root wires them.
 	externalIDs       ExternalIDStore
 	candidateSchemes  map[candidateSchemeKey]string
+	creditIdentities  map[candidateSchemeKey]scrape.CreditIdentity
 	optionalAuthSkips sync.Map
 	// folderOwners maps a container kind to the relation naming the Entity
 	// that owns its enclosing folder; empty until SetFolderOwnerRules.
@@ -497,6 +498,14 @@ func (s *Service) Lookup(ctx context.Context, pluginID, scraperID, candidateID s
 	return candidateFromResult(result), nil
 }
 
+// BindCreditIdentity registers an identity declaration during service setup.
+func (s *Service) BindCreditIdentity(pluginID, scraperID string, rule scrape.CreditIdentity) {
+	if s.creditIdentities == nil {
+		s.creditIdentities = make(map[candidateSchemeKey]scrape.CreditIdentity)
+	}
+	s.creditIdentities[candidateSchemeKey{pluginID: pluginID, scraperID: scraperID}] = rule
+}
+
 // PreviewLookup is Lookup plus the title Apply would write for the candidate:
 // the parser's title built from the lookup's plugin Media field values when
 // the title source builds one, else AppliedTitle's. The Fix-Match preview
@@ -540,6 +549,7 @@ func (s *Service) lookup(ctx context.Context, pluginID, scraperID, candidateID s
 		return plugin.Bundle{}, plugin.ScraperSpec{}, scrape.Result{}, nil, err
 	}
 	vars.PluginID = pluginID
+	vars.CreditIdentity = s.creditIdentities[candidateSchemeKey{pluginID: pluginID, scraperID: scraperID}]
 	if ordinal != nil {
 		vars.Sequence, vars.Index, vars.Parent = ordinal.Sequence, ordinal.Index, ordinal.Parent
 	} else if s.applyOrdinal(ctx, mediaID, pluginID, &vars, clearOrdinal) {
@@ -1529,14 +1539,20 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 	// kindLinked lists the Entities whose map declares KindRelations; they
 	// link once every sibling Entity is written.
 	var kindLinked []scrape.EntityResult
+	blockedCredits := map[store.EntityID]bool{}
 	for _, hydrated := range mergeEntityLinks(library, linked) {
-		id := entityIDForName(library, hydrated.Kind, hydrated.Name)
+		id := hydratedEntityID(library, hydrated)
 		entity := store.Entity{
 			ID:        id,
 			LibraryID: library,
 			Kind:      hydrated.Kind,
 			Title:     hydrated.Name,
 			Fields:    entityFields(bundle, hydrated),
+		}
+		if hydrated.CreditSourceID != "" {
+			entity.Fields = append(entity.Fields, store.EntityField{
+				Name: store.CreditIdentityField, Type: store.EntityFieldText, Text: hydrated.CreditSourceID,
+			})
 		}
 		holds := holders.Holds(hydrated.Kind, hydrated.Relation)
 		if err := s.writeEntity(ctx, entity, holds); err != nil {
@@ -1556,9 +1572,15 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 			SortOrder:    sortOrder,
 			Writer:       writer,
 		}
+		if hydrated.CreditSourceID != "" {
+			link.LegacySourceID = entityIDForName(library, hydrated.Kind, hydrated.Name)
+		}
 		written, err := s.upsertHydratedLink(ctx, link)
 		if err != nil {
 			return nil, err
+		}
+		if !written && hydrated.CreditSourceID != "" {
+			blockedCredits[id] = true
 		}
 		if link.Cardinality == "one" {
 			single = append(single, link)
@@ -1574,8 +1596,19 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 			kindLinked = append(kindLinked, hydrated)
 		}
 	}
+	if len(blockedCredits) != 0 {
+		for _, entities := range [][]scrape.EntityResult{containers, kindLinked} {
+			for i := range entities {
+				entities[i].Links = slices.DeleteFunc(slices.Clone(entities[i].Links), func(link scrape.EntityLink) bool {
+					return blockedCredits[hydratedEntityID(library, scrape.EntityResult{
+						Kind: link.Kind, Name: link.Name, CreditSourceID: link.CreditSourceID,
+					})]
+				})
+			}
+		}
+	}
 	for _, hydrated := range kindLinked {
-		if err := s.applyContainerLinks(ctx, library, bundle, entityIDForName(library, hydrated.Kind, hydrated.Name), hydrated); err != nil {
+		if err := s.applyContainerLinks(ctx, library, bundle, hydratedEntityID(library, hydrated), hydrated); err != nil {
 			return nil, err
 		}
 	}
@@ -1811,6 +1844,13 @@ func relationCardinalities(bundle plugin.Bundle) map[string]string {
 	return cardinality
 }
 
+func hydratedEntityID(library store.LibraryID, result scrape.EntityResult) store.EntityID {
+	if result.CreditSourceID != "" {
+		return EntityIDForScopedName(library, result.Kind, "provider-credit", result.CreditSourceID)
+	}
+	return entityIDForName(library, result.Kind, result.Name)
+}
+
 // mergeEntityLinks folds the hydrated results that link one Entity to the
 // Media under one relation into a single result, in first-seen order: a
 // credit list can name one person twice (two jobs, or a cast and a crew map),
@@ -1826,7 +1866,7 @@ func mergeEntityLinks(library store.LibraryID, hydrated []scrape.EntityResult) [
 	// joined display string: a value may itself contain ", ".
 	var values []map[string][]string
 	for _, result := range hydrated {
-		key := string(entityIDForName(library, result.Kind, result.Name)) + "\x00" + result.Relation
+		key := string(hydratedEntityID(library, result)) + "\x00" + result.Relation
 		at, seen := index[key]
 		if !seen {
 			index[key] = len(merged)

@@ -631,6 +631,10 @@ func (s *Store) SearchBrowsableEntities(ctx context.Context, filter LibraryFilte
 	if err != nil {
 		return nil, err
 	}
+	items, err = s.collapseCreditSearchHits(ctx, items)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.annotateEntityYearsLocked(ctx, filter, items); err != nil {
 		return nil, err
 	}

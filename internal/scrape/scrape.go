@@ -67,6 +67,8 @@ type EntityResult struct {
 	Kind     string
 	Relation string
 	Name     string
+	// CreditSourceID is the original element ID, before any detail lookup.
+	CreditSourceID string
 	// SortOrder is the relation row's sort position: the map's OrdinalField
 	// value when it parses as an integer, else the source array index when the
 	// EntityMap Path resolves to an array, plus the map's OrdinalOffset. Nil
@@ -133,10 +135,11 @@ type EntityResult struct {
 // KindRelations entry resolved: the relation name and the hydrated sibling Entity's
 // kind, name and sort order.
 type EntityLink struct {
-	Relation  string
-	Kind      string
-	Name      string
-	SortOrder *int
+	Relation       string
+	Kind           string
+	Name           string
+	CreditSourceID string
+	SortOrder      *int
 }
 
 // CredentialSource resolves an AuthRef to its secret. The engine never reads
@@ -369,6 +372,15 @@ func New(opts ...Option) *Engine {
 // substitutes the empty string, so a placeholder never leaks literally to a
 // remote API, and a query parameter whose whole value is {year} is dropped
 // when the year is unknown.
+// CreditIdentity declares the source of numeric credit IDs for a bundled
+// scraper. The namespace includes the provider and its entity kind.
+type CreditIdentity struct {
+	Namespace string
+	Kind      string
+	Paths     []string
+	IDPath    string
+}
+
 type Variables struct {
 	OSHash          string
 	PHash           string
@@ -377,7 +389,8 @@ type Variables struct {
 	// from the file name or carried by the item); zero when unknown.
 	Year int
 	// PluginID scopes {config.<name>} substitutions to the active bundle.
-	PluginID string
+	PluginID       string
+	CreditIdentity CreditIdentity
 	// Sequence and Index are the item's parsed ordinal ({sequence}, {index}):
 	// the plugin parser's sequence text and index. An empty Sequence or a
 	// non-positive Index is unknown.
@@ -1131,6 +1144,13 @@ func (e *Engine) resolveEntityMaps(ctx context.Context, spec plugin.ScraperSpec,
 				continue
 			}
 			entity := EntityResult{Kind: entityMap.Kind, Relation: entityMap.Relation, Name: name, containerRelations: entityMap.KindRelations}
+			credit := vars.CreditIdentity
+			if credit.Namespace != "" && entityMap.Kind == credit.Kind && slices.Contains(credit.Paths, entityMap.Path) {
+				raw, ok := resolveJSONPath(element, credit.IDPath)
+				if id, err := strconv.ParseUint(raw, 10, 64); ok && err == nil && id != 0 {
+					entity.CreditSourceID = credit.Namespace + ":" + strconv.FormatUint(id, 10)
+				}
+			}
 			for attribute, path := range entityMap.RelationAttributeMap {
 				value, ok := resolveJSONPath(element, substituteConfig(path, config, identity))
 				if value = strings.TrimSpace(value); !ok || value == "" {
@@ -1292,7 +1312,7 @@ func linkContainerResults(entities []EntityResult) {
 				if j == i || hydrated.Container || hydrated.Relation != sibling {
 					continue
 				}
-				container.Links = append(container.Links, EntityLink{Relation: relation, Kind: hydrated.Kind, Name: hydrated.Name, SortOrder: hydrated.SortOrder})
+				container.Links = append(container.Links, EntityLink{Relation: relation, Kind: hydrated.Kind, Name: hydrated.Name, CreditSourceID: hydrated.CreditSourceID, SortOrder: hydrated.SortOrder})
 			}
 		}
 	}

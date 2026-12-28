@@ -7907,7 +7907,7 @@ func entityInfo(entity store.Entity, kind plugin.EntityKind) EntityInfo {
 	}
 	for _, field := range entity.Fields {
 		spec := specs[field.Name]
-		if spec.Sensitive {
+		if spec.Sensitive || field.Name == store.CreditIdentityField {
 			continue
 		}
 		info.Fields = append(info.Fields, EntityFieldInfo{

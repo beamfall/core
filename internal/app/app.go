@@ -4077,6 +4077,9 @@ func registerIdentifyScorers(service *identify.Service, registry *plugin.Registr
 		for scraperID, scheme := range hook.CandidateIDSchemes {
 			service.BindCandidateIDScheme(pluginID, scraperID, scheme)
 		}
+		for scraperID, rule := range hook.CreditIdentities {
+			service.BindCreditIdentity(pluginID, scraperID, rule)
+		}
 	}
 }
 

@@ -56,7 +56,15 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 	if active[filmtv.PluginID] {
 		hooks.Parsers[filmtv.PluginID] = filmtv.New()
 		hooks.HydrationMappers[filmtv.PluginID] = newFilmTVHydrationMapper()
+		creditIdentity := scrape.CreditIdentity{
+			Namespace: "tmdb:person", Kind: "person", IDPath: "id",
+			Paths: []string{"credits.cast", "credits.crew"},
+		}
 		hooks.IdentifyScorers[filmtv.PluginID] = app.IdentifyScorerHook{
+			CreditIdentities: map[string]scrape.CreditIdentity{
+				"tmdb-movie": creditIdentity,
+				"tmdb-tv":    creditIdentity,
+			},
 			Scorer: filmtv.NewScorer(), Threshold: filmtv.AutoApplyThreshold,
 			CandidateScorers: newFilmTVEpisodeOrder(),
 			// A sidecar NFO's uniqueid in a scraper's own ID scheme picks the
@@ -67,6 +75,7 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 				"tvdb-series": filmtv.SchemeTVDB,
 			},
 		}
+		hooks.EntityBrowseRules = append(hooks.EntityBrowseRules, filmTVCreditBrowseRule())
 		addFilmTVMigrationSources(&hooks)
 		addFilmTVPackResolvers(&hooks)
 		hooks.ScrobbleAdapters = append(hooks.ScrobbleAdapters, app.ScrobbleAdapterHook{
@@ -193,6 +202,22 @@ func addMusicHooks(hooks *app.Hooks) {
 			},
 		})
 	}
+}
+
+// Search and browse skip credit entities left without links after refresh.
+func filmTVCreditBrowseRule() app.EntityBrowseRule {
+	rule := app.EntityBrowseRule{PluginID: filmtv.PluginID, Kind: "person"}
+	for _, kind := range filmtv.Bundle().EntityKinds {
+		for _, relation := range kind.Relations {
+			if kind.Name == rule.Kind && relation.ToKind == sdk.MediaKindName {
+				rule.Sources = append(rule.Sources, app.EntityBrowseSource{Relation: relation.Name})
+			}
+			if relation.ToKind == rule.Kind {
+				rule.Sources = append(rule.Sources, app.EntityBrowseSource{Relation: relation.Name, FromKind: kind.Name})
+			}
+		}
+	}
+	return rule
 }
 
 // musicAlbumGenreEnrichment looks each album's release group up on

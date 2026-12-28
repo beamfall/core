@@ -107,6 +107,9 @@ type EntityRelation struct {
 	// scraper's row takes it over. Automated cleanup
 	// (RemoveWrittenMediaRelations) removes only rows its own Writer owns.
 	Writer string
+	// LegacySourceID is the old name-keyed record for a hydrated credit.
+	// Preserve its operator decisions when the provider ID changes the key.
+	LegacySourceID EntityID
 }
 
 // WrittenRelation names the Media-target rows one automated cleanup may
@@ -922,6 +925,15 @@ func (s *Store) ReplaceEntityRelations(ctx context.Context, fromID EntityID, nam
 // tombstone. An Entity displaced by an operator set is not tombstoned: once
 // that set is removed, the derived link may return.
 func hydrationRelationBlocked(ctx context.Context, tx *sql.Tx, relation EntityRelation) (bool, error) {
+	blocked, err := hydrationSourceBlocked(ctx, tx, relation)
+	if err != nil || blocked || relation.LegacySourceID == "" || relation.LegacySourceID == relation.FromEntityID {
+		return blocked, err
+	}
+	relation.FromEntityID = relation.LegacySourceID
+	return hydrationSourceBlocked(ctx, tx, relation)
+}
+
+func hydrationSourceBlocked(ctx context.Context, tx *sql.Tx, relation EntityRelation) (bool, error) {
 	var blocked bool
 	one := relation.Cardinality == "one"
 	err := tx.QueryRowContext(ctx, `
@@ -1179,9 +1191,17 @@ func (s *Store) mediaForEntitySQL(ctx context.Context, entityID EntityID, filter
 	if len(visible) == 0 {
 		return []SourceItem{}, nil
 	}
+	creditIDs := []EntityID{entityID}
+	if source != nil && source.Kind == "entity-media" && !s.entityKindPolicies[entity.Kind].Container {
+		creditIDs, err = s.creditEntityIDs(ctx, entity, visible)
+		if err != nil {
+			return nil, err
+		}
+	}
+	creditIn, creditArgs := entityIDPlaceholders(creditIDs)
 	placeholders := make([]string, len(visible))
 	args := make([]any, 0, len(visible)+3)
-	args = append(args, entityID)
+	args = append(args, creditArgs...)
 	for i, id := range visible {
 		placeholders[i] = "?"
 		args = append(args, id)
@@ -1211,7 +1231,7 @@ func (s *Store) mediaForEntitySQL(ctx context.Context, entityID EntityID, filter
 		SELECT m.id, m.title, m.duration_seconds, m.library_id, COALESCE(m.year, 0)
 		FROM entity_relation r
 		JOIN media m ON m.id = r.to_media_id
-		WHERE r.from_entity_id = ? AND m.trashed_at_ms IS NULL
+		WHERE r.from_entity_id IN (` + creditIn + `) AND m.trashed_at_ms IS NULL
 			AND m.library_id IN (` + strings.Join(placeholders, ", ") + `)` + certClause + extrasClause + `
 		ORDER BY (r.sort_order IS NULL), r.sort_order, m.title, m.id
 		LIMIT ? OFFSET ?`
@@ -1249,7 +1269,7 @@ func (s *Store) mediaForEntitySQL(ctx context.Context, entityID EntityID, filter
 		), credited AS (
 			SELECT m.id, MIN(r.sort_order) AS sort_order
 			FROM visible_media m JOIN entity_relation r ON r.to_media_id = m.id
-			WHERE r.from_entity_id = ? GROUP BY m.id
+			WHERE r.from_entity_id IN (` + creditIn + `) GROUP BY m.id
 		), edition_group(seed, id) AS (
 			SELECT id, id FROM credited
 			UNION
@@ -1273,7 +1293,7 @@ func (s *Store) mediaForEntitySQL(ctx context.Context, entityID EntityID, filter
 		SELECT id, title, duration_seconds, library_id, year FROM ranked WHERE position = 1
 		ORDER BY (sort_order IS NULL), sort_order, title, id LIMIT ? OFFSET ?`
 		// The folded query binds visibility before the credited Entity.
-		args = append(args[1:], entityID)
+		args = append(args[len(creditArgs):], creditArgs...)
 		if exclude != "" {
 			args = append(args, exclude)
 		}
