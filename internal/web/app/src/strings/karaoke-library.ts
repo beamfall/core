@@ -30,6 +30,7 @@ export const karaokeLibraryStrings = {
     karaokeLibraryEmpty: "This Library has no songs yet.",
     karaokeShowEarlier: "Show earlier songs",
     karaokeLoadMore: "Load more songs",
+    karaokeSharedVersions: "Versions ({count})",
     karaokePlaySong: "Play {title}",
     karaokeAddSong: "Add {title} for a singer",
     karaokeRecentSingers: "Singers",

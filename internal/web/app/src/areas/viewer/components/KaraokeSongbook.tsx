@@ -41,6 +41,7 @@ import {
 import { formatClockTime } from "../lib/transport";
 import type { RunPartyOp } from "../party/usePartyHost";
 import { LibraryLetterRail } from "./LibraryLetterRail";
+import { groupSharedRecordings, SharedSongVersions } from "./SharedSongVersions";
 
 // The karaoke Library's Songbook (CORE-3362): one search across artist and
 // title, four orders, songs under letter and artist headings with the A to Z
@@ -465,6 +466,9 @@ export function KaraokeSongbook({
     setQuery(limitBrowseQuery(text.trim()));
   };
 
+  const sharedRecordings = catalog
+    ? groupSharedRecordings(result?.items ?? [], artistOf)
+    : undefined;
   return (
     <section className="bf-songbook" aria-labelledby={`${searchID}-title`}>
       <h2 id={`${searchID}-title`} className="sr-only">
@@ -598,6 +602,7 @@ export function KaraokeSongbook({
             )}
             <ol ref={listRef} className="bf-songbook-list">
               {result.items.map((item, index) => {
+                const recordings = sharedRecordings?.get(item);
                 const offset = result.start + index;
                 const previous = index > 0 ? result.items[index - 1] : undefined;
                 const copy = catalog?.copy(item);
@@ -637,6 +642,12 @@ export function KaraokeSongbook({
                       item={item}
                       offset={offset}
                       artist={sort === "artist" ? "" : artistOf(item)}
+                      versions={
+                        catalog &&
+                        recordings && (
+                          <SharedSongVersions catalog={catalog} recordings={recordings} />
+                        )
+                      }
                       canAdd={canAdd}
                       canPlay={
                         choices
@@ -729,6 +740,7 @@ function SongRow({
   item,
   offset,
   artist,
+  versions,
   canAdd,
   canPlay,
   adding,
@@ -740,6 +752,7 @@ function SongRow({
   offset: number;
   /** Shown under the title when no artist heading names it. */
   artist: string;
+  versions?: React.ReactNode;
   canAdd: boolean;
   canPlay: boolean;
   adding: boolean;
@@ -758,6 +771,7 @@ function SongRow({
         </div>
         {seconds > 0 && <span className="bf-song-time">{formatClockTime(seconds)}</span>}
         <div className="bf-song-actions">
+          {versions}
           <Button
             variant="ghost"
             size="sm"

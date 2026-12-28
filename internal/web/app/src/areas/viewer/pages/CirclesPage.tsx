@@ -285,6 +285,11 @@ function PeerPlayer({
   next.current = finished;
   const hlsRef = useRef<Hls | null>(null);
   const [tracksVersion, updateTracks] = useState(0);
+  const [picture, setPicture] = useState<HTMLVideoElement | null>(null);
+  function updatePicture(event: React.SyntheticEvent<HTMLVideoElement>) {
+    const video = event.currentTarget;
+    setPicture(video.videoWidth > 0 && video.videoHeight > 0 ? video : null);
+  }
   const [error, setError] = useState(false);
   useEffect(() => {
     if (error) return;
@@ -568,7 +573,16 @@ function PeerPlayer({
       </div>
       {notice}
       {failure || (
-        <video ref={ref} playsInline controls autoPlay className="h-14 w-full">
+        <video
+          ref={ref}
+          playsInline
+          controls
+          autoPlay
+          onLoadedMetadata={updatePicture}
+          onResize={updatePicture}
+          onEmptied={() => setPicture(null)}
+          className={picture ? "aspect-video max-h-[60vh] w-full bg-scrim" : "h-14 w-full"}
+        >
           <track kind="captions" />
         </video>
       )}
