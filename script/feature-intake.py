@@ -37,6 +37,7 @@ try:
         extract_ticket_id,
         parse_registry_meta,
         publish_registry,
+        record_tickets,
         short_id,
     )
 except ModuleNotFoundError:  # Tests loaded by module name from the repository root.
@@ -48,6 +49,7 @@ except ModuleNotFoundError:  # Tests loaded by module name from the repository r
         extract_ticket_id,
         parse_registry_meta,
         publish_registry,
+        record_tickets,
         short_id,
     )
 
@@ -509,68 +511,6 @@ def append_feature_entry(registry_text, entry_yaml):
         out.append("")
         out.extend(tail)
     return "\n".join(out) + "\n"
-
-
-def record_tickets(registry_text, assignments, targets):
-    """Add `surface: ticket` lines to each feature's tickets: block.
-
-    Preserves DECISION_ORDER (`unsupported`, `tickets`, `release`, `distributions`).
-    Never emits `server` and never overwrites an existing ticket assignment.
-    """
-    lines = registry_text.split("\n")
-    out, i = [], 0
-    order = {t: n for n, t in enumerate(targets)}
-    while i < len(lines):
-        m = FEATURE_ID.fullmatch(lines[i])
-        if not m or m.group(1) not in assignments:
-            out.append(lines[i])
-            i += 1
-            continue
-        j = i + 1
-        while j < len(lines) and lines[j].startswith("    "):
-            j += 1
-        surface_adds = {s: t for s, t in assignments[m.group(1)].items() if s != SERVER_TARGET}
-        if surface_adds:
-            out.extend(_with_tickets(lines[i:j], surface_adds, order))
-        else:
-            out.extend(lines[i:j])
-        i = j
-    return "\n".join(out)
-
-
-def _with_tickets(feature_lines, adds, order):
-    blocks, start = {}, None
-    for n, line in enumerate(feature_lines):
-        m = re.match(r"\A    ([a-z]+):[ \t]*\Z", line)
-        if m and m.group(1) in DECISION_ORDER:
-            start = m.group(1)
-            blocks[start] = [n, n + 1]
-        elif start and line.startswith("      "):
-            blocks[start][1] = n + 1
-        else:
-            start = None
-    entries = {}
-    if "tickets" in blocks:
-        s, e = blocks["tickets"]
-        for line in feature_lines[s + 1:e]:
-            surface, _, value = line.strip().partition(":")
-            if surface != SERVER_TARGET:
-                entries[surface] = value.strip()
-    for surface, ticket in adds.items():
-        if surface != SERVER_TARGET:
-            entries.setdefault(surface, ticket)
-    block = ["    tickets:"] + [
-        f"      {s}: {entries[s]}" for s in sorted(entries, key=lambda s: order.get(s, 99))
-    ]
-    if "tickets" in blocks:
-        s, e = blocks["tickets"]
-        return feature_lines[:s] + block + feature_lines[e:]
-    if "unsupported" in blocks:
-        at = blocks["unsupported"][1]
-    else:
-        later = [blocks[b][0] for b in ("release", "distributions") if b in blocks]
-        at = min(later) if later else len(feature_lines)
-    return feature_lines[:at] + block + feature_lines[at:]
 
 
 def extract_ticket_ids(result):

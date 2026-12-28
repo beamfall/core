@@ -806,6 +806,45 @@ class YamlAndCliTest(unittest.TestCase):
         self.assertNotIn("      server:", updated)
         self.assertIn("      web: CORE-0002\n", updated)
 
+    def test_record_tickets_commented_layout_is_idempotent(self):
+        text = REGISTRY.replace("  - id: existing-feature\n", "  - id: existing-feature  # note\n")
+        targets = fi.parse_registry_meta(text)[0]
+        adds = {"existing-feature": {"server": "CORE-1", "web": "CORE-2"}}
+        block = "    tickets:  # c\n      # keep\n      macos: CORE-3\n"
+        for lead in ("", "    # lead\n\n"):
+            with self.subTest(lead=lead):
+                seeded = text.replace(
+                    "    status: planned\n", "    status: planned\n" + lead + block + "\n      # tail\n", 1)
+                once = fi.record_tickets(seeded, adds, targets)
+                self.assertEqual(once.count("    tickets:"), 1)
+                self.assertIn("    tickets:  # c\n      # keep\n      web: CORE-2\n      macos: CORE-3\n\n      # tail\n", once)
+                self.assertIn("# lead" if lead else "# note", once)
+                self.assertNotIn("server: CORE-1", once)
+                self.assertEqual(fi.record_tickets(once, adds, targets), once)
+
+    def test_record_tickets_refuses_inline_tickets(self):
+        bad = REGISTRY.replace("  - id: existing-feature\n", "  - id: existing-feature\n    tickets: {web: CORE-1}\n")
+        with self.assertRaises(ValueError):
+            fi.record_tickets(bad, {"existing-feature": {"web": "CORE-2"}}, fi.parse_registry_meta(REGISTRY)[0])
+
+    def test_schema_version_rejected_before_mutation(self):
+        for text in (
+            REGISTRY.replace("schemaVersion: 1\n", ""),
+            REGISTRY.replace("schemaVersion: 1", "# schemaVersion: 1"),
+            REGISTRY.replace("schemaVersion: 1", "schemaVersion: 2"),
+            REGISTRY.replace("schemaVersion: 1", "schemaVersion: x"),
+        ):
+            with self.subTest(text=text[:60]):
+                self.reg.write_text(text)
+                tasks = FakeTasks()
+                code, out, err = self.run_cli(
+                    ["--id", "demo", "--area", "playback", "--summary", "Demo.", "--apply"], tasks=tasks)
+                self.assertEqual(code, 2)
+                self.assertIn("schemaVersion", err)
+                self.assertEqual(tasks.creates, [])
+                self.mock_sync.assert_not_called()
+                self.assertEqual(self.reg.read_text(), text)
+
     def test_apply_records_matrix_sync_success_and_non_fatal_failure(self):
         tasks = FakeTasks(supports_ensure=True)
         code, out, err = self.run_cli([

@@ -7,6 +7,10 @@ import re
 import tempfile
 
 
+SERVER_TARGET = "server"
+DECISION_ORDER = ("unsupported", "tickets", "release", "distributions")
+_BLOCK_HEADER = re.compile(r"    (unsupported|tickets|release|distributions):((?:[ \t]+#.*)?[ \t]*|.*)\Z")
+_TICKET_ENTRY = re.compile(r"      ([a-z0-9]+):[ \t]+\S.*\Z")
 FEATURE_ID = re.compile(r"\A  - id:[ \t]+([a-z0-9]+(?:-[a-z0-9]+)*)(?:[ \t]+#.*)?[ \t]*\Z")
 # ASCII digits only, matching cmd/featurecheck's `ticketRE = ^[A-Z][A-Z0-9]*-[0-9]+$`.
 SHORT_TICKET_ID_RE = re.compile(r"\A[A-Z][A-Z0-9]*-[0-9]+\Z")
@@ -80,6 +84,7 @@ def duplicate_matches(result):
 def parse_registry_meta(text):
     """Accept the same one-line, bare-name lists as featurecheck."""
     lists = {}
+    schema_version = None
     ids = set()
     for line in text.splitlines():
         stripped = line.lstrip()
@@ -94,6 +99,13 @@ def parse_registry_meta(text):
             if match[1] in ids:
                 raise ValueError(f"duplicate feature id {match[1]!r}")
             ids.add(match[1])
+            continue
+        if line.startswith("schemaVersion:"):
+            # featurecheck: strconv.Atoi of the whole trimmed value (no inline comment), then == 1.
+            value = line[len("schemaVersion:"):].strip()
+            if not re.fullmatch(r"[+-]?[0-9]+", value):
+                raise ValueError(f"registry schemaVersion must be 1, got {value!r}")
+            schema_version = int(value)
             continue
         key = re.match(r"^\s*(targets|fullParity)\s*:", line)
         if not key:
@@ -110,6 +122,8 @@ def parse_registry_meta(text):
         if len(values) != len(set(values)) or any(not re.fullmatch("[a-z0-9]+", v) for v in values):
             raise ValueError(f"invalid or duplicate name in {name}")
         lists[name] = values
+    if schema_version != 1:
+        raise ValueError(f"registry schemaVersion must be 1, got {schema_version if schema_version is not None else 'missing'}")
     targets = lists.get("targets")
     if not targets:
         raise ValueError("testing/features.yaml is missing top-level targets: [...]")
@@ -145,3 +159,108 @@ def publish_registry(path, expected, updated, after_publish=None):
             staged.chmod(path.stat().st_mode)
             staged.replace(path)
         return after_publish() if after_publish else None
+
+
+def _is_filler(line):
+    stripped = line.strip()
+    return not stripped or stripped.startswith("#")
+
+
+def _scan_feature(feature_lines):
+    """Locate decision blocks in one feature (featurecheck's blockStart rules); refuse other forms."""
+    blocks, current = {}, None
+    for n, raw in enumerate(feature_lines):
+        if n == 0 or _is_filler(raw):
+            continue
+        line = raw.rstrip(" \t\r")
+        indent = len(line) - len(line.lstrip(" \t"))
+        if "\t" in line[:indent]:
+            raise ValueError(f"unsupported tab indentation in features.yaml: {line!r}")
+        if current and indent > 4:
+            blocks[current]["end"] = n + 1
+            if current == "tickets":
+                entry = _TICKET_ENTRY.fullmatch(line)
+                if not entry:
+                    raise ValueError(f"unsupported tickets entry (want `surface: ticket`): {line!r}")
+                blocks[current]["entries"].append((n, entry[1]))
+            continue
+        current = None
+        header = _BLOCK_HEADER.fullmatch(line)
+        if header:
+            name = header[1]
+            if header[2].strip() and not re.fullmatch(r"[ \t]+#.*", header[2]):
+                raise ValueError(f"{name} must be a block of `surface: value` lines: {line!r}")
+            if name in blocks:
+                raise ValueError(f"feature has more than one {name} block")
+            blocks[name] = {"start": n, "end": n + 1, "entries": []}
+            current = name
+    return blocks
+
+
+def _with_tickets(feature_lines, adds, order, eol):
+    blocks = _scan_feature(feature_lines)
+    if not adds:
+        return feature_lines
+    rank = lambda surface: order.get(surface, 99)
+    if "tickets" in blocks:
+        block = blocks["tickets"]
+        existing = {surface for _, surface in block["entries"]}
+        missing = sorted((s for s in adds if s not in existing), key=rank)
+        inserts = {}
+        for surface in missing:
+            at = next((n for n, other in block["entries"] if rank(other) > rank(surface)), None)
+            if at is None:
+                at = block["entries"][-1][0] + 1 if block["entries"] else block["start"] + 1
+            inserts.setdefault(at, []).append(f"      {surface}: {adds[surface]}{eol}")
+        out = []
+        for n, line in enumerate(feature_lines):
+            out.extend(inserts.get(n, []))
+            out.append(line)
+        out.extend(inserts.get(len(feature_lines), []))
+        return out
+    new = [f"    tickets:{eol}"] + [f"      {s}: {adds[s]}{eol}" for s in sorted(adds, key=rank)]
+    if "unsupported" in blocks:
+        at = blocks["unsupported"]["end"]
+    else:
+        later = [blocks[b]["start"] for b in ("release", "distributions") if b in blocks]
+        if later:
+            at = min(later)
+            while at > 1 and feature_lines[at - 1].lstrip().startswith("#"):
+                at -= 1  # keep a comment attached to the block that follows it
+        else:
+            at = len(feature_lines)
+    return feature_lines[:at] + new + feature_lines[at:]
+
+
+def record_tickets(registry_text, assignments, targets):
+    """Add `surface: ticket` lines to each feature's tickets: block (shared by both writers).
+
+    assignments maps feature id -> {surface: ticket}. Existing lines, comments, and
+    assignments are kept verbatim; `server` is never emitted; new entries follow target
+    order. A block is created after `unsupported:` (or before `release:` / `distributions:`,
+    or at the end of the feature). Every feature is validated, so an unsupported layout
+    raises ValueError before the caller writes anything; an empty assignments is a preflight.
+    """
+    lines = registry_text.split("\n")
+    order = {t: n for n, t in enumerate(targets)}
+    out, i = [], 0
+    while i < len(lines):
+        match = FEATURE_ID.fullmatch(lines[i].rstrip("\r"))
+        if not match:
+            out.append(lines[i])
+            i += 1
+            continue
+        j, last = i + 1, i
+        while j < len(lines) and (_is_filler(lines[j]) or lines[j].startswith(" " * 4)):
+            if not _is_filler(lines[j]):
+                last = j
+            j += 1
+        j = last + 1
+        nxt = next((k for k in range(j, len(lines)) if not _is_filler(lines[k])), None)
+        if nxt is not None and lines[nxt].startswith((" ", "\t")) and not FEATURE_ID.fullmatch(lines[nxt].rstrip("\r")):
+            raise ValueError(f"unsupported registry layout near: {lines[nxt]!r}")
+        adds = {s: t for s, t in assignments.get(match[1], {}).items() if s != SERVER_TARGET}
+        eol = "\r" if lines[i].endswith("\r") else ""
+        out.extend(_with_tickets(lines[i:j], adds, order, eol))
+        i = j
+    return "\n".join(out)

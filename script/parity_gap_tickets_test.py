@@ -23,6 +23,7 @@ GAPS (3 planned, unproven cell(s) with no ticket, by surface/area):
 """
 
 REGISTRY = """\
+schemaVersion: 1
 targets: [server, web, tvos, ipad, windows]
 features:
   - id: ab-loupe
@@ -173,6 +174,71 @@ class RecordTest(unittest.TestCase):
         adds = {"ab-loupe": {"web": "CORE-9001"}}
         once = pgt.record_tickets(REGISTRY, adds, targets)
         self.assertEqual(pgt.record_tickets(once, adds, targets), once)
+
+
+class CommentedLayoutTest(unittest.TestCase):
+    COMMENTED = REGISTRY.replace(
+        "    status: planned\n    unsupported:\n      ipad: No keyboard.\n",
+        "    status: planned\n\n    # why\n    unsupported:  # header note\n      # first\n"
+        "      ipad: No keyboard.\n\n    tickets:  # inline\n      # keep\n      tvos: CORE-0003  # c\n\n"
+        "      # tail\n",
+    )
+
+    def test_commented_header_and_blank_lines_do_not_duplicate_block(self):
+        targets = pgt.registry_targets(self.COMMENTED)
+        once = pgt.record_tickets(self.COMMENTED, {"cheat-sheet": {"web": "CORE-9", "server": "CORE-1"}}, targets)
+        self.assertEqual(once.count("    tickets:"), self.COMMENTED.count("    tickets:"))
+        self.assertIn(
+            "    tickets:  # inline\n      # keep\n      web: CORE-9\n      tvos: CORE-0003  # c\n\n      # tail\n", once)
+        self.assertNotIn("server: CORE-1", once)
+        for kept in ("# why", "unsupported:  # header note", "      # first"):
+            self.assertIn(kept, once)
+        self.assertEqual(pgt.record_tickets(once, {"cheat-sheet": {"web": "CORE-9"}}, targets), once)
+
+    def test_comment_only_gap_before_new_block_is_idempotent(self):
+        text = REGISTRY.replace("    release:\n", "    # rel\n\n    release:  # r\n")
+        targets = pgt.registry_targets(text)
+        adds = {"ab-loupe": {"web": "CORE-9"}}
+        once = pgt.record_tickets(text, adds, targets)
+        self.assertIn("    # rel\n\n    tickets:\n      web: CORE-9\n    release:  # r\n", once)
+        self.assertEqual(pgt.record_tickets(once, adds, targets), once)
+
+    def test_unsupported_forms_refused(self):
+        targets = pgt.registry_targets(REGISTRY)
+        for old, new in (
+            ("    tickets:\n      tvos: CORE-0002", "    tickets: {tvos: CORE-0002}"),
+            ("    tickets:\n      tvos: CORE-0002", "    tickets:\n      tvos: CORE-0002\n    tickets:\n      web: CORE-1"),
+            ("      tvos: CORE-0002", "        tvos: CORE-0002"),
+            ("      tvos: CORE-0002", "\ttvos: CORE-0002"),
+        ):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                pgt.record_tickets(REGISTRY.replace(old, new), {"other": {"web": "CORE-9"}}, targets)
+
+    def test_schema_version_required_before_any_work(self):
+        for text in (
+            REGISTRY.replace("schemaVersion: 1\n", ""),
+            REGISTRY.replace("schemaVersion: 1", "# schemaVersion: 1"),
+            REGISTRY.replace("schemaVersion: 1", "schemaVersion: 2"),
+            REGISTRY.replace("schemaVersion: 1", "schemaVersion: abc"),
+            REGISTRY.replace("schemaVersion: 1", "schemaVersion: 1 # one"),
+        ):
+            with self.subTest(text=text[:40]), self.assertRaisesRegex(ValueError, "schemaVersion"):
+                pgt.registry_targets(text)
+
+    def test_cli_refuses_bad_registry_without_tickets_or_write(self):
+        for text in (REGISTRY.replace("schemaVersion: 1\n", ""),
+                     REGISTRY.replace("    tickets:\n      tvos", "    tickets: {x: y}\n      tvos")):
+            with tempfile.TemporaryDirectory() as directory, self.subTest(text=text[:60]):
+                path = pathlib.Path(directory) / "features.yaml"
+                path.write_text(text)
+                gaps = path.with_name("gaps")
+                gaps.write_text(GAPS)
+                with mock.patch.object(pgt, "REGISTRY", path), mock.patch.object(
+                    pgt, "ensure_ticket", return_value="CORE-1234"
+                ) as ensure, self.assertRaises(ValueError):
+                    pgt.main(["--apply", "--gaps-file", str(gaps)])
+                ensure.assert_not_called()
+                self.assertEqual(path.read_text(), text)
 
 
 class EnsureTest(unittest.TestCase):
