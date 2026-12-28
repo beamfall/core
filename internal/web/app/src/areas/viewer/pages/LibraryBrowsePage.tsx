@@ -29,7 +29,7 @@ import {
   useHiddenKey,
   useHideWatched,
 } from "../actions";
-import { LibraryBrowseEmpty, LibraryBrowseToolbar } from "../components/LibraryBrowseToolbar";
+import { LibraryBrowseToolbar, LibrarySearchProvider } from "../components/LibraryBrowseToolbar";
 import { LibraryDateRail } from "../components/LibraryDateRail";
 import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryDisplayToggle";
 import { LibraryLetterRail } from "../components/LibraryLetterRail";
@@ -130,19 +130,21 @@ export function LibraryBrowsePage() {
   const { libraryID } = node;
   return (
     <RequestedSearchParamsProvider key={libraryID}>
-      <LibraryViews
-        libraryID={libraryID}
-        nodeID={node.id}
-        title={node.title}
-        media={(switcher) => (
-          <LibraryBrowse
-            libraryID={libraryID}
-            nodeID={node.id}
-            title={node.title}
-            switcher={switcher}
-          />
-        )}
-      />
+      <LibrarySearchProvider>
+        <LibraryViews
+          libraryID={libraryID}
+          nodeID={node.id}
+          title={node.title}
+          media={(switcher) => (
+            <LibraryBrowse
+              libraryID={libraryID}
+              nodeID={node.id}
+              title={node.title}
+              switcher={switcher}
+            />
+          )}
+        />
+      </LibrarySearchProvider>
     </RequestedSearchParamsProvider>
   );
 }
@@ -189,13 +191,17 @@ function LibraryBrowse({
   // A photo gallery's videos are clips of its viewer, so it has no choice to make.
   const videoClick = gallery ? null : chosenClick;
 
-  const [total, setTotal] = useState<number | null>(null);
+  const [count, setCount] = useState<{ key: string; total: number } | null>(null);
   const [facets, setFacets] = useState<LibraryItemsFacets>(EMPTY_FACETS);
   const [rawLetters, setLetters] = useState<LibraryItemsLetter[]>([]);
   const [rawDates, setDates] = useState<LibraryItemsDate[]>([]);
   const [failed, setFailed] = useState(false);
   const [starting, setStarting] = useState(false);
   const [refetching, setRefetching] = useState(false);
+  // Keep the previous cards while refreshing, but never use a previous zero to
+  // announce that the new search has no results.
+  const total =
+    count?.total === 0 && (count.key !== stateKey || refetching) ? null : (count?.total ?? null);
   // Pages arrive out of order as the window moves; the map is keyed by page
   // index and `loadedTick` re-renders when one lands.
   const pagesRef = useRef(new Map<number, SourceItem[]>());
@@ -211,20 +217,25 @@ function LibraryBrowse({
   const showInitialSkeleton = useDelayedLoading(total === null && !failed);
 
   const visiblePages = useRef({ first: 0, last: 0 });
-  const applyPage = useCallback((pageIndex: number, page: LibraryItemsPage) => {
-    const { first, last } = visiblePages.current;
-    if (pageIndex !== 0 && (pageIndex < first - 1 || pageIndex > last + 1)) return;
-    pagesRef.current.set(pageIndex, page.items);
-    if (pageIndex !== 0) trimPages(pagesRef.current, first, last);
-    setAudioOnly((decided) => decided ?? (page.items.length > 0 ? isAudioOnly(page.items) : null));
-    setTotal(page.total);
-    if (pageIndex === 0) {
-      setFacets(page.facets);
-      setLetters(page.letters);
-      setDates(page.dates);
-    }
-    setLoadedTick((tick) => tick + 1);
-  }, []);
+  const applyPage = useCallback(
+    (pageIndex: number, page: LibraryItemsPage) => {
+      const { first, last } = visiblePages.current;
+      if (pageIndex !== 0 && (pageIndex < first - 1 || pageIndex > last + 1)) return;
+      pagesRef.current.set(pageIndex, page.items);
+      if (pageIndex !== 0) trimPages(pagesRef.current, first, last);
+      setAudioOnly(
+        (decided) => decided ?? (page.items.length > 0 ? isAudioOnly(page.items) : null),
+      );
+      setCount({ key: stateKey, total: page.total });
+      if (pageIndex === 0) {
+        setFacets(page.facets);
+        setLetters(page.letters);
+        setDates(page.dates);
+      }
+      setLoadedTick((tick) => tick + 1);
+    },
+    [stateKey],
+  );
 
   const loadPage = useCallback(
     (pageIndex: number) => {
@@ -283,7 +294,7 @@ function LibraryBrowse({
     } else {
       pendingResetRef.current = false;
       setRefetching(false);
-      setTotal(null);
+      setCount(null);
       setLetters([]);
       setDates([]);
     }
@@ -316,7 +327,9 @@ function LibraryBrowse({
     if (!epochMoved && !toggled && !hid) return;
     seenEpochRef.current = engagementEpoch;
     seenHideRef.current = hideWatched.version;
-    if (!followsEngagement && !hid && !(toggled && unfiltered)) {
+    // A search in progress still owns the previous page cache. Restart it
+    // through loadPage so its replacement also finishes the pending reset.
+    if (!pendingResetRef.current && !followsEngagement && !hid && !(toggled && unfiltered)) {
       // Order and membership hold, but the cards' watched marks and progress
       // are stale: re-read the loaded and in-flight pages and swap them in place.
       generationRef.current += 1;
@@ -605,6 +618,7 @@ function LibraryBrowse({
         <LibraryBrowseToolbar
           state={requested}
           facets={facets}
+          emptyState={total === 0 && !failed ? { state } : undefined}
           audioOnly={audioOnly}
           onUpdate={update}
           libraryName={heading}
@@ -661,7 +675,6 @@ function LibraryBrowse({
             </Button>
           </div>
         )}
-        {total === 0 && !failed && <LibraryBrowseEmpty state={state} onUpdate={update} />}
 
         {showInitialSkeleton && (
           <div aria-hidden className="bf-grid">

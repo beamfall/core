@@ -286,6 +286,11 @@ func TestRelayCarrierRetriesInvalidHelloOnSlowSchedule(t *testing.T) {
 }
 
 func TestRelayCarrierHealthySessionRedialsWithin250ms(t *testing.T) {
+	// Pin the boundary independently of the randomized delay, whose
+	// healthy and exponential ranges overlap.
+	if relayCarrierHealthyDuration != 10*time.Second {
+		t.Fatalf("healthy session threshold = %v, want 10s", relayCarrierHealthyDuration)
+	}
 	var mu sync.Mutex
 	clock := time.Unix(1_700_000_000, 0)
 	now := func() time.Time {
@@ -301,7 +306,7 @@ func TestRelayCarrierHealthySessionRedialsWithin250ms(t *testing.T) {
 	recvRelay(t, h.timers, "rotation timer")
 
 	mu.Lock()
-	clock = clock.Add(relayCarrierHealthyDuration + time.Second)
+	clock = clock.Add(10 * time.Second)
 	mu.Unlock()
 
 	_ = carrier.session(1).Close()
