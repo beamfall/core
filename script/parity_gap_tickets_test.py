@@ -19,7 +19,7 @@ PER-SURFACE DECISIONS:
 
 GAPS (3 planned, unproven cell(s) with no ticket, by surface/area):
   web/ux (2): ab-loupe, cheat-sheet
-  windows/auth (1): ab-loupe
+  windows/ux (1): ab-loupe
 """
 
 REGISTRY = """\
@@ -79,7 +79,7 @@ class ParseTest(unittest.TestCase):
     def test_parse_gaps(self):
         self.assertEqual(pgt.parse_gaps(GAPS), [
             ("web", "ux", ["ab-loupe", "cheat-sheet"]),
-            ("windows", "auth", ["ab-loupe"]),
+            ("windows", "ux", ["ab-loupe"]),
         ])
 
     def test_parse_gaps_rejects_count_mismatch(self):
@@ -239,6 +239,58 @@ class CommentedLayoutTest(unittest.TestCase):
                     pgt.main(["--apply", "--gaps-file", str(gaps)])
                 ensure.assert_not_called()
                 self.assertEqual(path.read_text(), text)
+
+
+class ValidateTest(unittest.TestCase):
+    def run_main(self, gaps_text, registry=REGISTRY, extra=()):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "features.yaml"
+            path.write_text(registry)
+            gaps = path.with_name("gaps")
+            gaps.write_text(gaps_text)
+            with mock.patch.object(pgt, "REGISTRY", path), mock.patch.object(
+                pgt, "ensure_ticket", return_value="CORE-1234"
+            ) as ensure:
+                try:
+                    return pgt.main(["--apply", "--gaps-file", str(gaps), *extra]), ensure, path.read_text()
+                except ValueError as err:
+                    self.assertEqual(path.read_text(), registry)
+                    ensure.assert_not_called()
+                    return err, ensure, None
+
+    def test_stale_excluded_surface_creates_nothing(self):
+        # cheat-sheet marks ipad unsupported; a stale gaps file still lists it.
+        err, _, _ = self.run_main("GAPS (1 planned):\n  ipad/ux (1): cheat-sheet\n")
+        self.assertIsInstance(err, ValueError)
+        self.assertIn("does not apply", str(err))
+
+    def test_invalid_later_group_blocks_earlier_writes(self):
+        gaps = "GAPS (2 planned):\n  web/ux (1): ab-loupe\n  ipad/ux (1): cheat-sheet\n"
+        err, ensure, _ = self.run_main(gaps)
+        self.assertIsInstance(err, ValueError)
+
+    def test_rejections(self):
+        for line, why in (
+            ("web/ux (1): nope", "unknown feature"),
+            ("web/auth (1): ab-loupe", "area"),
+            ("server/ux (1): ab-loupe", "server"),
+            ("macos/ux (1): ab-loupe", "unknown"),
+            ("tvos/ux (1): ab-loupe", "does not apply"),
+            ("tvos/ux (1): other", "ticketed"),
+            ("web/ux (2): ab-loupe, ab-loupe", "repeats"),
+        ):
+            with self.subTest(line=line):
+                err, _, _ = self.run_main(f"GAPS (1 planned):\n  {line}\n")
+                self.assertIsInstance(err, ValueError)
+                self.assertIn(why, str(err))
+
+    def test_valid_retry_and_only_still_work(self):
+        # Only the valid group is selected; the stale one is not validated.
+        gaps = "GAPS (2 planned):\n  web/ux (1): ab-loupe\n  ipad/ux (1): cheat-sheet\n"
+        rc, ensure, text = self.run_main(gaps, extra=("--only", "parity-web-ux"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(ensure.call_count, 1)
+        self.assertIn("web: CORE-1234", text)
 
 
 class EnsureTest(unittest.TestCase):

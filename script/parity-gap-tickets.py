@@ -246,6 +246,65 @@ def registry_targets(registry_text):
     return parse_registry_meta(registry_text)[0]
 
 
+def flow_list(value):
+    """featurecheck parseFlowList: trim, drop one leading `[` and one trailing `]`, split on commas."""
+    value = value.strip()
+    value = value.removeprefix("[").removesuffix("]")
+    return [p.strip() for p in value.split(",") if p.strip()]
+
+
+def registry_cells(registry_text):
+    """Return {feature id: {area, applies, blocked}} where blocked holds surfaces already
+    excluded (`unsupported:`) or assigned (`tickets:`). Layout was vetted by record_tickets."""
+    features, current, block = {}, None, None
+    for line in registry_text.splitlines():
+        m = FEATURE_ID.fullmatch(line)
+        if m:
+            current = features[m.group(1)] = {"area": None, "applies": [], "blocked": set()}
+            block = None
+            continue
+        if current is None or not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        text = line.strip()
+        if indent == 4:
+            block = text.split(":")[0] if re.match(r"(unsupported|tickets):", text) else None
+            if text.startswith("area:"):
+                current["area"] = text[len("area:"):].strip()
+            elif text.startswith("applies:"):
+                current["applies"] = flow_list(text[len("applies:"):])
+        elif indent > 4 and block:
+            entry = re.match(r"([a-z0-9]+):", text)
+            if entry:
+                current["blocked"].add(entry.group(1))
+    return features
+
+
+def validate_groups(groups, registry_text, targets):
+    """Refuse every selected group the current registry cannot honour, before any ticket call."""
+    features, seen, errors = registry_cells(registry_text), {}, []
+    for surface, area, ids in groups:
+        key = ledger_key(surface, area)
+        if surface == "server" or surface not in targets:
+            errors.append(f"{key}: unknown or server surface {surface!r}")
+            continue
+        for fid in ids:
+            feat = features.get(fid)
+            if feat is None:
+                errors.append(f"{key}: unknown feature {fid!r}")
+            elif feat["area"] != area:
+                errors.append(f"{key}: feature {fid!r} is in area {feat['area']!r}")
+            elif surface not in feat["applies"]:
+                errors.append(f"{key}: {fid!r} does not apply to {surface}")
+            elif surface in feat["blocked"]:
+                errors.append(f"{key}: {fid!r} is already unsupported or ticketed on {surface}")
+            if (fid, surface) in seen:
+                errors.append(f"{key}: cell {fid}/{surface} repeats {seen[(fid, surface)]}")
+            seen.setdefault((fid, surface), key)
+    if errors:
+        raise ValueError("stale or invalid gaps, nothing filed:\n  " + "\n  ".join(errors))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--apply", action="store_true", help="file tickets and edit features.yaml (default: dry run)")
@@ -274,6 +333,7 @@ def main(argv=None):
         print("no unticketed planned cells")
         return 0
 
+    validate_groups(groups, registry_text, targets)
     tasks = Tasks(args.tasks_dir)
     assignments, held = {}, 0
     for surface, area, ids in groups:
