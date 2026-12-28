@@ -483,6 +483,38 @@ class YamlAndCliTest(unittest.TestCase):
                     self.assertFalse(tasks.ensures)
         self.assertEqual(fi.parse_registry_meta(REGISTRY.replace("\n", "\r\n")), fi.parse_registry_meta(REGISTRY))
 
+    def test_non_horizontal_whitespace_in_lists_fails_before_side_effects(self):
+        cases = (
+            ("targets", "targets: [server, web\u00a0, macos, windows]", "targets: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]"),
+            ("fullParity", "fullParity: [web\u00a0, macos, windows]", "fullParity: [web, macos, windows]"),
+            ("fullParity-nbsp-only", "fullParity: [\u00a0]", "fullParity: [web, macos, windows]"),
+        )
+        for label, bad_line, orig_line in cases:
+            with self.subTest(case=label):
+                text = REGISTRY.replace(orig_line, bad_line)
+                self.reg.write_text(text)
+                self.mock_sync.reset_mock()
+                tasks = FakeTasks()
+                code, _, _ = self.run_cli([
+                    "--id", "demo", "--area", "manage", "--summary", "Demo.", "--apply",
+                ], tasks)
+                self.assertEqual(code, 2)
+                self.assertEqual(self.reg.read_text(), text)
+                self.assertFalse(tasks.ensures)
+                self.assertFalse(tasks.creates)
+                self.mock_sync.assert_not_called()
+        tabbed = (
+            REGISTRY
+            .replace(
+                "targets: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]",
+                "targets:\t[\tserver\t,\tweb\t,\ttvos\t,\tandroidtv\t,\tiphone\t,\tipad\t,\tandroidmobile\t,\tmacos\t,\twindows\t]\t",
+            )
+            .replace("fullParity: [web, macos, windows]", "fullParity:\t[\tweb\t,\tmacos\t,\twindows\t]\t")
+        )
+        self.assertEqual(fi.parse_registry_meta(tabbed), fi.parse_registry_meta(REGISTRY))
+        empty_tabbed = REGISTRY.replace("fullParity: [web, macos, windows]", "fullParity: [\t]")
+        self.assertEqual(fi.parse_registry_meta(empty_tabbed)[1], [])
+
     def test_interrupted_intake_requires_matching_server_links(self):
         args = ["--id", "demo", "--area", "photo-backup", "--summary", "Demo.", "--apply", "--json"]
         server = ["--include", "server"]

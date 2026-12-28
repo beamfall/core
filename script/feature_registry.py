@@ -118,7 +118,7 @@ def parse_registry_meta(text):
         match = re.fullmatch(name + r":[ \t]+\[([^\]]*)\](?:[ \t]+#.*)?[ \t]*", line)
         if not match or name in lists:
             raise ValueError(f"invalid or repeated {name} declaration: {line}")
-        values = [v.strip() for v in match[1].split(",")] if match[1].strip() else []
+        values = [v.strip(" \t") for v in match[1].split(",")] if match[1].strip(" \t") else []
         if len(values) != len(set(values)) or any(not re.fullmatch("[a-z0-9]+", v) for v in values):
             raise ValueError(f"invalid or duplicate name in {name}")
         lists[name] = values
