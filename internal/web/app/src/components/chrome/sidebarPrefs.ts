@@ -36,10 +36,18 @@ export interface SidebarLibraryPrefs {
   sectionOrders?: Record<string, string[]>;
   /** Personal labels for peer and merged sidebar links, keyed by section and link ID. */
   sectionNames?: Record<string, Record<string, string>>;
+  /** Profile-defined groups and dividers for each shared section. */
+  sectionLayouts?: Record<string, SidebarStructure>;
+  freeform?: boolean;
   /** Collapsible Library groups defined by this Profile (web-only). */
   groups?: SidebarLibraryGroup[];
   /** Top-level ordering of Libraries, groups, and dividers (web-only). */
   layout?: SidebarLayoutItem[];
+}
+
+export interface SidebarStructure {
+  groups: SidebarLibraryGroup[];
+  layout: SidebarLayoutItem[];
 }
 
 export interface SidebarListPrefs {
@@ -158,13 +166,35 @@ function hasSidebarStructure(groups: SidebarLibraryGroup[], layout: SidebarLayou
   return groups.length > 0 || layout.some((item) => item.type === "divider");
 }
 
+function isCustomLibrarySection(id: string): boolean {
+  return id === "circle:freeform" || id === "circle:merged" || id.startsWith("circle:peer:");
+}
+
+function parseSectionLayouts(value: unknown): SidebarLibraryPrefs["sectionLayouts"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const sections = Object.entries(value).flatMap(([id, structure]) => {
+    if (
+      !isCustomLibrarySection(id) ||
+      !structure ||
+      typeof structure !== "object" ||
+      Array.isArray(structure)
+    )
+      return [];
+    const record = structure as Record<string, unknown>;
+    const groups = parseGroups(record.groups);
+    const layout = parseLayout(record.layout, groups, []);
+    return hasSidebarStructure(groups, layout) ? [[id, { groups, layout }] as const] : [];
+  });
+  return sections.length ? Object.fromEntries(sections) : undefined;
+}
+
 export const SIDEBAR_LINK_NAME_LIMIT = 64;
 
 function parseSectionNames(value: unknown): SidebarLibraryPrefs["sectionNames"] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const sections = Object.entries(value).flatMap(([section, names]) => {
     if (
-      (section !== "circle:merged" && !section.startsWith("circle:peer:")) ||
+      !isCustomLibrarySection(section) ||
       !names ||
       typeof names !== "object" ||
       Array.isArray(names)
@@ -193,10 +223,7 @@ export function parseSidebarPrefs(raw: string | null | undefined): SidebarLibrar
     };
     if (record.hiddenLibraries && typeof record.hiddenLibraries === "object") {
       const lists = Object.entries(record.hiddenLibraries)
-        .filter(
-          ([key]) =>
-            key === "libraries" || key === "circle:merged" || key.startsWith("circle:peer:"),
-        )
+        .filter(([key]) => key === "libraries" || isCustomLibrarySection(key))
         .map(([key, value]) => [key, stringList(value)] as const)
         .filter(([, ids]) => ids.length);
       if (lists.length) prefs.hiddenLibraries = Object.fromEntries(lists);
@@ -212,6 +239,9 @@ export function parseSidebarPrefs(raw: string | null | undefined): SidebarLibrar
         .filter(([, v]) => v.length);
       if (orders.length) prefs.sectionOrders = Object.fromEntries(orders);
     }
+    if (record.freeform === true) prefs.freeform = true;
+    const sectionLayouts = parseSectionLayouts(record.sectionLayouts);
+    if (sectionLayouts) prefs.sectionLayouts = sectionLayouts;
     const sectionNames = parseSectionNames(record.sectionNames);
     if (sectionNames) prefs.sectionNames = sectionNames;
     const personal = listPrefs(record.personal);
@@ -239,6 +269,7 @@ function listPrefs(value: unknown): SidebarListPrefs | undefined {
 /** Serialize a choice; an empty choice clears the preference. */
 export function serializeSidebarPrefs(prefs: SidebarLibraryPrefs): string {
   const personal = listPrefs(prefs.personal);
+  const sectionLayouts = parseSectionLayouts(prefs.sectionLayouts);
   const sectionNames = parseSectionNames(prefs.sectionNames);
   const groups = parseGroups(prefs.groups);
   const layout = parseLayout(prefs.layout, groups, prefs.order);
@@ -251,7 +282,9 @@ export function serializeSidebarPrefs(prefs: SidebarLibraryPrefs): string {
     !prefs.hiddenLibraries &&
     !prefs.hiddenServers?.length &&
     !prefs.sectionOrders &&
-    !sectionNames
+    !sectionNames &&
+    !sectionLayouts &&
+    !prefs.freeform
   ) {
     return "";
   }
@@ -264,6 +297,8 @@ export function serializeSidebarPrefs(prefs: SidebarLibraryPrefs): string {
   if (prefs.hiddenServers?.length) out.hiddenServers = prefs.hiddenServers;
   if (prefs.sectionOrders) out.sectionOrders = prefs.sectionOrders;
   if (sectionNames) out.sectionNames = sectionNames;
+  if (sectionLayouts) out.sectionLayouts = sectionLayouts;
+  if (prefs.freeform) out.freeform = true;
   if (structured) {
     if (groups.length > 0) out.groups = groups;
     out.layout = layout;

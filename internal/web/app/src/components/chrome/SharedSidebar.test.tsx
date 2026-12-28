@@ -366,3 +366,95 @@ it.each([
     }
   },
 );
+
+it("keeps shared submenus and a mixed-source Freeform layout independently", async () => {
+  const save = vi.fn(async (_prefs: SidebarLibraryPrefs) => {});
+  const view = (prefs: SidebarLibraryPrefs) => (
+    <I18nProvider initialLocale="en">
+      <MemoryRouter>
+        <LibrarySidebar
+          id="side"
+          navigation={[
+            {
+              id: "nav",
+              title: "Local library",
+              view: "layout",
+              layoutID: "test",
+              libraryID: "library",
+            },
+          ]}
+          libraries={[
+            { id: "library", title: "Local library", pluginID: "demo", previewClips: false },
+          ]}
+          activeNodeId=""
+          collapsed={false}
+          drawer={false}
+          onNavigate={() => {}}
+          prefs={prefs}
+          prefsReady
+          onSavePrefs={save}
+        />
+      </MemoryRouter>
+    </I18nProvider>
+  );
+  const { rerender } = render(view({ order: [], hidden: [] }));
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const saved = async (count: number) => {
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(count));
+    const prefs = parseSidebarPrefs(serializeSidebarPrefs(save.mock.calls[count - 1][0]));
+    rerender(view(prefs));
+    return prefs;
+  };
+  const addGroup = (name: string) => {
+    click("New group");
+    const input = screen.getByRole("textbox", { name: "Group name" });
+    fireEvent.change(input, { target: { value: name } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  const assign = (label: string, groupID: string) =>
+    fireEvent.change(screen.getByRole("combobox", { name: "Group for " + label }), {
+      target: { value: groupID },
+    });
+  click("Edit libraries · Production");
+  addGroup("Peer picks");
+  assign("Samples", "grp-1");
+  click("Done");
+  const grouped = await saved(1);
+  expect(grouped.sectionLayouts?.["circle:peer:production"]?.groups[0].libraries).toEqual([
+    "library",
+  ]);
+  click("Freeform sidebar");
+  await saved(2);
+  expect(screen.queryByRole("heading", { name: "Merged libraries" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Production" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Development" })).toBeNull();
+  click("Edit sidebar");
+  addGroup("Discarded");
+  click("Cancel");
+  expect(save).toHaveBeenCalledTimes(2);
+  click("Edit sidebar");
+  addGroup("My shelf");
+  assign("Local library · Development", "grp-1");
+  assign("Samples · Production", "grp-1");
+  assign("Samples · Merged libraries", "grp-1");
+  click("Done");
+  const freeform = await saved(3);
+  const submenu = screen.getByText("My shelf").closest("details");
+  expect(submenu).not.toBeNull();
+  const links = within(submenu!).getAllByRole("link");
+  expect(links).toHaveLength(3);
+  expect(links.some((link) => link.getAttribute("href") === "/shared/Production/library")).toBe(
+    true,
+  );
+  expect(links.some((link) => link.getAttribute("href")?.startsWith("/merged/"))).toBe(true);
+  expect(freeform.sectionLayouts?.["circle:peer:production"]).toEqual(
+    grouped.sectionLayouts?.["circle:peer:production"],
+  );
+  click("Freeform sidebar");
+  await saved(4);
+  expect(screen.getByText("Peer picks")).toBeVisible();
+  expect(screen.queryByText("My shelf")).toBeNull();
+  click("Freeform sidebar");
+  await saved(5);
+  expect(screen.getByText("My shelf")).toBeVisible();
+});

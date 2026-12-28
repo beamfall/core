@@ -195,15 +195,18 @@ function EditBindings({ close }: { close: () => void }) {
     </DialogContent>
   );
 }
+export interface SidebarOrderEntry {
+  key: string;
+  label: string;
+  editLabel?: string;
+  node: ReactNode | ((label: string) => ReactNode);
+  outOfMode?: boolean;
+}
+
 export type OrderSection = (
   group: `circle:${string}`,
   label: string,
-  entries: {
-    key: string;
-    label: string;
-    node: ReactNode | ((label: string) => ReactNode);
-    outOfMode?: boolean;
-  }[],
+  entries: SidebarOrderEntry[],
 ) => { tool?: ReactNode; content: ReactNode; editing?: boolean };
 const defaultSection: OrderSection = (group, _label, entries) => ({
   content:
@@ -219,6 +222,8 @@ const defaultSection: OrderSection = (group, _label, entries) => ({
 });
 export function SharedSidebar({
   hideServerSettings = false,
+  freeform = false,
+  localEntries = [],
   localSection,
   lens,
   orderSection = defaultSection,
@@ -227,6 +232,8 @@ export function SharedSidebar({
   onNavigate,
 }: {
   hideServerSettings?: boolean;
+  freeform?: boolean;
+  localEntries?: SidebarOrderEntry[];
   localSection?: ReactNode;
   lens?: ExperienceMode;
   orderSection?: OrderSection;
@@ -309,16 +316,27 @@ export function SharedSidebar({
     // Keep saved routes available when their sources are temporarily offline.
     return sources.length === 0 || sources.some(matchesLens);
   }
-  const merged = orderSection(
-    "circle:merged",
-    t("circleMergedLibraries"),
-    groups.map((b) => ({
-      key: b.id,
-      label: b.name,
-      outOfMode: !bindingInMode(b),
-      node: (label) => row("/merged/" + b.id, b.name, undefined, b.plugin, label),
-    })),
-  );
+  const mergedEntries: SidebarOrderEntry[] = groups.map((b) => ({
+    key: b.id,
+    label: b.name,
+    outOfMode: !bindingInMode(b),
+    node: (label) => row("/merged/" + b.id, b.name, undefined, b.plugin, label),
+  }));
+  const peerEntries = (name: string): SidebarOrderEntry[] =>
+    members
+      .filter((member) => member.source === name)
+      .map((member) => ({
+        key: member.id,
+        label: member.title,
+        outOfMode: !matchesLens(member),
+        node: (label) => row(memberPath(member), member.title, name, member.pluginID, label),
+      }));
+  const scopeEntries = (entries: SidebarOrderEntry[], section: string, source: string) =>
+    entries.map((entry) => ({
+      ...entry,
+      key: JSON.stringify([section, entry.key]),
+      editLabel: entry.label + " · " + source,
+    }));
   const settings = (
     <Link
       className="bf-side-link"
@@ -332,25 +350,60 @@ export function SharedSidebar({
       <span className="bf-side-label">{t("circleServerSettings")}</span>
     </Link>
   );
+  const mergeTool = (
+    <Dialog open={edit} onOpenChange={setEdit}>
+      <Button
+        disabled={bindingState !== "ready"}
+        aria-label={t("circleMergeLibraries")}
+        title={t("circleMergeLibraries")}
+        className="size-7 p-0"
+        variant="ghost"
+        onClick={() => setEdit(true)}
+      >
+        <Merge size={15} />
+      </Button>
+      {edit && <EditBindings close={() => setEdit(false)} />}
+    </Dialog>
+  );
+  if (freeform) {
+    const list = orderSection("circle:freeform", t("sidebarEditFreeform"), [
+      ...scopeEntries(localEntries, "local", t("circleDevelopment")),
+      ...peers.flatMap(({ name, serverID }) =>
+        scopeEntries(peerEntries(name), "peer:" + serverID, name),
+      ),
+      ...scopeEntries(mergedEntries, "merged", t("circleMergedLibraries")),
+    ]);
+    return (
+      <>
+        <div className="flex items-center gap-2">
+          {list.tool}
+          {mergeTool}
+        </div>
+        {list.content}
+        {(offline.length > 0 || bindingState === "failed") && (
+          <Button
+            variant="ghost"
+            onClick={() => {
+              refresh();
+              reloadBindings();
+            }}
+          >
+            {t("circleRetry")}
+          </Button>
+        )}
+        {settings}
+      </>
+    );
+  }
+
+  const merged = orderSection("circle:merged", t("circleMergedLibraries"), mergedEntries);
   const mergedSection = (
     <div key="merged">
       <div className="bf-side-heading-row">
         <h2 className="bf-side-heading whitespace-normal! me-0!">{t("circleMergedLibraries")}</h2>
         <div className="mt-4 flex items-center gap-0.5 [&_.bf-side-tool]:m-0!">
           {merged.tool}
-          <Dialog open={edit} onOpenChange={setEdit}>
-            <Button
-              disabled={bindingState !== "ready"}
-              aria-label={t("circleMergeLibraries")}
-              title={t("circleMergeLibraries")}
-              className="size-7 p-0"
-              variant="ghost"
-              onClick={() => setEdit(true)}
-            >
-              <Merge size={15} />
-            </Button>
-            {edit && <EditBindings close={() => setEdit(false)} />}
-          </Dialog>
+          {mergeTool}
         </div>
       </div>
       {bindingState === "failed" && (
@@ -365,18 +418,7 @@ export function SharedSidebar({
     </div>
   );
   const serverSections = peers.map(({ name, serverID }) => {
-    const list = orderSection(
-      `circle:peer:${serverID}`,
-      name,
-      members
-        .filter((m) => m.source === name)
-        .map((m) => ({
-          key: m.id,
-          label: m.title,
-          outOfMode: !matchesLens(m),
-          node: (label) => row(memberPath(m), m.title, name, m.pluginID, label),
-        })),
-    );
+    const list = orderSection(`circle:peer:${serverID}`, name, peerEntries(name));
     return {
       key: "peer:" + serverID,
       label: name,

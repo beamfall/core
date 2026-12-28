@@ -61,6 +61,8 @@ export const sidebarStrings = {
     sidebarEditPersonal: "Edit your stuff",
     sidebarPersonalEmpty: "Nothing pinned. Your lists are still in the profile menu.",
     sidebarNewGroup: "New group",
+    sidebarFreeform: "Freeform sidebar",
+    sidebarEditFreeform: "Edit sidebar",
     sidebarAddDivider: "Divider",
     sidebarDefaultGroupName: "Group {n}",
     sidebarGroupNameLabel: "Group name",

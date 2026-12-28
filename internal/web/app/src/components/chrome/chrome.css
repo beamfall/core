@@ -430,6 +430,7 @@
   transform: rotate(180deg);
 }
 
+details[open] > .bf-side-group-toggle .bf-side-group-chevron,
 .bf-side-group-toggle[aria-expanded="true"] .bf-side-group-chevron {
   transform: rotate(90deg);
 }
