@@ -15,8 +15,8 @@ import {
   type Binding,
   compatible,
   local,
-  memberKey,
   type Member,
+  memberKey,
   memberPath,
   mergedLibraries,
   peers,
@@ -238,9 +238,9 @@ export function SharedSidebar({
   );
   function matchesLens(member: Member) {
     if (mode === "all" || open(memberPath(member))) return true;
-    const hasLocalPlugin = member.pluginID && manifest?.libraries?.some(
-      (library) => library.pluginID === member.pluginID,
-    );
+    const hasLocalPlugin =
+      member.pluginID &&
+      manifest?.libraries?.some((library) => library.pluginID === member.pluginID);
     if (hasLocalPlugin) return lensPlugins.has(member.pluginID);
     const { modality } = classifyLibraryModality(member);
     return modality === null || modality === mode;

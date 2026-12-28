@@ -9,12 +9,14 @@ import { SharedSidebar } from "./SharedSidebar";
 import { parseSidebarPrefs, type SidebarLibraryPrefs, serializeSidebarPrefs } from "./sidebarPrefs";
 
 const state = vi.hoisted(() => ({
-  members: ["Development", "Production"].map((source): Member => ({
-    source,
-    id: "library",
-    pluginID: "demo",
-    title: "Samples",
-  })),
+  members: ["Development", "Production"].map(
+    (source): Member => ({
+      source,
+      id: "library",
+      pluginID: "demo",
+      title: "Samples",
+    }),
+  ),
   bindings: [] as Binding[],
   save: vi.fn(),
   bindingState: "ready",
@@ -308,33 +310,38 @@ it("keeps the linked library selected across its pivots", () => {
 it.each([
   { mode: "watch", visible: "Films", hidden: "Music" },
   { mode: "listen", visible: "Music", hidden: "Films" },
-] as const)("keeps matching merged and Production libraries in $mode", ({ mode, visible, hidden }) => {
-  const prior = state.members;
-  state.members = ["Development", "Production"].flatMap((source) => [
-    { source, id: "films", pluginID: "video", title: "Films", icon: "film" },
-    { source, id: "music", pluginID: "audio", title: "Music", icon: "note" },
-  ]);
-  try {
-    render(
-      <MemoryRouter>
-        <I18nProvider initialLocale="en">
-          <SharedSidebar
-            pathname="/"
-            onNavigate={() => {}}
-            lens={{ id: mode, kind: mode, fallbackLabel: mode, libraryIDs: [], mediaClasses: [] }}
-          />
-        </I18nProvider>
-      </MemoryRouter>,
-    );
-    expect(screen.getByRole("heading", { name: /merged libraries/i })).toBeVisible();
-    expect(screen.getByRole("link", { name: visible })).toBeVisible();
-    expect(screen.getByRole("link", { name: visible + " · Production" })).toHaveAttribute(
-      "href",
-      expect.stringContaining("?mode=" + mode),
-    );
-    expect(screen.queryByRole("link", { name: hidden })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: hidden + " · Production" })).not.toBeInTheDocument();
-  } finally {
-    state.members = prior;
-  }
-});
+] as const)(
+  "keeps matching merged and Production libraries in $mode",
+  ({ mode, visible, hidden }) => {
+    const prior = state.members;
+    state.members = ["Development", "Production"].flatMap((source) => [
+      { source, id: "films", pluginID: "video", title: "Films", icon: "film" },
+      { source, id: "music", pluginID: "audio", title: "Music", icon: "note" },
+    ]);
+    try {
+      render(
+        <MemoryRouter>
+          <I18nProvider initialLocale="en">
+            <SharedSidebar
+              pathname="/"
+              onNavigate={() => {}}
+              lens={{ id: mode, kind: mode, fallbackLabel: mode, libraryIDs: [], mediaClasses: [] }}
+            />
+          </I18nProvider>
+        </MemoryRouter>,
+      );
+      expect(screen.getByRole("heading", { name: /merged libraries/i })).toBeVisible();
+      expect(screen.getByRole("link", { name: visible })).toBeVisible();
+      expect(screen.getByRole("link", { name: visible + " · Production" })).toHaveAttribute(
+        "href",
+        expect.stringContaining("?mode=" + mode),
+      );
+      expect(screen.queryByRole("link", { name: hidden })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: hidden + " · Production" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      state.members = prior;
+    }
+  },
+);

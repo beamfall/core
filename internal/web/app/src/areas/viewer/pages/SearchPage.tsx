@@ -397,11 +397,10 @@ function SearchPersonCredits({ person, lens }: { person: SearchResultItem; lens:
 
   const visible = credits.filter((item) => itemMatchesLens(item, lens));
   const libraryIDs = new Set(visible.map((item) => item.libraryID));
+  const libraries = manifest?.libraries ?? [];
   const libraryTitles = [
     ...new Set(
-      (manifest?.libraries ?? [])
-        .filter((library) => libraryIDs.has(library.id))
-        .map((library) => library.title),
+      libraries.filter((library) => libraryIDs.has(library.id)).map((library) => library.title),
     ),
   ].sort((a, b) => a.localeCompare(b, locale));
   const preview = visible.slice(0, 8);
@@ -426,6 +425,12 @@ function SearchPersonCredits({ person, lens }: { person: SearchResultItem; lens:
               <MediaItemCard
                 key={item.id}
                 item={item}
+                compactCaption={[
+                  libraries.find((library) => library.id === item.libraryID)?.title,
+                  item.year || undefined,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
                 posInSet={index + 1}
                 setSize={preview.length}
               />

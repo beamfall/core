@@ -80,6 +80,7 @@ export function MediaItemCard({
   playOnActivate,
   showPlayButton = false,
   showYear = false,
+  compactCaption,
   display = "poster",
   nameContainer = true,
   intrinsicArtwork = false,
@@ -114,6 +115,8 @@ export function MediaItemCard({
   showPlayButton?: boolean;
   /** The title repeats in this list, so the card shows its year (CORE-2320). */
   showYear?: boolean;
+  /** A compact poster uses a single caption in place of the standard details. */
+  compactCaption?: string;
   /**
    * How the Library draws its items (CORE-2386): a poster, a landscape
    * thumbnail (the thumb slot, else the poster), a compact list row with
@@ -187,7 +190,7 @@ export function MediaItemCard({
     item,
     heading,
     showYear && !featureAudioDetails,
-    featureAudioDetails ? subline : lead,
+    compactCaption ?? (featureAudioDetails ? subline : lead),
   );
   // An image opens straight in the image viewer (CORE-0542): it has no
   // playback for a detail page to start.
@@ -678,13 +681,26 @@ export function MediaItemCard({
             )}
           </div>
         )}
-        <CardCopy
-          heading={heading}
-          subline={subline}
-          rating={rating}
-          isRow={isRow}
-          durationSeconds={isMedia && (isRow || !isClip) ? item.durationSeconds : undefined}
-        />
+        {compactCaption === undefined ? (
+          <CardCopy
+            heading={heading}
+            subline={subline}
+            rating={rating}
+            isRow={isRow}
+            durationSeconds={isMedia && (isRow || !isClip) ? item.durationSeconds : undefined}
+          />
+        ) : (
+          <div className="bf-card-copy">
+            <span className="bf-card-title block! min-h-0! truncate" dir="auto">
+              {heading}
+            </span>
+            {compactCaption && (
+              <span className="bf-card-sub" dir="auto">
+                {compactCaption}
+              </span>
+            )}
+          </div>
+        )}
       </Link>
       {hasPlayButton ? (
         <div className="bf-child-actions">

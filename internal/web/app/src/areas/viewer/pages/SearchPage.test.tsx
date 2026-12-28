@@ -22,12 +22,18 @@ vi.mock("../components/ViewerActions", () => ({ ViewerActions: () => null }));
 vi.mock("../components/MediaItemCard", () => ({
   MediaItemCard: ({
     item,
+    compactCaption,
     queue,
   }: {
     item: { title: string; summary?: string };
+    compactCaption?: string;
     queue?: { id: string }[];
   }) => (
-    <li data-library-label={item.summary} data-queue={queue?.map((entry) => entry.id).join(",")}>
+    <li
+      data-library-label={item.summary}
+      data-caption={compactCaption}
+      data-queue={queue?.map((entry) => entry.id).join(",")}
+    >
       {item.title}
     </li>
   ),
@@ -111,12 +117,14 @@ describe("SearchPage mode exposure", () => {
       ],
     });
     vi.mocked(fetchMediaForEntity).mockResolvedValue([
-      { id: "film", kind: "media", title: "Foxcatcher", libraryID: "films" },
+      { id: "film", kind: "media", title: "Foxcatcher", libraryID: "films", year: 2014 },
       { id: "tv", kind: "entity", title: "Rooster", libraryID: "tv" },
     ]);
     renderPage("/search?q=steve+carell");
     expect(await screen.findByText("Rooster")).toBeInTheDocument();
     expect(screen.getByText("Steve Carell")).toHaveAttribute("data-library-label", "Films & TV");
+    expect(screen.getByText("Foxcatcher")).toHaveAttribute("data-caption", "Films · 2014");
+    expect(screen.getByText("Rooster")).toHaveAttribute("data-caption", "TV");
     expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       "Steve Carell",
       "Foxcatcher",
