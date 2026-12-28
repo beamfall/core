@@ -702,24 +702,24 @@ export function LibrarySidebar({
     >
       <nav aria-label={t("navLabel")}>
         <ModeLensPill variant="sidebar" collapsed={collapsed && !drawer} />
+        {enabled && canEditAny && (
+          <div className="mb-2 [&>.segmented]:w-full [&>.segmented>button]:flex-1">
+            <Segmented
+              label={t("sidebarLayout")}
+              value={prefs.freeform ? "freeform" : "server"}
+              options={[
+                { value: "server", label: t("sidebarByServer") },
+                { value: "freeform", label: t("sidebarFreeform") },
+              ]}
+              disabled={saving || !!editing || !prefsReady}
+              onChange={(layout) => void setFreeform(layout === "freeform")}
+            />
+          </div>
+        )}
+        {enabled && saveError("circle:freeform")}
         <ul className="bf-side-list">{aggregates.map(item)}</ul>
         {enabled ? (
           <>
-            {canEditAny && (
-              <div className="my-2 [&>.segmented]:w-full [&>.segmented>button]:flex-1">
-                <Segmented
-                  label={t("sidebarLayout")}
-                  value={prefs.freeform ? "freeform" : "server"}
-                  options={[
-                    { value: "server", label: t("sidebarByServer") },
-                    { value: "freeform", label: t("sidebarFreeform") },
-                  ]}
-                  disabled={saving || !!editing || !prefsReady}
-                  onChange={(layout) => void setFreeform(layout === "freeform")}
-                />
-              </div>
-            )}
-            {saveError("circle:freeform")}
             <SharedSidebar
               lens={activeLens}
               freeform={prefs.freeform}
