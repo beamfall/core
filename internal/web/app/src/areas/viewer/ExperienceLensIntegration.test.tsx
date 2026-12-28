@@ -378,6 +378,27 @@ describe("Experience Lens end-to-end viewer surfaces", () => {
     expect(await screen.findByRole("heading", { name: "Continue Listening" })).toBeInTheDocument();
   });
 
+  it("starts unscoped Search in Watch and keeps explicitly selected All in the URL", async () => {
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/search?q=blue"]}>
+          <ExperienceLensProvider initialPlugins={plugins}>
+            <Routes>
+              <Route path="/search" element={<SearchPage />} />
+            </Routes>
+            <Where />
+          </ExperienceLensProvider>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("Blue Velvet")).toBeInTheDocument();
+    expect(screen.queryByText("Blue Train")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Search all libraries" }));
+    expect(await screen.findByText("Blue Train")).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent("mode=all");
+  });
+
   it("scopes SearchPage queries via libraryIDs and preserves ?mode= across typing and clearing", async () => {
     const user = userEvent.setup();
     render(
@@ -417,7 +438,7 @@ describe("Experience Lens end-to-end viewer surfaces", () => {
     await user.type(searchInput, "blue");
     expect(await screen.findByText("Blue Train")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Search all libraries" }));
-    expect(screen.getByTestId("where")).toHaveTextContent("/search?q=blue");
+    expect(screen.getByTestId("where")).toHaveTextContent("/search?mode=all&q=blue");
     await waitFor(() =>
       expect(searchResult).toHaveBeenLastCalledWith("blue", "keyword", expect.any(AbortSignal)),
     );

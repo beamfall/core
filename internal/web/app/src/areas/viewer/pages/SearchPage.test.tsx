@@ -4,7 +4,12 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchClientPrefs, fetchSemanticCapability, searchResult } from "@/lib/graphql";
+import {
+  fetchClientPrefs,
+  fetchMediaForEntity,
+  fetchSemanticCapability,
+  searchResult,
+} from "@/lib/graphql";
 import type { HomeMediaView } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { notifyEngagementChanged } from "../actions/engagementSync";
@@ -24,6 +29,7 @@ vi.mock("@/lib/graphql", () => ({
   searchResult: vi.fn(),
   fetchSemanticCapability: vi.fn(),
   fetchClientPrefs: vi.fn(),
+  fetchMediaForEntity: vi.fn(),
 }));
 let mediaView: HomeMediaView = "all";
 vi.mock("@/lib/session", async (importOriginal) => ({
@@ -50,6 +56,7 @@ beforeEach(() => {
   vi.mocked(searchResult).mockReset();
   vi.mocked(fetchSemanticCapability).mockReset();
   vi.mocked(fetchClientPrefs).mockReset();
+  vi.mocked(fetchMediaForEntity).mockReset().mockResolvedValue([]);
   vi.mocked(fetchSemanticCapability).mockResolvedValue([]);
   vi.mocked(fetchClientPrefs).mockResolvedValue([]);
   vi.mocked(searchResult).mockResolvedValue({
@@ -71,6 +78,36 @@ function renderPage(entry = "/search") {
 
 // feature:web-browse-search-nav (ADR-0083: search, paging and in-flight states)
 describe("SearchPage mode exposure", () => {
+  it("shows the exact person and their credits before other results", async () => {
+    vi.mocked(searchResult).mockResolvedValue({
+      mode: "keyword",
+      restrictedResultsPresent: false,
+      items: [
+        { id: "other", kind: "media", title: "Another result", mode: "keyword", score: 0 },
+        {
+          id: "steve",
+          kind: "entity",
+          entityKind: "person",
+          title: "Steve Carell",
+          mode: "keyword",
+          score: 0,
+        },
+      ],
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      { id: "film", kind: "media", title: "Foxcatcher" },
+      { id: "tv", kind: "entity", title: "Rooster" },
+    ]);
+    renderPage("/search?q=steve+carell");
+    expect(await screen.findByText("Rooster")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Steve Carell",
+      "Foxcatcher",
+      "Rooster",
+      "Another result",
+    ]);
+  });
+
   it("hides the mode toggle when only keyword is available", async () => {
     renderPage();
     await waitFor(() => expect(fetchSemanticCapability).toHaveBeenCalled());

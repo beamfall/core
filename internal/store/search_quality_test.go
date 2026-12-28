@@ -509,3 +509,31 @@ func TestSearchSkipsFuzzyFullScanWhenFTSSatisfiesLimit(t *testing.T) {
 		t.Fatalf("SearchEntities(limit=15) = %v, want 11 hits including unindexed fallback", sourceItemIDs(entityAll))
 	}
 }
+
+func TestGlobalPersonSearchIgnoresBiographyTypos(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	if err := st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{{Kind: "person", FullTextSearchable: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RegisterEntityFieldIndexes(ctx, []EntityFieldIndex{{Kind: "person", Field: "biography", Type: EntityFieldText, Searchable: true}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []Entity{
+		{ID: "steve", Kind: "person", LibraryID: "library-local", Title: "Steve Carell"},
+		{ID: "amy", Kind: "person", LibraryID: "library-local", Title: "Amy Adams", Fields: []EntityField{{Name: "biography", Type: EntityFieldText, Text: "Steven discussed her career."}}},
+	} {
+		if err := st.UpsertEntity(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{"Steve Carell", "Steve Carrel"} {
+		rows, err := st.SearchBrowsableEntities(ctx, LibraryFilter{AllLibraries: true}, q, 50, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].ID != "steve" {
+			t.Fatalf("search %q returned %v", q, sourceItemIDs(rows))
+		}
+	}
+}

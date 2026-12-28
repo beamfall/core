@@ -61,6 +61,22 @@ export function searchRowDetail(item: SearchResultItem): string {
   return [item.year ? String(item.year) : "", item.libraryTitle ?? ""].filter(Boolean).join(" · ");
 }
 
+/** Only feature a person whose exact name identifies a single visible result. */
+export function exactPersonResult(
+  items: SearchResultItem[],
+  query: string,
+): SearchResultItem | undefined {
+  const normalize = (value: string) =>
+    value.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  const name = normalize(query);
+  if (!name) return undefined;
+  const matches = items.filter(
+    (item) =>
+      item.kind === "entity" && item.entityKind === "person" && normalize(item.title) === name,
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /** Groups rows by type, keeping the server's ranking order within and across groups. */
 export function groupSearchRows(
   items: SearchResultItem[],

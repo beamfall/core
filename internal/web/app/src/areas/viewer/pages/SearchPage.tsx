@@ -12,6 +12,7 @@ import { useSearchParams } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import {
+  type ExperienceMode,
   itemMatchesLens,
   useExperienceLens,
   useExperienceModeLabel,
@@ -28,13 +29,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
-import { fetchClientPrefs, fetchSemanticCapability } from "@/lib/graphql";
+import { fetchClientPrefs, fetchMediaForEntity, fetchSemanticCapability } from "@/lib/graphql";
 import { fetchPluginSurfaces, isPluginSurfaceAllowedForHost } from "@/lib/graphql/pluginSurfaces";
 import type {
   ClientPref,
   PluginSurfaceDescriptor,
   SearchMode,
   SemanticCapabilityInfo,
+  SourceItem,
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useI18n } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
@@ -43,6 +45,7 @@ import { PluginSurfaceRenderer } from "../components/PluginSurfaceRenderer";
 import { ViewerActions } from "../components/ViewerActions";
 import { availableModes } from "../lib/searchModes";
 import {
+  exactPersonResult,
   groupSearchRows,
   nestUnderContainers,
   searchCountLabel,
@@ -143,14 +146,24 @@ export function SearchPage() {
     [deferredItems, activeLens],
   );
 
+  const featuredPerson =
+    mode === "keyword" && deferredResultTerm === query.trim()
+      ? exactPersonResult(scopedItems ?? [], deferredResultTerm)
+      : undefined;
+
   // Rows found only through a container that is itself a result fold under it (CORE-2525).
   const { rows, nested } = useMemo(
     () => nestUnderContainers(scopedItems ?? [], deferredResultTerm, displayLocale),
     [scopedItems, deferredResultTerm, displayLocale],
   );
   const groups = useMemo(
-    () => groupSearchRows(rows, t, [displayLocale, locale]),
-    [rows, t, displayLocale, locale],
+    () =>
+      groupSearchRows(
+        rows.filter((row) => row.id !== featuredPerson?.id),
+        t,
+        [displayLocale, locale],
+      ),
+    [rows, featuredPerson?.id, t, displayLocale, locale],
   );
   // Playable results are the player's queue in the order they are shown (CORE-1143).
   const queue = useMemo(
@@ -277,6 +290,26 @@ export function SearchPage() {
               </p>
             </div>
             {live.moreFailed && <InlineAlert tone="danger">{t("searchUnavailable")}</InlineAlert>}
+            {featuredPerson && (
+              <section aria-label={featuredPerson.title} className="flex flex-col gap-3">
+                <ul className="bf-grid">
+                  <MediaItemCard
+                    item={{
+                      ...featuredPerson,
+                      summary: searchRowDetail(featuredPerson) || featuredPerson.summary,
+                    }}
+                    posInSet={1}
+                    setSize={1}
+                    priority
+                  />
+                </ul>
+                <SearchPersonCredits
+                  key={featuredPerson.id}
+                  entityID={featuredPerson.id}
+                  lens={activeLens}
+                />
+              </section>
+            )}
             {groups.map((group, groupIndex) => (
               <section key={group.key} aria-label={group.label} className="flex flex-col gap-2">
                 <h3 className="text-base font-semibold text-[var(--text-primary)]">
@@ -357,6 +390,35 @@ export function SearchPage() {
 }
 
 // A calm centered zero-state for the search surface — reuses the Viewer's
+function SearchPersonCredits({ entityID, lens }: { entityID: string; lens: ExperienceMode }) {
+  const { t } = useI18n();
+  const [credits, setCredits] = useState<SourceItem[]>([]);
+  useEffect(() => {
+    const request = new AbortController();
+    void fetchMediaForEntity(entityID, request.signal, { rollUp: true })
+      .then((items) => {
+        if (!request.signal.aborted) setCredits(items);
+      })
+      .catch(() => {
+        // The person card still links to the full credits when this preview fails.
+      });
+    return () => request.abort();
+  }, [entityID]);
+
+  const visible = credits.filter((item) => itemMatchesLens(item, lens)).slice(0, 8);
+  if (!visible.length) return null;
+  return (
+    <section aria-label={t("personAppearsIn")} className="flex flex-col gap-2">
+      <h3 className="text-base font-semibold text-[var(--text-primary)]">{t("personAppearsIn")}</h3>
+      <ul className="bf-grid">
+        {visible.map((item, index) => (
+          <MediaItemCard key={item.id} item={item} posInSet={index + 1} setSize={visible.length} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 // `.bf-empty` card (chrome.css, "never a grey void") so the pre-query and
 // no-matches states read as intentional rather than a floating box over black.
 function SearchEmpty({ title, lead, action }: { title: string; lead: string; action?: ReactNode }) {

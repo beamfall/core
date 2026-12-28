@@ -685,13 +685,13 @@ export function ExperienceLensProvider({
   // 1) Explicit ?mode=... URL query parameter
   // 2) Interactive pick in this tab
   // 3) Launch policy: fixed -> fixedMode, remember -> storedLastMode, ask -> storedLastMode / "all"
+  const isSearchRoute = location.pathname === "/search";
+  const searchMode = isSearchRoute && modes.some((entry) => entry.id === "watch") ? "watch" : null;
   const rawMode = hasExplicitUrlMode
     ? urlModeParam
-    : pickedMode !== null
-      ? pickedMode
-      : launchPref.policy === "fixed"
-        ? launchPref.fixedMode
-        : storedLastMode;
+    : (searchMode ??
+      pickedMode ??
+      (launchPref.policy === "fixed" ? launchPref.fixedMode : storedLastMode));
 
   const mode = normalizeExperienceMode(
     rawMode,
@@ -774,7 +774,7 @@ export function ExperienceLensProvider({
 
       if (syncUrl) {
         const nextParams = new URLSearchParams(location.search);
-        if (normalized === "all") {
+        if (normalized === "all" && !isSearchRoute) {
           nextParams.delete("mode");
         } else {
           nextParams.set("mode", normalized);
@@ -787,6 +787,7 @@ export function ExperienceLensProvider({
       pluginsSettled,
       manifest,
       profileID,
+      isSearchRoute,
       location.pathname,
       location.search,
       navigate,

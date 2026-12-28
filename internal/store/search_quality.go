@@ -432,15 +432,15 @@ func queryRankedEntities(ctx context.Context, reader *sql.DB, visible []LibraryI
 	libraryArgs = append(libraryArgs, hiddenArgs...)
 	if indexed {
 		// #nosec G202 -- filter joins and predicates use fixed SQL and bound values.
-		rows, err := reader.QueryContext(ctx, `SELECT e.id, e.title, e.library_id, entity_fts.fields FROM entity_fts CROSS JOIN entity e ON e.id = entity_fts.entity_id`+filterJoins+` WHERE entity_fts MATCH ? AND `+predicate+` ORDER BY entity_fts.rank, entity_fts.rowid LIMIT ? OFFSET ?`, slices.Concat(filterArgs, []any{match}, libraryArgs, []any{window, offset})...)
+		rows, err := reader.QueryContext(ctx, `SELECT e.id, e.title, e.library_id, e.kind, entity_fts.fields FROM entity_fts CROSS JOIN entity e ON e.id = entity_fts.entity_id`+filterJoins+` WHERE entity_fts MATCH ? AND `+predicate+` ORDER BY entity_fts.rank, entity_fts.rowid LIMIT ? OFFSET ?`, slices.Concat(filterArgs, []any{match}, libraryArgs, []any{window, offset})...)
 		if err != nil {
 			return searchPlanePage[rankedSourceItem]{}, err
 		}
-		return scanRankedEntityPage(rows, matcher, restricted)
+		return scanRankedEntityPage(rows, matcher, restricted, kind == "")
 	}
 	// #nosec G202 -- filter joins and predicates use fixed SQL and bound values.
 	rows, err := reader.QueryContext(ctx, `
-		SELECT e.id, e.title, e.library_id, f.fields
+		SELECT e.id, e.title, e.library_id, e.kind, f.fields
 		FROM entity e
 		JOIN entity_fts f ON f.entity_id = e.id`+filterJoins+`
 		WHERE `+predicate+`
@@ -449,19 +449,24 @@ func queryRankedEntities(ctx context.Context, reader *sql.DB, visible []LibraryI
 	if err != nil {
 		return searchPlanePage[rankedSourceItem]{}, err
 	}
-	return scanRankedEntityPage(rows, matcher, restricted)
+	return scanRankedEntityPage(rows, matcher, restricted, kind == "")
 }
 
-func scanRankedEntityPage(rows *sql.Rows, matcher searchMatcher, restricted map[LibraryID]bool) (searchPlanePage[rankedSourceItem], error) {
+func scanRankedEntityPage(rows *sql.Rows, matcher searchMatcher, restricted map[LibraryID]bool, global bool) (searchPlanePage[rankedSourceItem], error) {
 	defer rows.Close()
 	page := searchPlanePage[rankedSourceItem]{}
 	for rows.Next() {
 		page.Scanned++
 		var id EntityID
-		var title, fields string
+		var title, kind, fields string
 		var libraryID LibraryID
-		if err := rows.Scan(&id, &title, &libraryID, &fields); err != nil {
+		if err := rows.Scan(&id, &title, &libraryID, &kind, &fields); err != nil {
 			return searchPlanePage[rankedSourceItem]{}, err
+		}
+		// On global search, a person result answers a name lookup. A
+		// biography can mention unrelated people or contain fuzzy homonyms.
+		if global && kind == "person" {
+			fields = ""
 		}
 		score := matcher.rank(title, fields)
 		if score >= 0 {
