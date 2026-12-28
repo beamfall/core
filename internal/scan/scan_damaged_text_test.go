@@ -518,3 +518,100 @@ func TestRescanKeepsTaggedParts(t *testing.T) {
 		})
 	}
 }
+
+// versionArtistParser reads "<n>.<label>.mp3" as a labelled Version of one
+// song whose artist field is the file's artist tag.
+type versionArtistParser struct{ encodingParser }
+
+func (versionArtistParser) Parse(path string, probe ParseProbe) (ParsedMedia, bool) {
+	// A filename-only directory lookup lacks the tag-derived group key.
+	title := "Song"
+	if probe.Tags["artist"] != "" {
+		title = "Album track"
+	}
+	return ParsedMedia{Title: title, Class: "audio", VersionLabel: strings.Split(filepath.Base(path), ".")[1]}, true
+}
+
+func (versionArtistParser) ParseMediaFields(_ string, probe ParseProbe) []ParsedTextField {
+	return []ParsedTextField{{Name: "artist", Text: probe.Tags["artist"]}}
+}
+
+// TestRescanRepairsDamagedArtistFromFirstVersion: the Media's parser fields
+// follow its first Version in label order, as its title does (CORE-5044). An
+// attached Version that is first repairs the artist, whichever file the walk
+// reaches first, and a Version that is not first never writes it.
+func TestRescanRepairsDamagedArtistFromFirstVersion(t *testing.T) {
+	const firstBad, firstGood = "Udo J\uFFFDrgens", "Udo Jürgens"
+	const otherBad, otherGood = "Other J\uFFFDrgens", "Other Jürgens"
+	for _, tc := range []struct {
+		name         string
+		first, other string // file names; label FLAC sorts before MP3
+		otherAfter   string
+	}{
+		{"first Version walked second", "2.FLAC.mp3", "1.MP3.mp3", otherGood},
+		{"first Version walked first (control)", "1.FLAC.mp3", "2.MP3.mp3", otherGood},
+		{"first Version walked second, other still damaged", "2.FLAC.mp3", "1.MP3.mp3", otherBad},
+		{"first Version walked first, other still damaged (control)", "1.FLAC.mp3", "2.MP3.mp3", otherBad},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			prober := &artistProber{artists: map[string]string{tc.first: firstBad, tc.other: otherBad}, probes: map[string]int{}}
+			for name := range prober.artists {
+				writeScanFile(t, root, name, []byte(name))
+			}
+			st := storetest.Open(t)
+			library, err := st.CreateLibrary(ctx, "Encodings", false, "test.versionartist", "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}, Revealed: true}
+			parsers := map[string]FilenameParser{"test.versionartist": versionArtistParser{}}
+			scan := func() store.MediaID {
+				t.Helper()
+				result, err := Scan(ctx, st, prober, nil, parsers, nil, nil, Request{LibraryID: library.ID, Root: root})
+				if err != nil || len(result.Files) != 2 || result.Files[0].MediaID != result.Files[1].MediaID {
+					t.Fatalf("scan = %+v, err = %v, want two Versions of one Media", result, err)
+				}
+				return result.Files[0].MediaID
+			}
+			artist := func(id store.MediaID) string {
+				t.Helper()
+				fields, err := st.MediaFields(ctx, id, filter)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, field := range fields {
+					if field.Name == "artist" {
+						return field.Text
+					}
+				}
+				return ""
+			}
+			id := scan()
+			both := map[string]int{tc.first: 1, tc.other: 1}
+			if got := artist(id); !strings.ContainsRune(got, '\uFFFD') || !maps.Equal(prober.probes, both) {
+				t.Fatalf("initial artist = %q, probes = %v, want damaged text and one probe per file", got, prober.probes)
+			}
+			clear(prober.probes)
+			prober.artists[tc.first], prober.artists[tc.other] = firstGood, tc.otherAfter
+			if again := scan(); again != id {
+				t.Fatalf("media id = %q, want %q", again, id)
+			}
+			if prober.probes[tc.first] != 1 || (tc.other < tc.first && !maps.Equal(prober.probes, both)) {
+				t.Errorf("repair probes = %v, want the first Version and any earlier file", prober.probes)
+			}
+			if got := artist(id); got != firstGood {
+				t.Errorf("repaired artist = %q, want the first Version's %q", got, firstGood)
+			}
+			// A settled rescan reads no tags again.
+			clear(prober.probes)
+			if again := scan(); again != id || artist(again) != firstGood {
+				t.Errorf("settled rescan did not preserve the repaired Media and artist")
+			}
+			if len(prober.probes) != 0 {
+				t.Errorf("settled rescan probes = %v, want none", prober.probes)
+			}
+		})
+	}
+}

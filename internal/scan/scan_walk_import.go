@@ -391,6 +391,21 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	if !standalone {
 		versionKey = s.versionGroupKey(imported, parsed, parsedOK)
 	}
+	// A damaged artist can be the only reason to probe the next file.
+	// If a later Version is walked first, its tags must not clear that
+	// signal before the first Version in label order repairs the field.
+	refreshFields := func(id store.MediaID) error {
+		if task.damagedText && authoritative && id == stored.MediaID {
+			first, versioned, err := s.st.MediaFactsFingerprint(s.ctx, id)
+			if err != nil {
+				return err
+			}
+			if versioned && first != stored.ContentFingerprint {
+				return nil
+			}
+		}
+		return s.refreshParserFields(id, refresh)
+	}
 	if mediaID, attached, err := s.attachVersion(versionKey, imported, parsed, task.stored); err != nil || attached {
 		if err != nil {
 			return err
@@ -403,6 +418,9 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 			imported.TagHydrationMarker = ""
 			if _, _, err := s.st.ImportMediaFile(s.ctx, imported); err != nil {
 				return skipManagedAdmissionInFlight(err, path)
+			}
+			if err := refreshFields(mediaID); err != nil {
+				return err
 			}
 		}
 		if err := s.refreshAttachedSidecars(mediaID, path, stored.ContentFingerprint); err != nil {
@@ -438,7 +456,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	if groupedStillVersion(imported, file) {
 		return s.completeGroupedStill(media.ID, path, stored.ContentFingerprint)
 	}
-	if err := s.refreshParserFields(media.ID, refresh); err != nil {
+	if err := refreshFields(media.ID); err != nil {
 		return err
 	}
 	if task.probe.succeeded && len(task.probe.value.Chapters) > 0 {

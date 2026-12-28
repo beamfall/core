@@ -1684,3 +1684,23 @@ func TestRegistryEscapedOwnerAndMetadata(t *testing.T) {
 		t.Fatalf("metadata: %+v, %v", features, err)
 	}
 }
+
+// TestFeatureMatrixSummaryStripsInlineComments: the exported summary drops a
+// trailing YAML comment before decoding, and keeps an embedded hash, escapes
+// and doubled apostrophes (CORE-482).
+func TestFeatureMatrixSummaryStripsInlineComments(t *testing.T) {
+	for raw, want := range map[string]string{
+		`Plain summary. # note`:      `Plain summary.`,
+		`Issue#5 stays # note`:       `Issue#5 stays`,
+		`"Say \"hi\" #2" # note`:     `Say "hi" #2`,
+		`'It''s #2' # note`:          `It's #2`,
+		`"Tab\tsplit # kept" # note`: "Tab\tsplit # kept",
+		`'Quoted # kept'`:            `Quoted # kept`,
+		`Unquoted without comment`:   `Unquoted without comment`,
+	} {
+		matrix := buildFeatureMatrix([]string{"server"}, nil, []feature{{id: "x", summary: raw}}, nil, nil, nil)
+		if got := matrix.Features[0].Summary; got != want {
+			t.Errorf("summary %q = %q, want %q", raw, got, want)
+		}
+	}
+}

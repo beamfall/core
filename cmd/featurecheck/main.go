@@ -597,7 +597,7 @@ func buildFeatureMatrix(targets, fullParity []string, features []feature, assess
 		entries = append(entries, featureMatrixEntry{
 			FeatureID: f.id,
 			Area:      f.area,
-			Summary:   unquote(f.summary),
+			Summary:   unquote(stripComment(f.summary)),
 			ADR:       adr,
 			Status:    f.status,
 			Surfaces:  surfaces,
