@@ -29,9 +29,27 @@ import sys
 import time
 
 try:
-    from feature_registry import FEATURE_ID, parse_registry_meta, replace_registry
+    from feature_registry import (
+        FEATURE_ID,
+        FULL_TICKET_ID_RE,
+        SHORT_TICKET_ID_RE,
+        duplicate_matches,
+        extract_ticket_id,
+        parse_registry_meta,
+        publish_registry,
+        short_id,
+    )
 except ModuleNotFoundError:  # Tests loaded by module name from the repository root.
-    from script.feature_registry import FEATURE_ID, parse_registry_meta, replace_registry
+    from script.feature_registry import (
+        FEATURE_ID,
+        FULL_TICKET_ID_RE,
+        SHORT_TICKET_ID_RE,
+        duplicate_matches,
+        extract_ticket_id,
+        parse_registry_meta,
+        publish_registry,
+        short_id,
+    )
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "testing" / "features.yaml"
@@ -42,12 +60,11 @@ OWNER_WEB_ONLY_DATE = "2026-11-18"
 MAX_REQUEST_ID_BYTES = 64
 MAX_TITLE_BYTES = 512
 
-FEATURE_ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+FEATURE_ID_RE = re.compile(r"\A[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 # ASCII digits only, matching cmd/featurecheck's `[0-9]` (Python's \d accepts Unicode digits).
-RELEASE_RE = re.compile(r"^[0-9]+\.[0-9]+(\.[0-9]+)?$")
+RELEASE_RE = re.compile(r"\A[0-9]+\.[0-9]+(?:\.[0-9]+)?\Z")
 OWNER_DECISION_RE = re.compile(r"\(owner [0-9]{4}-[0-9]{2}-[0-9]{2}\)")
-TICKET_ID_RE = re.compile(r"([A-Z][A-Z0-9]*-\d+)$")
-FULL_TICKET_ID_RE = re.compile(r"ticket:[a-z0-9_-]+:[a-z0-9_-]+:[A-Z][A-Z0-9]*-\d+")
+TICKET_ID_RE = SHORT_TICKET_ID_RE
 
 DECISION_ORDER = ["unsupported", "tickets", "release", "distributions"]
 VALID_PRIORITIES = ("P0", "P1", "P2", "P3")
@@ -134,7 +151,7 @@ def normalize_adrs(raw_adrs):
     out = []
     seen = set()
     for item in split_csv(raw_adrs):
-        val = re.sub(r"^(?:ADR|adr)-", "", item).strip()
+        val = re.sub(r"\A(?:ADR|adr)-", "", item).strip()
         if not val:
             raise ValueError(f"invalid ADR value: {item!r}")
         if val not in seen:
@@ -524,7 +541,7 @@ def record_tickets(registry_text, assignments, targets):
 def _with_tickets(feature_lines, adds, order):
     blocks, start = {}, None
     for n, line in enumerate(feature_lines):
-        m = re.match(r"^    ([a-z]+):\s*$", line)
+        m = re.match(r"\A    ([a-z]+):[ \t]*\Z", line)
         if m and m.group(1) in DECISION_ORDER:
             start = m.group(1)
             blocks[start] = [n, n + 1]
@@ -556,34 +573,13 @@ def _with_tickets(feature_lines, adds, order):
     return feature_lines[:at] + block + feature_lines[at:]
 
 
-def short_id(ticket_id):
-    m = TICKET_ID_RE.search(ticket_id or "")
-    if not m:
-        raise ValueError(f"not a ticket id: {ticket_id!r}")
-    return m.group(1)
-
-
 def extract_ticket_ids(result):
     """Return (full_ticket_id, short_ticket_id) from a Corvint ticket result."""
     item = (result.get("items") or [{}])[0]
-    ticket_id = item.get("ticketId") or (item.get("ticket") or {}).get("ticketId")
-    if not ticket_id:
-        match = FULL_TICKET_ID_RE.search(json.dumps(item))
-        ticket_id = match.group(0) if match else None
-    if not ticket_id:
-        raise ValueError(f"could not find ticketId in response: {result!r}")
+    ticket_id = extract_ticket_id(item)
+    if not isinstance(ticket_id, str) or not FULL_TICKET_ID_RE.fullmatch(ticket_id):
+        raise ValueError(f"could not find valid ticketId in response: {result!r}")
     return ticket_id, short_id(ticket_id)
-
-
-def duplicate_matches(result):
-    """Ticket ids a DUPLICATE_ID refusal names."""
-    text = json.dumps(result)
-    full_ids = set(FULL_TICKET_ID_RE.findall(text))
-    full_short_ids = {short_id(fid) for fid in full_ids}
-    bare_ids = set(
-        re.findall(r"\b[A-Z][A-Z0-9]*-\d{3,}\b", " ".join(result.get("warnings") or []))
-    )
-    return sorted(full_ids | (bare_ids - full_short_ids))
 
 
 def is_unknown_ensure(result):
@@ -1145,9 +1141,9 @@ def sync_feature_matrix(tasks_dir, registry_root, tasks_binary="corvint-tasks", 
     return {"synced": True}
 
 
-def publish_entry(path, expected, entry):
+def publish_entry(path, expected, entry, after_publish=None):
     """Publish a complete entry atomically after every ticket is accounted for."""
-    replace_registry(path, expected, append_feature_entry(expected, entry))
+    return publish_registry(path, expected, append_feature_entry(expected, entry), after_publish)
 
 
 def apply_plan(plan, registry_path, tasks, log, *, registry_text, tasks_dir=None, registry_root=None):
@@ -1205,11 +1201,17 @@ def apply_plan(plan, registry_path, tasks, log, *, registry_text, tasks_dir=None
     if held:
         warnings.append("registry unchanged; resolve held tickets and retry")
     else:
-        publish_entry(registry_path, registry_text, entry)
         effective_tasks_dir = tasks_dir or getattr(tasks, "tasks_dir", None) or str(ROOT)
         effective_root = registry_root or str(ROOT)
         tasks_binary = getattr(tasks, "binary", "corvint-tasks")
-        matrix_sync = sync_feature_matrix(effective_tasks_dir, effective_root, tasks_binary=tasks_binary, feature_id=fid)
+        matrix_sync = publish_entry(
+            registry_path,
+            registry_text,
+            entry,
+            lambda: sync_feature_matrix(
+                effective_tasks_dir, effective_root, tasks_binary=tasks_binary, feature_id=fid
+            ),
+        )
         if not matrix_sync.get("synced"):
             warnings.append(f"feature matrix sync skipped: {matrix_sync.get('reason', 'unknown error')}")
 

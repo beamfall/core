@@ -838,6 +838,52 @@ class YamlAndCliTest(unittest.TestCase):
         self.assertEqual(data2["matrixSync"], {"synced": False, "reason": "unknown feature verb sync"})
         self.assertTrue(any("feature matrix sync skipped: unknown feature verb sync" in w for w in data2["warnings"]))
 
+    def _assert_dir_locked(self, locked):
+        fd = os.open(self.reg.parent, os.O_RDONLY)
+        try:
+            if locked:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+    def test_apply_cli_holds_directory_lock_during_sync_and_releases_on_error(self):
+        def ok_sync(*args, **kwargs):
+            self._assert_dir_locked(True)
+            return {"synced": True}
+
+        self.mock_sync.side_effect = ok_sync
+        code, _, err = self.run_cli(
+            ["--id", "lock-ok", "--area", "api", "--summary", "Ok.", "--apply"],
+            tasks=FakeTasks(),
+        )
+        self.assertEqual(code, 0, err)
+        self._assert_dir_locked(False)
+
+        def fail_sync(*args, **kwargs):
+            self._assert_dir_locked(True)
+            raise RuntimeError("sync boom")
+
+        self.mock_sync.side_effect = fail_sync
+        with self.assertRaisesRegex(RuntimeError, "sync boom"):
+            self.run_cli(
+                ["--id", "lock-err", "--area", "api", "--summary", "Err.", "--apply"],
+                tasks=FakeTasks(),
+            )
+        self._assert_dir_locked(False)
+
+    def test_stale_publication_skips_callback(self):
+        stale = REGISTRY + "# stale edit\n"
+        self.reg.write_text(stale)
+        cb = mock.Mock()
+        with self.assertRaisesRegex(RuntimeError, "registry changed"):
+            fi.publish_entry(self.reg, REGISTRY, "  - id: stale-feature", after_publish=cb)
+        cb.assert_not_called()
+        self.assertEqual(self.reg.read_text(), stale)
+
 
 def feature_entries(features):
     return [
@@ -1107,6 +1153,44 @@ class OwnerDateAndYamlTest(unittest.TestCase):
         self.assertTrue(out.startswith('"'))
         self.assertEqual(json.loads(out), value)
         self.assertEqual(fi.yaml_scalar("plain reason (owner 2026-01-02)"), "plain reason (owner 2026-01-02)")
+
+    def test_ticket_id_grammar_and_duplicate_extraction(self):
+        self.assertEqual(fi.short_id("CORE-123"), "CORE-123")
+        self.assertEqual(fi.short_id("ticket:core:main:CORE-123"), "CORE-123")
+        self.assertEqual(
+            fi.extract_ticket_ids({"items": [{"ticketId": "ticket:core:main:CORE-123"}]}),
+            ("ticket:core:main:CORE-123", "CORE-123"),
+        )
+        bad_short = ("CORE-\uff11\uff12\uff13", "CORE-\u0661\u0662\u0663", "CORE-123\n", "CORE-123x", "xCORE-123")
+        bad_full = (
+            "ticket:core:main:CORE-\uff11\uff12\uff13",
+            "ticket:core:main:CORE-\u0661\u0662\u0663",
+            "ticket:core:main:CORE-123\n",
+            "ticket:core:main:CORE-123x",
+            "x ticket:core:main:CORE-123",
+        )
+        for token in bad_short + bad_full:
+            with self.subTest(token=token):
+                self.assertIsNone(fi.SHORT_TICKET_ID_RE.fullmatch(token))
+                self.assertIsNone(fi.FULL_TICKET_ID_RE.fullmatch(token))
+                with self.assertRaises(ValueError):
+                    fi.short_id(token)
+                with self.assertRaises(ValueError):
+                    fi.extract_ticket_ids({"items": [{"ticketId": token}]})
+
+        result = {
+            "items": [{"ticketId": "ticket:core:main:CORE-101"}, *({"ticketId": t} for t in bad_full)],
+            "warnings": [
+                'similar to (ticket:core:main:CORE-101), [CORE-202]; "CORE-303". '
+                "ignore CORE-\uff14\uff10\uff14 ticket:core:main:CORE-\uff15\uff10\uff15 "
+                "CORE-606\nCORE-707x xCORE-808 CORE-909.txt "
+                "ticket:core:main:CORE-111x foo/ticket:core:main:CORE-222",
+            ],
+        }
+        self.assertEqual(
+            fi.duplicate_matches(result),
+            ["CORE-202", "CORE-303", "CORE-606", "ticket:core:main:CORE-101"],
+        )
 
 
 if __name__ == "__main__":

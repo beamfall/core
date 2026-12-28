@@ -39,9 +39,27 @@ import sys
 import time
 
 try:
-    from feature_registry import FEATURE_ID, parse_registry_meta, replace_registry
+    from feature_registry import (
+        FEATURE_ID,
+        FULL_TICKET_ID_RE,
+        SHORT_TICKET_ID_RE,
+        duplicate_matches,
+        extract_ticket_id,
+        parse_registry_meta,
+        publish_registry,
+        short_id,
+    )
 except ModuleNotFoundError:  # Tests loaded by module name from the repository root.
-    from script.feature_registry import FEATURE_ID, parse_registry_meta, replace_registry
+    from script.feature_registry import (
+        FEATURE_ID,
+        FULL_TICKET_ID_RE,
+        SHORT_TICKET_ID_RE,
+        duplicate_matches,
+        extract_ticket_id,
+        parse_registry_meta,
+        publish_registry,
+        short_id,
+    )
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "testing" / "features.yaml"
@@ -56,8 +74,9 @@ SURFACE_NAMES = {
     "macos": "macOS",
     "windows": "Windows",
 }
-GAP_LINE = re.compile(r"^\s+([a-z0-9]+)/([a-z0-9-]+) \((\d+)\): (.+)$")
-TICKET_ID = re.compile(r"([A-Z]+-\d+)$")
+GAP_LINE = re.compile(r"\A[ \t]+([a-z0-9]+)/([a-z0-9-]+) \(([0-9]+)\): (.+)\Z")
+TICKET_ID = SHORT_TICKET_ID_RE
+FULL_TICKET_ID = FULL_TICKET_ID_RE
 DECISION_ORDER = ["unsupported", "tickets", "release", "distributions"]
 
 
@@ -89,7 +108,7 @@ def feature_summaries(registry_text):
         if m:
             current = m.group(1)
             continue
-        m = re.match(r"^    summary: (.+)$", line)
+        m = re.match(r"\A    summary: (.+)\Z", line)
         if m and current:
             summaries[current] = m.group(1)
     return summaries
@@ -150,13 +169,6 @@ def ticket_payload(surface, area, ids, summaries):
     }
 
 
-def short_id(ticket_id):
-    m = TICKET_ID.search(ticket_id or "")
-    if not m:
-        raise ValueError(f"not a ticket id: {ticket_id!r}")
-    return m.group(1)
-
-
 class Tasks:
     """Thin corvint-tasks client; `run` is replaceable in tests."""
 
@@ -203,13 +215,6 @@ class Tasks:
         return self.run(args, stdin=json.dumps(payload))
 
 
-def duplicate_matches(result):
-    """Ticket ids a DUPLICATE_ID refusal names."""
-    text = json.dumps(result)
-    return sorted(set(re.findall(r"ticket:[a-z]+:[a-z]+:[A-Z]+-\d+", text)) |
-                  set(re.findall(r"\b[A-Z]+-\d{3,}\b", " ".join(result.get("warnings") or []))))
-
-
 def ensure_ticket(tasks, surface, area, ids, summaries, log):
     """Return the short ticket id for a group, filing one when needed; None if held."""
     key = ledger_key(surface, area)
@@ -232,10 +237,7 @@ def ensure_ticket(tasks, surface, area, ids, summaries, log):
     if res.get("outcome") != "OK":
         raise RuntimeError(f"ticket create {key}: {res.get('codes')} {res.get('warnings')}")
     item = (res.get("items") or [{}])[0]
-    ticket_id = item.get("ticketId") or (item.get("ticket") or {}).get("ticketId")
-    if not ticket_id:
-        ticket_id = next(iter(re.findall(r"ticket:[a-z]+:[a-z]+:[A-Z]+-\d+", json.dumps(item))), None)
-    return short_id(ticket_id)
+    return short_id(extract_ticket_id(item))
 
 
 def record_tickets(registry_text, assignments, targets):
@@ -265,7 +267,7 @@ def record_tickets(registry_text, assignments, targets):
 def _with_tickets(feature_lines, adds, order):
     blocks, start = {}, None
     for n, line in enumerate(feature_lines):
-        m = re.match(r"^    ([a-z]+):\s*$", line)
+        m = re.match(r"\A    ([a-z]+):[ \t]*\Z", line)
         if m and m.group(1) in DECISION_ORDER:
             start = m.group(1)
             blocks[start] = [n, n + 1]
@@ -339,7 +341,7 @@ def main(argv=None):
         for fid in ids:
             assignments.setdefault(fid, {})[surface] = ticket
     if assignments:
-        replace_registry(REGISTRY, registry_text, record_tickets(registry_text, assignments, targets))
+        publish_registry(REGISTRY, registry_text, record_tickets(registry_text, assignments, targets))
     return 1 if held else 0
 
 

@@ -85,6 +85,10 @@ class ParseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pgt.parse_gaps("GAPS (1 planned):\n  web/ux (2): ab-loupe\n")
 
+    def test_parse_gaps_rejects_unicode_digits(self):
+        self.assertEqual(pgt.parse_gaps("GAPS (1 planned):\n  web/ux (\uff11): ab-loupe\n"), [])
+        self.assertEqual(pgt.parse_gaps("GAPS (1 planned):\n  web/ux (\u0661): ab-loupe\n"), [])
+
     def test_payload_milestone_and_key(self):
         sums = pgt.feature_summaries(REGISTRY)
         web = pgt.ticket_payload("web", "ux", ["ab-loupe"], sums)
@@ -114,24 +118,33 @@ class RecordTest(unittest.TestCase):
                 pgt.main(["--apply", "--gaps-file", str(gaps)])
             self.assertEqual(path.read_text(), newer)
 
-            # A retry reads the new snapshot and holds the same directory lock as intake.
+            # A retry reads the new snapshot and publishes under the registry directory lock.
             original = pathlib.Path.replace
+            held = []
 
-            def verify_lock(staged, target):
+            def probe_lock(staged, target):
                 fd = os.open(target.parent, os.O_RDONLY)
                 try:
-                    with self.assertRaises(BlockingIOError):
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held.append(False)
+                except BlockingIOError:
+                    held.append(True)
                 finally:
                     os.close(fd)
                 return original(staged, target)
 
             with mock.patch.object(pgt, "REGISTRY", path), mock.patch.object(
                 pgt, "ensure_ticket", return_value="CORE-1234"
-            ), mock.patch.object(pathlib.Path, "replace", verify_lock):
+            ), mock.patch.object(pathlib.Path, "replace", probe_lock):
                 self.assertEqual(pgt.main(["--apply", "--gaps-file", str(gaps)]), 0)
+            self.assertEqual(held, [True])
             self.assertIn("id: new-feature", path.read_text())
             self.assertIn("web: CORE-1234", path.read_text())
+            fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # released after publish
+            finally:
+                os.close(fd)
 
     def test_record_commented_metadata(self):
         text = REGISTRY.replace("windows]", "windows] # targets").replace(
@@ -194,6 +207,25 @@ class EnsureTest(unittest.TestCase):
         self.assertIsNone(got)
         self.assertEqual(len(tasks.creates), 1)
         self.assertIn("HOLD parity-web-ux", logs[0])
+
+    def test_short_id_and_duplicate_matches_share_ascii_grammar(self):
+        self.assertEqual(pgt.short_id("ticket:core-1:q_2:A2B-42"), "A2B-42")
+        for bad in (None, "CORE-123\n", "CORE-\uff11\uff12", "CORE-123extra", "ticket:core:main:CORE-123:extra"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                pgt.short_id(bad)
+        self.assertEqual(
+            pgt.duplicate_matches({"warnings": ["DUPLICATE_ID: similar to A2B-0200, (ticket:core:main:CORE-0300)."]}),
+            ["A2B-0200", "ticket:core:main:CORE-0300"],
+        )
+        self.assertEqual(pgt.duplicate_matches({"warnings": ["similar to CORE-0200extra, CORE-\uff10\uff12\uff10\uff10"]}), [])
+
+    def test_create_response_must_carry_a_full_ascii_ticket_id(self):
+        tasks = FakeTasks()
+        for item in ({"ticketId": "ticket:core:main:CORE-123\n"}, {"ref": "ticket:core:main:CORE-123extra"}):
+            with self.subTest(item=item), mock.patch.object(
+                tasks, "create", return_value={"outcome": "OK", "items": [item]}
+            ), self.assertRaises(ValueError):
+                self.ensure(tasks)
 
 
 if __name__ == "__main__":
