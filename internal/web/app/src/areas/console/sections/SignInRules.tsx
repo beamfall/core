@@ -32,13 +32,16 @@ function ViewerAccessConfig() {
   // never take away the administrator's End setup action.
   const until = Date.parse(data?.lanViewerSetupUntil ?? "");
   const active = Number.isFinite(until);
+  // A lost start reply followed by a failed read leaves a stale, closed
+  // snapshot. Ending setup is idempotent, so keep that action available.
+  const offerEnd = active || (!!data && (loading || failed));
   useEffect(() => {
-    if (!active || saving || loading) return;
+    if (!offerEnd || saving || loading) return;
     const remaining = until - Date.now();
     const delay = remaining > 0 ? Math.min(remaining, 60_000) : 30_000;
     const timer = window.setTimeout(() => void refresh(), delay);
     return () => window.clearTimeout(timer);
-  }, [active, until, saving, loading, refresh]);
+  }, [offerEnd, until, saving, loading, refresh]);
 
   async function save(patch: {
     viewerPairingCodesDisabled?: boolean;
@@ -83,7 +86,7 @@ function ViewerAccessConfig() {
       }
     >
       {failed && <ErrorState message="consoleConfigUnavailable" onRetry={() => void refresh()} />}
-      {(!failed || active) && (
+      {(!failed || offerEnd) && (
         <Fieldset title="signInJoinHeading" hideTitle>
           <ControlRow
             label="viewerPairingCodesAllowed"
@@ -93,7 +96,7 @@ function ViewerAccessConfig() {
               <Switch
                 aria-label={t("viewerPairingCodesAllowed")}
                 checked={data ? !data.viewerPairingCodesDisabled : false}
-                disabled={!data || saving || active}
+                disabled={!data || saving || offerEnd}
                 onCheckedChange={(v) => void save({ viewerPairingCodesDisabled: !v })}
               />
             }
@@ -106,9 +109,9 @@ function ViewerAccessConfig() {
                 <Button
                   type="button"
                   disabled={!data || saving}
-                  onClick={() => void save({ lanViewerSetup: !active })}
+                  onClick={() => void save({ lanViewerSetup: !offerEnd })}
                 >
-                  {t(active ? "viewerSetupEnd" : "viewerSetupStart")}
+                  {t(offerEnd ? "viewerSetupEnd" : "viewerSetupStart")}
                 </Button>
               }
             />
@@ -121,7 +124,7 @@ function ViewerAccessConfig() {
               <Switch
                 aria-label={t("lanViewerAutoJoin")}
                 checked={data?.lanViewerAutoJoin ?? false}
-                disabled={!data || saving || active}
+                disabled={!data || saving || offerEnd}
                 onCheckedChange={(v) => void save({ lanViewerAutoJoin: v })}
               />
             }
