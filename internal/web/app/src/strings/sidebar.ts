@@ -61,7 +61,9 @@ export const sidebarStrings = {
     sidebarEditPersonal: "Edit your stuff",
     sidebarPersonalEmpty: "Nothing pinned. Your lists are still in the profile menu.",
     sidebarNewGroup: "New group",
-    sidebarFreeform: "Freeform sidebar",
+    sidebarLayout: "Sidebar layout",
+    sidebarByServer: "By server",
+    sidebarFreeform: "Freeform",
     sidebarEditFreeform: "Edit sidebar",
     sidebarAddDivider: "Divider",
     sidebarDefaultGroupName: "Group {n}",
@@ -84,6 +86,9 @@ export const sidebarStrings = {
     tabHome: "Home",
   },
   fr: {
+    sidebarLayout: "Disposition de la barre latérale",
+    sidebarByServer: "Par serveur",
+    sidebarFreeform: "Libre",
     ...circlesStrings.fr,
     circleBindingsChanged:
       "Les bibliothèques fusionnées ont changé sur un autre appareil. Rouvrez l’éditeur pour les vérifier.",
@@ -161,6 +166,9 @@ export const sidebarStrings = {
     tabHome: "Accueil",
   },
   de: {
+    sidebarLayout: "Seitenleistenlayout",
+    sidebarByServer: "Nach Server",
+    sidebarFreeform: "Frei",
     ...circlesStrings.de,
     circleBindingsChanged:
       "Die zusammengeführten Bibliotheken wurden auf einem anderen Gerät geändert. Öffne den Editor erneut, um sie zu prüfen.",
@@ -238,6 +246,9 @@ export const sidebarStrings = {
     tabHome: "Start",
   },
   es: {
+    sidebarLayout: "Diseño de la barra lateral",
+    sidebarByServer: "Por servidor",
+    sidebarFreeform: "Libre",
     ...circlesStrings.es,
     circleBindingsChanged:
       "Las bibliotecas combinadas han cambiado en otro dispositivo. Vuelve a abrir el editor para revisarlas.",
@@ -315,6 +326,9 @@ export const sidebarStrings = {
     tabHome: "Inicio",
   },
   pt: {
+    sidebarLayout: "Layout da barra lateral",
+    sidebarByServer: "Por servidor",
+    sidebarFreeform: "Livre",
     ...circlesStrings.pt,
     circleBindingsChanged:
       "As bibliotecas combinadas foram alteradas noutro dispositivo. Volte a abrir o editor para as rever.",

@@ -423,8 +423,15 @@ it("keeps shared submenus and a mixed-source Freeform layout independently", asy
   expect(grouped.sectionLayouts?.["circle:peer:production"]?.groups[0].libraries).toEqual([
     "library",
   ]);
-  click("Freeform sidebar");
+  const layouts = within(screen.getByRole("group", { name: "Sidebar layout" }));
+  const byServer = () => layouts.getByRole("button", { name: "By server" });
+  const freeformChoice = () => layouts.getByRole("button", { name: "Freeform" });
+  expect(byServer()).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(byServer());
+  expect(save).toHaveBeenCalledTimes(1);
+  fireEvent.click(freeformChoice());
   await saved(2);
+  expect(freeformChoice()).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByRole("heading", { name: "Merged libraries" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Production" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Development" })).toBeNull();
@@ -450,11 +457,11 @@ it("keeps shared submenus and a mixed-source Freeform layout independently", asy
   expect(freeform.sectionLayouts?.["circle:peer:production"]).toEqual(
     grouped.sectionLayouts?.["circle:peer:production"],
   );
-  click("Freeform sidebar");
+  fireEvent.click(byServer());
   await saved(4);
   expect(screen.getByText("Peer picks")).toBeVisible();
   expect(screen.queryByText("My shelf")).toBeNull();
-  click("Freeform sidebar");
+  fireEvent.click(freeformChoice());
   await saved(5);
   expect(screen.getByText("My shelf")).toBeVisible();
 });

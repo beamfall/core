@@ -30,8 +30,8 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { timelineField } from "@/areas/viewer/lib/timeline";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
 import { enabled, peers } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import type { LibrarySummary, NavigationNode, PluginSurfaceDescriptor } from "@/lib/graphql/types";
@@ -335,15 +335,22 @@ export function LibrarySidebar({
     );
   }
 
-  async function toggleFreeform() {
-    if (!onSavePrefs || !prefsReady || editing || savingRef.current) return;
+  async function setFreeform(freeform: boolean) {
+    if (
+      !onSavePrefs ||
+      !prefsReady ||
+      editing ||
+      savingRef.current ||
+      freeform === !!prefs.freeform
+    )
+      return;
     savingRef.current = true;
     setSaving(true);
     setSaveFailed(null);
     try {
       const next = { ...prefs };
-      if (next.freeform) delete next.freeform;
-      else next.freeform = true;
+      if (freeform) next.freeform = true;
+      else delete next.freeform;
       await onSavePrefs(next);
     } catch {
       setSaveFailed("circle:freeform");
@@ -699,15 +706,18 @@ export function LibrarySidebar({
         {enabled ? (
           <>
             {canEditAny && (
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-pressed={!!prefs.freeform}
-                disabled={saving || !!editing || !prefsReady}
-                onClick={() => void toggleFreeform()}
-              >
-                {t("sidebarFreeform")}
-              </Button>
+              <div className="my-2 [&>.segmented]:w-full [&>.segmented>button]:flex-1">
+                <Segmented
+                  label={t("sidebarLayout")}
+                  value={prefs.freeform ? "freeform" : "server"}
+                  options={[
+                    { value: "server", label: t("sidebarByServer") },
+                    { value: "freeform", label: t("sidebarFreeform") },
+                  ]}
+                  disabled={saving || !!editing || !prefsReady}
+                  onChange={(layout) => void setFreeform(layout === "freeform")}
+                />
+              </div>
             )}
             {saveError("circle:freeform")}
             <SharedSidebar
