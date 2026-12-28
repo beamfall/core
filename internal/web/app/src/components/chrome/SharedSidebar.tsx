@@ -16,14 +16,21 @@ import {
   compatible,
   local,
   memberKey,
+  type Member,
   memberPath,
   mergedLibraries,
   peers,
+  resolveBinding,
   useDirectory,
 } from "@/lib/circleDirectory";
 import { useT } from "@/lib/i18n";
 import { libraryIcon } from "@/lib/libraryIcons";
 import { useSession } from "@/lib/session";
+import {
+  classifyLibraryModality,
+  type ExperienceMode,
+  withExperienceModeParam,
+} from "./experienceLens";
 import { ServerSection } from "./ServerSection";
 
 function EditBindings({ close }: { close: () => void }) {
@@ -204,6 +211,7 @@ const defaultSection: OrderSection = (group, _label, entries) => ({
 export function SharedSidebar({
   hideServerSettings = false,
   localSection,
+  lens,
   orderSection = defaultSection,
   compact = false,
   pathname,
@@ -211,6 +219,7 @@ export function SharedSidebar({
 }: {
   hideServerSettings?: boolean;
   localSection?: ReactNode;
+  lens?: ExperienceMode;
   orderSection?: OrderSection;
   compact?: boolean;
   pathname: string;
@@ -220,6 +229,22 @@ export function SharedSidebar({
   const { members, bindings, offline, refresh, bindingState, reloadBindings } = useDirectory();
   const [edit, setEdit] = useState(false);
   const { manifest } = useSession();
+  const mode = lens?.id ?? "all";
+  const open = (path: string) => pathname === path || pathname.startsWith(path + "/");
+  const lensPlugins = new Set(
+    manifest?.libraries
+      ?.filter((library) => lens?.libraryIDs.includes(library.id))
+      .map((library) => library.pluginID),
+  );
+  function matchesLens(member: Member) {
+    if (mode === "all" || open(memberPath(member))) return true;
+    const hasLocalPlugin = member.pluginID && manifest?.libraries?.some(
+      (library) => library.pluginID === member.pluginID,
+    );
+    if (hasLocalPlugin) return lensPlugins.has(member.pluginID);
+    const { modality } = classifyLibraryModality(member);
+    return modality === null || modality === mode;
+  }
   function row(to: string, label: string, source?: string, pluginID?: string | null) {
     const library = pluginID
       ? (manifest?.libraries?.find((l) => l.pluginID === pluginID && l.title === label && l.icon) ??
@@ -227,7 +252,7 @@ export function SharedSidebar({
       : undefined;
     const Icon = libraryIcon(library?.icon);
     const avatar = source && localStorage.getItem("circles.avatar." + source);
-    const active = pathname === to || pathname.startsWith(to + "/");
+    const active = open(to);
     return (
       <li key={to}>
         <Link
@@ -235,7 +260,7 @@ export function SharedSidebar({
           aria-current={active ? "page" : undefined}
           aria-label={source ? label + " · " + source : label}
           title={source ? label + " · " + source : label}
-          to={to}
+          to={withExperienceModeParam(to, mode)}
           onClick={onNavigate}
         >
           {Icon ? (
@@ -262,10 +287,16 @@ export function SharedSidebar({
       </li>
     );
   }
+  const visibleBindings = mergedLibraries(members, bindings).filter((binding) => {
+    if (mode === "all" || open("/merged/" + binding.id)) return true;
+    const sources = resolveBinding(binding, members);
+    // Keep saved routes available when their sources are temporarily offline.
+    return sources.length === 0 || sources.some(matchesLens);
+  });
   const merged = orderSection(
     "circle:merged",
     t("circleMergedLibraries"),
-    mergedLibraries(members, bindings).map((b) => ({
+    visibleBindings.map((b) => ({
       key: b.id,
       label: b.name,
       node: row("/merged/" + b.id, b.name, undefined, b.plugin),
@@ -321,7 +352,7 @@ export function SharedSidebar({
       `circle:peer:${serverID}`,
       name,
       members
-        .filter((m) => m.source === name)
+        .filter((m) => m.source === name && matchesLens(m))
         .map((m) => ({
           key: m.id,
           label: m.title,
@@ -356,7 +387,9 @@ export function SharedSidebar({
     };
   });
   const sections = orderSection("circle:sections", t("circleReorderSections"), [
-    { key: "merged", label: t("circleMergedLibraries"), node: mergedSection },
+    ...(mode === "all" || visibleBindings.length > 0 || bindingState === "failed"
+      ? [{ key: "merged", label: t("circleMergedLibraries"), node: mergedSection }]
+      : []),
     ...serverSections,
     ...(localSection ? [{ key: "local", label: t("circleDevelopment"), node: localSection }] : []),
   ]);

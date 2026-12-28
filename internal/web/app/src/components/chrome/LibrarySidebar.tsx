@@ -618,8 +618,9 @@ export function LibrarySidebar({
       <nav aria-label={t("navLabel")}>
         <ModeLensPill variant="sidebar" collapsed={collapsed && !drawer} />
         <ul className="bf-side-list">{aggregates.map(item)}</ul>
-        {enabled && lensMode === "all" ? (
+        {enabled ? (
           <SharedSidebar
+            lens={activeLens}
             hideServerSettings={
               !!prefs.hiddenServers?.length &&
               peers.every((peer) => prefs.hiddenServers?.includes("peer:" + peer.serverID))
