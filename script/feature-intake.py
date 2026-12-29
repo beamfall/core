@@ -805,12 +805,16 @@ def ensure_one_ticket(tasks, key, payload, log):
     if scope_lines(record.get("body")) != scope_lines(payload.get("body")):
         log(f"HOLD {key}: persisted area, summary, ADR or target scope conflicts with this retry")
         return None
-    stored_labels, wanted_labels = record.get("labels"), payload.get("labels") or []
-    if "labels" in record and (
-        not isinstance(stored_labels, list) or not set(wanted_labels) <= set(stored_labels)
+    for field, desc in (
+        ("labels", "area or target"),
+        ("requirementRefs", "feature reference"),
     ):
-        log(f"HOLD {key}: persisted labels lack this retry's area or target")
-        return None
+        wanted = payload.get(field) or []
+        if wanted:
+            stored_values = record.get(field)
+            if not isinstance(stored_values, list) or any(item not in stored_values for item in wanted):
+                log(f"HOLD {key}: persisted {field} lack this retry's {desc}")
+                return None
     if target == SERVER_TARGET:
         return result
 

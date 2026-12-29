@@ -589,13 +589,13 @@ class YamlAndCliTest(unittest.TestCase):
             return ["--id", "demo", "--area", area, "--summary", summary, "--apply", "--json",
                     "--release", "1.0", "--add-to-release", *extra]
 
-        def interrupted(native):
+        def interrupted(native, *extra):
             self.reg.write_text(REGISTRY)
             self.mock_sync.reset_mock()
             tasks = FakeTasks(supports_ensure=native)
             with mock.patch.object(fi, "publish_entry", side_effect=InterruptedError):
                 with self.assertRaises(InterruptedError):
-                    self.run_cli(argv(), tasks)
+                    self.run_cli(argv("playback", "A", *extra), tasks)
             tasks.release_adds.clear()
             return tasks
 
@@ -637,6 +637,36 @@ class YamlAndCliTest(unittest.TestCase):
                 code, out, err = self.run_cli(argv(), tasks)
                 self.assertEqual(code, 1, err)
                 self.assertEqual(self.reg.read_text(), REGISTRY)
+
+            with self.subTest(native=native, change="extra requirementRefs on server and surface"):
+                tasks = interrupted(native, "--include", "server")
+                for record in tasks.records.values():
+                    record["requirementRefs"] = [*record["requirementRefs"], "feature:unrelated"]
+                code, out, err = self.run_cli(argv("playback", "A", "--include", "server"), tasks)
+                self.assertEqual(code, 0, err)
+                self.assertIn("  - id: demo\n", self.reg.read_text())
+                self.mock_sync.assert_called_once()
+
+            for target in ("server", "iphone"):
+                for kind, value in (
+                    ("empty", []),
+                    ("missing", None),
+                    ("malformed-dict", [{"bad": 1}]),
+                    ("malformed-str", "feature:demo"),
+                ):
+                    with self.subTest(native=native, target=target, ref_change=kind):
+                        tasks = interrupted(native, "--include", "server")
+                        tid = tasks._by_key[f"feature:demo:{target}"]
+                        if value is None:
+                            tasks.records[tid].pop("requirementRefs", None)
+                        else:
+                            tasks.records[tid]["requirementRefs"] = value
+                        code, out, err = self.run_cli(argv("playback", "A", "--include", "server"), tasks)
+                        self.assertEqual(code, 1, err)
+                        self.assertTrue(json.loads(out)["held"])
+                        self.assertEqual(self.reg.read_text(), REGISTRY)
+                        self.mock_sync.assert_not_called()
+                        self.assertEqual(tasks.release_adds, [])
 
     def test_duplicate_override_requires_consistent_intake_marker(self):
         tasks = fi.Tasks(self.tmp.name)
