@@ -396,13 +396,21 @@ func (s *scanWalkState) flushPendingParts() error {
 	all := s.pendingParts
 	s.pendingParts = nil
 	lastPath := all[len(all)-1].imported.Path // Parts arrive in walk order.
-	groups := splitStoredGroups(all)
-	for i, parts := range groups {
-		if err := s.flushPartGroup(parts, lastPath, i == len(groups)-1); err != nil {
+	var imported []partGroupImport
+	for _, parts := range splitStoredGroups(all) {
+		group, err := s.flushPartGroup(parts)
+		if err != nil {
 			return err
 		}
+		if len(group.files) > 0 {
+			imported = append(imported, group)
+		}
 	}
-	return nil
+	if len(imported) == 0 {
+		s.releaseHeld()
+		return s.ctx.Err()
+	}
+	return s.reportPartGroups(imported, lastPath)
 }
 
 // splitStoredGroups divides the pending parts into the items they import as.
@@ -494,10 +502,18 @@ func splitStoredGroups(parts []parsedPartImport) [][]parsedPartImport {
 	return groups
 }
 
-// flushPartGroup imports one item's parts. Only the last item of a flush moves
-// the resume point and reports: until then a stopped scan resumes before every
-// file of the flush, and walks the unchanged parts again.
-func (s *scanWalkState) flushPartGroup(parts []parsedPartImport, lastPath string, final bool) error {
+// partGroupImport is one imported item of a flush, held until the whole flush
+// has imported so that it is counted and reported once.
+type partGroupImport struct {
+	media store.Media
+	files []store.MediaFile
+}
+
+// flushPartGroup imports one item's parts. It counts and reports nothing: a
+// scan stopped between the items of a flush resumes before every file of the
+// flush and walks them again, so reportPartGroups does that once, after the
+// last item, whether or not that item was skipped.
+func (s *scanWalkState) flushPartGroup(parts []parsedPartImport) (partGroupImport, error) {
 	orderParts(parts)
 	imports := make([]store.ImportMediaFilePart, len(parts))
 	var media store.Media
@@ -516,7 +532,7 @@ func (s *scanWalkState) flushPartGroup(parts []parsedPartImport, lastPath string
 			rejected := make(map[string]bool, len(conflict.Paths))
 			for _, path := range conflict.Paths {
 				if skipErr := s.skipOrPropagate(path, conflict.ForPath(path)); skipErr != nil {
-					return skipErr
+					return partGroupImport{}, skipErr
 				}
 				s.dropTallies(path)
 				rejected[path] = true
@@ -529,13 +545,11 @@ func (s *scanWalkState) flushPartGroup(parts []parsedPartImport, lastPath string
 			for _, part := range parts {
 				s.dropTallies(part.imported.Path)
 			}
-			s.releaseHeld()
 		}
-		return err
+		return partGroupImport{}, err
 	}
 	if len(parts) == 0 {
-		s.releaseHeld()
-		return s.ctx.Err()
+		return partGroupImport{}, nil
 	}
 	// The group is in the catalog from here, so a scan stopped before
 	// reporting it still counts every part (see resumeCheckpoint).
@@ -547,10 +561,10 @@ func (s *scanWalkState) flushPartGroup(parts []parsedPartImport, lastPath string
 	s.unreportedParts = append(s.unreportedParts, paths...)
 	first := parts[0]
 	if err := s.refreshParserFields(media.ID, first.refresh); err != nil {
-		return err
+		return partGroupImport{}, err
 	}
 	if err := ensurePartBoundaryMarkersInRoot(s.ctx, s.req.Root, s.approvedDirs, s.st, s.prober, s.parser, parts, media, files, now()); err != nil {
-		return err
+		return partGroupImport{}, err
 	}
 	// A multi-part Media hydrates from its first part's tags and path under
 	// the single-file rule: when that part is new or changed on disk, or
@@ -558,10 +572,10 @@ func (s *scanWalkState) flushPartGroup(parts []parsedPartImport, lastPath string
 	// Otherwise, like an unchanged single file, it refreshes its sidecar.
 	if first.hydrate {
 		if err := s.hydrateMetadata(media, first.imported.Path, first.imported.ContentFingerprint, first.tags, first.probed, true); err != nil {
-			return err
+			return partGroupImport{}, err
 		}
 	} else if err := s.hydrateUnchanged(media, first.imported.Path, first.imported.ContentFingerprint, probeOutcome{}, s.owesHydration(media.ID)); err != nil {
-		return err
+		return partGroupImport{}, err
 	}
 	if s.folderPosters {
 		s.applyFolderPoster(first.imported.Path, first.parsed.PartGroup, media.ID)
@@ -579,29 +593,33 @@ func (s *scanWalkState) flushPartGroup(parts []parsedPartImport, lastPath string
 		}
 		s.autoIdentify(last, media.ID, first.imported.ContentFingerprint, first.parsed, "scan: auto-identify failed")
 	}
-	// The group reports once, after its last part. The resume point stays
-	// before the group until then: a resume from a part inside it would
-	// re-walk only the later parts and import them as a group of their own,
-	// which drops the earlier parts from the Media. One report per group also
-	// keeps a group larger than a job's batch from yielding inside it and
-	// resuming onto it again forever (CORE-2195).
-	for _, file := range files {
-		s.recordTextReread(file.Path, media.ID, file.ContentFingerprint)
-		s.result.FilesSeen++
-		s.applyTally(file.Path)
-		s.result.Files = append(s.result.Files, ImportedFile{
-			Path:               file.Path,
-			MediaID:            media.ID,
-			ContentFingerprint: file.ContentFingerprint,
-		})
-		if !s.result.seenMedia[media.ID] {
-			s.result.seenMedia[media.ID] = true
-			s.result.MediaImported++
-			s.noteGroupMedia(media.ID)
+	return partGroupImport{media: media, files: files}, nil
+}
+
+// reportPartGroups counts and reports the items a flush imported, after its
+// last item. The group reports once, after its last part. The resume point
+// stays before the group until then: a resume from a part inside it would
+// re-walk only the later parts and import them as a group of their own,
+// which drops the earlier parts from the Media. One report per group also
+// keeps a group larger than a job's batch from yielding inside it and
+// resuming onto it again forever (CORE-2195).
+func (s *scanWalkState) reportPartGroups(groups []partGroupImport, lastPath string) error {
+	for _, group := range groups {
+		for _, file := range group.files {
+			s.recordTextReread(file.Path, group.media.ID, file.ContentFingerprint)
+			s.result.FilesSeen++
+			s.applyTally(file.Path)
+			s.result.Files = append(s.result.Files, ImportedFile{
+				Path:               file.Path,
+				MediaID:            group.media.ID,
+				ContentFingerprint: file.ContentFingerprint,
+			})
+			if !s.result.seenMedia[group.media.ID] {
+				s.result.seenMedia[group.media.ID] = true
+				s.result.MediaImported++
+				s.noteGroupMedia(group.media.ID)
+			}
 		}
-	}
-	if !final {
-		return nil
 	}
 	if s.result.LastPath == "" || compareWalkOrder(s.req.Root, lastPath, s.result.LastPath) > 0 {
 		s.result.LastPath = lastPath
