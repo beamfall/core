@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ControlRow, ErrorState, Fieldset } from "@/components/beamfall/workbench";
+import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { fetchConsoleConfig, setConsoleConfig } from "@/lib/graphql";
@@ -23,18 +24,39 @@ export function SignInRules() {
 // already names the group, so the legend is for assistive tech only.
 function ViewerAccessConfig() {
   const t = useT();
-  const { data, failed, setData } = useAsync(fetchConsoleConfig);
+  const { data, failed, loading, refresh, mutate } = useAsync(fetchConsoleConfig);
   const [saveFailed, setSaveFailed] = useState(false);
+
+  const [saving, setSaving] = useState(false);
+  // Only Core can say the window has closed. Local clock skew must
+  // never take away the administrator's End setup action.
+  const until = Date.parse(data?.lanViewerSetupUntil ?? "");
+  const active = Number.isFinite(until);
+  // A lost start reply followed by a failed read leaves a stale, closed
+  // snapshot. Ending setup is idempotent, so keep that action available.
+  const offerEnd = active || (!!data && (loading || failed));
+  useEffect(() => {
+    if (!offerEnd || saving || loading) return;
+    const remaining = until - Date.now();
+    const delay = remaining > 0 ? Math.min(remaining, 60_000) : 30_000;
+    const timer = window.setTimeout(() => void refresh(), delay);
+    return () => window.clearTimeout(timer);
+  }, [offerEnd, until, saving, loading, refresh]);
 
   async function save(patch: {
     viewerPairingCodesDisabled?: boolean;
     lanViewerAutoJoin?: boolean;
+    lanViewerSetup?: boolean;
   }) {
+    setSaving(true);
     setSaveFailed(false);
     try {
-      setData(await setConsoleConfig(patch));
+      mutate(await setConsoleConfig(patch));
     } catch {
       setSaveFailed(true);
+      if (patch.lanViewerSetup !== undefined) await refresh();
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -46,17 +68,25 @@ function ViewerAccessConfig() {
       collapsible
       defaultOpen={failed || saveFailed}
       status={
-        data
-          ? t("signInJoinStatus", {
-              codes: state(!data.viewerPairingCodesDisabled),
-              network: state(data.lanViewerAutoJoin ?? true),
-            })
-          : undefined
+        failed
+          ? undefined
+          : active
+            ? t("viewerSetupStatus", {
+                time: new Date(until).toLocaleTimeString([], {
+                  hour: "numeric",
+                  minute: "2-digit",
+                }),
+              })
+            : data
+              ? t("signInJoinStatus", {
+                  codes: state(!data.viewerPairingCodesDisabled),
+                  network: state(data.lanViewerAutoJoin ?? false),
+                })
+              : undefined
       }
     >
-      {failed ? (
-        <ErrorState message="consoleConfigUnavailable" />
-      ) : (
+      {failed && <ErrorState message="consoleConfigUnavailable" onRetry={() => void refresh()} />}
+      {(!failed || offerEnd) && (
         <Fieldset title="signInJoinHeading" hideTitle>
           <ControlRow
             label="viewerPairingCodesAllowed"
@@ -66,20 +96,35 @@ function ViewerAccessConfig() {
               <Switch
                 aria-label={t("viewerPairingCodesAllowed")}
                 checked={data ? !data.viewerPairingCodesDisabled : false}
-                disabled={!data}
+                disabled={!data || saving || offerEnd}
                 onCheckedChange={(v) => void save({ viewerPairingCodesDisabled: !v })}
               />
             }
           />
+          {!data?.lanViewerAutoJoin && !data?.viewerPairingCodesDisabled && (
+            <ControlRow
+              label="viewerSetup"
+              help="viewerSetupHelp"
+              control={
+                <Button
+                  type="button"
+                  disabled={!data || saving}
+                  onClick={() => void save({ lanViewerSetup: !offerEnd })}
+                >
+                  {t(offerEnd ? "viewerSetupEnd" : "viewerSetupStart")}
+                </Button>
+              }
+            />
+          )}
           <ControlRow
             label="lanViewerAutoJoin"
             setting="console.config.lanViewerAutoJoin"
-            help="lanViewerAutoJoinHelp"
+            help={active ? undefined : "lanViewerAutoJoinHelp"}
             control={
               <Switch
                 aria-label={t("lanViewerAutoJoin")}
-                checked={data?.lanViewerAutoJoin ?? true}
-                disabled={!data}
+                checked={data?.lanViewerAutoJoin ?? false}
+                disabled={!data || saving || offerEnd}
                 onCheckedChange={(v) => void save({ lanViewerAutoJoin: v })}
               />
             }

@@ -39,7 +39,7 @@ export type AskState =
   | { phase: "idle" }
   | { phase: "unsupported" }
   | { phase: "requesting" }
-  | { phase: "waiting"; code: string; renewing: boolean }
+  | { phase: "waiting"; code: string | null; renewing: boolean }
   | { phase: "approved"; rebind: RebindOutcome }
   | { phase: "failed"; reason: AskFailure };
 
@@ -107,7 +107,9 @@ export function useAskToJoin(): AskToJoin {
       const received = performance.now();
       const seconds =
         ticket.pollIntervalSeconds > 0 ? ticket.pollIntervalSeconds : DEFAULT_POLL_SECONDS;
-      setState({ phase: "waiting", code: ticket.code, renewing: false });
+      const showCode = () => setState({ phase: "waiting", code: ticket.code, renewing: false });
+      if (ticket.autoApproved) setState({ phase: "waiting", code: null, renewing: false });
+      else showCode();
 
       const schedule = () => {
         // A regenerate is taking over: it starts the polling for the new code.
@@ -132,6 +134,7 @@ export function useAskToJoin(): AskToJoin {
           } else if (answer.status === "denied") {
             fail("denied");
           } else {
+            if (ticket.autoApproved) showCode();
             schedule();
           }
         } catch (err) {
@@ -266,7 +269,7 @@ export function AskToJoinPanel({
     state.phase === "approved"
       ? t(state.rebind === "bound" ? "enrollConnected" : "enrollHandshakeIncomplete")
       : state.phase === "waiting"
-        ? t("askToJoinWaiting")
+        ? t(state.code === null ? "askToJoinConnecting" : "askToJoinWaiting")
         : null;
 
   return (
@@ -276,7 +279,7 @@ export function AskToJoinPanel({
       </p>
       {state.phase === "waiting" || state.phase === "approved" ? (
         <div className="space-y-4">
-          {state.phase === "waiting" && (
+          {state.phase === "waiting" && state.code !== null && (
             <>
               <div role="group" aria-labelledby={codeID} className="text-center">
                 <p id={codeID} className="m-0 mb-2 text-dense font-medium text-foreground/80">
@@ -293,16 +296,18 @@ export function AskToJoinPanel({
           )}
           <FormFeedback status={status} error={null} errorID={errorID} errorRef={errorRef} />
           {state.phase === "waiting" && (
-            <div className="grid grid-cols-2 gap-3">
-              <PrimaryAction
-                type="button"
-                variant="outline"
-                disabled={state.renewing}
-                onClick={ask.regenerate}
-                className={SECONDARY}
-              >
-                {t("askToJoinNewCode")}
-              </PrimaryAction>
+            <div className={state.code === null ? "grid" : "grid grid-cols-2 gap-3"}>
+              {state.code !== null && (
+                <PrimaryAction
+                  type="button"
+                  variant="outline"
+                  disabled={state.renewing}
+                  onClick={ask.regenerate}
+                  className={SECONDARY}
+                >
+                  {t("askToJoinNewCode")}
+                </PrimaryAction>
+              )}
               <PrimaryAction
                 type="button"
                 variant="outline"

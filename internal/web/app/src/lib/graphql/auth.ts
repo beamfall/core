@@ -208,6 +208,7 @@ export async function fetchPairingRequests(signal?: AbortSignal): Promise<Pairin
  * `requestSecret` is the browser's private handle on it: keep it in memory
  * only, never in storage, a URL or a log. */
 export interface JoinRequest {
+  autoApproved?: boolean;
   code: string;
   requestSecret: string;
   expiresAt: string;
