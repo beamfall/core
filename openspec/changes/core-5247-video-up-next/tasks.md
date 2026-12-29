@@ -1,0 +1,2 @@
+- [ ] Select the first eligible unwatched video after the resumable episode in an ordered group.
+- [ ] Verify Continue Watching, season transitions, and audio and unscoped source selection.
