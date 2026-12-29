@@ -1,3 +1,4 @@
+import { visualParameters } from "./visuals";
 // Draws one Oscillux visual on a WebGL2 canvas. A frame is, in order: the visual's pass into a
 // feedback target (during a switch, the outgoing visual's pass too and Oscillux's switch pass
 // blending the two), Oscillux's present pass (its overlay block packed by the wasm core) into an
@@ -1354,9 +1355,10 @@ export class Renderer {
     gl.uniform1f(at("u.time"), this.time);
     gl.uniform1f(at("u.dt"), dt);
     gl.uniform1f(at("u.sensitivity"), 1);
-    gl.uniform1f(at("u.param0"), t.params[0]);
-    gl.uniform1f(at("u.param1"), t.params[1]);
-    gl.uniform1f(at("u.param2"), t.params[2]);
+    const params = visualParameters(t);
+    gl.uniform1f(at("u.param0"), params[0]);
+    gl.uniform1f(at("u.param1"), params[1]);
+    gl.uniform1f(at("u.param2"), params[2]);
     // On RGBA8 the cover's small per-frame steps can round back to black indefinitely.
     const skipCoverEase = t.id === AMBIENT && this.feedbackFormat.internal === gl.RGBA8;
     gl.uniform1f(at("u.trailDecay"), reducedMotion || skipCoverEase ? 0 : t.trailDecay);

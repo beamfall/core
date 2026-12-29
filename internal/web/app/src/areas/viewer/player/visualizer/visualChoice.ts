@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { hasVisualProfile, putVisual, visualValue, watchVisuals } from "./visualProfile";
 import { AMBIENT, festiveSeason, inSeason, steppedVisual, visualById } from "./visuals";
 
 // Keep the existing browser key and "off" value for Artwork. A missing key
@@ -25,6 +26,7 @@ function valid(raw: unknown): VisualChoice {
 }
 
 function readChoice(): VisualChoice {
+  if (hasVisualProfile()) return valid(visualValue("choice"));
   try {
     return valid(window.localStorage.getItem(CHOICE_KEY));
   } catch {
@@ -32,6 +34,17 @@ function readChoice(): VisualChoice {
   }
 }
 
+watchVisuals(() => {
+  choice = null;
+  notify();
+});
+export function clearVisualHistory() {
+  lastVisualizer = "waveform";
+  lastEffect = "waveform";
+  shown = null;
+  choice = null;
+  notify();
+}
 /** The choice in effect today. A saved seasonal visual stays saved for its next season. */
 export function getVisualChoice(): VisualChoice {
   choice ??= readChoice();
@@ -45,6 +58,10 @@ export function setVisualChoice(next: VisualChoice): void {
   const saved = choice ?? readChoice();
   if (modeFor(saved) === "visualizer") lastVisualizer = saved;
   choice = value;
+  if (hasVisualProfile()) {
+    putVisual("choice", value);
+    return;
+  }
   try {
     if (value === DEFAULT_CHOICE) window.localStorage.removeItem(CHOICE_KEY);
     else window.localStorage.setItem(CHOICE_KEY, value);

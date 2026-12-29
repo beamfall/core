@@ -1,5 +1,11 @@
 export const playbackMoreStrings = {
   en: {
+    visualDevice: "Only on this device",
+    visualPlaylist: "In rotation",
+    visualFind: "Find a visual",
+    visualReset: "Reset to defaults",
+    visualTune: "Adjust",
+
     mute: "Mute",
     unmute: "Unmute",
     volume: "Volume",
@@ -60,6 +66,12 @@ export const playbackMoreStrings = {
     playerGaplessPlayback: "Gapless playback",
   },
   fr: {
+    visualDevice: "Sur cet appareil uniquement",
+    visualPlaylist: "En rotation",
+    visualFind: "Rechercher un effet",
+    visualReset: "Réinitialiser",
+    visualTune: "Ajuster",
+
     mute: "Couper le son",
     unmute: "Rétablir le son",
     volume: "Volume",
@@ -120,6 +132,12 @@ export const playbackMoreStrings = {
     playerGaplessPlayback: "Lecture sans interruption",
   },
   de: {
+    visualDevice: "Nur auf diesem Gerät",
+    visualPlaylist: "In Rotation",
+    visualFind: "Effekt suchen",
+    visualReset: "Zurücksetzen",
+    visualTune: "Anpassen",
+
     mute: "Stummschalten",
     unmute: "Ton einschalten",
     volume: "Lautstärke",
@@ -180,6 +198,12 @@ export const playbackMoreStrings = {
     playerGaplessPlayback: "Lückenlose Wiedergabe",
   },
   es: {
+    visualDevice: "Solo en este dispositivo",
+    visualPlaylist: "En rotación",
+    visualFind: "Buscar efecto",
+    visualReset: "Restablecer",
+    visualTune: "Ajustar",
+
     mute: "Silenciar",
     unmute: "Activar sonido",
     volume: "Volumen",
@@ -240,6 +264,12 @@ export const playbackMoreStrings = {
     playerGaplessPlayback: "Reproducción sin pausas",
   },
   pt: {
+    visualDevice: "Apenas neste dispositivo",
+    visualPlaylist: "Em rotação",
+    visualFind: "Procurar efeito",
+    visualReset: "Restaurar padrões",
+    visualTune: "Ajustar",
+
     mute: "Silenciar",
     unmute: "Ativar som",
     volume: "Volume",

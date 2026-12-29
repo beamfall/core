@@ -19,8 +19,10 @@ import { loadOscillux } from "./oscillux";
 import { MAX_SIDE, Renderer, sameFrame, TRACKED_BLACK } from "./renderer";
 import { canVisualize, setShownVisual, useFestiveSeason, type VisualChoice } from "./visualChoice";
 import { rotateSeconds, rotatesPerTrack, switchStyleIndex, useVisualPrefs } from "./visualPrefs";
+import { useVisualValues } from "./visualProfile";
 import {
   chosenVisual,
+  inRotation,
   inSeason,
   nextInRotation,
   ROTATE_GRACE_SECONDS,
@@ -173,7 +175,14 @@ export type Rotation = { rotating: boolean; played: number; at: number; upcoming
 export function takeUpcoming(r: Rotation, current: Visual | null, reducedMotion: boolean): Visual {
   const u = r.upcoming;
   r.upcoming = null;
-  if (u && u.id !== current?.id && inSeason(u.id) === u.id && (!reducedMotion || u.calm)) return u;
+  if (
+    u &&
+    inRotation(u.id) &&
+    u.id !== current?.id &&
+    inSeason(u.id) === u.id &&
+    (!reducedMotion || u.calm)
+  )
+    return u;
   return nextInRotation(current?.id ?? null, reducedMotion);
 }
 
@@ -780,21 +789,27 @@ export function Visualizer({
   // Follows a change of season on an open page. Only a visual that the change replaces switches;
   // a rotation leaves the old one at its next turn.
   useFestiveSeason();
+  const rotationIDs = useVisualValues().rotation;
   const pickedId = choice === "rotate" ? null : chosenVisual(choice, visualKey, reducedMotion).id;
-  const pickRef = useRef<{ choice: VisualChoice; reducedMotion: boolean } | null>(null);
+  const pickRef = useRef<{
+    choice: VisualChoice;
+    reducedMotion: boolean;
+    rotationIDs?: string;
+  } | null>(null);
   useEffect(() => {
     const rotating = choice === "rotate";
     const prev = pickRef.current;
     // A manual switch is itself the requested UI response. Release the input hold
     // immediately and keep drawing the current visual while the next one compiles.
     if (prev?.choice !== choice) holdUntil.current = 0;
-    pickRef.current = { choice, reducedMotion };
+    pickRef.current = { choice, reducedMotion, rotationIDs };
     const every = prefsRef.current.rotate;
     // A timed rotation keeps its visual, and its count, across a track change.
     if (
       rotating &&
       !rotatesPerTrack(every) &&
       prev?.choice === choice &&
+      prev.rotationIDs === rotationIDs &&
       prev.reducedMotion === reducedMotion
     ) {
       return;
@@ -803,7 +818,7 @@ export function Visualizer({
       rotating,
       played: 0,
       at: rotateSeconds(every),
-      upcoming: rotateRef.current.upcoming,
+      upcoming: prev?.rotationIDs === rotationIDs ? rotateRef.current.upcoming : null,
     };
     const visual = rotating
       ? takeUpcoming(rotation, visualRef.current, reducedMotion)
@@ -821,7 +836,7 @@ export function Visualizer({
         console.warn("visualizer: off", err);
         setFailed(true);
       });
-  }, [choice, pickedId, visualKey, trackKey, reducedMotion]);
+  }, [choice, pickedId, visualKey, trackKey, reducedMotion, rotationIDs]);
 
   // A change of rotation interval applies to the visual on screen, counting the time it has had.
   useEffect(() => {

@@ -2,6 +2,7 @@
 // order, with the default tuning Oscillux's preset tool derives from each one's manifest entry
 // (tools/shader/preset.mjs at the pinned rev). Which one shows is host selection policy.
 import manifest from "../../../../../vendor/oscillux/visuals.json";
+import { putVisual, visualValue, watchVisuals } from "./visualProfile";
 
 export interface Visual {
   id: string;
@@ -48,7 +49,13 @@ function fromRelease(id: string): Visual {
 /** The whole curated list. offeredVisuals leaves out what is out of season. */
 export const VISUALS = shortlist.map(fromRelease);
 const automatic = VISUALS.filter((v) => !v.imageInput);
-const BY_ID = new Map([...VISUALS, fromRelease(AMBIENT)].map((v) => [v.id, v]));
+const catalogue = [
+  ...automatic,
+  ...manifest.visuals
+    .filter((v) => !v.imageInput && !shortlist.includes(v.id))
+    .map((v) => fromRelease(v.id)),
+];
+const BY_ID = new Map([...catalogue, ...VISUALS, fromRelease(AMBIENT)].map((v) => [v.id, v]));
 
 /** The visual with this id, if the release has it. */
 export function visualById(id: string): Visual | undefined {
@@ -75,8 +82,11 @@ export function inSeason(id: string, now = new Date()): string {
 }
 
 /** The curated visuals offered today. */
-export function offeredVisuals(now = new Date()): Visual[] {
-  return VISUALS.filter((v) => inSeason(v.id, now) === v.id);
+export function offeredVisuals(now = new Date(), pinned?: string): Visual[] {
+  return [
+    ...VISUALS,
+    ...catalogue.filter((v) => !shortlist.includes(v.id) && (inRotation(v.id) || v.id === pinned)),
+  ].filter((v) => inSeason(v.id, now) === v.id);
 }
 
 /** Drift can tint with a cover, but only the two artwork effects require one.
@@ -95,7 +105,11 @@ const CALM = automatic.filter((v) => v.calm);
 export function visualFor(key: string, reducedMotion = false): Visual {
   let h = 2166136261;
   for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
-  const pool = reducedMotion && CALM.length > 0 ? CALM : automatic;
+  const base = reducedMotion && CALM.length > 0 ? CALM : automatic;
+  const allowed = included
+    ? allAutomatic().filter((v) => inRotation(v.id) && (!reducedMotion || v.calm))
+    : base;
+  const pool = allowed.length ? allowed : base;
   const pick = pool[(h >>> 0) % pool.length];
   return visualById(inSeason(pick.id)) ?? pick;
 }
@@ -125,9 +139,9 @@ export function nextInRotation(
   random: () => number = Math.random,
 ): Visual {
   const pool = offeredVisuals().filter(
-    (v) => !v.imageInput && v.id !== currentId && (!reducedMotion || v.calm),
+    (v) => !v.imageInput && inRotation(v.id) && v.id !== currentId && (!reducedMotion || v.calm),
   );
-  if (pool.length === 0) return VISUALS[0];
+  if (pool.length === 0) return visualFor("", reducedMotion);
   return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
 }
 
@@ -152,4 +166,52 @@ export function steppedVisual(
     if (fits(v) && v.id !== current) return v;
   }
   return visuals[at >= 0 ? at : 0];
+}
+
+export function controlsFor(id: string) {
+  return manifest.visuals.find((v) => v.id === id)?.params ?? [];
+}
+
+function tuningFor(visual: Visual): Visual["params"] {
+  const values: [number, number, number] = [...visual.params];
+  try {
+    const edits = JSON.parse(visualValue("params." + visual.id) ?? "{}");
+    for (const p of controlsFor(visual.id)) {
+      const value = edits?.[p.id];
+      if (typeof value === "number" && Number.isFinite(value) && value >= p.min && value <= p.max)
+        values[Number(p.uniform.slice(5))] = value;
+    }
+  } catch {
+    /* Unknown settings leave the release defaults in place. */
+  }
+  return values;
+}
+
+let tuned = new Map<string, Visual["params"]>();
+let included: Set<string> | null = null;
+watchVisuals(() => {
+  tuned = new Map([...BY_ID.values()].map((v) => [v.id, tuningFor(v)]));
+  included = null;
+  try {
+    const ids: unknown = JSON.parse(visualValue("rotation") ?? "null");
+    if (Array.isArray(ids) && catalogue.some((v) => v.id !== FESTIVE && ids.includes(v.id)))
+      included = new Set(ids);
+  } catch {
+    /* Use the default rotation for unreadable preferences. */
+  }
+});
+export function visualParameters(v: Visual) {
+  return tuned.get(v.id) ?? v.params;
+}
+export function inRotation(id: string) {
+  return included ? included.has(id) : shortlist.includes(id);
+}
+export function toggleRotation(id: string) {
+  const ids = catalogue.filter((v) => inRotation(v.id) !== (v.id === id)).map((v) => v.id);
+  if (catalogue.some((v) => v.id !== FESTIVE && ids.includes(v.id)))
+    putVisual("rotation", JSON.stringify(ids));
+}
+
+export function allAutomatic() {
+  return catalogue.filter((v) => inSeason(v.id) === v.id);
 }

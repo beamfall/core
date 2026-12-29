@@ -6,7 +6,7 @@
 // (internal/web/static/app.js) — they are contract-tested server-side, so they
 // must not be "improved" or reformatted.
 
-import { ApiError, clientTimeZone, getManifest, graphql } from "@/lib/api";
+import { ApiError, clientTimeZone, getIdentityEpochSignal, getManifest, graphql } from "@/lib/api";
 import { rebindCompatibility } from "@/lib/compat";
 import { HOME_FOCUS_STATE_FIELDS } from "./homeFocus";
 import { normalizePlayStats, PLAY_FIELDS, PLAY_STATS_FIELDS, utcOffsetMinutes } from "./plays";
@@ -810,6 +810,7 @@ export async function deleteMyEngagement(scope: string, pin = ""): Promise<MyDat
 const CLIENT_PREFS_QUERY = "query ClientPrefs { clientPrefs { key value } }";
 
 /** ClientPrefs — the per-Profile client preference key/value pairs. */
+let prefEpoch: AbortSignal | undefined;
 let clientPrefsInflight: Promise<ClientPref[]> | null = null;
 
 /**
@@ -818,7 +819,9 @@ let clientPrefsInflight: Promise<ClientPref[]> | null = null;
  * trip; the next call after it settles reads afresh (CORE-1368).
  */
 export function fetchClientPrefs(): Promise<ClientPref[]> {
-  if (clientPrefsInflight) return clientPrefsInflight;
+  const epoch = getIdentityEpochSignal();
+  if (clientPrefsInflight && prefEpoch === epoch) return clientPrefsInflight;
+  prefEpoch = epoch;
   const request = graphql<{ clientPrefs: ClientPref[] | null }>(CLIENT_PREFS_QUERY, {}).then(
     (data) => data.clientPrefs ?? [],
   );

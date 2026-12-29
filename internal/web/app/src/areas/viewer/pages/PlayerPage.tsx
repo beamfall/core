@@ -210,6 +210,8 @@ import { useStillWatching } from "../player/useStillWatching";
 import { useUpNext } from "../player/useUpNext";
 import { useWakeLock } from "../player/useWakeLock";
 import { useWatchParty } from "../player/useWatchParty";
+import { clearVisualHistory } from "../player/visualizer/visualChoice";
+import { bindVisualProfile, VISUAL_PREFIX } from "../player/visualizer/visualProfile";
 import { WatchPartyPanel, WatchPartySyncIndicator } from "../player/WatchPartyPanel";
 import {
   getPartyTransportEpoch,
@@ -573,6 +575,7 @@ function FeaturePlayer({
   const effectiveProfileID = session?.profileID ?? getExpectedProfile() ?? "";
   const [clientPrefs, setClientPrefs] = useState<ClientPref[]>([]);
   const [clientPrefsLoaded, setClientPrefsLoaded] = useState(false);
+  const loadedVisualOwner = useRef<string | null>(null);
   const { skippedIDs, toggleAlwaysSkip } = useAlwaysSkipTracks(identity, clientPrefs, {
     synced: clientPrefsLoaded,
   });
@@ -2850,26 +2853,41 @@ function FeaturePlayer({
   }, []);
   useEffect(() => {
     let current = true;
-    void fetchClientPrefs()
-      .then((prefs) => {
-        if (!current) return;
-        setClientPrefsLoaded(true);
-        const edited = editedKeys();
-        setClientPrefs((local) => [
-          ...prefs.filter((pref) => !edited.has(pref.key)),
-          ...local.filter((pref) => edited.has(pref.key)),
-        ]);
-      })
-      .catch(() => {});
+    const refresh = () => {
+      const pending = new Set(editedKeys());
+      const revision = visualRevision.current;
+      void fetchClientPrefs()
+        .then((prefs) => {
+          if (!current || epoch?.aborted) return;
+          loadedVisualOwner.current = identity;
+          setClientPrefsLoaded(true);
+          const edited = new Set([...pending, ...editedKeys()]);
+          if (revision !== visualRevision.current) {
+            for (const [key, changedAt] of visualRevisions.current)
+              if (changedAt > revision) edited.add(key);
+          }
+          setClientPrefs((local) => [
+            ...prefs.filter((pref) => !edited.has(pref.key)),
+            ...local.filter((pref) => edited.has(pref.key)),
+          ]);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
     return () => {
       current = false;
+      window.removeEventListener("focus", refresh);
     };
-  }, [mediaId, editedKeys]);
+  }, [mediaId, editedKeys, identity, epoch]);
 
   // Subtitle appearance roams with the Profile (subtitle.* keys, CORE-1681).
   // Writes go out one at a time so a slow earlier write cannot land last, and
   // a write still queued when its identity epoch ends is dropped.
   const prefWrites = useRef<Promise<unknown>>(Promise.resolve());
+  const visualRevision = useRef(0);
+  const visualRevisions = useRef(new Map<string, number>());
+  const visualWrites = useRef(new Map<string, ClientPref>());
   const storePrefs = useCallback(
     (entries: ClientPref[]) => {
       const keys = new Set(entries.map((entry) => entry.key));
@@ -2880,15 +2898,38 @@ function FeaturePlayer({
         ...entries.filter((entry) => entry.value),
       ]);
       const epoch = getIdentityEpochSignal();
-      for (const { key, value } of entries) {
+      for (const entry of entries) {
+        const { key, value } = entry;
+        const visual = key.startsWith(VISUAL_PREFIX);
+        if (visual) {
+          visualWrites.current.set(key, entry);
+          visualRevisions.current.set(key, ++visualRevision.current);
+        }
         prefWrites.current = prefWrites.current
-          .then(() => (epoch?.aborted ? undefined : setClientPref(key, value)))
+          .then(async () => {
+            if (epoch?.aborted || (visual && visualWrites.current.get(key) !== entry)) return;
+            await setClientPref(key, value);
+            if (visual && visualWrites.current.get(key) === entry) {
+              visualWrites.current.delete(key);
+              edited.delete(key);
+            }
+          })
           .catch(() => {});
       }
     },
     [editedKeys],
   );
   storeLookPrefRef.current = storePrefs;
+  useLayoutEffect(() => {
+    if (!profileID) return;
+    clearVisualHistory();
+    bindVisualProfile(profileID, [], storePrefs);
+    return () => bindVisualProfile("", []);
+  }, [profileID, storePrefs, epoch]);
+  useLayoutEffect(() => {
+    if (profileID && clientPrefsLoaded && loadedVisualOwner.current === identity)
+      bindVisualProfile(profileID, clientPrefs, storePrefs);
+  }, [profileID, identity, clientPrefsLoaded, clientPrefs, storePrefs]);
   const setShowSkipInterval = useCallback(
     (value: SkipInterval | "") => {
       if (!collectionID) return;

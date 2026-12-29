@@ -4279,6 +4279,22 @@ describe("PlayerPage subtitle appearance prefs (CORE-1681)", () => {
     return props;
   }
 
+  it("retains a visual edit across a stale read and accepts later changes on focus", async () => {
+    const { getVisualChoice, setVisualChoice } = await import("../player/visualizer/visualChoice");
+    let answer: (prefs: { key: string; value: string }[]) => void = () => {};
+    const key = "visuals.v1.choice";
+    vi.mocked(fetchClientPrefs).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    vi.mocked(setClientPref).mockResolvedValue({ key });
+    renderPlayer(playerState({ phase: "playing" }));
+    act(() => setVisualChoice("rotate"));
+    await waitFor(() => expect(setClientPref).toHaveBeenCalledWith(key, "rotate"));
+    await act(async () => answer([{ key, value: "off" }]));
+    expect(getVisualChoice()).toBe("rotate");
+    vi.mocked(fetchClientPrefs).mockResolvedValue([{ key, value: "waveform" }]);
+    fireEvent.focus(window);
+    await waitFor(() => expect(getVisualChoice()).toBe("waveform"));
+  });
+
   it("keeps a choice made before the Profile read returns", async () => {
     let answer: (prefs: { key: string; value: string }[]) => void = () => {};
     vi.mocked(fetchClientPrefs).mockReturnValue(new Promise((resolve) => (answer = resolve)));

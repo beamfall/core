@@ -2,6 +2,7 @@ import { Blend, Repeat, Sparkles, Timer } from "lucide-react";
 import { NativeSelect } from "@/components/ui/select";
 import { useT } from "@/lib/i18n";
 import { ListeningModeSelect } from "./VisualControls";
+import { VisualLibrary, VisualScope } from "./VisualLibrary";
 import {
   canVisualize,
   modeFor,
@@ -18,6 +19,7 @@ import {
   setVisualPrefs,
   useVisualPrefs,
 } from "./visualizer/visualPrefs";
+import { useVisualValues } from "./visualizer/visualProfile";
 import { offeredVisuals } from "./visualizer/visuals";
 
 const SWITCH_LABELS = {
@@ -34,10 +36,12 @@ export function VisualSettings() {
   const prefs = useVisualPrefs();
   // The offered list changes with the season.
   useFestiveSeason();
+  useVisualValues();
   // Without WebGL2 the visualizer slot stays empty, so there is nothing to choose.
   if (!canVisualize()) return null;
   return (
     <>
+      <VisualScope />
       <label className="bf-settings-row">
         <span aria-hidden="true" className="bf-settings-tile">
           <Sparkles />
@@ -60,7 +64,7 @@ export function VisualSettings() {
             <option value="rotate">{t("visualChoiceRotate")}</option>
             <option value="album">{t("visualChoiceAlbum")}</option>
 
-            {offeredVisuals().map((visual) => (
+            {offeredVisuals(undefined, choice).map((visual) => (
               <option key={visual.id} value={visual.id}>
                 {visual.name}
               </option>
@@ -68,6 +72,7 @@ export function VisualSettings() {
           </NativeSelect>
         </label>
       )}
+      {modeFor(choice) === "visualizer" && <VisualLibrary choice={choice} />}
       {choice === "rotate" && (
         <label className="bf-settings-row">
           <span aria-hidden="true" className="bf-settings-tile">

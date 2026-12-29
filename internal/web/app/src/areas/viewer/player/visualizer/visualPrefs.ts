@@ -1,11 +1,10 @@
 import { useSyncExternalStore } from "react";
+import { hasVisualProfile, putVisual, visualValue, watchVisuals } from "./visualProfile";
 import { ROTATE_SECONDS } from "./visuals";
 
 // How the audio player moves between visuals (CORE-2234): when a rotation moves on, and which of
 // Oscillux's switch transitions plays, over how long. Host selection policy only: the styles are
-// Oscillux's (switch/switch.frag at the pinned rev). Like the visual choice it belongs to this
-// browser, not the Profile: it is kept in localStorage, and a blocked or cleared store means the
-// defaults, which are the behaviour before the setting existed.
+// Oscillux's (switch/switch.frag at the pinned rev). The active profile or its device override owns these values.
 
 /**
  * When a rotation moves on: "auto" at each track and after ROTATE_SECONDS of play, "track" at
@@ -47,7 +46,9 @@ function valid(raw: Partial<Record<keyof VisualPrefs, unknown>>): VisualPrefs {
 
 function readPrefs(): VisualPrefs {
   try {
-    const raw: unknown = JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? "{}");
+    const raw: unknown = JSON.parse(
+      (hasVisualProfile() ? visualValue("timing") : window.localStorage.getItem(PREFS_KEY)) ?? "{}",
+    );
     return valid(raw && typeof raw === "object" ? raw : {});
   } catch {
     return DEFAULT_PREFS;
@@ -71,6 +72,10 @@ export function setVisualPrefs(patch: Partial<VisualPrefs>): void {
     return;
   }
   prefs = next;
+  if (hasVisualProfile()) {
+    putVisual("timing", JSON.stringify(next));
+    return;
+  }
   try {
     const isDefault =
       next.rotate === DEFAULT_PREFS.rotate &&
@@ -84,6 +89,18 @@ export function setVisualPrefs(patch: Partial<VisualPrefs>): void {
   for (const listener of listeners) listener();
 }
 
+watchVisuals(() => {
+  const next = readPrefs();
+  if (
+    prefs &&
+    prefs.rotate === next.rotate &&
+    prefs.style === next.style &&
+    prefs.seconds === next.seconds
+  )
+    return;
+  prefs = next;
+  for (const fn of listeners) fn();
+});
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
