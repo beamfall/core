@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -47,6 +48,8 @@ func TestPartySessionGraphOperations(t *testing.T) {
 	}
 
 	session = write("partyAdd", `mutation { partyAdd(mediaID: "media-alpha", participantName: "Avery")`)
+	// FIFO compares millisecond timestamps and breaks ties by random entry ID.
+	time.Sleep(time.Millisecond)
 	session = write("partyAdd", `mutation { partyAdd(mediaID: "media-alpha", participantName: "Blake")`)
 	if len(session.Entries) != 2 || session.Entries[0].ParticipantName != "Avery" || session.Entries[0].MediaID != "media-alpha" {
 		t.Fatalf("entries after partyAdd = %+v", session.Entries)

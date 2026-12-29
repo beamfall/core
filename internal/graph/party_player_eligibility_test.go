@@ -358,8 +358,8 @@ func TestPartyPlayerDisplayJoinLeadInPartyD4AndRelease(t *testing.T) {
 	var popout PartyScreenInfo
 	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyScreenRegister(sessionID: %q, name: "Host Popout", kind: "popout", carrier: "local") { id lead } }`, session.ID), nil, "partyScreenRegister", &popout)
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-archive", participantName: "Rowan") { id } }`, nil, "partyAdd", &session)
-	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-alpha", participantName: "Avery") { id } }`, nil, "partyAdd", &session)
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdvance { id } }`, nil, "partyAdvance", &session)
+	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-alpha", participantName: "Avery") { id } }`, nil, "partyAdd", &session)
 
 	// Host adds Karaoke room TV -> joins as follower, reports missing library-archive.
 	var joinRes PartyScreenJoinResult
