@@ -530,14 +530,15 @@ func (r *Runner) Probe(ctx context.Context, path string) (Probe, error) {
 	if err != nil {
 		return Probe{}, fmt.Errorf("ffprobe is not available: %w", err)
 	}
-	cmd := r.hardenedCommand(ctx, ffprobePath, readConfinement(path).ReadOnly, nil,
-		append(append([]string{
-			"-v", "error",
-			"-print_format", "json",
-			"-show_format",
-			"-show_streams",
-			"-show_chapters",
-		}, inputProtocolArgs()...), "--", path))
+	args := append([]string{
+		"-v", "error",
+		"-print_format", "json",
+		"-show_format",
+		"-show_streams",
+		"-show_chapters",
+	}, inputProtocolArgs()...)
+	args = appendStillInputFormat(args, probeStillInputFormat(path))
+	cmd := r.hardenedCommand(ctx, ffprobePath, readConfinement(path).ReadOnly, nil, append(args, "--", path))
 	stdout, stderr, err := r.run(ctx, cmd)
 	if err != nil {
 		if detail := captureDetail(stdout, stderr, nil); detail != "" {
@@ -707,10 +708,12 @@ func (r *Runner) ScaleImage(ctx context.Context, src string, width int, dst stri
 			return fmt.Errorf("writing embedded preview: %w", err)
 		}
 		input = preview.Path
+		still.inputFormat = "jpeg_pipe"
 	}
 	png := strings.EqualFold(filepath.Ext(dst), ".png")
 	convert := still.colour.converts() && !png
 	args := append([]string{"-v", "error"}, inputProtocolArgs()...)
+	args = appendStillInputFormat(args, still.inputFormat)
 	if still.orientation != 0 {
 		args = append(args, "-noautorotate")
 	}
@@ -756,6 +759,29 @@ func stillFilters(still stillSource, width int, convert bool) string {
 			still.colour.primaries, still.colour.transfer),
 	)
 	return strings.Join(filters, ",")
+}
+
+func appendStillInputFormat(args []string, format string) []string {
+	if format != "" {
+		return append(args, "-f", format)
+	}
+	return args
+}
+
+func probeStillInputFormat(path string) string {
+	// Ordinary probe results keep autodetection (including animated PNG and
+	// multi-picture JPEG). Inspect only names that can be treated as patterns.
+	if !strings.ContainsAny(path, "?*[]{}%") {
+		return ""
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg", ".jpe", ".png", ".apng":
+		still, err := inspectStillFile(path)
+		if err == nil {
+			return still.inputFormat
+		}
+	}
+	return ""
 }
 
 // inspectStillFile inspects src through one descriptor. An unreadable source is
