@@ -1570,8 +1570,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4336
-      iphone: CORE-5201
-      ipad: CORE-5202
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-3374
       macos: CORE-4759
       windows: CORE-4759
