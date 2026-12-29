@@ -1,154 +1,166 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { PlaybackNext } from "../lib/playback";
-import { shouldShowUpNext } from "../lib/transport";
+import { type CreditsRange, shouldShowUpNext } from "../lib/transport";
 
-// The Up Next countdown + auto-advance, ported from maybeShowUpNext /
-// renderUpNextCountdown / dismissUpNext / advanceToIssuedNext (app.js). When the
-// server pre-minted an `info.next` issuance and playback is within 15s of the
-// end (or already ended), the card appears with a 10s countdown; at zero it
-// auto-advances. Dismiss hides it for the rest of this Media (until the player
-// loads a new one). The hook tracks live time off the <video> element and owns
-// the countdown interval; the actual advance is delegated to onAdvance so the
-// player can navigate to the next Media's route.
-const COUNTDOWN_START = 10;
+const COUNTDOWN_SECONDS = 10;
+const NO_CREDITS_RANGES: readonly CreditsRange[] = [];
+
+type Timeline = {
+  durationSeconds: number;
+  position: () => number;
+  isFinalPart: () => boolean;
+};
 
 export function useUpNext({
   videoRef,
   attached = true,
+  mediaID,
   next,
+  credits = NO_CREDITS_RANGES,
+  songScale = 1,
+  timeline,
+  autoplay,
+  canAdvance,
   onAdvance,
   onAutoAdvance,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
-  /**
-   * Whether the <video> is rendered. A playback error swaps it for a message
-   * and Try again mounts a new one: the listeners rebind on change (CORE-0600).
-   */
   attached?: boolean;
+  mediaID: string;
   next: PlaybackNext | null | undefined;
-  /** Advance to the issued next Media (navigation). */
+  credits?: readonly CreditsRange[];
+  songScale?: number;
+  timeline?: Timeline;
+  autoplay: boolean;
+  /** Recheck live ownership in case the party changes before React renders it. */
+  canAdvance?: () => boolean;
   onAdvance: (next: PlaybackNext) => void;
-  /** Told first when the countdown itself (not Play now) starts the next Media. */
   onAutoAdvance?: (next: PlaybackNext) => void;
-}): {
-  visible: boolean;
-  countdown: number;
-  title: string;
-  advance: () => void;
-  dismiss: () => void;
-} {
+}) {
   const [visible, setVisible] = useState(false);
-  const [countdown, setCountdown] = useState(COUNTDOWN_START);
-  const countdownRef = useRef(COUNTDOWN_START);
-  const dismissedRef = useRef(false);
-  const timerRef = useRef<number | null>(null);
-  const nextRef = useRef(next);
-  nextRef.current = next;
-  const onAdvanceRef = useRef(onAdvance);
-  onAdvanceRef.current = onAdvance;
-  const onAutoAdvanceRef = useRef(onAutoAdvance);
-  onAutoAdvanceRef.current = onAutoAdvance;
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const settled = useRef(false);
+  const accept = useRef<((automatic: boolean) => void) | null>(null);
+  const hide = useRef<(() => void) | null>(null);
+  const latest = useRef({ next, canAdvance, onAdvance, onAutoAdvance });
+  latest.current = { next, canAdvance, onAdvance, onAutoAdvance };
+  const nextID = next?.streams?.length ? next.mediaID : "";
 
-  const clearTimer = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
+  useLayoutEffect(() => {
+    settled.current = false;
+  }, [mediaID]);
 
-  const advance = useCallback(() => {
-    const issued = nextRef.current;
-    clearTimer();
-    if (issued && issued.streams) {
-      onAdvanceRef.current(issued);
-    } else {
-      dismissedRef.current = true;
-      setVisible(false);
-    }
-  }, [clearTimer]);
-
-  const dismiss = useCallback(() => {
-    dismissedRef.current = true;
-    clearTimer();
-    setVisible(false);
-  }, [clearTimer]);
-
-  // A fresh `next` issuance (new Media loaded) re-arms the card.
-  useEffect(() => {
-    dismissedRef.current = false;
-    clearTimer();
-    setVisible(false);
-    countdownRef.current = COUNTDOWN_START;
-    setCountdown(COUNTDOWN_START);
-  }, [next, clearTimer]);
-
-  // Watch playback time + the ended edge; show the card once shouldShowUpNext
-  // crosses, then run the countdown to auto-advance. A seek back out of the end
-  // window cancels a running countdown (the card hides, undismissed, and re-arms
-  // on the next crossing); unmount clears the interval.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const video = videoRef.current;
-    if (!attached || !video) return;
-
-    const inWindow = (ended: boolean) =>
+    if (!attached || !video || !nextID || settled.current) {
+      setVisible(false);
+      setCountdown(null);
+      return;
+    }
+    let timer: number | undefined;
+    let remaining = COUNTDOWN_SECONDS;
+    let seeking = false;
+    let atEnd = false;
+    const stopTimer = () => {
+      if (timer !== undefined) window.clearInterval(timer);
+      timer = undefined;
+      setCountdown(null);
+    };
+    const close = () => {
+      stopTimer();
+      setVisible(false);
+    };
+    const ended = () => atEnd || (video.ended && (!timeline || timeline.isFinalPart()));
+    const inWindow = () =>
+      !settled.current &&
+      (latest.current.canAdvance?.() ?? true) &&
+      !video.seeking &&
+      !seeking &&
       shouldShowUpNext({
-        next: nextRef.current,
-        duration: video.duration,
-        currentTime: video.currentTime,
-        ended,
+        next: latest.current.next,
+        duration: timeline?.durationSeconds ?? video.duration * songScale,
+        currentTime: timeline?.position() ?? video.currentTime * songScale,
+        credits,
+        ended: ended(),
       });
 
-    const cancel = () => {
-      clearTimer();
-      setVisible(false);
+    const advance = (automatic: boolean) => {
+      const { next: issued, onAdvance, onAutoAdvance } = latest.current;
+      if (!issued?.streams?.length || issued.mediaID !== nextID || !inWindow()) return;
+      // Commit the decision before callbacks or EOF can re-enter this handler.
+      settled.current = true;
+      close();
+      if (automatic) onAutoAdvance?.(issued);
+      onAdvance(issued);
     };
+    accept.current = advance;
+    hide.current = close;
 
-    const maybeShow = (ended: boolean) => {
-      if (dismissedRef.current) return;
-      const wanted = inWindow(ended);
-      if (timerRef.current !== null) {
-        if (!wanted) cancel();
+    const update = () => {
+      if (!inWindow()) {
+        close();
         return;
       }
-      if (!wanted) return;
-      countdownRef.current = COUNTDOWN_START;
-      setCountdown(COUNTDOWN_START);
       setVisible(true);
-      timerRef.current = window.setInterval(() => {
-        if (!inWindow(video.ended)) {
-          cancel();
+      if (!autoplay || (video.paused && !ended())) {
+        stopTimer();
+        return;
+      }
+      if (timer !== undefined) return;
+
+      remaining = COUNTDOWN_SECONDS;
+      setCountdown(remaining);
+      timer = window.setInterval(() => {
+        if (!inWindow() || (video.paused && !ended())) {
+          update();
           return;
         }
-        // Tick against a ref so the auto-advance side effect runs outside the
-        // setState updater (StrictMode double-invokes updaters; navigation must
-        // fire exactly once).
-        const value = countdownRef.current - 1;
-        countdownRef.current = value;
-        setCountdown(value);
-        if (value <= 0) {
-          const issued = nextRef.current;
-          if (issued?.streams) onAutoAdvanceRef.current?.(issued);
-          advance();
-        }
+        remaining -= 1;
+        if (remaining === 0) advance(true);
+        else setCountdown(remaining);
       }, 1000);
     };
-
-    const onTime = () => maybeShow(false);
-    const onEnded = () => maybeShow(true);
-    video.addEventListener("timeupdate", onTime);
-    video.addEventListener("ended", onEnded);
-    return () => {
-      video.removeEventListener("timeupdate", onTime);
-      video.removeEventListener("ended", onEnded);
-      clearTimer();
+    const onSeeking = () => {
+      atEnd = false;
+      seeking = true;
+      close();
     };
-  }, [videoRef, attached, advance, clearTimer]);
+    const onSeeked = () => {
+      seeking = false;
+      update();
+    };
+    const onEnded = () => {
+      if (timeline && !timeline.isFinalPart()) return;
+      atEnd = true;
+      update();
+    };
+    const onPlay = () => {
+      atEnd = false;
+      update();
+    };
+    const listeners = [
+      ["loadedmetadata", update],
+      ["timeupdate", update],
+      ["play", onPlay],
+      ["pause", update],
+      ["seeking", onSeeking],
+      ["seeked", onSeeked],
+      ["ended", onEnded],
+    ] as const;
+    for (const [event, handler] of listeners) video.addEventListener(event, handler);
+    update();
+    return () => {
+      for (const [event, handler] of listeners) video.removeEventListener(event, handler);
+      if (timer !== undefined) window.clearInterval(timer);
+      accept.current = null;
+      hide.current = null;
+    };
+  }, [attached, autoplay, credits, mediaID, nextID, songScale, timeline, videoRef]);
 
-  return {
-    visible,
-    countdown,
-    title: next?.title || "",
-    advance,
-    dismiss,
-  };
+  const advance = useCallback(() => accept.current?.(false), []);
+  const dismiss = useCallback(() => {
+    settled.current = true;
+    hide.current?.();
+  }, []);
+  return { visible, countdown, title: next?.title ?? "", advance, dismiss };
 }
