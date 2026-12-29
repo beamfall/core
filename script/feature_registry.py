@@ -242,9 +242,9 @@ def _scan_feature(feature_lines):
                     raise ValueError(f"ticket {value!r} for {key!r} is not a ticket ID (want PREFIX-NUMBER): {line!r}")
             else:
                 key, sep, _ = line.strip().partition(":")
-                key = key.strip()
                 if not sep:
-                    continue
+                    raise ValueError(f"unsupported {current} entry (want `surface: value`): {line!r}")
+                key = key.strip()
             if key in blocks[current]["keys"]:
                 raise ValueError(f"feature has duplicate {current} surface {key!r}")
             blocks[current]["keys"].add(key)
@@ -300,6 +300,89 @@ def _with_tickets(feature_lines, adds, order, eol):
         else:
             at = len(feature_lines)
     return feature_lines[:at] + new + feature_lines[at:]
+
+
+DISTRIBUTION_CHANNELS = frozenset({"app-store", "direct", "google-play", "web"})
+_RELEASE_RE = re.compile(r"\A[0-9]+\.[0-9]+(\.[0-9]+)?\Z")
+_OWNER_DECISION_RE = re.compile(r"\(owner [0-9]{4}-[0-9]{2}-[0-9]{2}\)")
+
+
+def _flow_list(value):
+    """featurecheck parseFlowList: trim, drop one leading `[` and one trailing `]`, split on commas."""
+    value = value.strip()
+    value = value[1:] if value.startswith("[") else value
+    value = value[:-1] if value.endswith("]") else value
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+def validate_decisions(registry_text, targets, full_parity):
+    """Port of featurecheck validateDecisions for the current registry; raises ValueError."""
+    known = set(targets)
+    parity = set(full_parity)
+    for surface in full_parity:
+        if surface not in known or surface == SERVER_TARGET:
+            raise ValueError(f"fullParity names {surface!r}, which is not a surface")
+    lines = registry_text.split("\n")
+    starts = [n for n, line in enumerate(lines) if FEATURE_ID.fullmatch(line.rstrip("\r"))]
+    for index, begin in enumerate(starts):
+        feature = [line.rstrip("\r") for line in lines[begin:starts[index + 1] if index + 1 < len(starts) else len(lines)]]
+        fid = FEATURE_ID.fullmatch(feature[0])[1]
+        blocks = _scan_feature(feature)
+        inside = {n for block in blocks.values() for n in range(block["start"], block["end"])}
+        applies_list = []
+        for n, raw in enumerate(feature):
+            if n and n not in inside and raw.strip().startswith("applies:"):
+                applies_list = _flow_list(raw.strip()[len("applies:"):])
+        applies = set()
+        for surface in applies_list:
+            if surface in applies:
+                raise ValueError(f"feature {fid!r} has duplicate applies target {surface!r}")
+            applies.add(surface)
+            if surface not in known:
+                raise ValueError(f"feature {fid!r} applies to unknown target {surface!r}")
+        values = {}
+        for name, block in blocks.items():
+            entries = values[name] = {}
+            for n in range(block["start"] + 1, block["end"]):
+                if _is_filler(feature[n]):
+                    continue
+                key, _, rest = feature[n].strip().partition(":")
+                entries[key.strip()] = _unquote(_strip_comment(rest))
+        for name in DECISION_ORDER:
+            for surface, value in sorted(values.get(name, {}).items()):
+                if surface not in known or surface == SERVER_TARGET:
+                    raise ValueError(f"feature {fid!r} {name} names {surface!r}, which is not a surface")
+                if name == "unsupported":
+                    if surface in applies:
+                        raise ValueError(f"feature {fid!r} is both in applies and unsupported for {surface!r}")
+                    if not value:
+                        raise ValueError(f"feature {fid!r} unsupported {surface!r} has no reason")
+                    if surface in parity and not _OWNER_DECISION_RE.search(value):
+                        raise ValueError(
+                            f"feature {fid!r} unsupported {surface!r} needs an owner decision: "
+                            f"{surface!r} is a full-parity surface, so the reason must carry (owner YYYY-MM-DD)")
+                    continue
+                if surface not in applies:
+                    raise ValueError(f"feature {fid!r} has {name} for {surface!r}, which is not in applies")
+                if name == "tickets" and not SHORT_TICKET_ID_RE.fullmatch(value):
+                    raise ValueError(f"feature {fid!r} ticket {value!r} for {surface!r} is not a ticket ID")
+                if name == "release" and not _RELEASE_RE.fullmatch(value):
+                    raise ValueError(f"feature {fid!r} release {value!r} for {surface!r} is not a version (want X.Y or X.Y.Z)")
+                if name == "distributions":
+                    if not (value.startswith("[") and value.endswith("]")):
+                        raise ValueError(f"feature {fid!r} distributions for {surface!r} must be a one-line flow list")
+                    channels = _flow_list(value)
+                    if not channels:
+                        raise ValueError(f"feature {fid!r} distributions for {surface!r} has no channels")
+                    if len(channels) != len(set(channels)):
+                        raise ValueError(f"feature {fid!r} distributions for {surface!r} has duplicate channel")
+                    unknown = [c for c in channels if c not in DISTRIBUTION_CHANNELS]
+                    if unknown:
+                        raise ValueError(f"feature {fid!r} distributions for {surface!r} names unknown channel {unknown[0]!r}")
+        if "distributions" in values:
+            for surface in applies_list:
+                if surface != SERVER_TARGET and not values["distributions"].get(surface):
+                    raise ValueError(f"feature {fid!r} distributions omits applicable surface {surface!r}")
 
 
 def record_tickets(registry_text, assignments, targets):

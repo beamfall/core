@@ -49,6 +49,7 @@ try:
         publish_registry,
         record_tickets,
         short_id,
+        validate_decisions,
     )
 except ModuleNotFoundError:  # Tests loaded by module name from the repository root.
     from script.feature_registry import (
@@ -61,6 +62,7 @@ except ModuleNotFoundError:  # Tests loaded by module name from the repository r
         publish_registry,
         record_tickets,
         short_id,
+        validate_decisions,
     )
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -314,8 +316,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     registry_text = REGISTRY.read_bytes().decode("utf-8")
-    targets = registry_targets(registry_text)
+    targets, full_parity, _ = parse_registry_meta(registry_text)
     record_tickets(registry_text, {}, targets)  # refuse unsupported layouts before any ticket or write
+    validate_decisions(registry_text, targets, full_parity)  # before side effects
     if args.gaps_file:
         gaps_text = pathlib.Path(args.gaps_file).read_text()
     else:

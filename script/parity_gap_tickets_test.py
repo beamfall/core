@@ -274,6 +274,52 @@ class CommentedLayoutTest(unittest.TestCase):
                 self.assertEqual(path.read_text(), text)
 
 
+class DecisionValidationTest(unittest.TestCase):
+    PARITY = REGISTRY.replace("targets: [server, web, tvos, ipad, windows]\n",
+                              "targets: [server, web, tvos, ipad, windows]\nfullParity: [ipad]\n")
+
+    def run_cli(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "features.yaml"
+            path.write_text(text)
+            gaps = path.with_name("gaps")
+            gaps.write_text("GAPS (1 planned):\n  web/ux (1): ab-loupe\n")
+            with mock.patch.object(pgt, "REGISTRY", path), mock.patch.object(
+                pgt, "ensure_ticket", return_value="CORE-1234"
+            ) as ensure:
+                try:
+                    pgt.main(["--gaps-file", str(gaps)])
+                    return None, ensure
+                except ValueError as err:
+                    return err, ensure
+
+    def test_commented_fake_owner_refused_before_side_effects(self):
+        fake = self.PARITY.replace("ipad: No keyboard.", "ipad: Later # (owner 2026-12-29)")
+        err, ensure = self.run_cli(fake)
+        self.assertIsNotNone(err)
+        self.assertIn("owner decision", str(err))
+        ensure.assert_not_called()
+
+    def test_quoted_owner_reason_is_valid(self):
+        ok = self.PARITY.replace("ipad: No keyboard.", 'ipad: "Later (owner 2026-12-29)" # note')
+        pgt.validate_decisions(ok, *pgt.parse_registry_meta(ok)[:2])
+        self.assertIsNone(self.run_cli(ok)[0])
+
+    def test_actual_registry_passes_in_memory(self):
+        text = (pathlib.Path(__file__).resolve().parents[1] / "testing" / "features.yaml").read_text()
+        targets, parity, ids = pgt.parse_registry_meta(text)
+        self.assertTrue(ids)
+        pgt.validate_decisions(text, targets, parity)
+
+    def test_duplicate_applies_and_missing_colon_rejected(self):
+        dup_applies = REGISTRY.replace("applies: [web, ipad, windows]", "applies: [web, web]")
+        with self.assertRaisesRegex(ValueError, "duplicate applies target"):
+            pgt.validate_decisions(dup_applies, *pgt.parse_registry_meta(dup_applies)[:2])
+        no_colon = REGISTRY.replace("      ipad: No keyboard.", "      ipad No keyboard.")
+        with self.assertRaisesRegex(ValueError, "unsupported entry"):
+            pgt.validate_decisions(no_colon, *pgt.parse_registry_meta(no_colon)[:2])
+
+
 class ValidateTest(unittest.TestCase):
     def run_main(self, gaps_text, registry=REGISTRY, extra=()):
         with tempfile.TemporaryDirectory() as directory:

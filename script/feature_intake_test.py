@@ -1160,6 +1160,21 @@ class YamlAndCliTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     fi.record_tickets(text, {}, fi.parse_registry_meta(text)[0])
 
+    def test_commented_fake_owner_refused_before_side_effects(self):
+        args = ["--id", "demo", "--area", "playback", "--summary", "Demo.", "--apply"]
+        fake = REGISTRY.replace("    status: planned\n", "    status: planned\n    unsupported:\n      macos: Later # (owner 2026-12-29)\n", 1)
+        self.reg.write_text(fake)
+        self.mock_sync.reset_mock()
+        tasks = FakeTasks()
+        code, _, err = self.run_cli(args, tasks=tasks)
+        self.assertEqual(code, 2)
+        self.assertIn("owner decision", err)
+        self.assertEqual((tasks.ensures, tasks.creates), ([], []))
+        self.mock_sync.assert_not_called()
+        self.assertEqual(self.reg.read_text(), fake)
+        ok = fake.replace("Later # (owner", '"Later (owner').replace("2026-12-29)", '2026-12-29)"', 1)
+        fi.validate_decisions(ok, *fi.parse_registry_meta(ok)[:2])
+
     def test_valid_ticket_value_formats_accepted(self):
         values = ("CORE-1", '"CORE-1"', "'CORE-1'", "CORE-1  # note", '"CORE-1" # note', '"CORE\\x2d1"', '"\\u0043ORE-1"')
         for value in values:

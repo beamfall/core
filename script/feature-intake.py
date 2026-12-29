@@ -39,6 +39,7 @@ try:
         publish_registry,
         record_tickets,
         short_id,
+        validate_decisions,
     )
 except ModuleNotFoundError:  # Tests loaded by module name from the repository root.
     from script.feature_registry import (
@@ -51,6 +52,7 @@ except ModuleNotFoundError:  # Tests loaded by module name from the repository r
         publish_registry,
         record_tickets,
         short_id,
+        validate_decisions,
     )
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -303,6 +305,7 @@ def build_plan(
 
     targets, full_parity, existing_ids = parse_registry_meta(registry_text)
     record_tickets(registry_text, {}, targets)  # refuse unsupported layouts before any ticket or write
+    validate_decisions(registry_text, targets, full_parity)  # featurecheck validateDecisions, before side effects
     known = set(targets)
     parity = set(full_parity)
 
