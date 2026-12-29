@@ -51,9 +51,10 @@ type BulkEditChange struct {
 // BulkOpBatch is the result of an applied bulk operation: the batch id (the
 // undo handle) and how many items it affected.
 type BulkOpBatch struct {
-	ID       string
-	Kind     string
-	Affected int
+	ID        string
+	Kind      string
+	Affected  int
+	EventSeqs map[int64]MediaID `json:"-"`
 }
 
 // bulkEditItemState is the per-item journal snapshot for a bulk edit. Edited
@@ -276,10 +277,11 @@ func (s *Store) bulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 	// events-writer statement per Media. A failed outbox append must not fail
 	// the edit — the values are already persisted; the worst case is a missed
 	// live push the next read reconciles.
-	if eventErr := s.appendMediaEventsLocked(ctx, MediaEventUpdated, editIDs, nil, now); eventErr != nil {
+	seqs, eventErr := s.appendMediaEventsWithSeqsLocked(ctx, MediaEventUpdated, editIDs, nil, now)
+	if eventErr != nil {
 		slog.Warn("media outbox events append failed", "kind", MediaEventUpdated, "count", len(editIDs), "error", eventErr)
 	}
-	return BulkOpBatch{ID: batchID, Kind: opKindBulkEdit, Affected: len(editIDs)}, nil
+	return BulkOpBatch{ID: batchID, Kind: opKindBulkEdit, Affected: len(editIDs), EventSeqs: seqs}, nil
 }
 
 // UndoBatch reverses an applied batch (ADR-0009 §6: one batch = one undo unit).

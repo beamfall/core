@@ -51,7 +51,10 @@ func (s *Service) HealthProfile(pluginID string) store.LibraryHealthProfile {
 			byClass[class][slot] = true
 		}
 	}
-	_, scored := s.scorers[pluginID]
+	if s.HasCustomMetadataProvider(pluginID) {
+		profile.Searchable = true
+	}
+	_, scored := s.resolveScorer(pluginID)
 	profile.AutoIdentify = profile.Searchable && scored && bundle.IdentificationPolicy != plugin.IdentificationPolicyQueue
 	profile.DefaultArtworkSlots = orderedSlots(all)
 	if len(byClass) > 0 {

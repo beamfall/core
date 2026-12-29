@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -647,6 +647,76 @@ func assertIntegrationWorkerQuarantined(t *testing.T, ctx context.Context, st *s
 	}
 }
 
+// Observe the real worker's catalog probe and let the first generation exit
+// before cancellation. A failed launch must never look like a successful run.
+type catalogProbe struct {
+	integrationhost.CatalogReader
+	result chan error
+}
+
+func (p catalogProbe) Libraries(ctx context.Context, filter store.LibraryFilter) ([]store.Library, error) {
+	libraries, err := p.CatalogReader.Libraries(ctx, filter)
+	select {
+	case p.result <- err:
+	default:
+	}
+	return libraries, err
+}
+
+func checkWorkerProbe(t *testing.T, m *integrationManager) {
+	t.Helper()
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("Integration Worker transport is unsupported on this platform")
+	}
+	if !m.hasManifest || m.manifestBinding == "" {
+		t.Fatal("worker is missing its verified manifest")
+	}
+	if err := integrationhost.SetGrantApprovalBinding(m.st.IntegrationArtifactRoot(), m.pluginID, integrationhost.PermReadCatalog, m.manifestBinding); err != nil {
+		t.Fatal(err)
+	}
+	probe := catalogProbe{m.deps.Catalog, make(chan error, 1)}
+	m.deps.Catalog = probe
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	maxAttempts := 1
+	if runtime.GOOS == "linux" {
+		maxAttempts = 3
+	}
+	attempts := 0
+	m.waitRestart = func(workerCtx context.Context, delay time.Duration) error {
+		attempts++
+		if len(probe.result) > 0 || attempts >= maxAttempts {
+			cancel()
+			return (&integrationManager{}).waitBeforeRestart(workerCtx, delay)
+		}
+		t.Logf("worker generation %d/%d exited before catalog probe; retrying", attempts, maxAttempts)
+		return workerCtx.Err()
+	}
+	done := make(chan error, 1)
+	go func() { done <- m.Run(ctx) }()
+	var runErr error
+	select {
+	case runErr = <-done:
+	case <-ctx.Done():
+		select {
+		case runErr = <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("manager Run did not stop after cancellation")
+		}
+	}
+	if !errors.Is(runErr, context.Canceled) || ctx.Err() != context.Canceled {
+		t.Fatalf("worker run ended before a clean restart cancellation: %v (%v)", runErr, ctx.Err())
+	}
+	select {
+	case err := <-probe.result:
+		if err != nil {
+			t.Fatalf("worker catalog probe: %v", err)
+		}
+	default:
+		t.Fatal("worker exited without a catalog probe")
+	}
+}
+
 // TestBuildIntegrationManagerVerifiesAndRuns proves the production launch path:
 // with an installed+enabled worker row, a hash-pinned Update Source, and a real
 // on-disk artifact, the manager verifies the artifact and supervises it
@@ -661,14 +731,10 @@ func TestBuildIntegrationManagerVerifiesAndRuns(t *testing.T) {
 	// Build a tiny worker binary that performs one Host API probe then exits — the
 	// same fixture the integrationhost supervisor test uses, built here for the app
 	// package's production-path test.
-	srcDir := filepath.Join("..", "integrationhost", "testdata", "fixtureworker")
 	pluginDir := t.TempDir()
 	bin := filepath.Join(pluginDir, pluginID)
-	build := exec.Command("go", "build", "-o", bin, "./fixtureworker") // #nosec G204 -- test builds its fixture worker with a fixed go build command into a test temp dir
-	build.Dir = filepath.Dir(srcDir)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build fixture worker: %v\n%s", err, out)
-	}
+	fixtureBinary.Copy(t, bin)
+	writeUpdateCandidateManifest(t, pluginDir, pluginID, "1.0.0", []string{integrationhost.PermReadCatalog})
 
 	// Install: worker row + hash-pinned Update Source + an approved read-catalog grant.
 	data, err := os.ReadFile(bin) // #nosec G304 -- path is a test fixture path built by the test, not external input
@@ -692,7 +758,7 @@ func TestBuildIntegrationManagerVerifiesAndRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m, err := buildIntegrationManagerFor(ctx, st, pluginID, secretFiles{dir: filepath.Join(pluginDir, "secrets")}, integrationLifecycle(st), slog.Default(), "")
+	m, err := buildIntegrationManagerFor(ctx, st, pluginID, secretFiles{dir: filepath.Join(pluginDir, "secrets")}, integrationLifecycle(st), slog.Default(), workerShim.Path(t))
 	if err != nil {
 		t.Fatalf("build manager (should verify + accept): %v", err)
 	}
@@ -700,21 +766,7 @@ func TestBuildIntegrationManagerVerifiesAndRuns(t *testing.T) {
 		t.Fatal("manager must be non-nil for an installed, verified worker")
 	}
 
-	// Run supervises the worker; it probes read-catalog then exits, and Run
-	// returns when ctx is canceled. We cancel shortly after to bound the test.
-	runCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	done := make(chan struct{})
-	go func() { _ = m.Run(runCtx); close(done) }()
-	// Give the worker time to launch + probe, then cancel so the bounded-restart
-	// loop exits cleanly.
-	time.Sleep(2 * time.Second)
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("manager Run did not stop after ctx cancel")
-	}
+	checkWorkerProbe(t, m)
 }
 
 // TestBuildIntegrationManagerRejectsTamperedArtifact proves a hash-pin mismatch
@@ -815,6 +867,15 @@ func TestBuildIntegrationManagerInstallsHardeningShim(t *testing.T) {
 	if m.shimPath != shimPath {
 		t.Fatalf("manager shim path = %q, want %q", m.shimPath, shimPath)
 	}
+	// A verified object alone must never authorize an unguarded launch.
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		m.shimPath = ""
+		runCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		if err := m.Run(runCtx); !errors.Is(err, integrationhost.ErrWorkerShimRequired) {
+			t.Fatalf("Run without hardening shim = %v, want ErrWorkerShimRequired", err)
+		}
+	}
 }
 
 // TestBuildIntegrationManagerVerifiesSigningKeyAndRuns proves a
@@ -827,14 +888,10 @@ func TestBuildIntegrationManagerVerifiesSigningKeyAndRuns(t *testing.T) {
 	const pluginID = "fixture"
 
 	// Build the same fixture worker the hash-pin run test uses.
-	srcDir := filepath.Join("..", "integrationhost", "testdata", "fixtureworker")
 	pluginDir := t.TempDir()
 	bin := filepath.Join(pluginDir, pluginID)
-	build := exec.Command("go", "build", "-o", bin, "./fixtureworker") // #nosec G204 -- test builds its fixture worker with a fixed go build command into a test temp dir
-	build.Dir = filepath.Dir(srcDir)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build fixture worker: %v\n%s", err, out)
-	}
+	fixtureBinary.Copy(t, bin)
+	writeUpdateCandidateManifest(t, pluginDir, pluginID, "1.0.0", []string{integrationhost.PermReadCatalog})
 	data, err := os.ReadFile(bin) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
@@ -864,7 +921,7 @@ func TestBuildIntegrationManagerVerifiesSigningKeyAndRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m, err := buildIntegrationManagerFor(ctx, st, pluginID, secretFiles{dir: filepath.Join(pluginDir, "secrets")}, integrationLifecycle(st), slog.Default(), "")
+	m, err := buildIntegrationManagerFor(ctx, st, pluginID, secretFiles{dir: filepath.Join(pluginDir, "secrets")}, integrationLifecycle(st), slog.Default(), workerShim.Path(t))
 	if err != nil {
 		t.Fatalf("build manager (signing-key should verify + accept): %v", err)
 	}
@@ -872,17 +929,7 @@ func TestBuildIntegrationManagerVerifiesSigningKeyAndRuns(t *testing.T) {
 		t.Fatal("manager must be non-nil for an installed, signature-verified worker")
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	done := make(chan struct{})
-	go func() { _ = m.Run(runCtx); close(done) }()
-	time.Sleep(2 * time.Second)
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("manager Run did not stop after ctx cancel")
-	}
+	checkWorkerProbe(t, m)
 }
 
 // TestBuildIntegrationManagerRejectsTamperedSignature proves a signing-key pin

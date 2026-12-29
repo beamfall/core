@@ -1496,3 +1496,26 @@ func TestSetConsoleConfigLANViewerAutoJoin(t *testing.T) {
 		t.Fatal("store LANViewerAutoJoin = false after graph write, want true")
 	}
 }
+
+func TestSetConsoleConfigLANViewerSetup(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newConsoleHandler(t, st)
+	openManagerAdminSession(t, st)
+	for _, start := range []bool{true, false} {
+		data, errs := post(t, handler, fmt.Sprintf(`{"query":"mutation S($on: Boolean!){ setConsoleConfig(lanViewerSetup:$on){ lanViewerSetupUntil lanViewerAutoJoin } }","variables":{"on":%t}}`, start), authorizeManager)
+		if len(errs) != 0 {
+			t.Fatal(errs)
+		}
+		var cfg ConsoleConfigInfo
+		mustUnmarshal(t, data["setConsoleConfig"], &cfg)
+		if cfg.LANViewerAutoJoin || (cfg.LANViewerSetupUntil != "") != start {
+			t.Fatal("unexpected local setup or permanent setting")
+		}
+		if start {
+			end, err := time.Parse(time.RFC3339Nano, cfg.LANViewerSetupUntil)
+			if err != nil || time.Until(end) < 59*time.Minute || time.Until(end) > time.Hour {
+				t.Fatalf("unexpected end %v", end)
+			}
+		}
+	}
+}

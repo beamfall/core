@@ -93,10 +93,6 @@ const boundFeatures: Record<string, string[]> = {
 };
 
 describe("web feature coverage marker ledger", () => {
-  it("keeps web feature markers on the current React test surface", () => {
-    expect(true).toBe(true);
-  });
-
   it("keeps bound feature markers in their behavior tests, not in this ledger", () => {
     const ledger = readFileSync(new URL(import.meta.url), "utf8");
     for (const [feature, files] of Object.entries(boundFeatures)) {

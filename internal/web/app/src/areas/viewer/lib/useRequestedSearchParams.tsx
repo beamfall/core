@@ -24,7 +24,7 @@ const Context = createContext<RequestedSearchParams | null>(null);
  * ones: otherwise a search typed, a filter picked or a view opened meanwhile is
  * overwritten by the older state (CORE-2568).
  */
-export function RequestedSearchParamsProvider({ children }: { children: ReactNode }) {
+export function useOptimisticSearchParams(): RequestedSearchParams {
   const [searchParams, setSearchParams] = useSearchParams();
   const [requestedParams, setRequested] = useOptimistic(searchParams);
   const requestParams = useCallback(
@@ -35,10 +35,14 @@ export function RequestedSearchParamsProvider({ children }: { children: ReactNod
       }),
     [setRequested, setSearchParams],
   );
-  const value = useMemo(
+  return useMemo(
     () => ({ searchParams, requestedParams, requestParams }),
     [searchParams, requestedParams, requestParams],
   );
+}
+
+export function RequestedSearchParamsProvider({ children }: { children: ReactNode }) {
+  const value = useOptimisticSearchParams();
   return <Context value={value}>{children}</Context>;
 }
 

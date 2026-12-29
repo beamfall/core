@@ -72,7 +72,7 @@ func firstNonEmptyRefusalReason(reason string) string {
 
 func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPreflight, error) {
 	dir := filepath.Dir(path)
-	if cached := s.directoryPreflights[dir]; cached != nil {
+	if cached, attempted := s.directoryPreflights[dir]; attempted {
 		return cached, nil
 	}
 	contextual, hasContext := s.parser.(ContextFilenameParser)
@@ -177,8 +177,20 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 			}
 		}
 	}
+	// The directory batch excludes images. Resolve them before the artwork
+	// skip check, and reuse the same result when importing accepted photos.
+	if decision.fromDirectory && decision.audioParts {
+		for _, candidate := range candidates {
+			if imageClassForPath(candidate) {
+				parsed, accepted, _ := s.parseFilenameOnly(candidate, decision.probes[candidate])
+				decision.parsed[candidate], decision.accepted[candidate] = parsed, accepted
+			}
+		}
+	}
 	if !decision.fromDirectory {
 		if !hasContext {
+			// Remember the declined batch, but leave per-file parsing enabled.
+			s.directoryPreflights[dir] = nil
 			return nil, nil
 		}
 		for _, candidate := range candidates {
@@ -283,19 +295,17 @@ func (s *scanWalkState) parseFilename(path string, probe ParseProbe) (ParsedMedi
 }
 
 func (s *scanWalkState) parseFilenameOnly(path string, probe ParseProbe) (ParsedMedia, bool, bool) {
+	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil {
+		if _, cached := decision.parsed[path]; cached || !decision.fromDirectory || !imageClassForPath(path) {
+			return decision.parsed[path], decision.accepted[path], false
+		}
+	}
 	legacy, legacyOK := s.parser.Parse(path, probe)
 	contextual, hasContext := s.parser.(ContextFilenameParser)
-	_, hasDirParser := s.parser.(DirectoryFilenameParser)
-	if !hasContext && !hasDirParser {
-		return legacy, legacyOK, false
-	}
-	parseContext := s.directoryContext(path)
-	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil {
-		return decision.parsed[path], decision.accepted[path], false
-	}
 	if !hasContext {
 		return legacy, legacyOK, false
 	}
+	parseContext := s.directoryContext(path)
 	parsed, parsedOK := contextual.ParseWithContext(path, probe, parseContext)
 	refused := parseContext.DirectoryMediaFileCount == DirectoryMediaFileCountMultiple && legacyOK && !parsedOK
 	if refused {

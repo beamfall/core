@@ -1,11 +1,13 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { Suspense, use } from "react";
+import { BrowserRouter, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
 import { notifyEngagementChanged } from "../actions/engagementSync";
+import { BROWSE_SEARCH_DEBOUNCE_MS } from "../components/LibraryBrowseToolbar";
 import { DEFAULT_BROWSE_STATE, fetchLibraryItems } from "../lib/libraryBrowse";
 import {
   cachedLibraryEntities,
@@ -153,6 +155,169 @@ afterEach(() => {
 // when the machine is oversubscribed (two vitest runs at once), so it gets its
 // own budget rather than a raised global timeout (CORE-2890).
 const SLOW_FLOW_TIMEOUT = 15_000;
+
+describe("Library search during navigation (CORE-4980)", () => {
+  const original = { url: window.location.href, state: window.history.state };
+  afterEach(() => {
+    vi.useRealTimers();
+    window.history.replaceState(original.state, "", original.url);
+  });
+
+  // The browser URL changes immediately, but the old toolbar stays interactive
+  // until the destination renders. Hold that render across the next keystroke.
+  async function slowView(start: string, previous?: string) {
+    if (previous) {
+      window.history.replaceState(null, "", previous);
+      window.history.pushState(null, "", start);
+    } else {
+      window.history.replaceState(null, "", start);
+    }
+    let slow = true;
+    let finish = () => {};
+    const ready = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const pending = vi.fn();
+    function Destination() {
+      const { pathname, search } = useLocation();
+      if (slow && pathname + search !== start) {
+        pending(pathname + search);
+        use(ready);
+      }
+      return <Where />;
+    }
+    render(
+      <I18nProvider>
+        <BrowserRouter>
+          <Suspense>
+            <Routes>
+              <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+            </Routes>
+            <Destination />
+          </Suspense>
+        </BrowserRouter>
+      </I18nProvider>,
+    );
+    await screen.findByRole("button", { name: "Records" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    return {
+      pending,
+      finish: () =>
+        act(async () => {
+          slow = false;
+          finish();
+          await ready;
+          await vi.advanceTimersByTimeAsync(0);
+        }),
+      pause: (ms = BROWSE_SEARCH_DEBOUNCE_MS) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        }),
+    };
+  }
+
+  it.each([
+    ["maker", "Records", "record"],
+    ["maker", "Library", "media"],
+    ["media", "Records", "record"],
+  ])("keeps typing and focus from %s to %s while the view changes", async (from, label, to) => {
+    const page = await slowView(`/n/tunes/all?watch=unwatched&view=${from}`);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: label }));
+    });
+    expect(page.pending).toHaveBeenCalledWith(`/n/tunes/all?watch=unwatched&view=${to}`);
+    const input = screen.getByRole<HTMLInputElement>("searchbox");
+    await act(async () => {
+      input.focus();
+      fireEvent.change(input, { target: { value: "blue moon" } });
+      input.setSelectionRange(2, 4, "backward");
+    });
+    await page.pause(100);
+    await page.finish();
+    expect(screen.getByTestId("where")).toHaveTextContent(`?watch=unwatched&view=${to}`);
+    expect(screen.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true");
+    const next = screen.getByRole<HTMLInputElement>("searchbox");
+    expect(next).toHaveValue("blue moon");
+    expect(next).toHaveFocus();
+    expect([next.selectionStart, next.selectionEnd, next.selectionDirection]).toEqual([
+      2,
+      4,
+      "backward",
+    ]);
+    expect(window.location.search).not.toContain("q=");
+    await page.pause(BROWSE_SEARCH_DEBOUNCE_MS - 100);
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      `?q=blue+moon&watch=unwatched&view=${to}`,
+    );
+    const read = to === "media" ? fetchLibraryItems : fetchLibraryEntities;
+    expect(vi.mocked(read).mock.calls.at(-1)?.[0].state?.query).toBe("blue moon");
+  });
+
+  it("keeps the requested view if typing pauses before it paints, without taking focus back", async () => {
+    const page = await slowView("/n/tunes/all?view=maker");
+    const records = screen.getByRole("button", { name: "Records" });
+    await act(async () => {
+      fireEvent.click(records);
+    });
+    const input = screen.getByRole("searchbox");
+    await act(async () => {
+      input.focus();
+      fireEvent.change(input, { target: { value: "sun" } });
+    });
+    await page.pause();
+    expect(page.pending).toHaveBeenCalledWith("/n/tunes/all?q=sun&view=record");
+    await act(async () => records.focus());
+    await page.finish();
+    expect(screen.getByTestId("where")).toHaveTextContent("?q=sun&view=record");
+    expect(screen.getByRole("searchbox")).toHaveValue("sun");
+    expect(screen.getByRole("searchbox")).not.toHaveFocus();
+  });
+
+  it.each([
+    { query: "earlier", blur: false },
+    { query: "", blur: false },
+    { query: "earlier", blur: true },
+  ])(
+    "lets Back win over the draft with destination $query and blur=$blur",
+    async ({ query, blur }) => {
+      const previous = `/n/tunes/all?view=record${query ? `&q=${query}` : ""}`;
+      const start = "/n/tunes/all?view=maker";
+      const page = await slowView(start, previous);
+      const input = screen.getByRole("searchbox");
+      input.focus();
+      fireEvent.change(input, { target: { value: "unfinished" } });
+      // A browser can blur the old input after popstate but before the
+      // destination renders. jsdom keeps it focused unless we do this.
+      const leave = vi.fn(() => {
+        const destination = window.location.pathname + window.location.search;
+        input.blur();
+        return destination;
+      });
+      if (blur) window.addEventListener("popstate", leave, { once: true });
+      await act(async () => {
+        window.history.back();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      if (blur) {
+        expect(leave).toHaveReturnedWith(previous);
+        expect(input).not.toHaveFocus();
+      }
+      expect(page.pending).toHaveBeenCalledWith(previous);
+      expect(input).toBeInTheDocument();
+      await page.pause();
+      await page.finish();
+      expect(window.location.pathname + window.location.search).toBe(previous);
+      expect(screen.getByTestId("where")).toHaveTextContent(previous);
+      expect(screen.getByRole("searchbox")).toHaveValue(query);
+      await act(async () => {
+        window.history.forward();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(screen.getByTestId("where")).toHaveTextContent(start);
+      expect(screen.getByRole("searchbox")).toHaveValue("");
+    },
+  );
+});
 
 describe("Library views (CORE-2362)", () => {
   it("uses the same Tracks fallback as linked Music when the index omits the label", async () => {

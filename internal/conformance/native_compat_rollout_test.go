@@ -10,6 +10,7 @@ import (
 	"github.com/beamfall/core/internal/capabilities"
 	"github.com/beamfall/core/internal/server"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 var nativeRolloutSurfaces = []capabilities.Surface{
@@ -97,7 +98,7 @@ type nativeRolloutResponse struct {
 
 func nativeRolloutWorld(t *testing.T) compatDurabilityWorld {
 	t.Helper()
-	world := bootCompatDurabilityServer(t, t.TempDir())
+	world := bootCompatDurabilityServer(t, storetest.MigratedDataDir(t))
 	world.srv.SetCompatPolicy(nativeRolloutPolicy(), "native-rollout-build", 0)
 	return world
 }
