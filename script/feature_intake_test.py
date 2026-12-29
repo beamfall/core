@@ -1104,6 +1104,16 @@ class YamlAndCliTest(unittest.TestCase):
                 ),
                 "more than one tickets block",
             ),
+            *(
+                (
+                    REGISTRY.replace(
+                        "    status: planned\n",
+                        f"    status: planned\n    {name}:\n      # comment only\n",
+                    ),
+                    f"empty {name} block",
+                )
+                for name in ("unsupported", "tickets", "release", "distributions")
+            ),
         )
         for text, want_err in cases:
             with self.subTest(want_err=want_err):

@@ -194,6 +194,9 @@ def _scan_feature(feature_lines):
                 raise ValueError(f"feature has more than one {name} block")
             blocks[name] = {"start": n, "end": n + 1, "entries": []}
             current = name
+    for name, block in blocks.items():
+        if block["end"] == block["start"] + 1:
+            raise ValueError(f"feature has an empty {name} block")
     return blocks
 
 
