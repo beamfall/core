@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -992,5 +993,221 @@ func TestRescanChangedPartKeepsStoredGroup(t *testing.T) {
 	}
 	if first, second, third := after["1.mp3"].PartOrdinal, after["2.mp3"].PartOrdinal, after["3.mp3"].PartOrdinal; first >= second || second >= third {
 		t.Errorf("part ordinals = %d, %d, %d, want walk order", first, second, third)
+	}
+}
+
+// splitPartsFixture seeds two stored Media in one folder, one titled by artist
+// X (parts 1-2) and one by artist Y (parts 3-4), and returns a rescan.
+func splitPartsFixture(t *testing.T) (st *store.Store, library store.Library, root string, prober *artistProber, scan func(ctx context.Context, identifier Identifier) (Result, error)) {
+	t.Helper()
+	ctx := context.Background()
+	root = t.TempDir()
+	prober = &artistProber{artists: map[string]string{}, probes: map[string]int{}}
+	for name, artist := range map[string]string{"1.mp3": "Udo Jürgens", "2.mp3": "Udo Jürgens", "3.mp3": "Anna Netrebko", "4.mp3": "Anna Netrebko"} {
+		writeScanFile(t, root, filepath.Join("album", name), []byte(name))
+		prober.artists[name] = artist
+	}
+	st = storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Albums", false, "test.albums", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan = func(ctx context.Context, identifier Identifier) (Result, error) {
+		clear(prober.probes)
+		return Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.albums": numberedAlbumParser{}}, nil, identifier, Request{LibraryID: library.ID, Root: root})
+	}
+	if _, err := scan(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	return st, library, root, prober, scan
+}
+
+func filesByName(t *testing.T, st *store.Store, library store.Library) map[string]store.MediaFile {
+	t.Helper()
+	all, err := st.MediaFilesForLibrary(context.Background(), library.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]store.MediaFile{}
+	for _, file := range all {
+		byName[filepath.Base(file.Path)] = file
+	}
+	return byName
+}
+
+// TestRescanChangedPartTakingAnotherStoredKeyKeepsBothGroups: a part changed on
+// disk and retagged with the title of another stored Media stays in the Media
+// its path belongs to; neither Media loses a part to the other.
+func TestRescanChangedPartTakingAnotherStoredKeyKeepsBothGroups(t *testing.T) {
+	ctx := context.Background()
+	st, library, root, prober, scan := splitPartsFixture(t)
+	before := filesByName(t, st, library)
+	if len(before) != 4 || before["1.mp3"].MediaID != before["2.mp3"].MediaID || before["3.mp3"].MediaID != before["4.mp3"].MediaID || before["1.mp3"].MediaID == before["3.mp3"].MediaID {
+		t.Fatalf("first scan files = %+v, want two Media of two parts", before)
+	}
+	writeScanFile(t, root, filepath.Join("album", "2.mp3"), []byte("2.mp3, changed on disk"))
+	prober.artists["2.mp3"] = "Anna Netrebko"
+	if _, err := scan(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if prober.probes["2.mp3"] == 0 {
+		t.Fatal("changed part was not probed; the fixture did not exercise the changed path")
+	}
+	after := filesByName(t, st, library)
+	for _, name := range []string{"1.mp3", "2.mp3", "3.mp3", "4.mp3"} {
+		file, ok := after[name]
+		if !ok || !file.MissingAt.IsZero() {
+			t.Errorf("%s = %+v (present %v), want a file that is not missing", name, file, ok)
+		} else if file.MediaID != before[name].MediaID {
+			t.Errorf("%s moved from %s to %s, want its stored Media", name, before[name].MediaID, file.MediaID)
+		}
+	}
+	if after["1.mp3"].PartOrdinal >= after["2.mp3"].PartOrdinal || after["3.mp3"].PartOrdinal >= after["4.mp3"].PartOrdinal {
+		t.Errorf("part ordinals = %d, %d, %d, %d, want walk order within each Media", after["1.mp3"].PartOrdinal, after["2.mp3"].PartOrdinal, after["3.mp3"].PartOrdinal, after["4.mp3"].PartOrdinal)
+	}
+}
+
+// TestRescanDeletedPartLeavesSiblingsInStoredGroup: deleting an interior part
+// drops only that path; the survivors stay in their Media in walk order.
+func TestRescanDeletedPartLeavesSiblingsInStoredGroup(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	prober := &artistProber{artists: map[string]string{}, probes: map[string]int{}}
+	for _, name := range []string{"1.mp3", "2.mp3", "3.mp3"} {
+		writeScanFile(t, root, filepath.Join("album", name), []byte(name))
+		prober.artists[name] = "Udo Jürgens"
+	}
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Albums", false, "test.albums", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func() {
+		t.Helper()
+		clear(prober.probes)
+		if _, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.albums": numberedAlbumParser{}}, nil, nil, Request{LibraryID: library.ID, Root: root}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan()
+	before := filesByName(t, st, library)
+	if len(before) != 3 || before["1.mp3"].MediaID != before["2.mp3"].MediaID || before["2.mp3"].MediaID != before["3.mp3"].MediaID {
+		t.Fatalf("first scan files = %+v, want three parts of one Media", before)
+	}
+	if err := os.Remove(filepath.Join(root, "album", "2.mp3")); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+	after := filesByName(t, st, library)
+	if file, ok := after["2.mp3"]; ok && file.MissingAt.IsZero() {
+		t.Errorf("deleted 2.mp3 = %+v, want missing or gone", file)
+	}
+	for _, name := range []string{"1.mp3", "3.mp3"} {
+		file, ok := after[name]
+		if !ok || !file.MissingAt.IsZero() || file.MediaID != before[name].MediaID {
+			t.Errorf("%s = %+v (present %v), want a present part of its stored Media %s", name, file, ok, before[name].MediaID)
+		}
+	}
+	if after["1.mp3"].PartOrdinal >= after["3.mp3"].PartOrdinal {
+		t.Errorf("part ordinals = %d, %d, want walk order", after["1.mp3"].PartOrdinal, after["3.mp3"].PartOrdinal)
+	}
+}
+
+// cancelAfterTitleIdentifier cancels the scan from inside the auto-identify
+// pass of the first item titled title, which runs after that item is imported.
+type cancelAfterTitleIdentifier struct {
+	title  string
+	cancel context.CancelFunc
+	calls  []string
+}
+
+func (c *cancelAfterTitleIdentifier) AutoIdentify(_ context.Context, _ store.MediaID, _, _ string, parsed ParsedMedia) error {
+	c.calls = append(c.calls, parsed.Title)
+	if parsed.Title == c.title && c.cancel != nil {
+		c.cancel()
+		c.cancel = nil
+	}
+	return nil
+}
+
+// TestScanResumesBetweenPartGroupsOfOneFlush: a scan cancelled after the first
+// item of a two-item flush resumes without losing the first item or counting it
+// twice, and ends where an uninterrupted scan ends.
+func TestScanResumesBetweenPartGroupsOfOneFlush(t *testing.T) {
+	run := func(t *testing.T, interrupt bool) (map[string]string, Result) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		root := t.TempDir()
+		prober := &artistProber{artists: map[string]string{}, probes: map[string]int{}}
+		for _, name := range []string{"1.mp3", "3.mp3"} {
+			writeScanFile(t, root, filepath.Join("album", name), []byte(name))
+			prober.artists[name] = "Udo J\uFFFDrgens"
+		}
+		st := storetest.Open(t)
+		library, err := st.CreateLibrary(ctx, "Albums", false, "test.albums", "profile-default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsers := map[string]FilenameParser{"test.albums": numberedAlbumParser{}}
+		req := Request{LibraryID: library.ID, Root: root}
+		if _, err := Scan(ctx, st, prober, nil, parsers, nil, nil, req); err != nil {
+			t.Fatal(err)
+		}
+		writeScanFile(t, root, filepath.Join("album", "2.mp3"), []byte("2.mp3"))
+		prober.artists["1.mp3"], prober.artists["3.mp3"] = "Udo Jürgens", "Udo Jürgens"
+		prober.artists["2.mp3"] = "Anna Netrebko"
+		started := time.Now().UTC()
+		identifier := &cancelAfterTitleIdentifier{title: "Udo Jürgens"}
+		checkpoint := jobCheckpoint{}
+		if interrupt {
+			identifier.cancel = cancel
+		}
+		result, err := scanFromCheckpoint(ctx, st, prober, nil, parsers, nil, identifier, nil, nil, fixedGovernor(1), nil, req, checkpoint, started, nil)
+		if interrupt {
+			if !errors.Is(err, context.Canceled) || result.interrupted == nil {
+				t.Fatalf("cancelled scan: err=%v interrupted=%v", err, result.interrupted)
+			}
+			if !slices.Equal(identifier.calls, []string{"Udo Jürgens"}) {
+				t.Fatalf("auto-identify calls before cancel = %v, want only the first item", identifier.calls)
+			}
+			mid, midErr := st.MediaFilesForLibrary(context.Background(), library.ID)
+			if midErr != nil {
+				t.Fatal(midErr)
+			}
+			for _, file := range mid {
+				if filepath.Base(file.Path) == "2.mp3" {
+					t.Fatalf("2.mp3 present before resume: %+v; the cancel did not fall between items", file)
+				}
+			}
+			result, err = scanFromCheckpoint(context.Background(), st, prober, nil, parsers, nil, identifier, nil, nil, fixedGovernor(1), nil, req, *result.interrupted, started, nil)
+		}
+		if err != nil {
+			t.Fatalf("interrupt=%v: final scan: %v (calls %v)", interrupt, err, identifier.calls)
+		}
+		media := map[string]string{}
+		groups := map[store.MediaID][]string{}
+		all, err := st.MediaFilesForLibrary(context.Background(), library.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range all {
+			if !file.MissingAt.IsZero() {
+				t.Errorf("%s is missing", file.Path)
+			}
+			groups[file.MediaID] = append(groups[file.MediaID], filepath.Base(file.Path))
+		}
+		for _, names := range groups {
+			slices.Sort(names)
+			media[strings.Join(names, "+")] = "group"
+		}
+		return media, result
+	}
+	control, controlResult := run(t, false)
+	resumed, resumedResult := run(t, true)
+	if !maps.Equal(control, resumed) {
+		t.Errorf("resumed groups = %v, want %v", resumed, control)
+	}
+	if resumedResult.FilesSeen != controlResult.FilesSeen || resumedResult.MediaImported != controlResult.MediaImported {
+		t.Errorf("resumed counters seen=%d imported=%d, want seen=%d imported=%d", resumedResult.FilesSeen, resumedResult.MediaImported, controlResult.FilesSeen, controlResult.MediaImported)
 	}
 }
