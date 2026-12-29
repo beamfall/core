@@ -1129,6 +1129,44 @@ class YamlAndCliTest(unittest.TestCase):
                 self.mock_sync.assert_not_called()
                 self.assertEqual(self.reg.read_text(), text)
 
+    def _decision_cases(self):
+        def with_block(block):
+            return REGISTRY.replace("    status: planned\n", "    status: planned\n" + block)
+        return (
+            (with_block("    tickets:\n      web: CORE-1\n      web: CORE-2\n"), "duplicate tickets surface"),
+            (with_block("    release:\n      web: 1.0\n      web: 1.1\n"), "duplicate release surface"),
+            (with_block("    unsupported:\n      web: no\n      web: nope\n"), "duplicate unsupported surface"),
+            (with_block("    tickets:\n      web: broken\n"), "not a ticket ID"),
+            (with_block("    tickets:\n      web: core-1\n"), "not a ticket ID"),
+            (with_block("    tickets:\n      web: \"CORE-1\\n\"\n"), "not a ticket ID"),
+            (with_block("    tickets:\n      web: # only comment\n"), "not a ticket ID"),
+            (with_block("    tickets:\n      web: 'CORE-1\n"), "not a ticket ID"),
+        )
+
+    def test_duplicate_surface_and_invalid_ticket_rejected_before_side_effects(self):
+        for text, want_err in self._decision_cases():
+            with self.subTest(text=text[-60:]):
+                self.reg.write_text(text)
+                self.mock_sync.reset_mock()
+                tasks = FakeTasks()
+                code, _, err = self.run_cli(
+                    ["--id", "demo", "--area", "playback", "--summary", "Demo.", "--apply"], tasks=tasks)
+                self.assertEqual(code, 2)
+                self.assertIn(want_err, err)
+                self.assertEqual(tasks.ensures, [])
+                self.assertEqual(tasks.creates, [])
+                self.mock_sync.assert_not_called()
+                self.assertEqual(self.reg.read_text(), text)
+                with self.assertRaises(ValueError):
+                    fi.record_tickets(text, {}, fi.parse_registry_meta(text)[0])
+
+    def test_valid_ticket_value_formats_accepted(self):
+        values = ("CORE-1", '"CORE-1"', "'CORE-1'", "CORE-1  # note", '"CORE-1" # note', '"CORE\\x2d1"', '"\\u0043ORE-1"')
+        for value in values:
+            with self.subTest(value=value):
+                text = REGISTRY.replace("    status: planned\n", f"    status: planned\n    tickets:\n      web: {value}\n")
+                self.assertEqual(fi.record_tickets(text, {}, fi.parse_registry_meta(text)[0]), text)
+
     def test_valid_commented_decision_block_retained_on_apply(self):
         commented_block = (
             "    # lead comment\n"

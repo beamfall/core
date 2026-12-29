@@ -166,6 +166,60 @@ def _is_filler(line):
     return not stripped or stripped.startswith("#")
 
 
+def _strip_comment(value):
+    """Port of featurecheck stripComment: drop a trailing ` #` comment outside quotes."""
+    value = value.strip(" \t\r\n")
+    quote = value[0] if value[:1] in ('"', "'") else ""
+    i = 1 if quote else 0
+    while i < len(value):
+        ch = value[i]
+        if quote:
+            if quote == '"' and ch == "\\":
+                i += 1
+            elif quote == "'" and ch == "'" and value[i + 1:i + 2] == "'":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch == "#" and (i == 0 or value[i - 1] in " \t"):
+            return value[:i].strip(" \t\r\n")
+        i += 1
+    return value
+
+
+_GO_SIMPLE_ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", "\\": "\\", '"': '"'}
+_GO_ESCAPE_RE = re.compile(r'\\(?:([abfnrtv\\"])|x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|([0-7]{3}))')
+
+
+def _unquote(value):
+    """Port of featurecheck unquote; an undecodable double-quoted string keeps its inner text."""
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        inner = value[1:-1]
+        out, pos = [], 0
+        while pos < len(inner):
+            ch = inner[pos]
+            if ch in '"\n':
+                return inner
+            if ch != "\\":
+                out.append(ch)
+                pos += 1
+                continue
+            match = _GO_ESCAPE_RE.match(inner, pos)
+            if not match:
+                return inner
+            if match[1]:
+                out.append(_GO_SIMPLE_ESCAPES[match[1]])
+            else:
+                code = int(match[2] or match[3] or match[4] or match[5], 8 if match[5] else 16)
+                if code > 0x10FFFF or (match[5] and code > 255) or 0xD800 <= code < 0xE000:
+                    return inner
+                out.append(chr(code))
+            pos = match.end()
+        return "".join(out)
+    return value
+
+
 def _scan_feature(feature_lines):
     """Locate decision blocks in one feature (featurecheck's blockStart rules); refuse other forms."""
     blocks, current = {}, None
@@ -182,7 +236,20 @@ def _scan_feature(feature_lines):
                 entry = _TICKET_ENTRY.fullmatch(line)
                 if not entry:
                     raise ValueError(f"unsupported tickets entry (want `surface: ticket`): {line!r}")
-                blocks[current]["entries"].append((n, entry[1]))
+                key = entry[1]
+                value = _unquote(_strip_comment(line.partition(":")[2]))
+                if not SHORT_TICKET_ID_RE.fullmatch(value):
+                    raise ValueError(f"ticket {value!r} for {key!r} is not a ticket ID (want PREFIX-NUMBER): {line!r}")
+            else:
+                key, sep, _ = line.strip().partition(":")
+                key = key.strip()
+                if not sep:
+                    continue
+            if key in blocks[current]["keys"]:
+                raise ValueError(f"feature has duplicate {current} surface {key!r}")
+            blocks[current]["keys"].add(key)
+            if current == "tickets":
+                blocks[current]["entries"].append((n, key))
             continue
         current = None
         header = _BLOCK_HEADER.fullmatch(line)
@@ -192,7 +259,7 @@ def _scan_feature(feature_lines):
                 raise ValueError(f"{name} must be a block of `surface: value` lines: {line!r}")
             if name in blocks:
                 raise ValueError(f"feature has more than one {name} block")
-            blocks[name] = {"start": n, "end": n + 1, "entries": []}
+            blocks[name] = {"start": n, "end": n + 1, "entries": [], "keys": set()}
             current = name
     for name, block in blocks.items():
         if block["end"] == block["start"] + 1:
