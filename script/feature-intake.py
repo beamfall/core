@@ -762,6 +762,17 @@ class Tasks:
         return self.run(args)
 
 
+SCOPE_LINE_RE = re.compile(
+    r"\A(?:Ledger key:|Summary:|(?:Server implementation|.+ \(`[^`]+`\)) ticket for feature `)"
+)
+
+
+def scope_lines(body):
+    """Return the generated intake-owned scope lines, ignoring other body text."""
+    lines = body.splitlines() if isinstance(body, str) else []
+    return sorted(line for line in lines if SCOPE_LINE_RE.match(line))
+
+
 def ensure_one_ticket(tasks, key, payload, log):
     """Check the stored surface links after lookup, native ensure or fallback create."""
     result = _resolve_ticket(tasks, key, payload, log)
@@ -786,6 +797,16 @@ def ensure_one_ticket(tasks, key, payload, log):
         or release_markers(record.get("body")) != release_markers(payload.get("body"))
     ):
         log(f"HOLD {key}: persisted title, milestone or target release conflicts with this retry")
+        return None
+    # Human notes, extra labels and extra dependencies are not intake-owned.
+    if scope_lines(record.get("body")) != scope_lines(payload.get("body")):
+        log(f"HOLD {key}: persisted area, summary, ADR or target scope conflicts with this retry")
+        return None
+    stored_labels, wanted_labels = record.get("labels"), payload.get("labels") or []
+    if "labels" in record and (
+        not isinstance(stored_labels, list) or not set(wanted_labels) <= set(stored_labels)
+    ):
+        log(f"HOLD {key}: persisted labels lack this retry's area or target")
         return None
     if target == SERVER_TARGET:
         return result

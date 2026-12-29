@@ -584,6 +584,60 @@ class YamlAndCliTest(unittest.TestCase):
                             self.mock_sync.assert_not_called()
                             self.assertEqual(tasks.release_adds, [])
 
+    def test_interrupted_retry_verifies_intake_owned_scope(self):
+        def argv(area="playback", summary="A", *extra):
+            return ["--id", "demo", "--area", area, "--summary", summary, "--apply", "--json",
+                    "--release", "1.0", "--add-to-release", *extra]
+
+        def interrupted(native):
+            self.reg.write_text(REGISTRY)
+            self.mock_sync.reset_mock()
+            tasks = FakeTasks(supports_ensure=native)
+            with mock.patch.object(fi, "publish_entry", side_effect=InterruptedError):
+                with self.assertRaises(InterruptedError):
+                    self.run_cli(argv(), tasks)
+            tasks.release_adds.clear()
+            return tasks
+
+        changes = {
+            "area": argv("browse", "A"),
+            "summary": argv("playback", "B"),
+            "area and summary": argv("browse", "B"),
+            "adr": argv("playback", "A", "--adr", "0001"),
+        }
+        for native in (True, False):
+            for name, retry in changes.items():
+                with self.subTest(native=native, change=name):
+                    tasks = interrupted(native)
+                    code, out, err = self.run_cli(retry, tasks)
+                    self.assertEqual(code, 1, err)
+                    self.assertTrue(json.loads(out)["held"])
+                    self.assertEqual(self.reg.read_text(), REGISTRY)
+                    self.mock_sync.assert_not_called()
+                    self.assertEqual(tasks.release_adds, [])
+
+            with self.subTest(native=native, change="unrelated notes, labels, dependencies"):
+                tasks = interrupted(native)
+                for tid, record in tasks.records.items():
+                    record["body"] += "\nHuman note: Summary mentions A elsewhere."
+                    record["labels"] = [*record["labels"], "human-label"]
+                    record["dependencies"] = [
+                        *record["dependencies"],
+                        {"gateId": None, "obligation": "COMPLETED", "ticketId": "ticket:core:main:CORE-1"},
+                    ]
+                code, out, err = self.run_cli(argv(), tasks)
+                self.assertEqual(code, 0, err)
+                self.assertIn("  - id: demo\n", self.reg.read_text())
+                self.mock_sync.assert_called_once()
+
+            with self.subTest(native=native, change="missing scope line"):
+                tasks = interrupted(native)
+                for record in tasks.records.values():
+                    record["body"] = record["body"].replace("Summary: A", "Summary:")
+                code, out, err = self.run_cli(argv(), tasks)
+                self.assertEqual(code, 1, err)
+                self.assertEqual(self.reg.read_text(), REGISTRY)
+
     def test_duplicate_override_requires_consistent_intake_marker(self):
         tasks = fi.Tasks(self.tmp.name)
         key = "feature:demo:server"
