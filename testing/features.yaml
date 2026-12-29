@@ -5659,7 +5659,7 @@ features:
       windows: CORE-4759
   - id: ios-update-guidance
     area: apple-mobile
-    summary: Show when this version is out of date and open Apple’s update instructions.
+    summary: Identify an outdated app version and provide a link to Apple’s update instructions.
     adr: ["0063"]
     applies: [iphone, ipad]
     status: planned
