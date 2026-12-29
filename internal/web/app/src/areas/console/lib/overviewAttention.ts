@@ -1,4 +1,4 @@
-import type { LibraryHealthInfo } from "@/lib/graphql/types";
+import type { JobInfo, LibraryHealthInfo } from "@/lib/graphql/types";
 import type { StringKey } from "@/strings";
 
 // Overview "Needs attention" from Library health (CORE-2310): the owner sees
@@ -34,6 +34,14 @@ export function healthAttention(libraries: LibraryHealthInfo[] | null): HealthAt
 export function unmatchedTotal(libraries: LibraryHealthInfo[] | null): number | null {
   if (!libraries) return null;
   return libraries.reduce((sum, library) => sum + (library.counts?.unmatched ?? 0), 0);
+}
+
+/** Localized explanations for stable job errors shown on the Overview. */
+export function jobAttentionSummary(job: JobInfo): StringKey | undefined {
+  if (job.kind === "scan" && job.error?.startsWith("required image derivatives incomplete"))
+    return "consoleAttentionImagePreview";
+  if (job.kind === "live-guide-refresh" && job.error?.trim() === "liveguide: provider-unavailable")
+    return "consoleAttentionGuideProvider";
 }
 
 /** The Libraries page link that opens a Library's folders (CORE-2309). */

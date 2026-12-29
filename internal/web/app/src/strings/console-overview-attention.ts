@@ -1,6 +1,9 @@
 // Overview "Needs attention" and first-value step (CORE-2310, CORE-2309).
 export const consoleOverviewAttentionStrings = {
   en: {
+    consoleAttentionImagePreview: "The scan could not create a required image preview.",
+    consoleAttentionGuideProvider: "Beamfall could not access the guide provider.",
+    consoleAttentionDetails: "Technical details",
     consoleAttentionHealthCount: "{label}: {count, plural, one {# item} other {# items}}",
     consoleAttentionReview: "Review",
     consoleAttentionJobFailed: "{job} failed",
@@ -12,6 +15,9 @@ export const consoleOverviewAttentionStrings = {
     consoleOverviewStatus: "Status",
   },
   fr: {
+    consoleAttentionImagePreview: "L’analyse n’a pas pu créer un aperçu d’image requis.",
+    consoleAttentionGuideProvider: "Beamfall n’a pas pu accéder au fournisseur du guide.",
+    consoleAttentionDetails: "Détails techniques",
     consoleAttentionHealthCount: "{label} : {count, plural, one {# élément} other {# éléments}}",
     consoleAttentionReview: "Vérifier",
     consoleAttentionJobFailed: "Échec : {job}",
@@ -24,6 +30,9 @@ export const consoleOverviewAttentionStrings = {
     consoleOverviewStatus: "État",
   },
   de: {
+    consoleAttentionImagePreview: "Der Scan konnte eine benötigte Bildvorschau nicht erstellen.",
+    consoleAttentionGuideProvider: "Beamfall konnte nicht auf den Programmanbieter zugreifen.",
+    consoleAttentionDetails: "Technische Details",
     consoleAttentionHealthCount: "{label}: {count, plural, one {# Eintrag} other {# Einträge}}",
     consoleAttentionReview: "Prüfen",
     consoleAttentionJobFailed: "{job} fehlgeschlagen",
@@ -35,6 +44,9 @@ export const consoleOverviewAttentionStrings = {
     consoleOverviewStatus: "Status",
   },
   es: {
+    consoleAttentionImagePreview: "El análisis no pudo crear una vista previa de imagen necesaria.",
+    consoleAttentionGuideProvider: "Beamfall no pudo acceder al proveedor de la guía.",
+    consoleAttentionDetails: "Detalles técnicos",
     consoleAttentionHealthCount: "{label}: {count, plural, one {# elemento} other {# elementos}}",
     consoleAttentionReview: "Revisar",
     consoleAttentionJobFailed: "Error: {job}",
@@ -47,6 +59,10 @@ export const consoleOverviewAttentionStrings = {
     consoleOverviewStatus: "Estado",
   },
   pt: {
+    consoleAttentionImagePreview:
+      "A verificação não conseguiu criar uma pré-visualização de imagem necessária.",
+    consoleAttentionGuideProvider: "O Beamfall não conseguiu aceder ao fornecedor do guia.",
+    consoleAttentionDetails: "Detalhes técnicos",
     consoleAttentionHealthCount: "{label}: {count, plural, one {# item} other {# itens}}",
     consoleAttentionReview: "Revisar",
     consoleAttentionJobFailed: "Falha: {job}",

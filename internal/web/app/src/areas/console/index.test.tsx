@@ -578,6 +578,46 @@ describe("Console IA conformance", () => {
     vi.mocked(fetchLibraryHealth).mockResolvedValue([]);
   });
 
+  it("summarizes recognized failures and retains redacted diagnostics outside recovery links", async () => {
+    vi.mocked(fetchConsoleJobs).mockResolvedValueOnce([
+      {
+        id: "image-scan",
+        kind: "scan",
+        status: "failed",
+        error: "required image derivatives incomplete: decoder rejected a file (Bearer secret123)",
+        finishedAt: "2026-11-17T10:00:00Z",
+        progress: { current: 0, total: 0, unit: "files" },
+        target: { libraryID: "training", libraryTitle: "Training", root: "/mnt/training" },
+      },
+      {
+        id: "guide-refresh",
+        kind: "live-guide-refresh",
+        status: "failed",
+        error: "liveguide: provider-unavailable",
+        finishedAt: "2026-11-17T10:00:00Z",
+        progress: { current: 0, total: 0, unit: "" },
+        target: { libraryID: "live", libraryTitle: "Live TV" },
+      },
+    ] as never);
+
+    renderConsole("/console");
+
+    const scan = await screen.findByRole("link", { name: /Scan failed/ });
+    expect(scan).toHaveAttribute("href", "/console/libraries#folders-training");
+    expect(scan).toHaveTextContent("The scan could not create a required image preview.");
+    expect(scan).not.toHaveTextContent("decoder rejected");
+    const guide = screen.getByRole("link", { name: /Live guide refresh failed/ });
+    expect(guide).toHaveAttribute("href", "/console/operations");
+    expect(guide).toHaveTextContent("Beamfall could not access the guide provider.");
+    const diagnostics = screen
+      .getAllByText("Technical details")
+      .map((label) => label.closest("details"));
+    expect(diagnostics).toHaveLength(2);
+    expect(diagnostics[0]).not.toHaveAttribute("open");
+    expect(diagnostics[0]).toHaveTextContent("decoder rejected a file ([REDACTED]");
+    expect(diagnostics[0]).not.toHaveTextContent("secret123");
+  });
+
   it("puts the first-value checklist above Server resources while a step is open", async () => {
     renderConsole("/console");
 

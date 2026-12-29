@@ -57,7 +57,7 @@ import { enrollPathFor, enrollReturnPath } from "../enroll/returnTo";
 import { AdminGate } from "./AdminGate";
 import { AdminSessionBadge, type AdminSessionState } from "./AdminSessionBadge";
 import { fetchConsoleJobs, redactJobLogPayload, unresolvedFailedJobs } from "./lib/jobQueue";
-import { healthAttention, libraryFoldersLink } from "./lib/overviewAttention";
+import { healthAttention, jobAttentionSummary, libraryFoldersLink } from "./lib/overviewAttention";
 import { PairingRequestsProvider } from "./lib/pairingRequests";
 import { OwnerTasks } from "./OwnerTasks";
 import { PairingPrompt } from "./PairingPrompt";
@@ -357,33 +357,49 @@ function Overview() {
                 <StatusChip tone="red">{t(ROOT_PROBLEM_LABEL[problem.reason])}</StatusChip>
               </Link>
             ))}
-            {failedJobs.map((job) => (
-              <Link
-                className="console-triage-row"
-                key={job.id}
-                // A failed job on a Library folder is fixed at that folder (CORE-2309).
-                to={
-                  job.target?.libraryID && job.target.root
-                    ? libraryFoldersLink(job.target.libraryID)
-                    : "/console/operations"
-                }
-              >
-                <span className="min-w-0 break-words">
-                  {t("consoleAttentionJobFailed", { job: jobKindLabel(job.kind, t) })}
-                  {jobTargetDetail(job) && (
-                    <span className="block text-xs text-muted-foreground break-all">
-                      {jobTargetDetail(job)}
+            {failedJobs.map((job) => {
+              const error = job.error ? redactJobLogPayload(job.error) : "";
+              const summary = jobAttentionSummary(job);
+              const showDetails =
+                !!error && (!!summary || error.length > 200 || error.includes("\n"));
+              const description = summary ? t(summary) : showDetails ? "" : error;
+              const target = jobTargetDetail(job);
+              const title = t("consoleAttentionJobFailed", { job: jobKindLabel(job.kind, t) });
+              return (
+                <div className="console-triage-item" key={job.id}>
+                  <Link
+                    className="console-triage-row"
+                    // A failed job on a Library folder is fixed at that folder (CORE-2309).
+                    to={
+                      job.target?.libraryID && job.target.root
+                        ? libraryFoldersLink(job.target.libraryID)
+                        : "/console/operations"
+                    }
+                  >
+                    <span className="min-w-0 break-words">
+                      {title}
+                      {target && (
+                        <span className="block break-all text-xs text-muted-foreground">
+                          {target}
+                        </span>
+                      )}
+                      {description && (
+                        <span className="block text-xs text-muted-foreground">{description}</span>
+                      )}
                     </span>
+                    <StatusChip tone="red">{t("jobStatusFailed")}</StatusChip>
+                  </Link>
+                  {showDetails && (
+                    <details className="px-4 pb-3 text-xs text-muted-foreground">
+                      <summary className="w-fit cursor-pointer">
+                        {t("consoleAttentionDetails")}
+                      </summary>
+                      <p className="mt-2 whitespace-pre-wrap break-words">{error}</p>
+                    </details>
                   )}
-                  {job.error && (
-                    <span className="block text-xs text-[var(--state-danger)] break-words">
-                      {redactJobLogPayload(job.error)}
-                    </span>
-                  )}
-                </span>
-                <StatusChip tone="red">{t("jobStatusFailed")}</StatusChip>
-              </Link>
-            ))}
+                </div>
+              );
+            })}
             {healthRows.map((row) => (
               <Link className="console-triage-row" key={row.dimension} to={row.to}>
                 <span>

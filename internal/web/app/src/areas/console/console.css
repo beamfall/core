@@ -350,12 +350,8 @@ a.console-task:hover .console-task-icon {
   text-decoration: none;
 }
 
-.console-triage-row {
+.console-card > :is(.console-triage-row, .console-triage-item):not(:last-child) {
   border-bottom: 1px solid var(--border-hairline);
-}
-
-.console-triage-row:last-child {
-  border-bottom: 0;
 }
 
 .console-triage-row:hover {
