@@ -876,12 +876,12 @@ func TestStandaloneNoSiblingsNoFingerprint(t *testing.T) {
 
 type failingPriorAudio struct {
 	*fakeDetector
-	current  string
-	failures int
+	unavailable map[string]bool
+	failures    int
 }
 
 func (d *failingPriorAudio) AudioFingerprint(ctx context.Context, path string, count int) ([]float64, error) {
-	if path == d.current {
+	if !d.unavailable[path] {
 		return d.fakeDetector.AudioFingerprint(ctx, path, count)
 	}
 	d.failures++
@@ -939,13 +939,15 @@ func TestReverseFingerprintEmitsRecapFromScatteredPriorMatches(t *testing.T) {
 	if len(markers) != 1 || markers[0].Method != MethodReverseFingerprint {
 		t.Fatalf("reverse-fingerprint rerun was not idempotent: %+v", markers)
 	}
-	fault := &failingPriorAudio{fakeDetector: det, current: currentPath}
-	svc.detector = fault
-	if err := svc.DetectForMedia(context.Background(), current.ID); err == nil || fault.failures != 2 {
-		t.Fatalf("prior reads: failures=%d err=%v", fault.failures, err)
-	}
-	if kept, ok := segmentOfKind(markersOf(t, st, current.ID), "recap"); !ok || kept.ID != markers[0].ID {
-		t.Fatal("lost prior recap when all prior audio reads failed")
+	for _, unavailable := range []map[string]bool{{firstPath: true}, {firstPath: true, secondPath: true}} {
+		fault := &failingPriorAudio{fakeDetector: det, unavailable: unavailable}
+		svc.detector = fault
+		if err := svc.DetectForMedia(context.Background(), current.ID); err == nil || fault.failures != len(unavailable) {
+			t.Fatalf("prior reads: failures=%d err=%v", fault.failures, err)
+		}
+		if kept, ok := segmentOfKind(markersOf(t, st, current.ID), "recap"); !ok || kept.ID != markers[0].ID {
+			t.Fatal("lost prior recap with insufficient audio evidence")
+		}
 	}
 	svc.detector = det
 	det.chaptersByPath[currentPath] = []ffmpeg.Chapter{{StartSeconds: 0, EndSeconds: 18, Title: "Recap"}}

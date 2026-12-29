@@ -649,7 +649,7 @@ func (s *Service) openingSignatures(ctx context.Context, spectral spectralFinger
 }
 
 func (s *Service) reverseFingerprint(ctx context.Context, spectral spectralFingerprinter, opening openingSignature, prior []store.MediaID, cue recapCue) (segment, bool, error) {
-	var compared bool
+	var compared int
 	var matches []reverseMatch
 	minMatchWindows := reverseMatchMinWindows
 	if cue.found {
@@ -671,22 +671,23 @@ func (s *Service) reverseFingerprint(ctx context.Context, spectral spectralFinge
 		}
 		candidates, spans := backwardRMSCandidates(opening.loudness, full, siblingID, minMatchWindows)
 		if len(spans) == 0 {
-			compared = true
+			compared++
 			continue
 		}
 		frames, ok := readSpectralCandidateSpans(ctx, spectral, file.Path, windowCount, spans)
 		if !ok {
 			continue
 		}
-		compared = true
+		compared++
 		matches = append(matches, confirmedReverseMatches(opening.frames, frames, candidates)...)
 	}
 	if err := ctx.Err(); err != nil {
 		return segment{}, false, err
 	}
 	// No candidates is a valid comparison. Unavailable inputs are not.
-	if !compared {
-		return segment{}, false, errors.New("no readable prior comparisons")
+	// PriorOrderedSiblingMedia deduplicates IDs. A recap requires two sources.
+	if compared < 2 {
+		return segment{}, false, errors.New("insufficient readable prior comparisons")
 	}
 	recap, found := recapFromMatches(matches, len(opening.loudness), cue)
 	return recap, found, nil
