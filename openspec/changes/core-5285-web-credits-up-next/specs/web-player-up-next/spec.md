@@ -37,6 +37,13 @@ The Web player SHALL count down only when the resolved profile autoplay policy a
 - **THEN** playback seeks to the exact range end
 - **AND** the credits countdown no longer advances from the skipped range
 
+#### Scenario: Authored credits include both ending studio bumpers through media end
+
+- **WHEN** one authored credits range contains both ending studio bumpers and ends exactly at media end
+- **THEN** Skip Credits seeks to that authored end
+- **AND** a dismissed Up Next stays dismissed at media end
+- **AND** if the countdown remains active, timer expiry and media end start the successor at most once
+
 #### Scenario: Playback finishes while the card is active
 
 - **WHEN** playback reaches media end during the countdown or just after the viewer selects Play now
