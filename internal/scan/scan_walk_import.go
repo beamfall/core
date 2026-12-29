@@ -355,6 +355,14 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		}
 		parseProbe = cached
 	}
+	// Damaged stored text is settled only by a read that saw a stream or a tag.
+	// A duration-only probe has neither, so the title parsed from it is the
+	// filename fallback: accepting it would replace the stored title and record
+	// the reread, hiding the file from the later repair. Direct worker probes
+	// and deferred sibling probes take the same check.
+	if task.damagedText && authoritative && imported.Class != store.MediaClassImage && !parseProbeHasRepairEvidence(parseProbe) {
+		authoritative = false
+	}
 	if task.damagedText && authoritative {
 		if s.rereadTextPaths == nil {
 			s.rereadTextPaths = map[string]struct{}{}

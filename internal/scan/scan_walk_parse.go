@@ -728,6 +728,12 @@ func (s *scanWalkState) refreshParserFields(mediaID store.MediaID, refresh store
 	return s.st.RefreshParserMediaFields(s.ctx, mediaID, refresh)
 }
 
+// parseProbeHasRepairEvidence reports whether a probe saw a stream or a tag,
+// the evidence a repair of damaged stored text needs. A duration alone is not.
+func parseProbeHasRepairEvidence(probe ParseProbe) bool {
+	return probe.HasVideo || probe.HasAudio || len(probe.Tags) > 0
+}
+
 func parseProbeEmpty(probe ParseProbe) bool {
 	return !probe.HasVideo && !probe.HasAudio && probe.DurationSeconds == 0 && len(probe.Tags) == 0
 }

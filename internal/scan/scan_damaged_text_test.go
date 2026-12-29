@@ -696,3 +696,61 @@ func TestRescanDamagedDirectoryProbesOnce(t *testing.T) {
 		})
 	}
 }
+
+// TestRescanDurationOnlyProbeKeepsDamagedTitle: a probe that found a duration
+// but no stream and no tag neither replaces the stored title nor settles the
+// damaged text, so a later read with real tags still repairs it. The direct
+// worker and the deferred sibling probes behave the same.
+func TestRescanDurationOnlyProbeKeepsDamagedTitle(t *testing.T) {
+	const bad, good = "J\uFFFDrgens", "Jürgens"
+	tagged := func(title string) ffmpeg.Probe {
+		return ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 60, Tags: map[string]string{"artist": title}}
+	}
+	for _, tc := range []struct {
+		name   string
+		parser FilenameParser
+		files  []string
+	}{
+		{"direct", contextualArtistParser{}, []string{"1.mp3"}},
+		{"context", contextualArtistParser{}, []string{"1.mp3", "2.mp3"}},
+		{"directory", directoryArtistParser{}, []string{"1.mp3", "2.mp3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			for _, name := range tc.files {
+				writeScanFile(t, root, name, []byte(name))
+			}
+			prober := &settableProber{}
+			st := storetest.Open(t)
+			library, err := st.CreateLibrary(ctx, "Songs", false, "test.directoryartist", "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range []struct {
+				name  string
+				probe ffmpeg.Probe
+				title string
+			}{
+				{"damaged", tagged(bad), bad},
+				{"duration only", ffmpeg.Probe{DurationSeconds: 60}, bad},
+				{"repaired", tagged(good), good},
+			} {
+				prober.value = step.probe
+				result, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.directoryartist": tc.parser}, nil, nil, Request{LibraryID: library.ID, Root: root})
+				if err != nil || len(result.Files) != len(tc.files) {
+					t.Fatalf("%s scan = %+v, err = %v", step.name, result, err)
+				}
+				for _, file := range result.Files {
+					media, err := st.Media(ctx, file.MediaID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if media.Title != step.title {
+						t.Errorf("%s: title = %q, want %q", step.name, media.Title, step.title)
+					}
+				}
+			}
+		})
+	}
+}
