@@ -1387,6 +1387,52 @@ func TestNextUpCrossesIntoTheNextOrderedSibling(t *testing.T) {
 	}
 }
 
+func TestNextUpVideoFollowsResumableEpisode(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{AllLibraries: true}
+	profile := ProfileID("profile-default")
+	first := nextUpFixture(t, st, "entity-part-1", "p1-")
+	second := nextUpFixture(t, st, "entity-part-2", "p2-")
+	if err := st.UpsertEntity(ctx, widgetEntity("entity-whole", "library-local")); err != nil {
+		t.Fatal(err)
+	}
+	for i, part := range []EntityID{"entity-part-1", "entity-part-2"} {
+		order := i + 1
+		if err := st.UpsertEntityRelation(ctx, EntityRelation{
+			FromEntityID: part, Name: "part-of", ToEntityID: "entity-whole", SortOrder: &order,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	assertSource := func(kind, value string, want MediaID) {
+		t.Helper()
+		items, err := st.SourceItems(ctx, filter, SourceQuery{Kind: kind, ProfileID: profile, Value: value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 1 || items[0].ID != want {
+			t.Fatalf("%s (%s) = %#v, want %q", kind, value, items, want)
+		}
+	}
+
+	// An earlier unwatched child must not take precedence over a successor.
+	mustReport(t, st, profile, first[1], 45, 120, false)
+	assertSource("continue-watching", "", first[1])
+	assertSource("next-up", "video", first[2])
+	if items := nextUp(t, st, filter, profile); len(items) != 0 {
+		t.Fatalf("unscoped next-up = %#v, want empty", items)
+	}
+
+	// The last resumable child in play order is the boundary even when
+	// an earlier child was touched more recently.
+	mustReport(t, st, profile, first[2], 40, 120, false)
+	mustReport(t, st, profile, first[1], 50, 120, false)
+	mustReport(t, st, profile, second[0], 120, 120, true)
+	assertSource("next-up", "video", second[1])
+}
+
 func TestNextUpIgnoresOrderedRelationsOfNonContainerKinds(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()

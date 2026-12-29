@@ -830,8 +830,8 @@ func (s *Store) engagementSourcePageLocked(ctx context.Context, filter LibraryFi
 //
 // excludeHidden drops items the Profile removed from Continue Watching. Only
 // the shelf passes it: a removed item keeps its progress, so it still matches
-// the "in-progress" filter, and it still holds its container off Next Up, so
-// removing an abandoned item does not resurface it there.
+// the "in-progress" filter and still counts as resumable for Next Up, which
+// cannot offer the removed item again.
 func (s *Store) inProgressItemsSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, limit, offset int, excludeHidden bool, filterBatch sourceBatchFilter) ([]SourceItem, error) {
 	type progressRow struct {
 		mediaID         MediaID
@@ -1156,9 +1156,8 @@ func boolToInt(value bool) int {
 // ruling — Plex's merged On Deck is the cautionary tale). Disjointness is
 // derived from Continue Watching itself, bottom up: its items, walked upward
 // through ordered relations, mark the containers it holds (nextUpHeldSQL).
-// A group yields nothing when the engaged container, any container above it,
-// or any of its siblings is held, so one container never appears on both
-// shelves and the shelf never advances beyond what the Profile has finished.
+// A held group can offer a video successor when its resumable video can be
+// located in the sibling sequence. Audio and unscoped reads suppress held groups.
 // Because the held set starts from Continue Watching's own items, the
 // resumable predicate (resume floor, channel plays, Extras, incomplete
 // sources, visibility) can never drift from that shelf's. Barely-started
@@ -1258,8 +1257,6 @@ func (s *Store) nextUpSQL(ctx context.Context, profileID ProfileID, filter Libra
 	if len(containers) == 0 {
 		return []SourceItem{}, nil
 	}
-	// A group whose containers Continue Watching holds yields nothing, so the
-	// two shelves stay disjoint by construction (see nextUpHeldSQL).
 	libraries, err := s.visibleLibraryIDsLocked(ctx, filter)
 	if err != nil {
 		return nil, err
@@ -1267,9 +1264,21 @@ func (s *Store) nextUpSQL(ctx context.Context, profileID ProfileID, filter Libra
 	if len(libraries) == 0 {
 		return []SourceItem{}, nil
 	}
-	held, err := s.nextUpHeldSQL(ctx, profileID, filter, containerKinds, libraries)
+	resumable, err := s.inProgressItemsSQL(ctx, profileID, filter, -1, 0, false, nil)
 	if err != nil {
 		return nil, err
+	}
+	held, err := s.nextUpHeldSQL(ctx, resumable, containerKinds, libraries)
+	if err != nil {
+		return nil, err
+	}
+	resumableVideo := map[MediaID]bool{}
+	if class == MediaClassVideo {
+		for _, item := range resumable {
+			if item.MediaClass == MediaClassVideo {
+				resumableVideo[item.ID] = true
+			}
+		}
 	}
 	ancestors, err := s.nextUpAncestorsSQL(ctx, containers, containerKinds, libraries)
 	if err != nil {
@@ -1296,10 +1305,15 @@ func (s *Store) nextUpSQL(ctx context.Context, profileID ProfileID, filter Libra
 			continue
 		}
 		seenGroup[group] = true
+		var frontier *SourceItem
 		if anyHeld(held, up) || anyHeld(held, siblings) {
-			continue
+			if len(resumableVideo) == 0 {
+				continue
+			}
+			frontier, err = s.nextUpAfterResumeSQL(ctx, profileID, filter, siblings, held, resumableVideo)
+		} else {
+			frontier, err = s.nextUpFrontierSQL(ctx, profileID, filter, class, containerID, siblings)
 		}
-		frontier, err := s.nextUpFrontierSQL(ctx, profileID, filter, class, containerID, siblings)
 		if err != nil {
 			return nil, err
 		}
@@ -1344,14 +1358,9 @@ func anyHeld(held map[EntityID]bool, ids []EntityID) bool {
 // above it follow ordered relations. The walk starts from continue-watching's own items, so the
 // resumable predicate (resume floor, channel plays, Extras, incomplete
 // sources, Media visibility) is Continue Watching's by construction, and it
-// stops at a hidden or trashed entity. A next-up group touching this set is
-// on Continue Watching and yields nothing here. Items the Profile removed from
-// the shelf still count, so their containers stay off Next Up too.
-func (s *Store) nextUpHeldSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, kinds []string, libraries []LibraryID) (map[EntityID]bool, error) {
-	resumable, err := s.inProgressItemsSQL(ctx, profileID, filter, -1, 0, false, nil)
-	if err != nil {
-		return nil, err
-	}
+// stops at a hidden or trashed entity. Items the Profile removed from the
+// shelf still count as resumable for Next Up.
+func (s *Store) nextUpHeldSQL(ctx context.Context, resumable []SourceItem, kinds []string, libraries []LibraryID) (map[EntityID]bool, error) {
 	held := map[EntityID]bool{}
 	kindPlaceholders, kindArgs := entityKindPlaceholders(kinds)
 	libraryPlaceholders, libraryArgs := libraryIDPlaceholders(libraries)
@@ -1532,6 +1541,34 @@ func (s *Store) nextUpFrontierSQL(ctx context.Context, profileID ProfileID, filt
 		frontier, err := s.nextUpFirstUnwatchedSQL(ctx, profileID, class, children)
 		if err != nil || frontier != nil {
 			return frontier, err
+		}
+	}
+	return nil, nil
+}
+
+// nextUpAfterResumeSQL starts after the last resumable video in play order.
+// Reverse traversal finds the boundary without reading earlier parts.
+func (s *Store) nextUpAfterResumeSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, siblings []EntityID, held map[EntityID]bool, resumable map[MediaID]bool) (*SourceItem, error) {
+	for i := len(siblings) - 1; i >= 0; i-- {
+		if !held[siblings[i]] {
+			continue
+		}
+		children, err := s.mediaForEntitySQL(ctx, siblings[i], filter, -1, 0, nil)
+		if errors.Is(err, errVisibleEntityNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for j := len(children) - 1; j >= 0; j-- {
+			if !resumable[children[j].ID] {
+				continue
+			}
+			frontier, err := s.nextUpFirstUnwatchedSQL(ctx, profileID, MediaClassVideo, children[j+1:])
+			if err != nil || frontier != nil || i+1 == len(siblings) {
+				return frontier, err
+			}
+			return s.nextUpFrontierSQL(ctx, profileID, filter, MediaClassVideo, siblings[i+1], siblings[i+1:])
 		}
 	}
 	return nil, nil
