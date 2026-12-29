@@ -56,7 +56,8 @@ type observationKey struct {
 
 type observedPlay struct {
 	PlayObservation
-	at time.Time
+	at                    time.Time
+	clientFailureReported bool
 }
 
 // observations holds the decisions in memory only: they describe live

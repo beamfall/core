@@ -425,6 +425,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodGet, "/api/manifest", reveal.ContentJSON, s.manifestDocument)
 	s.handle(http.MethodGet, subscriptionExportPath, reveal.ContentBytes, s.exportSubscriptions)
 	s.handle(http.MethodPost, "/api/playback-info", reveal.ContentJSON, s.playbackInfo)
+	s.handle(http.MethodPost, "/api/playback-incident", reveal.ContentJSON, s.playbackIncident)
 	s.handle(http.MethodPost, "/api/playback-prewarm", reveal.ContentJSON, s.playbackPrewarm)
 	s.registerPrewarmConfigRoutes()
 	s.handle(http.MethodPost, "/api/preview-info", reveal.ContentJSON, s.previewInfo)

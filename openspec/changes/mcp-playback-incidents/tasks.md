@@ -4,4 +4,5 @@
 - [x] Expose the filtered diagnostic events through MCP.
 - [x] Verify artifact classification, cancellation and proxy authorization behavior.
 - [ ] Verify on a Tower preview and then correlate a physical iPhone failure.
-- [ ] Add client-originated startup reports and attempt correlation in a follow-up change.
+- [x] Receive opted-in client failure reports and correlate them with the recent session playback decision.
+- [ ] Verify the client report end to end on Tower.
