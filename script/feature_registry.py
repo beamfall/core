@@ -9,7 +9,7 @@ import tempfile
 
 SERVER_TARGET = "server"
 DECISION_ORDER = ("unsupported", "tickets", "release", "distributions")
-_BLOCK_HEADER = re.compile(r"    (unsupported|tickets|release|distributions):((?:[ \t]+#.*)?[ \t]*|.*)\Z")
+_BLOCK_HEADER = re.compile(r"(unsupported|tickets|release|distributions):((?:[ \t]+#.*)?[ \t]*|.*)\Z")
 _TICKET_ENTRY = re.compile(r"      ([a-z0-9]+):[ \t]+\S.*\Z")
 FEATURE_ID = re.compile(r"\A  - id:[ \t]+([a-z0-9]+(?:-[a-z0-9]+)*)(?:[ \t]+#.*)?[ \t]*\Z")
 # ASCII digits only, matching cmd/featurecheck's `ticketRE = ^[A-Z][A-Z0-9]*-[0-9]+$`.
@@ -252,9 +252,11 @@ def _scan_feature(feature_lines):
                 blocks[current]["entries"].append((n, key))
             continue
         current = None
-        header = _BLOCK_HEADER.fullmatch(line)
+        header = _BLOCK_HEADER.fullmatch(line[indent:])
         if header:
             name = header[1]
+            if indent != 4:
+                raise ValueError(f"{name} block must be indented 4 spaces: {line!r}")
             if header[2].strip() and not re.fullmatch(r"[ \t]+#.*", header[2]):
                 raise ValueError(f"{name} must be a block of `surface: value` lines: {line!r}")
             if name in blocks:

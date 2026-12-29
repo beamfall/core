@@ -1129,6 +1129,47 @@ class YamlAndCliTest(unittest.TestCase):
                 self.mock_sync.assert_not_called()
                 self.assertEqual(self.reg.read_text(), text)
 
+    def test_noncanonical_decision_header_indentation_rejected_before_side_effects(self):
+        cases = (
+            "      unsupported:\n        macos: Deferred\n",
+            "  unsupported:\n    macos: Deferred\n",
+            "   tickets:\n      web: CORE-1\n",
+            "     tickets:\n      web: CORE-1\n",
+            "      release:\n        web: 1.0\n",
+            "  distributions:\n      web: [direct]\n",
+            "      tickets: {web: CORE-1}\n",
+        )
+        for block in cases:
+            text = REGISTRY.replace("    status: planned\n", "    status: planned\n" + block)
+            with self.subTest(block=block):
+                self.reg.write_text(text)
+                self.mock_sync.reset_mock()
+                tasks = FakeTasks()
+                code, _, err = self.run_cli(
+                    ["--id", "demo", "--area", "playback", "--summary", "Demo.", "--apply"], tasks=tasks)
+                self.assertEqual(code, 2)
+                self.assertRegex(err, r"4 spaces|unsupported registry layout near")
+                self.assertEqual(tasks.ensures, [])
+                self.assertEqual(tasks.creates, [])
+                self.mock_sync.assert_not_called()
+                self.assertEqual(self.reg.read_text(), text)
+                with self.assertRaises(ValueError):
+                    fi.record_tickets(text, {}, fi.parse_registry_meta(text)[0])
+                with self.assertRaisesRegex(ValueError, "4 spaces"):
+                    fi.validate_decisions(text, *fi.parse_registry_meta(text)[:2])
+
+        # Legitimate deeper entries in existing decision blocks and valid comments are preserved.
+        valid_text = REGISTRY.replace(
+            "    status: planned\n",
+            "    status: planned\n"
+            "      # unsupported: comment only\n"
+            "    unsupported:\n"
+            "      # comment inside block\n"
+            "        macos: Deferred (owner 2026-12-29)\n",
+        )
+        self.assertEqual(fi.record_tickets(valid_text, {}, fi.parse_registry_meta(valid_text)[0]), valid_text)
+        fi.validate_decisions(valid_text, *fi.parse_registry_meta(valid_text)[:2])
+
     def _decision_cases(self):
         def with_block(block):
             return REGISTRY.replace("    status: planned\n", "    status: planned\n" + block)
