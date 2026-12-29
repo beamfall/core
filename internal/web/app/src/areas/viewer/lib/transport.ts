@@ -482,24 +482,66 @@ export function buildChapterList(
 
 // --- Up Next + resume -----------------------------------------------------
 
-export function shouldShowUpNext(args: {
+export interface CreditsRange {
+  startSeconds: number;
+  endSeconds: number;
+}
+
+export function episodeCreditsRanges(
+  markers: readonly PlaybackMarker[],
+  durationSeconds?: number,
+): CreditsRange[] {
+  return markers.flatMap(({ segmentKind, startSeconds, endSeconds }) =>
+    segmentKind === "credits" &&
+    Number.isFinite(startSeconds) &&
+    startSeconds >= 0 &&
+    typeof endSeconds === "number" &&
+    Number.isFinite(endSeconds) &&
+    endSeconds > startSeconds &&
+    (durationSeconds === undefined || durationSeconds <= 0 || startSeconds < durationSeconds)
+      ? [{ startSeconds, endSeconds }]
+      : [],
+  );
+}
+
+// A changed explicit queue can leave a stale issuance in the current playback
+// response. Honor the issued item only while it matches that queue's successor.
+export function playableUpNext(
+  next: PlaybackNext | null | undefined,
+  declaredNextID?: string,
+): PlaybackNext | undefined {
+  if (
+    next?.mediaID &&
+    next.streams?.length &&
+    (declaredNextID === undefined || next.mediaID === declaredNextID)
+  ) {
+    return next;
+  }
+  return undefined;
+}
+
+export function shouldShowUpNext({
+  next,
+  duration,
+  currentTime,
+  credits = [],
+  ended = false,
+}: {
   next: PlaybackNext | null | undefined;
   duration: number;
   currentTime: number;
+  credits?: readonly CreditsRange[];
   ended?: boolean;
 }): boolean {
-  const { next, duration, currentTime, ended = false } = args;
-  if (!next) {
-    return false;
+  if (!playableUpNext(next)) return false;
+  if (ended) return true;
+  if (!Number.isFinite(currentTime)) return false;
+  if (credits.length) {
+    return credits.some(
+      ({ startSeconds, endSeconds }) => currentTime >= startSeconds && currentTime < endSeconds,
+    );
   }
-  if (ended) {
-    return true;
-  }
-  const durationSeconds = finiteNumber(duration);
-  if (durationSeconds <= 0) {
-    return false;
-  }
-  return durationSeconds - finiteNumber(currentTime) <= 15;
+  return duration > 0 && Number.isFinite(duration) && duration - currentTime <= 15;
 }
 
 /**
