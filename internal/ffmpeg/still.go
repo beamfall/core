@@ -50,6 +50,9 @@ var rawExtensions = map[string]bool{
 }
 
 type stillSource struct {
+	// inputFormat identifies an inspected single-image stream. Naming the
+	// demuxer keeps FFmpeg from interpreting its filesystem name as a sequence.
+	inputFormat string
 	// preview is the embedded JPEG FFmpeg decodes instead of the source.
 	preview []byte
 	// orientation is the EXIF orientation (1–8) Beamfall applies itself with
@@ -111,7 +114,7 @@ func inspectJPEGFile(r io.ReaderAt, size int64) stillSource {
 		// Every header segment was read, so no orientation tag means upright.
 		orientation = max(orientation, 1)
 	}
-	return stillSource{orientation: orientation, colour: iccColour(icc)}
+	return stillSource{inputFormat: "jpeg_pipe", orientation: orientation, colour: iccColour(icc)}
 }
 
 func inspectTIFF(r io.ReaderAt, size int64, hintRAW bool) stillSource {
@@ -591,7 +594,7 @@ func heifAssociations(r io.ReaderAt, size int64, ipma bmffBox, item uint32) []in
 // inspectPNG reads iCCP (unless an sRGB chunk declares sRGB) and eXIf from the
 // chunks before IDAT, and eXIf after it.
 func inspectPNG(r io.ReaderAt, size int64) stillSource {
-	src := stillSource{orientation: 1}
+	src := stillSource{inputFormat: "png_pipe", orientation: 1}
 	var icc []byte
 	isSRGB, sawICCP, sawEXIF := false, false, false
 	pos := int64(8)
@@ -604,6 +607,8 @@ func inspectPNG(r io.ReaderAt, size int64) stillSource {
 		typ := string(head[4:8])
 		data := byteSpan{pos + 8, length}
 		switch typ {
+		case "acTL":
+			src.inputFormat = "apng"
 		case "iCCP":
 			// PNG allows one iCCP; only the first is inflated.
 			if !sawICCP {

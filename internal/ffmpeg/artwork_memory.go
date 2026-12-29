@@ -17,6 +17,7 @@ func (r *Runner) NormalizeArtwork(ctx context.Context, data []byte, width int, p
 	still := inspectStill(bytes.NewReader(data), int64(len(data)), "")
 	if still.preview != nil {
 		data = still.preview
+		still.inputFormat = "jpeg_pipe"
 	}
 	return r.scaleArtwork(ctx, "pipe:0", "pipe", bytes.NewReader(data), confinement{}, still, width, png)
 }
@@ -33,6 +34,7 @@ func (r *Runner) ScaleArtwork(ctx context.Context, src string, width int, png bo
 	}
 	still.turns = quarterTurnsFrom(ctx)
 	if still.preview != nil {
+		still.inputFormat = "jpeg_pipe"
 		return r.scaleArtwork(ctx, "pipe:0", "pipe", bytes.NewReader(still.preview), confinement{}, still, width, png)
 	}
 	return r.scaleArtwork(ctx, src, productionProtocolAllowlist, nil, readConfinement(src), still, width, png)
@@ -46,6 +48,7 @@ func (r *Runner) scaleArtwork(ctx context.Context, src, protocols string, input 
 		"-format_whitelist", productionFormatAllowlist,
 		"-protocol_whitelist", protocols,
 	}
+	args = appendStillInputFormat(args, still.inputFormat)
 	if still.orientation != 0 {
 		args = append(args, "-noautorotate")
 	}
