@@ -740,6 +740,12 @@ PY
       exit 2
     fi
     promoted_jobs="${RACE_SHORT_PROMOTED_JOBS:-}"
+    # The Mac build-budget wrapper shares four slots with the ordinary race
+    # phase and nested builds. Queuing six shards can exhaust its wait limit.
+    if [[ -z "$promoted_jobs" && "$(uname -s)" == Darwin &&
+          "$(command -v go)" == */.config/build-budget/bin/go ]]; then
+      promoted_jobs=2
+    fi
     if [ -z "$promoted_jobs" ]; then
       host_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
       promoted_jobs=$((host_cpus / 2))
