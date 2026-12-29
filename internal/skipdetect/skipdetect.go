@@ -234,6 +234,16 @@ func (s *Service) AddSegmentDetectors(detectors ...SegmentDetector) {
 // Library (reveal filtering is a serving-boundary concern), mirroring genassets.
 var serverFilter = store.LibraryFilter{Revealed: true, AllLibraries: true}
 
+// stageError keeps the underlying cause available to callers without
+// exposing decoder diagnostics in job progress.
+type stageError struct {
+	stage string
+	cause error
+}
+
+func (e *stageError) Error() string { return e.cause.Error() }
+func (e *stageError) Unwrap() error { return e.cause }
+
 // DetectForMedia runs both detection methods for one Media, honoring the
 // gates that make detection safe to enqueue blindly:
 //
@@ -246,44 +256,51 @@ var serverFilter = store.LibraryFilter{Revealed: true, AllLibraries: true}
 // suppression-respecting in the store. A per-method failure is collected and
 // returned (so the sweep can count it) but never aborts the other method.
 func (s *Service) DetectForMedia(ctx context.Context, id store.MediaID) error {
+	_, err := s.detectForMedia(ctx, id)
+	return err
+}
+
+// detectForMedia reports whether analysis actually ran. An ineligible
+// item is neither a failed lookup nor a completed search without markers.
+func (s *Service) detectForMedia(ctx context.Context, id store.MediaID) (bool, error) {
 	if s.detector == nil {
-		return errors.New("no detector configured")
+		return false, errors.New("no detector configured")
 	}
 	media, err := s.store.Media(ctx, id, serverFilter)
 	if err != nil {
-		return fmt.Errorf("loading media %s: %w", id, err)
+		return false, fmt.Errorf("loading media %s: %w", id, err)
 	}
 	// Video-only (Decision 6): audio (podcast intro/ad skipping) is deferred,
 	// music never applies, images have no timeline.
 	if media.Class != store.MediaClassVideo || media.DurationSeconds <= 0 {
-		return nil
+		return false, nil
 	}
 	// Per-Library toggle, default OFF (Decision 6): the operator's "this content
 	// is series-like" assertion is the only signal that turns detection on.
 	enabled, err := s.store.SkipDetectionEnabled(ctx, media.LibraryID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !enabled {
-		return nil
+		return false, nil
 	}
 	file, err := s.store.PrimaryMediaFile(ctx, id, serverFilter)
 	if err != nil || file.Path == "" {
-		return nil
+		return false, nil
 	}
 
 	var errs []error
 	chapterKinds, err := s.importChapters(ctx, id, file.Path)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("chapter import: %w", err))
+		errs = append(errs, &stageError{"chapters", fmt.Errorf("chapter import: %w", err)})
 	}
 	if err := s.fingerprintSiblings(ctx, media, file.Path, chapterKinds); err != nil {
-		errs = append(errs, fmt.Errorf("fingerprint: %w", err))
+		errs = append(errs, &stageError{"fingerprint", fmt.Errorf("fingerprint: %w", err)})
 	}
 	if err := s.runExtraDetectors(ctx, media, file.Path); err != nil {
-		errs = append(errs, err)
+		errs = append(errs, &stageError{"plugin", err})
 	}
-	return errors.Join(errs...)
+	return true, errors.Join(errs...)
 }
 
 func (s *Service) runExtraDetectors(ctx context.Context, media store.Media, path string) error {
@@ -523,6 +540,7 @@ func bestSiblingRuns[T any](ctx context.Context, st *store.Store, media store.Me
 	if err != nil {
 		return intro, credits, err
 	}
+	var compared bool
 	for _, siblingID := range siblings {
 		siblingFile, err := st.PrimaryMediaFile(ctx, siblingID, serverFilter)
 		if err != nil || siblingFile.Path == "" {
@@ -543,9 +561,18 @@ func bestSiblingRuns[T any](ctx context.Context, st *store.Store, media store.Me
 		if err != nil {
 			continue
 		}
+		compared = true
 		if run := sigs.trailing(tailSelf, tailSib, limits.credits); run.plausible(limits.credits) && run.beats(credits) {
 			credits = run
 		}
+	}
+	// An unreadable comparison set is not evidence that old markers
+	// disappeared. Reconcile only after at least one complete comparison.
+	if !compared {
+		if err := ctx.Err(); err != nil {
+			return intro, credits, err
+		}
+		return intro, credits, errors.New("no readable sibling comparisons")
 	}
 	return intro, credits, nil
 }

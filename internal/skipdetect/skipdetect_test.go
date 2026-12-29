@@ -1158,6 +1158,18 @@ func TestAuditFingerprintFailureKeepsPriorMarkers(t *testing.T) {
 	}
 	assertPriorKept("detector error")
 
+	det.fingerprintErr = nil
+	det.onFingerprint = func(path string) error {
+		if path == pathB {
+			return errors.New("sibling unavailable")
+		}
+		return nil
+	}
+	if err := svc.DetectForMedia(context.Background(), id); err == nil {
+		t.Fatal("missing comparison treated as no match")
+	}
+	assertPriorKept("sibling unavailable")
+
 	// Cancellation during a sibling read: the per-sibling failure is skipped,
 	// so without the staged check the empty result would erase prior markers.
 	det.fingerprintErr = nil

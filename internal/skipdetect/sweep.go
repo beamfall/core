@@ -3,6 +3,8 @@ package skipdetect
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/beamfall/core/internal/jobs"
@@ -23,10 +25,41 @@ type sweepPayload struct {
 }
 
 type sweepCheckpoint struct {
-	Version  int    `json:"version"`
-	LastID   string `json:"last_id,omitempty"`
-	Detected int    `json:"detected"`
-	Failed   int    `json:"failed"`
+	Version   int            `json:"version"`
+	LastID    string         `json:"last_id,omitempty"`
+	Detected  int            `json:"detected"`
+	Failed    int            `json:"failed"`
+	RetryID   string         `json:"retry_id,omitempty"`
+	Recovered int            `json:"recovered,omitempty"`
+	Skipped   int            `json:"skipped,omitempty"`
+	Unmarked  int            `json:"unmarked,omitempty"`
+	Stages    map[string]int `json:"stages,omitempty"`
+}
+
+// Only expose fixed categories. Legacy failures predate stage recording.
+func (c sweepCheckpoint) message() string {
+	stages := c.Stages
+	legacy := c.Failed - stages["lookup"] - stages["chapters"] - stages["fingerprint"] - stages["plugin"]
+	return fmt.Sprintf("Detecting skip-segments · skipped %d · unmarked %d · recovered %d · failed %d "+
+		"(legacy %d, lookup %d, chapters %d, fingerprint %d, plugin %d)",
+		c.Skipped, c.Unmarked, c.Recovered, c.Failed, legacy, stages["lookup"], stages["chapters"], stages["fingerprint"], stages["plugin"])
+}
+
+func (s *Service) sweepItem(ctx context.Context, id store.MediaID) (ran, marked bool, err error) {
+	ran, err = s.detectForMedia(ctx, id)
+	if !ran || err != nil {
+		return ran, false, err
+	}
+	markers, err := s.store.MarkersForMedia(ctx, id, serverFilter)
+	if err != nil {
+		return true, false, err
+	}
+	for _, m := range markers {
+		if m.SegmentKind != "" {
+			return true, true, nil
+		}
+	}
+	return true, false, nil
 }
 
 // sweepJobBatchSize bounds Media processed per claim so a preempting transcode
@@ -66,29 +99,58 @@ func SweepHandler(service *Service) jobs.Handler {
 				return jobs.Result{}, err
 			}
 		}
-		ids, err := service.store.MediaIDsAfter(ctx, store.MediaID(checkpoint.LastID), sweepJobBatchSize)
+		// A retry owns the first slot. Resume after that ID, even if it
+		// disappeared between claims. Never charge an interrupted attempt.
+		after, limit := checkpoint.LastID, sweepJobBatchSize
+		if checkpoint.RetryID != "" {
+			after = checkpoint.RetryID
+			limit--
+		}
+		ids, err := service.store.MediaIDsAfter(ctx, store.MediaID(after), limit)
 		if err != nil {
 			return jobs.Result{}, err
 		}
-		processed := 0
+		if checkpoint.RetryID != "" {
+			ids = append([]store.MediaID{store.MediaID(after)}, ids...)
+		}
 		for _, id := range ids {
 			if ctx.Err() != nil {
 				break
 			}
-			err := service.DetectForMedia(ctx, id)
+			ran, marked, err := service.sweepItem(ctx, id)
 			if ctx.Err() != nil {
-				break // Retry the interrupted item.
-			}
-			if err != nil {
-				checkpoint.Failed++
-			} else {
-				checkpoint.Detected++
-			}
-			checkpoint.LastID = string(id)
-			processed++
-			if processed >= sweepJobBatchSize {
 				break
 			}
+			if err != nil {
+				if checkpoint.RetryID == "" {
+					checkpoint.RetryID = string(id)
+					break
+				}
+				checkpoint.Failed++
+				if checkpoint.Stages == nil {
+					checkpoint.Stages = make(map[string]int)
+				}
+				stage := "lookup"
+				var failure *stageError
+				if errors.As(err, &failure) {
+					stage = failure.stage
+				}
+				checkpoint.Stages[stage]++
+			} else {
+				checkpoint.Detected++
+				if !ran {
+					checkpoint.Skipped++
+				} else {
+					if !marked {
+						checkpoint.Unmarked++
+					}
+					if checkpoint.RetryID != "" {
+						checkpoint.Recovered++
+					}
+				}
+			}
+			checkpoint.RetryID = ""
+			checkpoint.LastID = string(id)
 		}
 		checkpoint.Version = 1
 		data, err := json.Marshal(checkpoint)
@@ -96,14 +158,14 @@ func SweepHandler(service *Service) jobs.Handler {
 			return jobs.Result{}, err
 		}
 		progress := store.JobProgress{
-			Current: int64(checkpoint.Detected),
+			Current: int64(checkpoint.Detected + checkpoint.Failed),
 			Unit:    "items",
-			Message: "Detecting skip-segments",
+			Message: checkpoint.message(),
 		}
 		if err := service.store.UpdateJobCheckpoint(context.WithoutCancel(ctx), job.ID, job.LeaseOwner, data, progress, time.Now().UTC()); err != nil {
 			return jobs.Result{Checkpoint: data}, err
 		}
-		if len(ids) == sweepJobBatchSize || ctx.Err() != nil {
+		if checkpoint.RetryID != "" || len(ids) == sweepJobBatchSize || ctx.Err() != nil {
 			return jobs.Result{Checkpoint: data}, jobs.ErrYielded
 		}
 		return jobs.Result{Checkpoint: data}, nil
