@@ -141,6 +141,7 @@ export function useUpNext({
       update();
     };
     const onPlay = () => {
+      if (!video.ended && !video.paused) sleepMark.current = sleepStopMark();
       atEnd = false;
       update();
     };

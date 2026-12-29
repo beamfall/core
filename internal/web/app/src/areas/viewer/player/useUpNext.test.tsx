@@ -96,6 +96,21 @@ describe("useUpNext", () => {
     expect(onAdvance).toHaveBeenCalledExactlyOnceWith(next);
   });
 
+  it("re-arms after resuming playback following a sleep stop", () => {
+    const { video, view, onAdvance } = setup({ credits });
+    tick(video, 61);
+    noteSleepStop();
+    video.paused = true;
+    act(() => video.emit("pause"));
+    act(() => vi.advanceTimersByTime(11_000));
+    expect(onAdvance).not.toHaveBeenCalled();
+    video.paused = false;
+    act(() => video.emit("play"));
+    expect(view.result.current.visible).toBe(true);
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(onAdvance).toHaveBeenCalledExactlyOnceWith(next);
+  });
+
   it("honors Stop while Still Watching owns the ended video", () => {
     const { video, view, onAdvance } = setup({ next: null });
     act(() => video.finish());
