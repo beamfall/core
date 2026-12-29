@@ -393,9 +393,79 @@ func (s *scanWalkState) flushPendingParts() error {
 	if err := s.completePending(); err != nil {
 		return err
 	}
-	parts := s.pendingParts
+	all := s.pendingParts
 	s.pendingParts = nil
-	lastPath := parts[len(parts)-1].imported.Path // Parts arrive in walk order.
+	lastPath := all[len(all)-1].imported.Path // Parts arrive in walk order.
+	groups := splitStoredGroups(all)
+	for i, parts := range groups {
+		if err := s.flushPartGroup(parts, lastPath, i == len(groups)-1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// splitStoredGroups divides the pending parts into the items they import as.
+// Parts with one key import together, and so do unchanged parts of one stored
+// Media, whatever their keys and whatever new part sits between them: a
+// repair can read different titles from the unchanged parts of a group, and
+// importing them apart would reuse the Media at part ordinal 0 and mark the
+// earlier part missing. Each item keeps its parts in walk order, and items
+// follow the walk order of their first part.
+func splitStoredGroups(parts []parsedPartImport) [][]parsedPartImport {
+	root := make([]int, len(parts))
+	for i := range root {
+		root[i] = i
+	}
+	find := func(i int) int {
+		for root[i] != i {
+			root[i] = root[root[i]]
+			i = root[i]
+		}
+		return i
+	}
+	union := func(i, j int) {
+		if ri, rj := find(i), find(j); ri < rj {
+			root[rj] = ri
+		} else {
+			root[ri] = rj
+		}
+	}
+	byKey := map[string]int{}
+	byMedia := map[store.MediaID]int{}
+	for i, part := range parts {
+		if j, ok := byKey[part.key]; ok {
+			union(j, i)
+		} else {
+			byKey[part.key] = i
+		}
+		if part.unchangedOf == "" {
+			continue
+		}
+		if j, ok := byMedia[part.unchangedOf]; ok {
+			union(j, i)
+		} else {
+			byMedia[part.unchangedOf] = i
+		}
+	}
+	var groups [][]parsedPartImport
+	index := map[int]int{}
+	for i, part := range parts {
+		g, ok := index[find(i)]
+		if !ok {
+			g = len(groups)
+			index[find(i)] = g
+			groups = append(groups, nil)
+		}
+		groups[g] = append(groups[g], part)
+	}
+	return groups
+}
+
+// flushPartGroup imports one item's parts. Only the last item of a flush moves
+// the resume point and reports: until then a stopped scan resumes before every
+// file of the flush, and walks the unchanged parts again.
+func (s *scanWalkState) flushPartGroup(parts []parsedPartImport, lastPath string, final bool) error {
 	orderParts(parts)
 	imports := make([]store.ImportMediaFilePart, len(parts))
 	var media store.Media
@@ -442,7 +512,7 @@ func (s *scanWalkState) flushPendingParts() error {
 		paths[i] = file.Path
 		s.noteImported(file.Path, media.ID)
 	}
-	s.unreportedParts = paths
+	s.unreportedParts = append(s.unreportedParts, paths...)
 	first := parts[0]
 	if err := s.refreshParserFields(media.ID, first.refresh); err != nil {
 		return err
@@ -497,6 +567,9 @@ func (s *scanWalkState) flushPendingParts() error {
 			s.result.MediaImported++
 			s.noteGroupMedia(media.ID)
 		}
+	}
+	if !final {
+		return nil
 	}
 	if s.result.LastPath == "" || compareWalkOrder(s.req.Root, lastPath, s.result.LastPath) > 0 {
 		s.result.LastPath = lastPath
@@ -554,18 +627,27 @@ func appendParsedStructuralMediaFields(fields []store.MediaField, parsed ParsedM
 	return fields
 }
 
-// A repair can read different titles from unchanged parts, even when both
-// probes succeed. Splitting an existing group would mark earlier parts missing.
-func (s *scanWalkState) unchangedSibling(parsed ParsedMedia, unchangedOf store.MediaID) bool {
-	last := s.pendingParts[len(s.pendingParts)-1]
-	return unchangedOf != "" && last.unchangedOf == unchangedOf &&
-		last.parsed.PartGroup == parsed.PartGroup && last.parsed.Class == parsed.Class
+// keepsPendingParts says whether a part joins the pending parts instead of
+// flushing them. A repair can read different titles from the unchanged parts of
+// a stored group, and a new or changed part with a title of its own can sort
+// between them. Flushing at either would import the stored group's parts apart
+// and mark the earlier ones missing, so every part of the folder waits for the
+// flush, which splits them again (splitStoredGroups).
+func (s *scanWalkState) keepsPendingParts(parsed ParsedMedia, key string) bool {
+	if s.pendingParts[len(s.pendingParts)-1].key == key {
+		return true
+	}
+	for _, part := range s.pendingParts {
+		if part.unchangedOf != "" && part.parsed.PartGroup == parsed.PartGroup && part.parsed.Class == parsed.Class {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool, unchangedOf store.MediaID) error {
 	key := s.parsedPartKey(parsed)
-	if len(s.pendingParts) > 0 && s.pendingParts[len(s.pendingParts)-1].key != key &&
-		!s.unchangedSibling(parsed, unchangedOf) {
+	if len(s.pendingParts) > 0 && !s.keepsPendingParts(parsed, key) {
 		if err := s.flushPendingParts(); err != nil {
 			return err
 		}
