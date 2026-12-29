@@ -845,3 +845,39 @@ func TestRescanNewPartBetweenRepairedPartsKeepsGroup(t *testing.T) {
 		t.Errorf("part ordinals 1 and 3 = %d and %d, want distinct in walk order", first.PartOrdinal, third.PartOrdinal)
 	}
 }
+
+// TestSplitStoredGroups: parts import as the stored Media they belong to. A
+// repair that gives a part of one stored Media the title of another does not
+// join them, while Media that carry exactly the same titles are one regrouped
+// item, and a new part joins the one Media that carries its title.
+func TestSplitStoredGroups(t *testing.T) {
+	part := func(name, key string, media store.MediaID) parsedPartImport {
+		return parsedPartImport{key: key, unchangedOf: media, imported: store.ImportMediaFile{Path: name}}
+	}
+	for _, tc := range []struct {
+		name  string
+		parts []parsedPartImport
+		want  string
+	}{
+		{"collision keeps stored groups apart", []parsedPartImport{part("a1", "X", "A"), part("b1", "Y", "B"), part("a2", "Y", "A")}, "a1 a2|b1"},
+		{"same keys regroup", []parsedPartImport{part("a1", "K", "A"), part("b1", "K", "B")}, "a1 b1"},
+		{"new part between stored parts", []parsedPartImport{part("a1", "X", "A"), part("n", "F", ""), part("a2", "Y", "A")}, "a1 a2|n"},
+		{"new part with the stored title joins it", []parsedPartImport{part("a1", "X", "A"), part("n", "X", ""), part("a2", "Y", "A")}, "a1 n a2"},
+		{"new part with a title of two stored groups stands alone", []parsedPartImport{part("a1", "X", "A"), part("b1", "Y", "B"), part("a2", "Y", "A"), part("n", "Y", "")}, "a1 a2|b1|n"},
+		{"new parts of one title import together", []parsedPartImport{part("a1", "X", "A"), part("n1", "F", ""), part("n2", "F", ""), part("a2", "X", "A")}, "a1 a2|n1 n2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, group := range splitStoredGroups(tc.parts) {
+				names := make([]string, len(group))
+				for i, p := range group {
+					names[i] = p.imported.Path
+				}
+				got = append(got, strings.Join(names, " "))
+			}
+			if joined := strings.Join(got, "|"); joined != tc.want {
+				t.Errorf("groups = %q, want %q", joined, tc.want)
+			}
+		})
+	}
+}
