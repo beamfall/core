@@ -936,3 +936,61 @@ func TestScanReportsFlushWhenLastPartGroupIsSkipped(t *testing.T) {
 		t.Errorf("scan = last path %q, %d files seen, %d reported; want 3.mp3, 2 and 2", got, result.FilesSeen, len(result.Files))
 	}
 }
+
+// TestRescanChangedPartKeepsStoredGroup: a part changed on disk, here retagged
+// with another title, stays in the Media its path belongs to. Importing it
+// apart from the unchanged parts around it would reuse that Media and mark
+// them missing although their files remain.
+func TestRescanChangedPartKeepsStoredGroup(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	prober := &artistProber{artists: map[string]string{}, probes: map[string]int{}}
+	for _, name := range []string{"1.mp3", "2.mp3", "3.mp3"} {
+		writeScanFile(t, root, filepath.Join("album", name), []byte(name))
+		prober.artists[name] = "Udo Jürgens"
+	}
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Albums", false, "test.albums", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func() {
+		t.Helper()
+		clear(prober.probes)
+		if _, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.albums": numberedAlbumParser{}}, nil, nil, Request{LibraryID: library.ID, Root: root}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := func() map[string]store.MediaFile {
+		t.Helper()
+		all, err := st.MediaFilesForLibrary(ctx, library.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byName := map[string]store.MediaFile{}
+		for _, file := range all {
+			byName[filepath.Base(file.Path)] = file
+		}
+		return byName
+	}
+	scan()
+	before := files()
+	if len(before) != 3 || before["1.mp3"].MediaID != before["2.mp3"].MediaID || before["2.mp3"].MediaID != before["3.mp3"].MediaID {
+		t.Fatalf("first scan files = %+v, want three parts of one Media", before)
+	}
+	writeScanFile(t, root, filepath.Join("album", "2.mp3"), []byte("2.mp3, changed on disk"))
+	prober.artists["2.mp3"] = "Anna Netrebko"
+	scan()
+	after := files()
+	for _, name := range []string{"1.mp3", "2.mp3", "3.mp3"} {
+		file, ok := after[name]
+		if !ok || !file.MissingAt.IsZero() {
+			t.Errorf("%s = %+v (present %v), want a file that is not missing", name, file, ok)
+		} else if file.MediaID != before[name].MediaID {
+			t.Errorf("%s moved from %s to %s, want its stored Media", name, before[name].MediaID, file.MediaID)
+		}
+	}
+	if first, second, third := after["1.mp3"].PartOrdinal, after["2.mp3"].PartOrdinal, after["3.mp3"].PartOrdinal; first >= second || second >= third {
+		t.Errorf("part ordinals = %d, %d, %d, want walk order", first, second, third)
+	}
+}
