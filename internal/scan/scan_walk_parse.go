@@ -406,55 +406,87 @@ func (s *scanWalkState) flushPendingParts() error {
 }
 
 // splitStoredGroups divides the pending parts into the items they import as.
-// Parts with one key import together, and so do unchanged parts of one stored
-// Media, whatever their keys and whatever new part sits between them: a
-// repair can read different titles from the unchanged parts of a group, and
-// importing them apart would reuse the Media at part ordinal 0 and mark the
-// earlier part missing. Each item keeps its parts in walk order, and items
+// Unchanged parts of one stored Media import together, whatever their keys
+// and whatever new part sits between them, so a repair that reads different
+// titles from them cannot import them apart, reuse the Media at part ordinal 0
+// and mark the earlier part missing. Parts of different stored Media stay
+// apart unless the Media carry exactly the same keys, which is a regroup
+// (CORE-3017): a title that only one of them also carries is not evidence
+// that they are one item. A new or changed part joins the one item whose parts
+// carry its key; with no such item, or with several, it imports with the new
+// parts of its own key. Each item keeps its parts in walk order, and items
 // follow the walk order of their first part.
 func splitStoredGroups(parts []parsedPartImport) [][]parsedPartImport {
-	root := make([]int, len(parts))
-	for i := range root {
-		root[i] = i
-	}
-	find := func(i int) int {
-		for root[i] != i {
-			root[i] = root[root[i]]
-			i = root[i]
-		}
-		return i
-	}
-	union := func(i, j int) {
-		if ri, rj := find(i), find(j); ri < rj {
-			root[rj] = ri
-		} else {
-			root[ri] = rj
-		}
-	}
-	byKey := map[string]int{}
+	item := make([]int, len(parts)) // index of the first part of the part's item
 	byMedia := map[store.MediaID]int{}
+	mediaKeys := map[int]map[string]bool{} // first part of a stored Media -> its keys
 	for i, part := range parts {
-		if j, ok := byKey[part.key]; ok {
-			union(j, i)
-		} else {
-			byKey[part.key] = i
-		}
 		if part.unchangedOf == "" {
 			continue
 		}
-		if j, ok := byMedia[part.unchangedOf]; ok {
-			union(j, i)
-		} else {
+		first, ok := byMedia[part.unchangedOf]
+		if !ok {
+			first = i
 			byMedia[part.unchangedOf] = i
+			mediaKeys[first] = map[string]bool{}
 		}
+		item[i] = first
+		mediaKeys[first][part.key] = true
+	}
+	bySignature := map[string]int{}
+	canonical := map[int]int{}
+	for first := range parts {
+		keys, ok := mediaKeys[first]
+		if !ok {
+			continue
+		}
+		sorted := make([]string, 0, len(keys))
+		for key := range keys {
+			sorted = append(sorted, key)
+		}
+		sort.Strings(sorted)
+		signature := strings.Join(sorted, "\x00")
+		if _, ok := bySignature[signature]; !ok {
+			bySignature[signature] = first
+		}
+		canonical[first] = bySignature[signature]
+	}
+	storedKeys := map[string]map[int]bool{} // key -> items carrying it
+	for i, part := range parts {
+		if part.unchangedOf == "" {
+			continue
+		}
+		item[i] = canonical[item[i]]
+		if storedKeys[part.key] == nil {
+			storedKeys[part.key] = map[int]bool{}
+		}
+		storedKeys[part.key][item[i]] = true
+	}
+	byNewKey := map[string]int{}
+	for i, part := range parts {
+		if part.unchangedOf != "" {
+			continue
+		}
+		if stored := storedKeys[part.key]; len(stored) == 1 {
+			for first := range stored {
+				item[i] = first
+			}
+			continue
+		}
+		first, ok := byNewKey[part.key]
+		if !ok {
+			first = i
+			byNewKey[part.key] = i
+		}
+		item[i] = first
 	}
 	var groups [][]parsedPartImport
 	index := map[int]int{}
 	for i, part := range parts {
-		g, ok := index[find(i)]
+		g, ok := index[item[i]]
 		if !ok {
 			g = len(groups)
-			index[find(i)] = g
+			index[item[i]] = g
 			groups = append(groups, nil)
 		}
 		groups[g] = append(groups[g], part)
