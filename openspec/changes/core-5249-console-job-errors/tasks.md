@@ -1,0 +1,2 @@
+- [ ] Summarize recognized failures and disclose full redacted details on demand.
+- [ ] Verify both alert types and their recovery destinations.
