@@ -518,9 +518,10 @@ def append_feature_entry(registry_text, entry_yaml):
     while tail and tail[0].strip() == "":
         tail.pop(0)
 
-    out = head + entry_yaml.split("\n")
+    eol = "\r" if head and head[-1].endswith("\r") else ""
+    out = head + [line + eol for line in entry_yaml.split("\n")]
     if tail:
-        out.append("")
+        out.append(eol)
         out.extend(tail)
     return "\n".join(out) + "\n"
 
@@ -1103,7 +1104,7 @@ def apply_plan(plan, registry_path, tasks, log, *, registry_text, tasks_dir=None
     feature = plan["feature"]
     fid = feature["id"]
     targets = plan["targets"]
-    if registry_path.read_text() != registry_text:
+    if registry_path.read_bytes().decode("utf-8") != registry_text:
         raise RuntimeError("feature registry changed after planning; retry intake")
     server_full_id = None
     surface_assignments = {}
@@ -1259,7 +1260,7 @@ def main(argv=None, tasks=None):
     args = parse_args(argv)
     registry_path = REGISTRY
     try:
-        registry_text = registry_path.read_text()
+        registry_text = registry_path.read_bytes().decode("utf-8")
         plan = build_plan(
             feature_id=args.feature_id,
             area=args.area,

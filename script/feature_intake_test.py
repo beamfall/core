@@ -831,6 +831,33 @@ class YamlAndCliTest(unittest.TestCase):
         self.assertEqual(len(tasks.creates), 1)
         self.assertIn("# Concurrent registry edit", self.reg.read_text())
 
+    def test_lf_to_crlf_concurrent_edit_is_rejected_byte_exact(self):
+        args = ["--id", "eol-edit", "--area", "api", "--summary", "Eol.", "--apply", "--json"]
+        tasks = FakeTasks(supports_ensure=False)
+        original = tasks.create
+        crlf = REGISTRY.replace("\n", "\r\n").encode()
+
+        def concurrent_edit(*args, **kwargs):
+            result = original(*args, **kwargs)
+            self.reg.write_bytes(crlf)
+            return result
+
+        with mock.patch.object(tasks, "create", concurrent_edit), self.assertRaisesRegex(RuntimeError, "registry changed"):
+            self.run_cli(args, tasks=tasks)
+        self.assertEqual(self.reg.read_bytes(), crlf)
+        self.mock_sync.assert_not_called()
+
+    def test_apply_preserves_crlf_registry(self):
+        crlf = REGISTRY.replace("\n", "\r\n")
+        self.reg.write_bytes(crlf.encode())
+        code, _, err = self.run_cli(["--id", "crlf-new", "--area", "api", "--summary", "Crlf.", "--apply"],
+                                    tasks=FakeTasks())
+        self.assertEqual(code, 0, err)
+        data = self.reg.read_bytes()
+        self.assertTrue(data.startswith(crlf.encode()[:200]))
+        self.assertIn(b"  - id: crlf-new\r\n", data)
+        self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+
     def test_retry_after_lost_release_response(self):
         args = ["--id", "release-retry", "--area", "manage", "--summary", "Retry.",
                 "--release", "1.0", "--add-to-release", "--apply", "--json"]

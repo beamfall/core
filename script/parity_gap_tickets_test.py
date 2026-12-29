@@ -101,6 +101,39 @@ class ParseTest(unittest.TestCase):
 
 
 class RecordTest(unittest.TestCase):
+    def test_lf_to_crlf_concurrent_edit_is_rejected_byte_exact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "features.yaml"
+            path.write_bytes(REGISTRY.encode())
+            gaps = path.with_name("gaps")
+            gaps.write_text(GAPS)
+            crlf = REGISTRY.replace("\n", "\r\n").encode()
+
+            def interrupted(*args):
+                path.write_bytes(crlf)
+                return "CORE-1234"
+
+            with mock.patch.object(pgt, "REGISTRY", path), mock.patch.object(
+                pgt, "ensure_ticket", side_effect=interrupted
+            ), self.assertRaisesRegex(RuntimeError, "registry changed"):
+                pgt.main(["--apply", "--gaps-file", str(gaps)])
+            self.assertEqual(path.read_bytes(), crlf)
+
+    def test_apply_preserves_crlf_registry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "features.yaml"
+            crlf = REGISTRY.replace("\n", "\r\n")
+            path.write_bytes(crlf.encode())
+            gaps = path.with_name("gaps")
+            gaps.write_text(GAPS)
+            with mock.patch.object(pgt, "REGISTRY", path), mock.patch.object(
+                pgt, "ensure_ticket", return_value="CORE-1234"
+            ):
+                self.assertEqual(pgt.main(["--apply", "--gaps-file", str(gaps)]), 0)
+            data = path.read_bytes()
+            self.assertIn(b"      web: CORE-1234\r\n", data)
+            self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+
     def test_concurrent_intake_edit_survives_gap_ticket_write(self):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "features.yaml"

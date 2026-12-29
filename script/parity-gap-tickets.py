@@ -313,7 +313,7 @@ def main(argv=None):
     ap.add_argument("--tasks-dir", default=str(ROOT), help="directory corvint-tasks runs in (holds .taskman)")
     args = ap.parse_args(argv)
 
-    registry_text = REGISTRY.read_text()
+    registry_text = REGISTRY.read_bytes().decode("utf-8")
     targets = registry_targets(registry_text)
     record_tickets(registry_text, {}, targets)  # refuse unsupported layouts before any ticket or write
     if args.gaps_file:

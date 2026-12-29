@@ -151,11 +151,11 @@ def publish_registry(path, expected, updated, after_publish=None):
     """
     path = pathlib.Path(path)
     with registry_lock(path):
-        if path.read_text() != expected:
+        if path.read_bytes().decode("utf-8") != expected:
             raise RuntimeError("feature registry changed during update; rerun with the same arguments")
         with tempfile.TemporaryDirectory(dir=path.parent) as directory:
             staged = pathlib.Path(directory) / path.name
-            staged.write_text(updated)
+            staged.write_bytes(updated.encode("utf-8"))
             staged.chmod(path.stat().st_mode)
             staged.replace(path)
         return after_publish() if after_publish else None
