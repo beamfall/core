@@ -103,3 +103,28 @@ func TestSweepRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestSweepSkipsMissingPrimary(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.CreateUngrantedLibraryWithRoots(ctx, "Local", false, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enable(t, st, lib.ID)
+	media, path := seedVideo(t, st, lib.ID, "unavailable", 100)
+	if err := st.MarkMediaFileMissing(ctx, lib.ID, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PrimaryMediaFile(ctx, media.ID, serverFilter); !errors.Is(err, store.ErrNoPrimaryMediaFile) {
+		t.Fatalf("expected absent primary, got %v", err)
+	}
+	ran, marked, err := NewService(st, &fakeDetector{}).sweepItem(ctx, media.ID)
+	if ran || marked || err != nil {
+		t.Fatalf("missing file: ran %t, marked %t, error %v", ran, marked, err)
+	}
+}

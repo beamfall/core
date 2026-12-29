@@ -285,7 +285,10 @@ func (s *Service) detectForMedia(ctx context.Context, id store.MediaID) (bool, e
 		return false, nil
 	}
 	file, err := s.store.PrimaryMediaFile(ctx, id, serverFilter)
-	if err != nil || file.Path == "" {
+	if err != nil && !errors.Is(err, store.ErrNoPrimaryMediaFile) {
+		return false, err
+	}
+	if file.Path == "" {
 		return false, nil
 	}
 
