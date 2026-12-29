@@ -697,6 +697,17 @@ func TestRescanDamagedDirectoryProbesOnce(t *testing.T) {
 	}
 }
 
+// tagTitleParser titles a file by its artist tag like episodeParser. It is
+// neither a context nor a directory parser and has no hydration marker, so a
+// lone file's damaged text is repaired by the plain worker probe.
+type tagTitleParser struct{}
+
+func (tagTitleParser) Parse(path string, probe ParseProbe) (ParsedMedia, bool) {
+	return episodeParser{}.Parse(path, probe)
+}
+
+func (tagTitleParser) ReadsEmbeddedTags() {}
+
 // TestRescanDurationOnlyProbeKeepsDamagedTitle: a probe that found a duration
 // but no stream and no tag neither replaces the stored title nor settles the
 // damaged text, so a later read with real tags still repairs it. The direct
@@ -711,7 +722,7 @@ func TestRescanDurationOnlyProbeKeepsDamagedTitle(t *testing.T) {
 		parser FilenameParser
 		files  []string
 	}{
-		{"direct", contextualArtistParser{}, []string{"1.mp3"}},
+		{"direct", tagTitleParser{}, []string{"1.mp3"}},
 		{"context", contextualArtistParser{}, []string{"1.mp3", "2.mp3"}},
 		{"directory", directoryArtistParser{}, []string{"1.mp3", "2.mp3"}},
 	} {
