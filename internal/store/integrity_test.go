@@ -14,6 +14,7 @@ import (
 // integrity check is bricking boot on a healthy DB, so this is the load-bearing
 // assertion.)
 func TestCheckSQLiteIntegrityHealthy(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "healthy.db")
 	db, err := openSQLite(path)
 	if err != nil {
@@ -37,6 +38,7 @@ func TestCheckSQLiteIntegrityHealthy(t *testing.T) {
 // database (a b-tree page smashed with 0xFF) and asserts quick_check catches it
 // and that Open surfaces a *DatabaseCorruptedError rather than starting.
 func TestCheckSQLiteIntegrityDetectsCorruption(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "corrupt.db")
 
 	// Build a multi-page DB, then checkpoint so the rows live in the main file

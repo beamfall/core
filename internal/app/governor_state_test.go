@@ -15,6 +15,7 @@ import (
 // the waiter carry over, and the slot the first process held is reaped
 // (CORE-4184).
 func TestGovernorStateSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := context.Background()
 	st, err := store.Open(ctx, dir, store.Options{})

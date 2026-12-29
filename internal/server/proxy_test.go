@@ -40,6 +40,7 @@ func forwardedRequest(remoteAddr string, header http.Header) *http.Request {
 // input. The unresolved cases below must therefore read as non-LAN, while the
 // resolved and unproxied controls must keep reading exactly as before.
 func TestForwardedResolutionFailsTowardLeastPrivilege(t *testing.T) {
+	t.Parallel()
 	srv := loopbackProxyServer(t)
 
 	tests := []struct {
@@ -123,6 +124,7 @@ func TestForwardedResolutionFailsTowardLeastPrivilege(t *testing.T) {
 // not evidence, which is what keeps a header explicitly set to "" from denying
 // a local client.
 func TestRequestWasForwardedReadsEveryHopHeader(t *testing.T) {
+	t.Parallel()
 	values := map[string]string{
 		"Forwarded":         "for=203.0.113.7",
 		"X-Forwarded-For":   "203.0.113.7",
@@ -160,6 +162,7 @@ func TestRequestWasForwardedReadsEveryHopHeader(t *testing.T) {
 // denying a client on this host — but it is still presence, which is the
 // question a proximity carve-out has to ask.
 func TestHopHeaderPresenceIsNotHopHeaderEvidence(t *testing.T) {
+	t.Parallel()
 	for _, name := range forwardedHeaders {
 		t.Run(name, func(t *testing.T) {
 			blank := forwardedRequest("127.0.0.1:4000", http.Header{name: {""}})
@@ -184,6 +187,7 @@ func TestHopHeaderPresenceIsNotHopHeaderEvidence(t *testing.T) {
 // direction — the no-hop-header carve-out that keeps a client which really is
 // on this host, inside a declared CIDR, working.
 func TestBlankHopHeaderDoesNotInheritProxyProximity(t *testing.T) {
+	t.Parallel()
 	srv := loopbackProxyServer(t)
 	for _, name := range forwardedHeaders {
 		t.Run(name, func(t *testing.T) {
@@ -204,6 +208,7 @@ func TestBlankHopHeaderDoesNotInheritProxyProximity(t *testing.T) {
 // the single-host prefix for that address, goes through the same safety check
 // as a CIDR, and dedupes against the equivalent single-host CIDR.
 func TestParseKnownProxiesAcceptsBareAddresses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		value      string
@@ -232,6 +237,7 @@ func TestParseKnownProxiesAcceptsBareAddresses(t *testing.T) {
 }
 
 func TestParseKnownProxiesRejectsBadEntries(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		value     string
@@ -263,6 +269,7 @@ func TestParseKnownProxiesRejectsBadEntries(t *testing.T) {
 // address is trusted: a request whose peer is that address resolves the client
 // from its forwarding headers, while a neighbouring peer does not.
 func TestBareKnownProxyResolvesForwardedHeaders(t *testing.T) {
+	t.Parallel()
 	proxies, err := ParseKnownProxies("172.28.0.2", false)
 	if err != nil {
 		t.Fatal(err)

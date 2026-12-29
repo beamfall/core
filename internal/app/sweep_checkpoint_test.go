@@ -30,6 +30,7 @@ func (v *sweepPreemptVerifier) DecodeVerify(ctx context.Context, _ string, _ int
 }
 
 func TestGovernedSweepPreservesActualHandlerProgress(t *testing.T) {
+	t.Parallel()
 	for _, late := range []bool{false, true} {
 		t.Run(fmt.Sprintf("after-completion-%v", late), func(t *testing.T) {
 			ctx := context.Background()

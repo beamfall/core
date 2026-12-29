@@ -7,6 +7,7 @@ import (
 )
 
 func TestTagHierarchyDeleteRestoreAndCycle(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(100, 0).UTC()
@@ -49,6 +50,7 @@ func TestTagHierarchyDeleteRestoreAndCycle(t *testing.T) {
 }
 
 func TestTagAssignmentsRevealGateAndBulkReplace(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}}
@@ -93,6 +95,7 @@ func TestTagAssignmentsRevealGateAndBulkReplace(t *testing.T) {
 }
 
 func TestMarkerCoreTagsDoNotReplaceMarkerDisplayTags(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}

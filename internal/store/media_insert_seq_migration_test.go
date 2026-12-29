@@ -9,6 +9,7 @@ import (
 )
 
 func TestMediaInsertSeqMigrationBackfillAndPersistence(t *testing.T) {
+	t.Parallel()
 	for _, plane := range []struct {
 		name       string
 		migrations fs.FS

@@ -10,6 +10,7 @@ import (
 )
 
 func TestOrganizeFallsBackWhenHardlinksAreUnsupported(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -37,6 +38,7 @@ func TestOrganizeFallsBackWhenHardlinksAreUnsupported(t *testing.T) {
 }
 
 func TestRenameFallsBackWhenAtomicRenameIsUnsupported(t *testing.T) {
+	t.Parallel()
 	st, root := managedMutationFixture(t)
 	source := filepath.Join(root, "before.txt")
 	//nolint:gosec // test fixture: verifies the fallback preserves group-readable permissions.
@@ -75,6 +77,7 @@ func TestRenameFallsBackWhenAtomicRenameIsUnsupported(t *testing.T) {
 }
 
 func TestCaseOnlyRenameUsesTwoStepFallback(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	source := filepath.Join(root, "Feature.MP4")
 	target := filepath.Join(root, "feature.mp4")
@@ -135,6 +138,7 @@ func TestCaseOnlyRenameUsesTwoStepFallback(t *testing.T) {
 }
 
 func TestCrossDeviceMoveUsesVerifiedCopyFallback(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	source := filepath.Join(root, "source", "media.bin")
 	target := filepath.Join(root, "target", "media.bin")
@@ -192,6 +196,7 @@ func TestCrossDeviceMoveUsesVerifiedCopyFallback(t *testing.T) {
 }
 
 func TestRelocateRefusesWhenAtomicRenameIsUnsupported(t *testing.T) {
+	t.Parallel()
 	st, root := managedMutationFixture(t)
 	source := filepath.Join(root, "source")
 	destination := filepath.Join(root, "destination")
@@ -222,6 +227,7 @@ func TestRelocateRefusesWhenAtomicRenameIsUnsupported(t *testing.T) {
 }
 
 func TestDestructiveMutationFallsBackWhenAtomicRenameIsUnsupported(t *testing.T) {
+	t.Parallel()
 	st, root := managedMutationFixture(t)
 	source := filepath.Join(root, "delete.txt")
 	if err := os.WriteFile(source, []byte("recoverable"), 0o600); err != nil {
@@ -280,6 +286,7 @@ func assertMovedFile(t *testing.T, source, target, want string) {
 // The prepared strategy honors the reported hardlink capability (CORE-0710): a final move that
 // merely succeeds would also pass if production chose a hardlink unconditionally.
 func TestPreparedManagedMoveStrategyFollowsHardlinkCapability(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "f.txt")
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)

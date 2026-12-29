@@ -41,6 +41,7 @@ func post(t *testing.T, handler *Handler, body string, authorize func(*http.Requ
 // re-authenticates with the server admin password, after which the short-lived
 // Admin Session window authorizes the Console operation.
 func TestAdminSessionGatesScopedKeys(t *testing.T) {
+	t.Parallel()
 	// feature:admin-session
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
@@ -99,6 +100,7 @@ func TestAdminSessionGatesScopedKeys(t *testing.T) {
 // can never open the Admin Session, even with the right password (ADR-0007 §4:
 // PINs never grant admin; admin is an adult-Profile tier).
 func TestAdminSessionRejectsManagedProfile(t *testing.T) {
+	t.Parallel()
 	// feature:admin-session
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
@@ -123,6 +125,7 @@ func TestAdminSessionRejectsManagedProfile(t *testing.T) {
 // one through verifyAdminSession with createFirst and lands in an open Admin
 // Session; once it exists createFirst is an ordinary unlock and replaces nothing.
 func TestVerifyAdminSessionCreateFirstChoosesTheFirstPassword(t *testing.T) {
+	t.Parallel()
 	// feature:admin-session
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -165,6 +168,7 @@ func TestVerifyAdminSessionCreateFirstChoosesTheFirstPassword(t *testing.T) {
 // vocabulary, the secret returned exactly once, list metadata without the
 // secret, an unknown scope rejected, and revoke.
 func TestScopedAPIKeyLifecycle(t *testing.T) {
+	t.Parallel()
 	// feature:api-keys
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {

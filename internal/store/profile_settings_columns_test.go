@@ -12,6 +12,7 @@ import (
 // so racing an Admin change of kind, disabled and stream policy, both writes
 // survive in either order.
 func TestProfileTrackPreferenceWriteKeepsConcurrentAdminChange(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const id ProfileID = "profile-managed"

@@ -16,6 +16,7 @@ import (
 // passed. A Profile switch that lands in between must still refuse the write
 // the request made for the old Profile, and write to neither (CORE-2923).
 func TestStaleProfileHeaderRefusedAtGraphScopeResolution(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	if err := st.SetSessionProfile(t.Context(), "session-default", "profile-managed"); err != nil {
@@ -47,6 +48,7 @@ func TestStaleProfileHeaderRefusedAtGraphScopeResolution(t *testing.T) {
 // one, must not apply after another tab switched the session to another
 // Profile between the request's scope and its write (CORE-2923).
 func TestScopeResolvedBeforeSwitchCannotRevealOrEndPlaybackAfterIt(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	ctx := t.Context()
@@ -98,6 +100,7 @@ func (b *blockingTerminator) DetachPlayback(store.SessionID, store.MediaID) (int
 // but waits for the encoder after releasing it, so a slow encoder cannot stall
 // a Profile switch on any session (CORE-2923).
 func TestEndPlaybackTeardownDoesNotHoldTheProfileBinding(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	term := &blockingTerminator{waiting: make(chan struct{}), release: make(chan struct{})}

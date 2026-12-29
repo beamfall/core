@@ -10,6 +10,7 @@ import (
 )
 
 func TestCompatIntegrationKeyLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.UnixMilli(1_800_000_000_000).UTC()
@@ -98,6 +99,7 @@ func TestCompatIntegrationKeyLifecycle(t *testing.T) {
 }
 
 func TestCompatIntegrationKeyRefusesIneligibleProfilesAndCaps(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now()
@@ -148,6 +150,7 @@ func TestCompatIntegrationKeyRefusesIneligibleProfilesAndCaps(t *testing.T) {
 // The Profile settings mutation is a second way to opt out of integration
 // sign-in; it must revoke keys exactly as SetProfileIntegrationSignIn does.
 func TestCompatIntegrationKeyRevokedByProfileSettingsOptOut(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.UnixMilli(1_800_000_000_000).UTC()
@@ -173,6 +176,7 @@ func TestCompatIntegrationKeyRevokedByProfileSettingsOptOut(t *testing.T) {
 // A settings opt-out whose key revocation fails rolls the whole opt-out back,
 // so the Profile is never left opted out with keys a later opt-in revives.
 func TestProfileSettingsOptOutRollsBackWhenKeyRevocationFails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.UnixMilli(1_800_000_000_000).UTC()
@@ -228,6 +232,7 @@ func TestProfileSettingsOptOutRollsBackWhenKeyRevocationFails(t *testing.T) {
 // write refuses. A temp trigger on the writer connection makes the UPDATE
 // match no row; the second case also revokes the key from inside it.
 func TestCompatIntegrationKeyLastUseRaceOutcomes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.UnixMilli(1_800_000_000_000).UTC()

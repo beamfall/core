@@ -12,6 +12,7 @@ import (
 )
 
 func TestBulkTrashRechecksAdminSessionBetweenItems(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"all", "selected"} {
 		for _, change := range []string{"end admin session", "demote device"} {
 			t.Run(action+"/"+change, func(t *testing.T) {
@@ -137,6 +138,7 @@ func bulkOpsImport(t *testing.T, st *store.Store, libraryID, title, path, finger
 // feature:library-health
 // feature:unmatched-queue
 func TestBulkRescanUnmatchedAdminGatedEnqueuesAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	storetest.SetLibraryPlugin(t, dataDir, "library-local", "health-plugin")
@@ -234,6 +236,7 @@ func TestBulkRescanUnmatchedAdminGatedEnqueuesAndIsIdempotent(t *testing.T) {
 //
 // feature:library-health
 func TestBulkTrashBrokenAdminGatedTrashesAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.SetAdminPassword(ctx, "correct horse battery", time.Now().UTC()); err != nil {

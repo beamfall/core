@@ -20,6 +20,7 @@ import (
 // feature:unmatched-queue
 // feature:dedupe-review
 func TestLibraryHealthDashboardAdminGated(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	storetest.SetLibraryPlugin(t, dataDir, "library-local", "health-plugin")

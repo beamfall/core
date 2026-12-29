@@ -15,6 +15,7 @@ import (
 )
 
 func TestIssueOfflinePackDownloadGrantMutation(t *testing.T) {
+	t.Parallel()
 	handler, st, _, svc := newOfflinePackHandlerWith(t, nil)
 	created, errs := post(t, handler, `{"query":"mutation { createOfflinePack { id } }","variables":{"targetKind":"media","targetRef":"media-alpha"}}`, authorizeViewer)
 	if len(errs) != 0 {
@@ -83,6 +84,7 @@ func downloadGrantMutationBody(packID, mediaID string) string {
 }
 
 func TestIssueOfflinePackDownloadGrantErrorCodes(t *testing.T) {
+	t.Parallel()
 	var fault *downloadGrantIssueFault
 	handler, _, _, _ := newOfflinePackHandlerWith(t, func(st *store.Store) offlinepack.Store {
 		fault = &downloadGrantIssueFault{Store: st}

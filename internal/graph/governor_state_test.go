@@ -40,6 +40,7 @@ func decodeGovernorState(t *testing.T, body []byte) (GovernorStateInfo, []graphE
 // reads each kind's running/waiting state, yield count, waiting position,
 // since-time and reason.
 func TestGovernorStateOverGraphQL(t *testing.T) {
+	t.Parallel()
 	// feature:resource-governor
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -73,6 +74,7 @@ func TestGovernorStateOverGraphQL(t *testing.T) {
 // TestGovernorStateRequiresAdmin covers the admin gate: a non-admin session
 // is refused, and a server without a per-kind governor reports unavailable.
 func TestGovernorStateRequiresAdmin(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	handler.SetGovernor(kindStateGovernor{})
@@ -91,6 +93,7 @@ func TestGovernorStateRequiresAdmin(t *testing.T) {
 // TestJobAttemptsExcludeYields covers the CORE-4040 attempt count: a job
 // refused once and claimed again shows one attempt, not two.
 func TestJobAttemptsExcludeYields(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)

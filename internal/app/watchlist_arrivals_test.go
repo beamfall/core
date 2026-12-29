@@ -7,6 +7,7 @@ import (
 )
 
 func TestRunWatchlistArrivalsTicksUntilCancelled(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	passes := make(chan struct{}, 8)
 	done := make(chan struct{})

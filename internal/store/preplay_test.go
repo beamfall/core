@@ -9,6 +9,7 @@ import (
 )
 
 func TestPrePlayClipsRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1_800_000_000, 0)
@@ -39,6 +40,7 @@ func TestPrePlayClipsRoundTrip(t *testing.T) {
 }
 
 func TestSetPrePlayClipsRejectsUnknownAndTooMany(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1_800_000_000, 0)
@@ -55,6 +57,7 @@ func TestSetPrePlayClipsRejectsUnknownAndTooMany(t *testing.T) {
 }
 
 func TestPrePlayClipsIgnoresCorruptValue(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.setServerConfigValues(ctx, map[string]string{prePlayClipsKey: "{not json"}, time.Unix(1, 0)); err != nil {
@@ -67,6 +70,7 @@ func TestPrePlayClipsIgnoresCorruptValue(t *testing.T) {
 }
 
 func TestMediaExtraLinksListsLibraryExtras(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}

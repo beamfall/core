@@ -14,9 +14,10 @@ import (
 // path across every eligible sort key, direction, tie-break, filter, facet,
 // letter rail, and page boundary.
 func TestLibraryBrowseSQLMatchesGoPath(t *testing.T) {
+	t.Parallel()
 	const library = LibraryID("library-browse-sql")
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{})
+	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,9 +155,10 @@ func TestLibraryBrowseSQLMatchesGoPath(t *testing.T) {
 }
 
 func TestLibraryBrowseUsesTitleIndexWhenNoSortTitles(t *testing.T) {
+	t.Parallel()
 	const library = LibraryID("library-idx-check")
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{})
+	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,6 +208,7 @@ func TestLibraryBrowseUsesTitleIndexWhenNoSortTitles(t *testing.T) {
 }
 
 func TestRandomItemsSQLPagedAndDeterministic(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-demo-open"}}

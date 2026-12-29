@@ -68,6 +68,7 @@ func liveGraphScope(libraryID string) auth.Scope {
 }
 
 func TestLiveSourcePageContinuesAndRevalidates(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	_, h, libraryID := newLiveGraphFixture(t)
 	vars := map[string]any{"libraryID": libraryID, "at": liveGraphNow.Format(time.RFC3339), "limit": 1}
@@ -96,6 +97,7 @@ func TestLiveSourcePageContinuesAndRevalidates(t *testing.T) {
 }
 
 func TestLiveSourcePageCursorFailsClosed(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	st, h, libraryID := newLiveGraphFixture(t)
 	vars := map[string]any{"libraryID": libraryID, "at": liveGraphNow.Format(time.RFC3339), "limit": 1}
@@ -160,6 +162,7 @@ func TestLiveSourcePageCursorFailsClosed(t *testing.T) {
 }
 
 func TestLiveSourceIDsArgumentDeduplicatesInStableOrder(t *testing.T) {
+	t.Parallel()
 	ids, err := liveSourceIDsArgument(request{Variables: map[string]any{"liveSourceIDs": []any{" source-b ", "source-a", "source-b"}}})
 	if err != nil || len(ids) != 2 || ids[0] != "source-a" || ids[1] != "source-b" {
 		t.Fatalf("ids = %v, err %v", ids, err)
@@ -167,6 +170,7 @@ func TestLiveSourceIDsArgumentDeduplicatesInStableOrder(t *testing.T) {
 }
 
 func TestAcquireLivePageHonorsCancellation(t *testing.T) {
+	t.Parallel()
 	h := &Handler{livePageSlots: make(chan struct{}, 1)}
 	h.livePageSlots <- struct{}{}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -200,6 +204,7 @@ func TestLivePageResolversAcquireBoundBeforeLibraryLookup(t *testing.T) {
 }
 
 func TestLiveScopeHashCanonicalizesPolicySlices(t *testing.T) {
+	t.Parallel()
 	h := &Handler{}
 	a := auth.Scope{
 		ProfileID: "profile", LibraryIDs: []store.LibraryID{"library-b", "library-a"},
@@ -222,6 +227,7 @@ func TestLiveScopeHashCanonicalizesPolicySlices(t *testing.T) {
 }
 
 func TestLivePageAccumulationCapsFailClosed(t *testing.T) {
+	t.Parallel()
 	st, h, libraryID := newLiveGraphFixture(t)
 	scope := liveGraphScope(libraryID)
 	generation, visible, err := st.LiveLineupGeneration(t.Context(), scope.LibraryFilter(), store.LibraryID(libraryID))
@@ -254,6 +260,7 @@ func TestLivePageAccumulationCapsFailClosed(t *testing.T) {
 }
 
 func TestLiveSchedulePageScopesVisibleSourcesAndContinues(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	_, h, libraryID := newLiveGraphFixture(t)
 	var lineup liveSourcePageWire
@@ -307,6 +314,7 @@ func TestLiveSchedulePageScopesVisibleSourcesAndContinues(t *testing.T) {
 }
 
 func TestLiveScheduleCursorAndVersionFailClosedAcrossScopeAndPrune(t *testing.T) {
+	t.Parallel()
 	st, h, libraryID := newLiveGraphFixture(t)
 	vars := map[string]any{
 		"libraryID": libraryID, "from": "2026-11-30T10:00:00Z", "to": "2026-11-30T16:00:00Z", "limit": 1,
@@ -367,6 +375,7 @@ func TestLiveScheduleCursorAndVersionFailClosedAcrossScopeAndPrune(t *testing.T)
 }
 
 func TestLiveSourcePageByteBudgetContinues(t *testing.T) {
+	t.Parallel()
 	st, h, libraryID := newLiveGraphFixture(t)
 	sources := make([]livesource.Source, liveSourcePageMaxLimit)
 	for i := range sources {
@@ -403,6 +412,7 @@ func (r cancellingArtworkRegistrar) Register(string) string {
 }
 
 func TestLiveSourcePageStopsWhenMappingIsCancelled(t *testing.T) {
+	t.Parallel()
 	st, h, libraryID := newLiveGraphFixture(t)
 	sources := []livesource.Source{
 		{Key: "one", Number: "1", Title: "One", Locator: "tuner/1", ArtworkRef: "https://images.invalid/one"},
@@ -435,6 +445,7 @@ type liveSlotWire struct {
 const liveSlotSelection = "{ liveSourceID start end title summary tags rating withheld }"
 
 func TestLiveSourcesReadsLineupWithNowNext(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	_, h, libraryID := newLiveGraphFixture(t)
 	var sources []struct {
@@ -474,6 +485,7 @@ func TestLiveSourcesReadsLineupWithNowNext(t *testing.T) {
 }
 
 func TestLiveScheduleWindowFilterAndBounds(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	_, h, libraryID := newLiveGraphFixture(t)
 	const query = "query ($libraryID: String!, $from: String!, $to: String!, $ids: [String!], $limit: Int) { liveSchedule(libraryID: $libraryID, from: $from, to: $to, liveSourceIDs: $ids, limit: $limit) { from to truncated slots " + liveSlotSelection + " } }"
@@ -530,6 +542,7 @@ func TestLiveScheduleWindowFilterAndBounds(t *testing.T) {
 }
 
 func TestLiveScheduleWithholdsSlotsAboveTheCeiling(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	st, h, libraryID := newLiveGraphFixture(t)
 	h.auth.SetCertificationScales(map[string][]string{liveGraphPlugin: {"TV-G", "TV-PG", "TV-14", "TV-MA"}})

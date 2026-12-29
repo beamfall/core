@@ -10,6 +10,7 @@ import (
 )
 
 func TestBackupSpoolRoundTripsAndKeepsNoPlaintext(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{0, 1, backupSpoolFrame - 1, backupSpoolFrame, 3*backupSpoolFrame + 17} {
 		body, marker := backupUploadBody(n), []byte(nil)
 		if n > 64 {
@@ -47,6 +48,7 @@ func TestBackupSpoolRoundTripsAndKeepsNoPlaintext(t *testing.T) {
 }
 
 func TestBackupSpoolRejectsTamperingAndTruncation(t *testing.T) {
+	t.Parallel()
 	body := backupUploadBody(2*backupSpoolFrame + 100)
 	cases := map[string]func(raw []byte) []byte{
 		"flipped byte":     func(raw []byte) []byte { raw[len(raw)/2] ^= 1; return raw },

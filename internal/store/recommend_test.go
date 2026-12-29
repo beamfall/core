@@ -60,6 +60,7 @@ func playOnce(t *testing.T, st *Store, profileID ProfileID, mediaID MediaID) {
 // (a) recommend returns nearest content-neighbours of the engagement seeds,
 // excluding the seeds themselves and finished items.
 func TestRecommendReturnsNeighborsExcludingSeedsAndFinished(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const profile = ProfileID("profile-default")
@@ -108,6 +109,7 @@ func TestRecommendReturnsNeighborsExcludingSeedsAndFinished(t *testing.T) {
 
 // (b) restricted neighbours never surface unrevealed (reveal contract).
 func TestRecommendRevealContract(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const profile = ProfileID("profile-default")
@@ -146,6 +148,7 @@ func TestRecommendRevealContract(t *testing.T) {
 
 // (d.1) empty/graceful when the Profile has no engagement at all.
 func TestRecommendEmptyWhenNoEngagement(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	// Embeddings exist, but this Profile has engaged nothing.
@@ -163,6 +166,7 @@ func TestRecommendEmptyWhenNoEngagement(t *testing.T) {
 // (d.2) empty/graceful when the Profile HAS engagement but no embeddings of the
 // requested kind exist yet (the pre-ENR-1 state).
 func TestRecommendEmptyWhenNoEmbeddings(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const profile = ProfileID("profile-default")
@@ -190,6 +194,7 @@ func TestRecommendEmptyWhenNoEmbeddings(t *testing.T) {
 // Favorites are the strongest seed signal: a favorited item
 // seeds the recommendation even with no playback, and its neighbour surfaces.
 func TestRecommendFavoriteSeed(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const profile = ProfileID("profile-default")
@@ -224,6 +229,7 @@ func TestRecommendFavoriteSeed(t *testing.T) {
 
 // Validation: missing profile / kind are client-side ValidationErrors.
 func TestRecommendValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if _, err := st.RecommendFromEngagement(ctx, "", LibraryFilter{Revealed: true, AllLibraries: true}, recommendKind, 10); err == nil {
@@ -237,6 +243,7 @@ func TestRecommendValidation(t *testing.T) {
 // Seeds of mixed dimensionality must not make the centroid depend on map order:
 // the dimensionality with the most seed weight wins every time.
 func TestRecommendMixedDimensionSeedsAreDeterministic(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const profile = ProfileID("profile-default")

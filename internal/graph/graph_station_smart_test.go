@@ -127,6 +127,7 @@ func seedSmartRadioFixture(t *testing.T, st *store.Store) smartRadioFixture {
 }
 
 func TestStationDJAntiClumpAndEvenIntervalMergeShuffle(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	fx := seedSmartRadioFixture(t, st)
@@ -177,6 +178,7 @@ func TestStationDJAntiClumpAndEvenIntervalMergeShuffle(t *testing.T) {
 }
 
 func TestStationLiveVibeTunerAndFeedbackSteering(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	fx := seedSmartRadioFixture(t, st)
@@ -253,6 +255,7 @@ func TestStationLiveVibeTunerAndFeedbackSteering(t *testing.T) {
 }
 
 func TestStationMultiSeedBlendAndSonicAdventure(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	fx := seedSmartRadioFixture(t, st)
@@ -298,6 +301,7 @@ func TestStationMultiSeedBlendAndSonicAdventure(t *testing.T) {
 }
 
 func TestStationGuestDJsAndDiscoveryShuffle(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	fx := seedSmartRadioFixture(t, st)
@@ -341,6 +345,7 @@ func TestStationGuestDJsAndDiscoveryShuffle(t *testing.T) {
 }
 
 func TestStationAutoCuratedPresetsAndSealedFreeGuarantee(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	fx := seedSmartRadioFixture(t, st)

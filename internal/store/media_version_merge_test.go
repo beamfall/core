@@ -51,6 +51,7 @@ func queuedMedia(t *testing.T, st *Store) []MediaID {
 // copies its user state without overwriting the survivor's, trashes it, and
 // an undo puts the split back.
 func TestMergeSplitVersionsKeepsUserStateAndUndoRestoresTheSplit(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -261,6 +262,7 @@ func mediaFrame(t *testing.T, st *Store, id MediaID) (int, int) {
 // missing (or replaced in place), undo would restore a Media with no live
 // file, so it refuses and leaves the batch undoable.
 func TestUndoVersionMergeRefusesAMissingMergedFile(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -294,6 +296,7 @@ func TestUndoVersionMergeRefusesAMissingMergedFile(t *testing.T) {
 // file's facts, whether the second merged file became first (a stale
 // snapshot must not return) or not (restored facts must not be cleared).
 func TestUndoVersionMergesOutOfOrderRestoresTheFirstVersionFacts(t *testing.T) {
+	t.Parallel()
 	type copyFile struct {
 		name          string
 		width, height int
@@ -346,6 +349,7 @@ func TestUndoVersionMergesOutOfOrderRestoresTheFirstVersionFacts(t *testing.T) {
 // filling the survivor's runtime after a Version merge must survive undo when
 // the survivor's primary file stayed the same.
 func TestUndoVersionMergeKeepsTheRuntimeAPlaybackProbeFilled(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -379,6 +383,7 @@ func TestUndoVersionMergeKeepsTheRuntimeAPlaybackProbeFilled(t *testing.T) {
 // A Version merge repoints each occurrence and undo follows the surviving entry
 // IDs, even when several entries were added at the same time.
 func TestUndoVersionMergeLeavesARequeuedSurvivorEntry(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -432,6 +437,7 @@ func TestUndoVersionMergeLeavesARequeuedSurvivorEntry(t *testing.T) {
 // TestMergeSplitVersionsCountsOnlyLiveFiles: a copy whose file replaced an
 // earlier one still holds a single live file, so it merges.
 func TestMergeSplitVersionsCountsOnlyLiveFiles(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	keep, drop, _, web := splitTitle(t, st)
@@ -454,6 +460,7 @@ func TestMergeSplitVersionsCountsOnlyLiveFiles(t *testing.T) {
 // TestMergeSplitVersionsLeavesRelatedMediaApart: explicit edition-of cuts and
 // Extras are separate Media on purpose, so a rescan never folds them.
 func TestMergeSplitVersionsLeavesRelatedMediaApart(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		setup func(t *testing.T, st *Store, keep, drop MediaID)
@@ -488,6 +495,7 @@ func TestMergeSplitVersionsLeavesRelatedMediaApart(t *testing.T) {
 // survivor, so Trash Restore refuses it until the merge is undone, after which
 // the Media is live again with its file.
 func TestRestoreMediaRefusesAMergedVersion(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -516,6 +524,7 @@ func TestRestoreMediaRefusesAMergedVersion(t *testing.T) {
 }
 
 func TestUndoVersionMergeRefusesAHiddenCopy(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	keep, drop, _, _ := splitTitle(t, st)
@@ -545,6 +554,7 @@ func TestUndoVersionMergeRefusesAHiddenCopy(t *testing.T) {
 }
 
 func TestUndoOrdinaryMergeRefusesAVersionMergedCopy(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}

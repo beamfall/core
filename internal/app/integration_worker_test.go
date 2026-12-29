@@ -31,6 +31,7 @@ import (
 // the integrationhost grant/worker contract onto the store rows both ways, so a
 // Host built from these seams sees what the Console wrote (ADR-0058 wiring).
 func TestIntegrationGrantStoreRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	gs := integrationGrantStore{st: st}
@@ -63,6 +64,7 @@ func TestIntegrationGrantStoreRoundTrip(t *testing.T) {
 // worker reporting a lifecycle kind while disabled leaves the host-owned
 // lifecycle state and identity untouched and lands only in the status field.
 func TestIntegrationWorkerStatusNeverWritesLifecycleState(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.SetIntegrationWorker(ctx, store.IntegrationWorkerRow{
@@ -89,6 +91,7 @@ func TestIntegrationWorkerStatusNeverWritesLifecycleState(t *testing.T) {
 }
 
 func TestIntegrationGrantStoreRequiresCurrentManifestBinding(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	activeBinding := strings.Repeat("a", 64)
@@ -121,6 +124,7 @@ func TestIntegrationGrantStoreRequiresCurrentManifestBinding(t *testing.T) {
 }
 
 func TestApplyUpdateDerivesVerifiedCandidateIdentityAndPermissions(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "candidate"
@@ -233,6 +237,7 @@ func writeUpdateCandidateManifest(t *testing.T, root, pluginID, version string, 
 }
 
 func TestReadIntegrationPackageManifestRejectsOversizeCandidate(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const pluginID = "candidate"
 	path := filepath.Join(root, pluginID+integrationPackageManifestSuffix)
@@ -245,6 +250,7 @@ func TestReadIntegrationPackageManifestRejectsOversizeCandidate(t *testing.T) {
 }
 
 func TestIntegrationHostDepsMutationLoopPromotionTripwire(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	pluginID := "p"
@@ -358,6 +364,7 @@ func TestIntegrationHostDepsMutationLoopPromotionTripwire(t *testing.T) {
 // returns nil (dormant) when no worker artifact is installed — a server with no
 // third-party plugin pays nothing.
 func TestBuildIntegrationManagerDormant(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	m, err := buildIntegrationManagerFor(context.Background(), st, "absent", secretFiles{dir: t.TempDir()}, integrationLifecycle(st), slog.Default(), "")
 	if err != nil {
@@ -432,6 +439,7 @@ func TestIntegrationManagerDeactivateCancelsInFlightWorkerAndReports(t *testing.
 }
 
 func TestBuildIntegrationManagerQuarantinesMalformedManifest(t *testing.T) {
+	t.Parallel()
 	t.Run("later valid worker still starts", func(t *testing.T) {
 		st := storetest.Open(t)
 		ctx := context.Background()
@@ -508,6 +516,7 @@ func installIntegrationWorkerFixture(t *testing.T, ctx context.Context, st *stor
 }
 
 func TestVerifiedWorkerObjectSurvivesSourceReplacement(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "fixture"
@@ -613,6 +622,7 @@ func TestIntegrationManagerSupervisesAndRoutesTwoWorkersIndependently(t *testing
 }
 
 func TestBuildIntegrationManagerDiscoversEveryInstalledWorker(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	for _, pluginID := range []string{"alpha", "beta"} {
@@ -724,6 +734,7 @@ func checkWorkerProbe(t *testing.T, m *integrationManager) {
 // seam through the Host API, then exits). This exercises the live path the intent
 // audit flagged, end to end.
 func TestBuildIntegrationManagerVerifiesAndRuns(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "fixture"
@@ -772,6 +783,7 @@ func TestBuildIntegrationManagerVerifiesAndRuns(t *testing.T) {
 // TestBuildIntegrationManagerRejectsTamperedArtifact proves a hash-pin mismatch
 // refuses the worker at build time — a tampered binary is never launchable.
 func TestBuildIntegrationManagerRejectsTamperedArtifact(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "fixture"
@@ -834,6 +846,7 @@ func (fakeFileMutationRequester) RequestFileMutation(context.Context, string, in
 }
 
 func TestBuildIntegrationManagerInstallsHardeningShim(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "fixture"
@@ -883,6 +896,7 @@ func TestBuildIntegrationManagerInstallsHardeningShim(t *testing.T) {
 // key + detached signature at the launch path, then launched (the PLUG-1-SIGNKEY
 // install/launch wiring — the prior fail-closed refusal is gone).
 func TestBuildIntegrationManagerVerifiesSigningKeyAndRuns(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "fixture"
@@ -936,6 +950,7 @@ func TestBuildIntegrationManagerVerifiesSigningKeyAndRuns(t *testing.T) {
 // whose stored signature does not verify against the artifact bytes refuses the
 // worker at build time (fail closed) — a tampered signature is never launchable.
 func TestBuildIntegrationManagerRejectsTamperedSignature(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "fixture"
@@ -967,6 +982,7 @@ func TestBuildIntegrationManagerRejectsTamperedSignature(t *testing.T) {
 // TestIntegrationEventReaderWired proves the event-reader adapter delegates to
 // the store's worker-filtered tail.
 func TestIntegrationEventReaderWired(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	er := IntegrationEventReader{Store: st}
 	events, err := er.ReadEventOutboxFiltered(context.Background(), 0, 10, store.LibraryFilter{AllLibraries: true})
@@ -981,6 +997,7 @@ func TestIntegrationEventReaderWired(t *testing.T) {
 // scope, the audit ledger and the shared causation cap, and write-artwork stays
 // dormant until the composition root attaches the artwork service.
 func TestIntegrationHostDepsScopedWriteSeamsShipWithContainment(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	deps := IntegrationHostDeps(st, secretFiles{dir: t.TempDir()}, integrationLifecycle(st))
 	if deps.Metadata == nil || deps.Collections == nil || deps.WatchState == nil || deps.Playback == nil {
@@ -1010,6 +1027,7 @@ func TestIntegrationHostDepsScopedWriteSeamsShipWithContainment(t *testing.T) {
 type fakeArtworkWriter struct{ integrationhost.ArtworkWriter }
 
 func TestWireIntegrationExtensionsAndQuarantine(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 

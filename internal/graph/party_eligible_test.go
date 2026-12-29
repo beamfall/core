@@ -44,6 +44,7 @@ func newPartyHandlerWithArchivePlugin(t *testing.T, st *store.Store, dataDir, ar
 // Library whose plugin does not declare the party feature, and accepted once it
 // does (CORE-3488, ADR-0237).
 func TestPartyStartRefusesIneligibleLibrary(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	h := newPartyHandlerWithArchivePlugin(t, st, dataDir, "plain-plugin")

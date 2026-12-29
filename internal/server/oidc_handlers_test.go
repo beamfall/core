@@ -36,6 +36,7 @@ func signTestEdDSAJWT(t *testing.T, priv ed25519.PrivateKey, kid string, claims 
 }
 
 func TestOIDCStatusDisabledAndEnabled(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 
 	// Unconfigured OIDC reports enabled=false.
@@ -93,6 +94,7 @@ func TestOIDCStatusDisabledAndEnabled(t *testing.T) {
 }
 
 func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	now := time.Unix(0, 0).UTC()
 
@@ -470,6 +472,7 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 }
 
 func TestOIDCStateCookiePathHonorsBaseURL(t *testing.T) {
+	t.Parallel()
 	rootReq := httptest.NewRequest(http.MethodPost, "/api/web/oidc/start", nil)
 	if got := oidcStateCookiePath(rootReq); got != "/api/web/oidc" {
 		t.Fatalf("oidcStateCookiePath(no baseURL) = %q, want /api/web/oidc", got)
@@ -493,6 +496,7 @@ func TestOIDCStateCookiePathHonorsBaseURL(t *testing.T) {
 }
 
 func TestOIDCReturnPath(t *testing.T) {
+	t.Parallel()
 	for _, next := range []string{"", "//evil.test", "/watch/..", "/n/%2E", "/watch/a%2fb", "/watch/a%252fb", "/watch/a?token=x", "/n/id?t=2", "/watch/id#secret", "/watch/a%0D%0A"} {
 		if got := oidcReturnPath(next); got != "/web/" {
 			t.Errorf("unsafe return %q produced %q", next, got)

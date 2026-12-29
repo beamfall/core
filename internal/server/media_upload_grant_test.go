@@ -136,6 +136,7 @@ func commitWithGrant(t *testing.T, f deviceUploadGrantFixture, token, uploadID, 
 // committing photos with its grant, while the same session without the grant
 // is refused.
 func TestDeviceUploadGrantOutlivesAdminWindow(t *testing.T) {
+	t.Parallel()
 	f := newDeviceUploadGrantFixture(t)
 	minted := f.mint(t, "library-local")
 	f.closeAdminWindow(t)
@@ -167,6 +168,7 @@ func TestDeviceUploadGrantOutlivesAdminWindow(t *testing.T) {
 // TestDeviceUploadGrantRefusedForOtherSessionAndDevice: the grant names one
 // enrolled Device's session; any other session presenting it is refused.
 func TestDeviceUploadGrantRefusedForOtherSessionAndDevice(t *testing.T) {
+	t.Parallel()
 	f := newDeviceUploadGrantFixture(t)
 	minted := f.mint(t, "library-local")
 	serveMediaUpload(t, f.srv, grantRequest(t, http.MethodPost, "/api/media/uploads",
@@ -179,6 +181,7 @@ func TestDeviceUploadGrantRefusedForOtherSessionAndDevice(t *testing.T) {
 // to viewer each end every open Admin Session, so each ends the grant too, and
 // restoring the ownership or role afterwards does not revive it.
 func TestDeviceUploadGrantEndsWithAdminAuthority(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cases := map[string]struct {
 		revoke, restore func(*testing.T, *store.Store)
@@ -242,6 +245,7 @@ func TestDeviceUploadGrantEndsWithAdminAuthority(t *testing.T) {
 // TestDeviceUploadGrantConfinedToOneLibrary: a grant cannot stage into
 // another Library, nor see or commit an upload it did not create.
 func TestDeviceUploadGrantConfinedToOneLibrary(t *testing.T) {
+	t.Parallel()
 	f := newDeviceUploadGrantFixture(t)
 	minted := f.mint(t, f.photos)
 	f.closeAdminWindow(t)
@@ -254,6 +258,7 @@ func TestDeviceUploadGrantConfinedToOneLibrary(t *testing.T) {
 // TestDeviceUploadGrantSeesOnlyItsOwnUploads: an upload the Admin Session
 // staged without the grant stays out of the grant's reach.
 func TestDeviceUploadGrantSeesOnlyItsOwnUploads(t *testing.T) {
+	t.Parallel()
 	f := newDeviceUploadGrantFixture(t)
 	var foreign mediaUploadStatus
 	serveMediaUpload(t, f.srv, grantRequest(t, http.MethodPost, "/api/media/uploads",
@@ -268,6 +273,7 @@ func TestDeviceUploadGrantSeesOnlyItsOwnUploads(t *testing.T) {
 
 // TestDeviceUploadGrantExpires: a grant is short-lived.
 func TestDeviceUploadGrantExpires(t *testing.T) {
+	t.Parallel()
 	f := newDeviceUploadGrantFixture(t)
 	minted := f.mint(t, "library-local")
 	f.closeAdminWindow(t)
@@ -280,6 +286,7 @@ func TestDeviceUploadGrantExpires(t *testing.T) {
 // revokes grants; the revoked grant is refused at once, and mint and revoke
 // are both in the Activity log.
 func TestDeviceUploadGrantRevokeIsImmediateAndAudited(t *testing.T) {
+	t.Parallel()
 	f := newDeviceUploadGrantFixture(t)
 	minted := f.mint(t, "library-local")
 	staged := stageWithGrant(t, f, minted.Token, "library-local", "a.jpg")
@@ -312,6 +319,7 @@ func TestDeviceUploadGrantRevokeIsImmediateAndAudited(t *testing.T) {
 // TestDeviceUploadGrantCannotEscalate: a grant is never an Admin Session. It
 // cannot mint, list or revoke grants, and its commit cannot replace a file.
 func TestDeviceUploadGrantCannotEscalate(t *testing.T) {
+	t.Parallel()
 	f := newDeviceUploadGrantFixture(t)
 	minted := f.mint(t, "library-local")
 	f.closeAdminWindow(t)
@@ -323,6 +331,7 @@ func TestDeviceUploadGrantCannotEscalate(t *testing.T) {
 // TestDeviceUploadGrantCommitCannotReplace: replacing trashes a Library file,
 // which is beyond upload; the grant may only add.
 func TestDeviceUploadGrantCommitCannotReplace(t *testing.T) {
+	t.Parallel()
 	f := newDeviceUploadGrantFixture(t)
 	minted := f.mint(t, "library-local")
 	f.closeAdminWindow(t)

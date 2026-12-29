@@ -305,6 +305,7 @@ func TestIntegrationWorkerDisabledAtBootLaunchesOnceEnabled(t *testing.T) {
 }
 
 func TestIntegrationWorkerRewiresExtensionsForReloadedManifest(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	fixture, err := os.ReadFile(filepath.Join("..", "plugin", "testdata", "package-integration.json")) // #nosec G304 -- fixed test fixture path.
@@ -421,6 +422,7 @@ func extensionTestManifests(t *testing.T, parentID, childID string) (plugin.Pack
 }
 
 func TestIntegrationWorkerRewireRemovesDroppedExtensionBindings(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const childID = "child-ext"
@@ -474,6 +476,7 @@ func TestIntegrationWorkerRewireRemovesDroppedExtensionBindings(t *testing.T) {
 }
 
 func TestIntegrationWorkerParentFirstLaunchReadmitsHeldChild(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const childID = "child-ext"

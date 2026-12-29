@@ -11,6 +11,7 @@ import (
 // Fix Match instead of applying it again; the same requestID for a different
 // intent is a conflict, and a malformed one is refused (CORE-3511).
 func TestFixMatchClientRequestIDReplaysOnce(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	service := identify.NewService(identifyTestEngine{}, handler.plugins, st)
 	service.SetAutoStores(st, st)

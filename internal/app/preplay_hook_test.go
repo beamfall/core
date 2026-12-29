@@ -17,6 +17,7 @@ func (stubPrePlayPolicy) PlanPrePlay(context.Context, graph.PrePlayRequest) (gra
 }
 
 func TestActivePrePlayPolicyRequiresActiveBundle(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testPathBundle()})
 	if err != nil {

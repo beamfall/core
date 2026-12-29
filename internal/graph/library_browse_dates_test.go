@@ -13,6 +13,7 @@ import (
 // date-field sort with a histogram; a Sensitive or unsortable date field is
 // refused, and dateBucket and seek are checked before any read.
 func TestLibraryItemsDateFieldSortNeedsADeclaredSortableDateField(t *testing.T) {
+	t.Parallel()
 	bundle := plugin.Bundle{MediaFields: []plugin.FieldSpec{
 		{Name: "capture-date", Type: "date", Sortable: true},
 		{Name: "birthday", Type: "date", Sortable: true, Sensitive: true},
@@ -64,6 +65,7 @@ func TestLibraryItemsDateFieldSortNeedsADeclaredSortableDateField(t *testing.T) 
 }
 
 func TestEmptyLibraryItemsAnswersAnEmptyHistogram(t *testing.T) {
+	t.Parallel()
 	if got := emptyLibraryItems(); got.Dates == nil || len(got.Dates) != 0 || got.Offset != 0 {
 		t.Errorf("empty dates = %#v, offset %d", got.Dates, got.Offset)
 	}

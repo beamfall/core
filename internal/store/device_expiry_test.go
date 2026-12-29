@@ -8,6 +8,7 @@ import (
 )
 
 func TestDeviceExpiry(t *testing.T) {
+	t.Parallel()
 	s := openSeeded(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -82,6 +83,7 @@ func TestDeviceExpiry(t *testing.T) {
 }
 
 func TestDeviceExpiryStuckAuditDoesNotBlockOtherDevices(t *testing.T) {
+	t.Parallel()
 	s := openSeeded(t)
 	ctx := t.Context()
 	start := time.Now().UTC()
@@ -127,6 +129,7 @@ func TestDeviceExpiryStuckAuditDoesNotBlockOtherDevices(t *testing.T) {
 }
 
 func TestDeviceExpiryNativeIssue(t *testing.T) {
+	t.Parallel()
 	s := openSeeded(t)
 	ctx := t.Context()
 	start := time.Now().UTC().Truncate(time.Millisecond)

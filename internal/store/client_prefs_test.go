@@ -8,6 +8,7 @@ import (
 )
 
 func TestClientPrefsRoundTrip(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
@@ -39,6 +40,7 @@ func TestClientPrefsRoundTrip(t *testing.T) {
 }
 
 func TestClientPrefUpsertAndDelete(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
@@ -71,6 +73,7 @@ func TestClientPrefUpsertAndDelete(t *testing.T) {
 }
 
 func TestClientPrefsAreScopedPerProfile(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
@@ -88,6 +91,7 @@ func TestClientPrefsAreScopedPerProfile(t *testing.T) {
 }
 
 func TestSetClientPrefValidation(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
@@ -116,6 +120,7 @@ func TestSetClientPrefValidation(t *testing.T) {
 // one Profile never reads or overwrites another's, and a long Entity id still
 // fits the key limit the web client guards.
 func TestContainerSkipPrefsAreScopedPerProfile(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
@@ -151,6 +156,7 @@ func TestContainerSkipPrefsAreScopedPerProfile(t *testing.T) {
 // value, another Media keeps the Profile default, and another Profile neither
 // reads nor overwrites it.
 func TestMediaSpeedPrefsAreScopedPerProfile(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
@@ -202,6 +208,7 @@ func TestMediaSpeedPrefsAreScopedPerProfile(t *testing.T) {
 // a full list is accepted, another Profile neither reads nor overwrites it,
 // and an empty value clears it.
 func TestBookmarkPrefsAreScopedPerProfile(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
@@ -246,6 +253,7 @@ func TestBookmarkPrefsAreScopedPerProfile(t *testing.T) {
 }
 
 func TestSaveCircleBindingsConcurrent(t *testing.T) {
+	t.Parallel()
 	s := openSeeded(t)
 	ctx := t.Context()
 	const profile = "profile-default"

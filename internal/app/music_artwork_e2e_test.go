@@ -24,6 +24,7 @@ import (
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 func requireFFmpegTools(t *testing.T) {
@@ -324,9 +325,10 @@ func runMusicArtworkSweep(t *testing.T, ctx context.Context, st *store.Store, sv
 }
 
 func TestMusicE2EEmbeddedAPICAndCovrWithoutMBIDGetPosters(t *testing.T) {
+	t.Parallel()
 	requireFFmpegTools(t)
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,9 +397,10 @@ func TestMusicE2EEmbeddedAPICAndCovrWithoutMBIDGetPosters(t *testing.T) {
 }
 
 func TestMusicE2EAlbumCoverWinsOverEmbeddedPictureAndCAA(t *testing.T) {
+	t.Parallel()
 	requireFFmpegTools(t)
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,9 +471,10 @@ func TestMusicE2EAlbumCoverWinsOverEmbeddedPictureAndCAA(t *testing.T) {
 }
 
 func TestMusicE2EEmbeddedAPICWinsOverCAAAndAddedCoverReplacesCAA(t *testing.T) {
+	t.Parallel()
 	requireFFmpegTools(t)
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}

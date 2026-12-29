@@ -9,6 +9,7 @@ import (
 // CORE-1601: a too-short admin password is a 400 that carries the shared rule
 // text, and the refusal leaves the one-time token installed.
 func TestWebSetupRefusesShortAdminPasswordWithoutConsumingToken(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.pairing.SetBootstrapToken("setup-tok-1")
 

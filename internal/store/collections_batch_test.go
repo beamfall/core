@@ -112,6 +112,7 @@ func assertSublinearStatementGrowth(t *testing.T, op string, small, large int64,
 // statement count must grow with the number of 500-id chunks the selection
 // needs, not with the selection size itself.
 func TestCollectionMediaMutationsBatchStatementsAcrossChunks(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}

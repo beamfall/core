@@ -12,6 +12,7 @@ import (
 // read path, stays read-only for it, and stays invisible to a Profile without
 // a share. A revoke takes effect on the very next read.
 func TestCollectionShareGrantsReadOnlyVisibility(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
@@ -83,6 +84,7 @@ func TestCollectionShareGrantsReadOnlyVisibility(t *testing.T) {
 // a private Collection only through an Ambient share, never through the
 // owner's or a Profile share.
 func TestCollectionShareSharedScreenNeedsAmbient(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
@@ -119,6 +121,7 @@ func TestCollectionShareSharedScreenNeedsAmbient(t *testing.T) {
 }
 
 func TestCollectionShareRefusesHouseholdAndOwner(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)

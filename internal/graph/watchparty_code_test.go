@@ -35,6 +35,7 @@ func revokeJoinCodeBody(partyID string) string {
 }
 
 func TestWatchPartyJoinCodeLifecycleAndRevealGraphQL(t *testing.T) {
+	t.Parallel()
 	base := time.Unix(1_700_000_000, 0).UTC()
 	cur := base
 	st := storetest.Open(t)
@@ -137,6 +138,7 @@ func TestWatchPartyJoinCodeLifecycleAndRevealGraphQL(t *testing.T) {
 }
 
 func TestWatchPartyJoinByCodeEnforcesRevealIntersection(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)

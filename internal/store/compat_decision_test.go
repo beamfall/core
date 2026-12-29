@@ -23,6 +23,7 @@ func compatInvalidation(subject string, now time.Time, ttl time.Duration) store.
 // data dir. Without that, "invalidated" and "never handshook" stay the same
 // observable across a restart.
 func TestCompatDecisionInvalidationSurvivesReopen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -51,6 +52,7 @@ func TestCompatDecisionInvalidationSurvivesReopen(t *testing.T) {
 // The persisted set has a bounded lifetime: a tombstone past its expiry is gone
 // from the read AND deleted from the table, so the set cannot grow forever.
 func TestCompatDecisionInvalidationExpires(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -86,6 +88,7 @@ func TestCompatDecisionInvalidationExpires(t *testing.T) {
 }
 
 func TestCompatDecisionInvalidationClearAndReplace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -119,6 +122,7 @@ func TestCompatDecisionInvalidationClearAndReplace(t *testing.T) {
 }
 
 func TestCompatDecisionInvalidationRejectsUnusableInput(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1_700_000_000, 0).UTC()

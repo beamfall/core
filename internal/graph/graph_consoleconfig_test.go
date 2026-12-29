@@ -120,6 +120,7 @@ func (r *recordingCredentialInvalidator) InvalidateCredential(ref string) {
 // open Admin Session is refused, a session that has opened one reads config +
 // plugin activation through the real wire path (feature:console-config).
 func TestConsoleConfigAdminGate(t *testing.T) {
+	t.Parallel()
 	// feature:console-config
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
@@ -159,6 +160,7 @@ func TestConsoleConfigAdminGate(t *testing.T) {
 }
 
 func TestConsoleConfigSuppressesPluginSurfaces(t *testing.T) {
+	t.Parallel()
 	// feature:console-config
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
@@ -197,6 +199,7 @@ func TestConsoleConfigSuppressesPluginSurfaces(t *testing.T) {
 // activated again, and that an id the server does not ship stays refused
 // (CORE-2235).
 func TestConsoleManagesDeactivatedPlugin(t *testing.T) {
+	t.Parallel()
 	// feature:console-config
 	st := storetest.Open(t)
 	shipped := newConsoleHandler(t, st).plugins
@@ -274,6 +277,7 @@ func TestConsoleManagesDeactivatedPlugin(t *testing.T) {
 // substrate exposes typed config, permissions, status, action descriptors, and
 // audited config writes without leaking any secret material.
 func TestPluginConfigSurfacePersistsAndAudits(t *testing.T) {
+	t.Parallel()
 	// feature:web-5i-plugin-config
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
@@ -393,6 +397,7 @@ func TestPluginConfigSurfacePersistsAndAudits(t *testing.T) {
 // runtime login-token state on rotate/disable, audits changes, and never echoes
 // secret bytes.
 func TestScraperCredentialRequiredOnlyWhenNothingElseIdentifiesTheClass(t *testing.T) {
+	t.Parallel()
 	// CORE-2311: TheTVDB is optional because TV matches through the default
 	// TMDB key; a key whose class another usable scraper covers is not "needed".
 	handler := newConsoleHandler(t, storetest.Open(t))
@@ -448,6 +453,7 @@ func TestScraperCredentialRequiredOnlyWhenNothingElseIdentifiesTheClass(t *testi
 }
 
 func TestScraperCredentialsAreAuthRefScoped(t *testing.T) {
+	t.Parallel()
 	// feature:web-5h-scraper-credentials
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
@@ -602,6 +608,7 @@ func (b *bundledMemoryCredentials) SecretDisabled(ref string) bool {
 // Console reports the AuthRef as disabled, and saving an owner key re-enables
 // it.
 func TestDisablingBundledScraperCredentialStops(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	authRef := plugin.ScopedCredentialRef("demo", "shared-api-key")
@@ -706,6 +713,7 @@ func (g credentialGrantSource) DeclaredPermissions(_ context.Context, pluginID s
 }
 
 func TestScraperCredentialsAreIsolatedAcrossPluginBoundary(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	bundle := func(id plugin.ID) plugin.Bundle {
 		return plugin.Bundle{
@@ -769,6 +777,7 @@ func TestScraperCredentialsAreIsolatedAcrossPluginBoundary(t *testing.T) {
 // the owner sets it by its scoped ref, apart from the project key, and another
 // plugin's copy of the same local name stays out of reach (CORE-4265).
 func TestScraperClientCredentialIsSettable(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	bundle := func(id plugin.ID) plugin.Bundle {
 		return plugin.Bundle{
@@ -821,6 +830,7 @@ func TestScraperClientCredentialIsSettable(t *testing.T) {
 // deactivation is reflected in the next consoleConfig read; an unknown plugin id
 // is refused (feature:console-config).
 func TestSetConsoleConfigPersistsAndActivatesPlugin(t *testing.T) {
+	t.Parallel()
 	// feature:console-config
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
@@ -933,6 +943,7 @@ func TestSetConsoleConfigPersistsAndActivatesPlugin(t *testing.T) {
 // confirmed), and an unknown plugin id is a client error. The data-purge
 // correctness itself is covered by store.TestPurgePluginData.
 func TestUninstallPluginDataGuards(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -972,6 +983,7 @@ func TestUninstallPluginDataGuards(t *testing.T) {
 }
 
 func TestUninstallPluginDataAuditsAndCountsAcrossLibraries(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -1031,6 +1043,7 @@ func TestUninstallPluginDataAuditsAndCountsAcrossLibraries(t *testing.T) {
 // through the wire, and rejects an out-of-vocabulary codec
 // (feature:transcode-config).
 func TestTranscodeConfigAdminGateAndPatch(t *testing.T) {
+	t.Parallel()
 	// feature:transcode-config
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
@@ -1089,6 +1102,7 @@ func TestTranscodeConfigAdminGateAndPatch(t *testing.T) {
 }
 
 func TestTranscodeConfigReportsSanitizedHardwareProbe(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	handler.SetHardwareAcceleration(config.HardwareAccelReport{
@@ -1140,6 +1154,7 @@ func TestTranscodeConfigReportsSanitizedHardwareProbe(t *testing.T) {
 // Viewer pairing-code switch reads false by default, a manager write persists,
 // and a fresh consoleConfig read returns it.
 func TestSetConsoleConfigViewerPairingCodesSwitch(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -1182,6 +1197,7 @@ func TestSetConsoleConfigViewerPairingCodesSwitch(t *testing.T) {
 // metadata stripping reads true by default, a manager write turns it off, and
 // the store's narrow read agrees.
 func TestSetConsoleConfigStripPhotoMetadata(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -1220,6 +1236,7 @@ func TestSetConsoleConfigStripPhotoMetadata(t *testing.T) {
 // write through the audited Console config path, need an Admin Session, and
 // refuse an out-of-range value (CORE-2303).
 func TestSetConsoleConfigSessionLifetimes(t *testing.T) {
+	t.Parallel()
 	// feature:console-config
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
@@ -1269,6 +1286,7 @@ func TestSetConsoleConfigSessionLifetimes(t *testing.T) {
 // embedded plugin SDK is listed inactive with the reason, and activation is
 // refused (CORE-2837).
 func TestConsoleListsSDKIncompatiblePluginInactive(t *testing.T) {
+	t.Parallel()
 	// feature:console-config
 	st := storetest.Open(t)
 	shipped := newConsoleHandler(t, st).plugins
@@ -1341,6 +1359,7 @@ func TestConsoleListsSDKIncompatiblePluginInactive(t *testing.T) {
 // and cleared, and uninstall purges its data and deactivates it, while
 // activation is still refused (CORE-2839).
 func TestConsoleConfiguresAndUninstallsSDKIncompatiblePlugin(t *testing.T) {
+	t.Parallel()
 	// feature:console-config
 	st := storetest.Open(t)
 	ctx := context.Background()
@@ -1463,6 +1482,7 @@ func TestConsoleConfiguresAndUninstallsSDKIncompatiblePlugin(t *testing.T) {
 // TestSetConsoleConfigLANViewerAutoJoin pins CORE-2067's graph half: the
 // setting reads off by default and the Console can turn it on.
 func TestSetConsoleConfigLANViewerAutoJoin(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -1498,6 +1518,7 @@ func TestSetConsoleConfigLANViewerAutoJoin(t *testing.T) {
 }
 
 func TestSetConsoleConfigLANViewerSetup(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)

@@ -42,6 +42,7 @@ func wantCollectionError(t *testing.T, label string, errs []graphError, want str
 // Collection still needs a manager Device, and that the cover follows the
 // member visibility rules (CORE-2992).
 func TestPrivateCollectionOwnerEditsOnViewerDevice(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	extra, _, err := st.ImportMediaFile(t.Context(), store.ImportMediaFile{
@@ -131,6 +132,7 @@ func TestPrivateCollectionOwnerEditsOnViewerDevice(t *testing.T) {
 // list, read or edit a private Collection, and
 // every refusal reads exactly like a Collection that does not exist.
 func TestPrivateCollectionInvisibleToOtherProfiles(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 

@@ -17,6 +17,7 @@ import (
 // client.invalidate outbox event addressed to that Profile, so its still-connected
 // OS surfaces purge.
 func TestSetAccessScheduleEmitsInvalidation(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -57,6 +58,7 @@ func TestSetAccessScheduleEmitsInvalidation(t *testing.T) {
 // neither read nor set a managed Profile's allowed time windows.
 // feature:access-schedules
 func TestSetAccessScheduleRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"mutation { setAccessSchedule }","variables":{"profileID":"profile-managed"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -82,6 +84,7 @@ func TestSetAccessScheduleRequiresAdminSession(t *testing.T) {
 // the mutation echoes the normalized server-truth, and a subsequent read
 // returns the same set. feature:access-schedules
 func TestAccessScheduleConfigResolverRoundTrips(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -147,6 +150,7 @@ func TestAccessScheduleConfigResolverRoundTrips(t *testing.T) {
 // one on an adult Profile is a stable client error (no enforcement path exists
 // for adult Profiles). feature:access-schedules
 func TestSetAccessScheduleRejectsAdultProfile(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -171,6 +175,7 @@ func TestSetAccessScheduleRejectsAdultProfile(t *testing.T) {
 // dropped — dropping it would quietly change the enforced schedule.
 // feature:access-schedules
 func TestSetAccessScheduleRejectsMalformedWindow(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)

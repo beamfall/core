@@ -9,6 +9,7 @@ import (
 )
 
 func TestLibraryRootsOverlap(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	tv := filepath.Join(base, "tv")
 	if err := os.MkdirAll(filepath.Join(tv, "season1"), 0o750); err != nil {
@@ -69,6 +70,7 @@ func openOverlapStore(t *testing.T, base string) *Store {
 }
 
 func TestCheckLibraryRootsOverlapAgainstOtherLibraries(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := t.TempDir()
 	tv := filepath.Join(base, "tv")
@@ -119,6 +121,7 @@ func TestCheckLibraryRootsOverlapAgainstOtherLibraries(t *testing.T) {
 }
 
 func TestCheckLibraryRootsOverlapWithinOneRequest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := t.TempDir()
 	parent := filepath.Join(base, "media")

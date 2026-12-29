@@ -68,6 +68,7 @@ func wantReason(t *testing.T, label string, errs []graphError, code ErrorCode, r
 }
 
 func TestOfflineOwnerAnswersOwnerAndStableToken(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	first := offlineOwnerFor(t, handler, authorizeViewer)
 	if first.OwnerID == "" || first.HistoryToken == "" {
@@ -79,6 +80,7 @@ func TestOfflineOwnerAnswersOwnerAndStableToken(t *testing.T) {
 }
 
 func TestReportPlaybackHistoryGuard(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	token := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken
 
@@ -124,6 +126,7 @@ func historyDelete(t *testing.T, handler *Handler, token, pin string) (MyDataDel
 // deleteMyEngagement compares expectedHistoryToken before the PIN: a stale
 // token counts no PIN attempt, and the answer carries the new token (C7).
 func TestDeleteMyEngagementHistoryToken(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	mydataSeedEngagement(t, handler, authorizeViewer)
 	old := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken
@@ -157,6 +160,7 @@ func TestDeleteMyEngagementHistoryToken(t *testing.T) {
 // store, which still refuses a tombstoned owner. A Profile session's guard
 // carries its session ID so a Device-less ledger entry is keyed by it.
 func TestReportHistoryGuardRefusesPlayerBoundScopes(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	ctx := context.Background()
 	player := auth.Scope{SessionID: "session-display", ProfileID: "profile-player", PlayerProfileID: "profile-player", OwnerID: "owner-player"}
@@ -199,6 +203,7 @@ func isReportRejected(err error) bool {
 // the store refuses (a negative position) carries REPORT_REJECTED, while a
 // store failure stays a plain error the client retries.
 func TestReportPlaybackRejectsOnlyPermanentRefusals(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	ctx := context.Background()
 	profile, err := handler.store.Profile(ctx, "profile-default")
@@ -255,6 +260,7 @@ func TestDeleteMyEngagementSerializesTokenRotationWithThePIN(t *testing.T) {
 // field, even empty or not a string, makes the report guarded and is refused
 // with REPORT_REJECTED; only absent or null fields mean no guard.
 func TestReportHistoryGuardRefusesAMalformedField(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	ctx := context.Background()
 	token := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken
@@ -351,6 +357,7 @@ func TestOperatorDeleteOfAnUnknownProfileStillTakesTheLock(t *testing.T) {
 // HISTORY_MISMATCH, as the token precheck would, never REPORT_REJECTED, so the
 // client recovers the same way whichever side of the deletion it hit.
 func TestGuardedReportAnswersAGoneOwnerAsAMismatch(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	ctx := context.Background()
 	token := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken

@@ -13,6 +13,7 @@ import (
 	"github.com/beamfall/core/internal/identify"
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // In an Artist/Album/tracks music Library the artist folder's artist.jpg and
@@ -20,9 +21,10 @@ import (
 // album-cover fallback, the album keeps its own cover, an artist without one
 // keeps the fallback, and a rescan follows a replaced artist.jpg (CORE-4264).
 func TestMusicE2EArtistFolderImageBecomesArtistArtwork(t *testing.T) {
+	t.Parallel()
 	requireFFmpegTools(t)
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}

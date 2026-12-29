@@ -10,6 +10,7 @@ import (
 // CORE-3122 (invariant 5): deleting a Smart Collection moves it to
 // server-side trash; restore brings it back with name, rules and sort intact.
 func TestSmartCollectionTrashAndRestore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	seedSmartTracks(t, st, []smartTrack{{title: "Arrival", duration: 200, year: 1999}})

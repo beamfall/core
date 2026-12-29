@@ -11,6 +11,7 @@ import (
 // save wrote false while nothing read it, no longer turns hardware off, and a
 // stored "hevc" codec reads back as Automatic.
 func TestTranscodeConfigIgnoresRetiredHardwareKey(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1700, 0).UTC()

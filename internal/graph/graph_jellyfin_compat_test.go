@@ -49,6 +49,7 @@ func decodeCompat(t *testing.T, body []byte) compatResponse {
 // Admin-Session gated, restricted Libraries are never listed or accepted,
 // only enabled adult Profiles may opt in, and every write is audited.
 func TestJellyfinCompatConsoleFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -142,6 +143,7 @@ func TestJellyfinCompatConsoleFields(t *testing.T) {
 }
 
 func TestJellyfinCompatFieldsUnavailableWithoutController(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -174,6 +176,7 @@ func decodeCompatKeys(t *testing.T, body []byte) compatKeyResponse {
 // only the read and refresh scopes, the token is returned once and never
 // listed, and only an opted-in adult Profile can hold one.
 func TestJellyfinCompatKeyConsoleFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)

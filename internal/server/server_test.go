@@ -71,6 +71,7 @@ func newJSONRequest(method, path string, body io.Reader) *http.Request {
 }
 
 func TestRoutesAreRecorded(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	got := srv.Routes()
 	want := []Route{
@@ -208,6 +209,7 @@ func TestRoutesAreRecorded(t *testing.T) {
 }
 
 func TestRouteSurfacesAreDerivedFromMountedRoutes(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	got := srv.Surfaces()
 	var want []reveal.Surface
@@ -234,6 +236,7 @@ func TestRouteSurfacesAreDerivedFromMountedRoutes(t *testing.T) {
 // unwired it degrades to 503 (honest-degrade, like the V1 read
 // routes), and once SetProxyTee is wired the route dispatches to the handler.
 func TestProxyRouteDispatchesAndDegrades(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 
 	// Unwired: 503, never a 404/panic.
@@ -259,6 +262,7 @@ func TestProxyRouteDispatchesAndDegrades(t *testing.T) {
 }
 
 func TestProxyRouteStatusesArePrivateAndUnstorable(t *testing.T) {
+	t.Parallel()
 	srv := &Server{}
 	for _, tc := range []struct {
 		status int
@@ -295,6 +299,7 @@ func TestProxyRouteStatusesArePrivateAndUnstorable(t *testing.T) {
 }
 
 func TestStreamTokenByteRouteErrorsArePrivateAndUnstorable(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.SetProxyTee(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "missing stream token", http.StatusUnauthorized)
@@ -357,6 +362,7 @@ func TestLogRequestFailureRedactsTokenPathForClientFailures(t *testing.T) {
 }
 
 func TestPackAuthorityRouteDispatchesAndDegrades(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 
 	unwired := httptest.NewRequest(http.MethodGet, "/api/pack/authority", nil)
@@ -380,6 +386,7 @@ func TestPackAuthorityRouteDispatchesAndDegrades(t *testing.T) {
 }
 
 func TestSetupRequiredProbe(t *testing.T) {
+	t.Parallel()
 	probe := func(srv *Server, remoteAddr string) map[string]bool {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/api/setup", nil)
@@ -443,6 +450,7 @@ func TestSetupRequiredProbe(t *testing.T) {
 }
 
 func TestManagementRouteContractsAreMounted(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	mounted := make(map[string]Route, len(srv.Routes()))
 	for _, route := range srv.Routes() {
@@ -462,6 +470,7 @@ func TestManagementRouteContractsAreMounted(t *testing.T) {
 }
 
 func TestManifestRoute(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/manifest", nil)
 	authorizeViewer(req)
@@ -484,6 +493,7 @@ func TestManifestRoute(t *testing.T) {
 }
 
 func TestManifestRouteHomeFocusTimeZone(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	ctx := context.Background()
 	scope, err := srv.auth.Scope(ctx, "session-default")
@@ -536,6 +546,7 @@ func TestManifestRouteHomeFocusTimeZone(t *testing.T) {
 }
 
 func TestManifestRouteRequiresSession(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/manifest", nil)
 	rec := httptest.NewRecorder()
@@ -547,6 +558,7 @@ func TestManifestRouteRequiresSession(t *testing.T) {
 }
 
 func TestPushNotificationFetchRequiresAuthorizedSession(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	if err := st.CreateNotification(ctx, store.Notification{
@@ -625,6 +637,7 @@ func TestPushNotificationFetchRequiresAuthorizedSession(t *testing.T) {
 }
 
 func TestManifestRouteWithRevealedSession(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/manifest", nil)
 	authorizeRevealed(req)
@@ -644,6 +657,7 @@ func TestManifestRouteWithRevealedSession(t *testing.T) {
 }
 
 func TestMetricsRoute(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	// A scrape now has to carry the credential even from this host, so this
 	// body-shape test presents it rather than asserting over a 403 body.
@@ -666,6 +680,7 @@ func TestMetricsRoute(t *testing.T) {
 }
 
 func TestMetricsRejectsRemoteByDefault(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	req.RemoteAddr = "203.0.113.7:5000"
@@ -678,6 +693,7 @@ func TestMetricsRejectsRemoteByDefault(t *testing.T) {
 }
 
 func TestMetricsRejectsRelayedLoopbackByDefault(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	req.RemoteAddr = "127.0.0.1:5000"
@@ -691,6 +707,7 @@ func TestMetricsRejectsRelayedLoopbackByDefault(t *testing.T) {
 }
 
 func TestMetricsAllowsRemoteWithExplicitPublicOptIn(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.SetPublicMetrics(true)
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
@@ -718,6 +735,7 @@ func TestMetricsAllowsRemoteWithExplicitPublicOptIn(t *testing.T) {
 // does not depend on any of them being configured. Only the public opt-in rows
 // are served uncredentialed, and that is the operator asking for it explicitly.
 func TestMetricsRefusesEveryClientWithoutTheCredential(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name               string
 		remoteAddr         string
@@ -852,6 +870,7 @@ func TestMetricsRefusesEveryClientWithoutTheCredential(t *testing.T) {
 // probe share /metrics' access class but carry no library data, so they must
 // stay reachable through the reverse proxy the deployment runbook recommends.
 func TestProxiedRequestStillReachesOtherInternalRoutes(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	for _, path := range []string{"/health", "/api/setup", "/api/moderation/contact"} {
 		t.Run(path, func(t *testing.T) {
@@ -868,6 +887,7 @@ func TestProxiedRequestStillReachesOtherInternalRoutes(t *testing.T) {
 }
 
 func TestGraphQLRoute(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := newJSONRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(`{"query":"query { serverInfo { name } }"}`)))
 	rec := httptest.NewRecorder()
@@ -888,6 +908,7 @@ func TestGraphQLRoute(t *testing.T) {
 }
 
 func TestCORSAllowsForeignOriginOnTokenByteGET(t *testing.T) {
+	t.Parallel()
 	srv := newTestServerWithMediaFile(t, "media-alpha", []byte("beamfall file bytes"))
 	body := []byte(`{"mediaID":"media-alpha","capabilityProfile":{"client":"beamfall-test","containers":["mp4"],"directCodecs":["h264"]}}`)
 	infoReq := newJSONRequest(http.MethodPost, "/api/playback-info", bytes.NewReader(body))
@@ -922,6 +943,7 @@ func TestCORSAllowsForeignOriginOnTokenByteGET(t *testing.T) {
 }
 
 func TestCORSExemptsOnlyOrdinaryAPIContentByteGETRoutes(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	for _, route := range srv.Routes() {
 		if route.Method != http.MethodGet || route.RevealClass != reveal.ContentBytes || !strings.HasPrefix(route.Pattern, "/api/") {
@@ -948,6 +970,7 @@ func TestCORSExemptsOnlyOrdinaryAPIContentByteGETRoutes(t *testing.T) {
 }
 
 func TestCORSRejectsForeignOriginForSubscriptionExport(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "https://beamfall.test"+subscriptionExportPath, nil)
 	req.Header.Set("Origin", "https://foreign.example.test")
@@ -960,6 +983,7 @@ func TestCORSRejectsForeignOriginForSubscriptionExport(t *testing.T) {
 }
 
 func TestCORSAllowsSameHostOriginAndPreflight(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := newJSONRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(`{"query":"query { serverInfo { name } }"}`)))
 	req.Host = "beamfall.test"
@@ -989,6 +1013,7 @@ func TestCORSAllowsSameHostOriginAndPreflight(t *testing.T) {
 }
 
 func TestJSONPostRequiresJSONContentType(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(`{"query":"query { serverInfo { name } }"}`)))
 	req.Header.Set("Content-Type", "text/plain")
@@ -1005,6 +1030,7 @@ func TestJSONPostRequiresJSONContentType(t *testing.T) {
 // endpoint (/api/graphql) is rejected with 413 by http.MaxBytesReader before the
 // handler decodes — bounding an unauthenticated memory-exhaustion DoS.
 func TestJSONEndpointsRejectOversizedBody(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 
 	// One byte past the 1 MiB control cap, wrapped as valid-looking JSON so a
@@ -1034,6 +1060,7 @@ func TestJSONEndpointsRejectOversizedBody(t *testing.T) {
 // and a request that omits it decodes to the empty tier rather than failing.
 // Dropping the wire tag on CapabilityProfile.Tier reds this test.
 func TestPlaybackInfoRequestPreservesTier(t *testing.T) {
+	t.Parallel()
 	const body = `{"mediaID":"media-alpha","capabilityProfile":{"client":"beamfall-roku","tier":"current","containers":["mp4"],"directCodecs":["h264"]}}`
 
 	var req playback.InfoRequest
@@ -1058,6 +1085,7 @@ func TestPlaybackInfoRequestPreservesTier(t *testing.T) {
 }
 
 func TestPlaybackInfoRoute(t *testing.T) {
+	t.Parallel()
 	srv := newTestServerWithMediaFile(t, "media-alpha", []byte("beamfall file bytes"))
 	body := []byte(`{"mediaID":"media-alpha","capabilityProfile":{"client":"beamfall-test","tier":"current","containers":["mp4"],"directCodecs":["h264"]}}`)
 	req := newJSONRequest(http.MethodPost, "/api/playback-info", bytes.NewReader(body))
@@ -1094,6 +1122,7 @@ func TestPlaybackInfoRoute(t *testing.T) {
 }
 
 func TestPreviewInfoRouteIssuesOnlyAssetToken(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	path := filepath.Join(t.TempDir(), "media.bin")
 	if err := os.WriteFile(path, []byte("beamfall file bytes"), 0o600); err != nil {
@@ -1143,6 +1172,7 @@ func TestPreviewInfoRouteIssuesOnlyAssetToken(t *testing.T) {
 }
 
 func TestPreviewInfoRouteDoesNotRevealRestrictedMedia(t *testing.T) {
+	t.Parallel()
 	srv := newTestServerWithMediaFile(t, "media-archive", []byte("restricted bytes"))
 	srv.playback.SetAssets(testAssetLocator{preview: true})
 	req := newJSONRequest(http.MethodPost, "/api/preview-info", bytes.NewReader([]byte(`{"mediaID":"media-archive"}`)))
@@ -1163,6 +1193,7 @@ func TestPreviewInfoRouteDoesNotRevealRestrictedMedia(t *testing.T) {
 }
 
 func TestPreviewInfoRouteAllowsRestrictedMediaWhenRevealed(t *testing.T) {
+	t.Parallel()
 	srv := newTestServerWithMediaFile(t, "media-archive", []byte("restricted bytes"))
 	srv.playback.SetAssets(testAssetLocator{preview: true})
 	req := newJSONRequest(http.MethodPost, "/api/preview-info", bytes.NewReader([]byte(`{"mediaID":"media-archive"}`)))
@@ -1183,6 +1214,7 @@ func TestPreviewInfoRouteAllowsRestrictedMediaWhenRevealed(t *testing.T) {
 }
 
 func TestPlaybackInfoRouteDoesNotRevealRestrictedMedia(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	body := []byte(`{"mediaID":"media-archive","capabilityProfile":{"client":"beamfall-test"}}`)
 	req := newJSONRequest(http.MethodPost, "/api/playback-info", bytes.NewReader(body))
@@ -1206,6 +1238,7 @@ func TestPlaybackInfoRouteDoesNotRevealRestrictedMedia(t *testing.T) {
 }
 
 func TestPlaybackInfoRouteAllowsRestrictedMediaWhenRevealed(t *testing.T) {
+	t.Parallel()
 	srv := newTestServerWithMediaFile(t, "media-archive", []byte("restricted bytes"))
 	body := []byte(`{"mediaID":"media-archive","capabilityProfile":{"client":"beamfall-test","containers":["mp4"],"directCodecs":["h264"]}}`)
 	req := newJSONRequest(http.MethodPost, "/api/playback-info", bytes.NewReader(body))
@@ -1226,6 +1259,7 @@ func TestPlaybackInfoRouteAllowsRestrictedMediaWhenRevealed(t *testing.T) {
 }
 
 func TestBeamHandoffOfferClaimRoute(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	offerReq := newJSONRequest(http.MethodPost, "/api/beam/offers", bytes.NewReader([]byte(`{"mediaID":"media-alpha","positionSeconds":42,"targetDeviceID":"device-mac"}`)))
 	authorizeViewer(offerReq)
@@ -1275,6 +1309,7 @@ func TestBeamHandoffOfferClaimRoute(t *testing.T) {
 }
 
 func TestBeamHandoffClaimInvalidAfterSourceRelock(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	offerReq := newJSONRequest(http.MethodPost, "/api/beam/offers", bytes.NewReader([]byte(`{"mediaID":"media-archive","positionSeconds":9,"targetDeviceID":"device-mac"}`)))
 	authorizeRevealed(offerReq)
@@ -1306,6 +1341,7 @@ func TestBeamHandoffClaimInvalidAfterSourceRelock(t *testing.T) {
 }
 
 func TestCreatePairingCodeRequiresManagerSession(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := newJSONRequest(http.MethodPost, "/api/pairing-codes", bytes.NewReader([]byte(`{}`)))
 	authorizeViewer(req)
@@ -1318,6 +1354,7 @@ func TestCreatePairingCodeRequiresManagerSession(t *testing.T) {
 }
 
 func TestPairingCodeEnrollmentCreatesUsableSession(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	createReq := newJSONRequest(http.MethodPost, "/api/pairing-codes", bytes.NewReader([]byte(`{"deviceRole":"viewer"}`)))
 	createReq.Header.Set("X-Beamfall-Session", "session-manager")
@@ -1397,6 +1434,7 @@ func TestPairingCodeEnrollmentCreatesUsableSession(t *testing.T) {
 }
 
 func TestRelayedLoopbackEnrollmentIsRemote(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	code := mintPairingCode(t, srv, "viewer")
 	body, err := json.Marshal(map[string]string{"code": code, "deviceName": "Living Room"})
@@ -1421,6 +1459,7 @@ func TestRelayedLoopbackEnrollmentIsRemote(t *testing.T) {
 }
 
 func TestRelayedLoopbackWebEnrollmentIsRemote(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	code := mintPairingCode(t, srv, "viewer")
 	body, err := json.Marshal(map[string]string{"code": code, "deviceName": "Web Browser"})
@@ -1449,6 +1488,7 @@ func TestRelayedLoopbackWebEnrollmentIsRemote(t *testing.T) {
 }
 
 func TestRemoteAccessWarnsOnPlainHTTPFromNonLAN(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	query := []byte(`{"query":"query { remoteAccess { plainHTTPPublicWarning } }"}`)
 	warn := func(remoteAddr string) bool {
@@ -1483,6 +1523,7 @@ func TestRemoteAccessWarnsOnPlainHTTPFromNonLAN(t *testing.T) {
 }
 
 func TestEnrollRejectsReusedPairingCode(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	createReq := newJSONRequest(http.MethodPost, "/api/pairing-codes", bytes.NewReader([]byte(`{}`)))
 	authorizeManager(createReq)
@@ -1516,6 +1557,7 @@ func TestEnrollRejectsReusedPairingCode(t *testing.T) {
 }
 
 func TestEnrollRejectsPasswordWithoutPairingCode(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	body := []byte(`{"adminPassword":"secret","deviceName":"TV"}`)
 	req := newJSONRequest(http.MethodPost, "/api/enroll", bytes.NewReader(body))
@@ -1528,6 +1570,7 @@ func TestEnrollRejectsPasswordWithoutPairingCode(t *testing.T) {
 }
 
 func TestEnrollThrottlesRepeatedFailedPairingAttempts(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	for i := 0; i < 5; i++ {
 		req := newJSONRequest(http.MethodPost, "/api/enroll", bytes.NewReader([]byte(`{"code":"bad-code","deviceName":"TV"}`)))
@@ -1556,6 +1599,7 @@ func TestEnrollThrottlesRepeatedFailedPairingAttempts(t *testing.T) {
 // TestEnrollDistributedFailuresDoNotDenyUnrelatedValidCode in
 // internal/pairing/pairing_test.go). Green after the fix in the same run.
 func TestEnrollDistributedFailuresDoNotDenyValidCodeOnEitherFlow(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	// Distributed unauthenticated failures: distinct wrong codes, each from a
 	// distinct IPv6 /64 source prefix. No server-wide lane may accumulate, so
@@ -1599,6 +1643,7 @@ func TestEnrollDistributedFailuresDoNotDenyValidCodeOnEitherFlow(t *testing.T) {
 }
 
 func TestWebShellSecurityHeaders(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	paths := []string{"/web/", "/web/index.html", "/web/some/client/route"}
 	wantHeaders := map[string]string{
@@ -1644,6 +1689,7 @@ func TestWebShellSecurityHeaders(t *testing.T) {
 }
 
 func TestWebLogoutTwiceClearsCookiesAfterSessionNotFound(t *testing.T) {
+	t.Parallel()
 	srv, revoker := newTestServerWithSessionRevocationErrors(t, nil, store.ValidationError("session not found"))
 	cookies, _ := enrollWebBrowser(t, srv)
 
@@ -1664,6 +1710,7 @@ func TestWebLogoutTwiceClearsCookiesAfterSessionNotFound(t *testing.T) {
 }
 
 func TestWebLogoutNonNotFoundRevocationErrorFailsClosed(t *testing.T) {
+	t.Parallel()
 	srv, revoker := newTestServerWithSessionRevocationErrors(t, store.ValidationError("session ID is required"))
 	cookies, _ := enrollWebBrowser(t, srv)
 
@@ -1806,6 +1853,7 @@ func (t testAssetLocator) SyncLanesAsset(string) (string, bool)  { return "", fa
 func (t testAssetLocator) SilenceMapAsset(string) (string, bool) { return "", false }
 
 func TestManifestServiceAcceptsContext(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	authService := auth.NewService(st)
 	scope, err := authService.Scope(context.Background(), "session-default")
@@ -1820,6 +1868,7 @@ func TestManifestServiceAcceptsContext(t *testing.T) {
 // TestLiveRouteDispatchesAndDegrades covers the live tune route wiring: 503
 // unwired, dispatched once SetLiveTune is set, and never storable.
 func TestLiveRouteDispatchesAndDegrades(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/media/live/some-token/h264/index.m3u8", nil))

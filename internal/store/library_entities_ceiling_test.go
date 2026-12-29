@@ -60,6 +60,7 @@ func lowCeiling(locked bool, granted ...MediaID) LibraryFilter {
 // the ceiling admits is left out of Totals, Total, the page, Letters, parent
 // bylines and child counts. An Entity that reaches no Media stays.
 func TestLibraryEntitiesCeilingHidesUnreachableEntities(t *testing.T) {
+	t.Parallel()
 	st, lib, _ := libraryEntitiesCeilingFixture(t)
 	ctx := context.Background()
 	totals := LibraryEntitiesQuery{
@@ -104,6 +105,7 @@ func TestLibraryEntitiesCeilingHidesUnreachableEntities(t *testing.T) {
 // read, a Locked ceiling and AccessGrants on the hidden Media keep every
 // Entity, as they keep the Media in a Media browse.
 func TestLibraryEntitiesCeilingKeepsAdmittedEntities(t *testing.T) {
+	t.Parallel()
 	st, lib, media := libraryEntitiesCeilingFixture(t)
 	ctx := context.Background()
 	query := LibraryEntitiesQuery{
@@ -158,6 +160,7 @@ func deepCeilingFixture(t *testing.T) (*Store, Library, map[string]MediaID) {
 // ceiling is left out of Totals, the page and parent bylines, and each listed
 // Entity counts the Media of its whole reach.
 func TestLibraryEntitiesCeilingHidesDeepReach(t *testing.T) {
+	t.Parallel()
 	st, lib, media := deepCeilingFixture(t)
 	ctx := context.Background()
 	reach := map[string][]string{"row": {"crate"}, "crate": {"box"}, "box": {"lid"}}
@@ -228,6 +231,7 @@ func TestLibraryEntitiesCeilingHidesDeepReach(t *testing.T) {
 // and so leaked a title the list hides. Em stays; an unrestricted read, a
 // Locked ceiling and AccessGrants keep every link.
 func TestEntityCardLinksOmitCeilingHiddenTargets(t *testing.T) {
+	t.Parallel()
 	st, lib, media := deepCeilingFixture(t)
 	ctx := context.Background()
 	reach := map[string][]string{"row": {"crate"}, "crate": {"box"}, "box": {"lid"}}
@@ -460,8 +464,9 @@ func TestLibraryEntitiesCeilingHidesTrashedExtraAndMissingReach(t *testing.T) {
 // ceiling, the direct-reach query seeks entity_relation through an index
 // rather than scanning it, and looks up media by primary key.
 func TestLibraryEntityDirectReachSeeksRelations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{})
+	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

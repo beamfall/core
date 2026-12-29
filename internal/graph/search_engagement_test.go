@@ -13,6 +13,7 @@ import (
 )
 
 func TestSearchContainerEngagementCountsOnlyItsMedia(t *testing.T) {
+	t.Parallel()
 	t.Run("shared kinds across plugins", func(t *testing.T) {
 		testContainerEngagement(t, true, false)
 	})

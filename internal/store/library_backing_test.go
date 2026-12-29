@@ -11,6 +11,7 @@ import (
 // orthogonal attributes are back-compatible — a Library that predates ENC-1
 // reads back as the old model.
 func TestLibraryBackingDefaultsScannedNotEncrypted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -38,6 +39,7 @@ func TestLibraryBackingDefaultsScannedNotEncrypted(t *testing.T) {
 // The two attributes are independent and round-trip through SetLibraryBacking
 // and the Libraries load (ADR-0045 §2.1: orthogonal axes that compose).
 func TestSetLibraryBackingRoundTrips(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -92,6 +94,7 @@ func TestSetLibraryBackingRoundTrips(t *testing.T) {
 // while a Scanned Library's trashed Media purges as before (its bytes re-import
 // from the operator's disk on the next scan).
 func TestPurgeExemptsCustodialLibraryMedia(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {

@@ -71,6 +71,7 @@ func liveSetup(playlist string, headers []map[string]string) []map[string]any {
 }
 
 func TestCreateLiveProviderLibraryStoresSetupAndNeverEchoes(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	configs := &fakeLiveSourceConfigs{}
@@ -106,6 +107,7 @@ func TestCreateLiveProviderLibraryStoresSetupAndNeverEchoes(t *testing.T) {
 }
 
 func TestCreateLiveProviderLibraryRefusesBadHeadersBeforeCreate(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	configs := &fakeLiveSourceConfigs{}
@@ -132,6 +134,7 @@ func TestCreateLiveProviderLibraryRefusesBadHeadersBeforeCreate(t *testing.T) {
 }
 
 func TestCreateLiveProviderLibraryRollsBackWhenSaveFails(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	configs := &fakeLiveSourceConfigs{setErr: errors.New("keychain locked: " + liveTestSecretWord)}
@@ -230,6 +233,7 @@ func createdLibrary(t *testing.T, resp graphTestResponse) CreatedLibraryInfo {
 }
 
 func TestLibrarySetupValidatorRefusalIsSanitizedAndCreatesNothing(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	configs := &fakeLiveSourceConfigs{}
@@ -256,6 +260,7 @@ func TestLibrarySetupValidatorRefusalIsSanitizedAndCreatesNothing(t *testing.T) 
 }
 
 func TestLibrarySetupApplierGetsNoSecretsAndPartialRefusalKeepsLibrary(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	h := newLiveTypeTestHandler(t, st, &fakeLiveSourceConfigs{})

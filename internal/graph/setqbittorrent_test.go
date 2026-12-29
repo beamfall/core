@@ -76,6 +76,7 @@ const secretForTest = "super-secret-pw"
 // password to the configurer (the password bound for the secure store), and the
 // password never rides the response wire (invariant #5).
 func TestSetQBittorrentIngestMutation(t *testing.T) {
+	t.Parallel()
 	// feature:qbittorrent-ingest
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -140,6 +141,7 @@ func TestSetQBittorrentIngestMutation(t *testing.T) {
 // ValidateRouting rejection (surfaced by the configurer as a client-safe
 // ValidationError) is returned to the caller as the mutation error.
 func TestSetQBittorrentIngestRejectsInvalidRouting(t *testing.T) {
+	t.Parallel()
 	// feature:qbittorrent-ingest
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -159,6 +161,7 @@ func TestSetQBittorrentIngestRejectsInvalidRouting(t *testing.T) {
 // TestSetQBittorrentIngestUnavailable proves a build with no configurer wired
 // reports the feature unavailable rather than silently dropping the write.
 func TestSetQBittorrentIngestUnavailable(t *testing.T) {
+	t.Parallel()
 	// feature:qbittorrent-ingest
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)

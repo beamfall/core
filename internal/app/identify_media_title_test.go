@@ -15,6 +15,7 @@ import (
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // fileTitleParser parses every file to the container named by its directory
@@ -57,6 +58,7 @@ func (b singleBundle) Bundle(id plugin.ID) (plugin.Bundle, bool) {
 // stay distinguishable. Without the title source the container name replaces
 // every file's title.
 func TestIdentifyKeepsParserMediaTitle(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{"name": "Synthetic Group", "overview": "A synthetic group.", "first_air_date": "2005-01-10"}`)
 	}))
@@ -82,7 +84,7 @@ func TestIdentifyKeepsParserMediaTitle(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+			st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -117,8 +119,9 @@ func TestIdentifyKeepsParserMediaTitle(t *testing.T) {
 // error, which Apply treats as "keep the scraper's title"; a plugin with no
 // parser reports no title.
 func TestParserMediaTitlesWithoutFile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,6 +151,7 @@ func (p identifiedTitleParser) IdentifiedMediaTitle(file string, probe scanpkg.P
 // from the lookup's plugin Media field value, with its punctuation; a parser
 // without the hook keeps its per-file title, and so does one given no value.
 func TestIdentifyNamesTheEpisode(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		body   string
@@ -174,7 +178,7 @@ func TestIdentifyNamesTheEpisode(t *testing.T) {
 			bundles := singleBundle{ID: "demo", Scrapers: []plugin.ScraperSpec{spec},
 				MediaFields: []plugin.FieldSpec{{Name: "episode-title", Type: "text"}}}
 			ctx := context.Background()
-			st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+			st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -204,6 +208,7 @@ func TestIdentifyNamesTheEpisode(t *testing.T) {
 }
 
 func TestOperatorOrdinalSurvivesRescanAndRehydration(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.path = path.Join(r.root, "Sample - S01E03.flac")
 	r.write("synthetic bytes for scan and hydration", 3*time.Hour, map[string]string{"title": "One", "album": "First"})

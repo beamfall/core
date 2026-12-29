@@ -19,6 +19,7 @@ var _ store.BackupStagingCipher = appLibEncryptDBCipher{}
 // writes staged backup bytes as ciphertext bound to their identity, and
 // fails closed with store.ErrBackupKeyUnavailable once the library seals.
 func TestBackupStagingCipherSealsStagedBytes(t *testing.T) {
+	t.Parallel()
 	const libraryID = store.LibraryID("library-staging")
 	manager := libencrypt.NewManagerWithParams(memSecretStore{}, libencrypt.TestArgon2Params)
 	if _, err := manager.Provision(string(libraryID), libencrypt.UnsealModeAuto, ""); err != nil {

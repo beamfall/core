@@ -39,6 +39,7 @@ func requestFromManaged(t *testing.T, h *Handler, st *store.Store, partyID strin
 
 // feature:watch-party
 func TestWatchPartyRequestHasOwnKindAndReachesHostOnly(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	partyID := formTwoProfileParty(t, h)
@@ -74,6 +75,7 @@ func TestWatchPartyRequestHasOwnKindAndReachesHostOnly(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyHostApprovesRequestForEveryone(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	partyID := formTwoProfileParty(t, h)
@@ -106,6 +108,7 @@ func TestWatchPartyHostApprovesRequestForEveryone(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyHostDeclinesRequest(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	partyID := formTwoProfileParty(t, h)
@@ -126,6 +129,7 @@ func TestWatchPartyHostDeclinesRequest(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyRequestsDroppedOnHandoff(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	partyID := formTwoProfileParty(t, h)

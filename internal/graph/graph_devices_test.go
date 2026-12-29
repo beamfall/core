@@ -19,6 +19,7 @@ import (
 // requests come from device-mac, so that is the "current" device in the list.
 
 func TestDevicesQueryListsEnrolledDevicesWithCurrentFlag(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -72,6 +73,7 @@ func TestDevicesQueryListsEnrolledDevicesWithCurrentFlag(t *testing.T) {
 }
 
 func TestDevicesQueryNeverSerializesSecretHash(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -90,6 +92,7 @@ func TestDevicesQueryNeverSerializesSecretHash(t *testing.T) {
 }
 
 func TestDevicesQueryRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	// No openManagerAdminSession: a manager without an open Admin Session must be
@@ -104,6 +107,7 @@ func TestDevicesQueryRequiresAdminSession(t *testing.T) {
 }
 
 func TestRevokeAllDevicesRevokesOthersNotSelf(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	term := &fakeTerminator{live: map[store.SessionID]int{
@@ -203,6 +207,7 @@ func TestRevokeAllDevicesRevokesOthersNotSelf(t *testing.T) {
 }
 
 func TestRevokeAllDevicesResolvesSessionsAfterEachRevoke(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -269,6 +274,7 @@ func TestRevokeAllDevicesResolvesSessionsAfterEachRevoke(t *testing.T) {
 }
 
 func TestRevokeAllDevicesContinuesAfterRepeatedLookupFailure(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -340,6 +346,7 @@ func enrollRevokeAllDevice(t *testing.T, st *store.Store, id store.DeviceID, nam
 }
 
 func TestListDevicesStoreReturnsEnrolledDevices(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	devices, err := st.ListDevices(t.Context())
 	if err != nil {
@@ -358,6 +365,7 @@ func TestListDevicesStoreReturnsEnrolledDevices(t *testing.T) {
 // session was terminated (sign-out) reads signedIn=false, so Console no longer
 // calls it active, while it stays unrevoked.
 func TestDevicesQueryMarksSignedOutDevices(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)

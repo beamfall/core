@@ -6,6 +6,7 @@ import (
 )
 
 func TestLibraryVisibleMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllLibraries: true}
@@ -61,6 +62,7 @@ func TestLibraryVisibleMedia(t *testing.T) {
 }
 
 func TestMediaMetadataProvenanceBatch(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.SetMediaMetadataProvenance(ctx, "media-alpha", "demo", "lookup", "cand-1"); err != nil {
@@ -81,6 +83,7 @@ func TestMediaMetadataProvenanceBatch(t *testing.T) {
 // A certification ceiling removes above-ceiling and unrated items before the
 // list is built, so a count of the list never includes them.
 func TestLibraryVisibleMediaAppliesCertification(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	libraryID, ids := seedCertifiedLibrary(t, st, "filmtv", false, "low", "mid", "high", "")
 	filter := LibraryFilter{AllLibraries: true, Certification: []CertificationConstraint{

@@ -18,6 +18,7 @@ import (
 // logs a warning naming the token and the exact setting; revoked and expired
 // tokens are not mentioned, and the setting reaches the auth service.
 func TestConfigureAgentAccessWarnsAboutRefusedTokens(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -67,6 +68,7 @@ func TestConfigureAgentAccessWarnsAboutRefusedTokens(t *testing.T) {
 // expiries existed is flagged for rotation; expiring, revoked and lower-tier
 // tokens are not.
 func TestNeverExpiringAgentTokens(t *testing.T) {
+	t.Parallel()
 	later := time.Now().Add(time.Hour)
 	tokens := []store.APIToken{
 		{Name: "legacy-agent", Access: store.APITokenAccessAgent},

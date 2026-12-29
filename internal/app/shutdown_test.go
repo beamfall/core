@@ -25,6 +25,7 @@ import (
 )
 
 func TestShutdownSequenceStopsClaimsBeforeCancelJoinCheckpointAndStoreClose(t *testing.T) {
+	t.Parallel()
 	var phases []string
 	record := func(phase string) func() {
 		return func() { phases = append(phases, phase) }
@@ -63,6 +64,7 @@ func TestShutdownSequenceStopsClaimsBeforeCancelJoinCheckpointAndStoreClose(t *t
 }
 
 func TestRunShutdownCancelsBlockingJobAtDrainBound(t *testing.T) {
+	t.Parallel()
 	beamfall := newShutdownTestApp(t)
 	bound := make(chan time.Time, 1)
 	armed := make(chan time.Duration, 1)
@@ -103,6 +105,7 @@ func TestRunShutdownCancelsBlockingJobAtDrainBound(t *testing.T) {
 }
 
 func TestRunShutdownLetsFastJobDrainWithoutCancellation(t *testing.T) {
+	t.Parallel()
 	beamfall := newShutdownTestApp(t)
 	bound := make(chan time.Time)
 	armed := make(chan time.Duration, 1)
@@ -140,6 +143,7 @@ func TestRunShutdownLetsFastJobDrainWithoutCancellation(t *testing.T) {
 }
 
 func TestRunShutdownRepeatedlyJoinsWorkers(t *testing.T) {
+	t.Parallel()
 	for range 3 {
 		beamfall := newShutdownTestApp(t)
 		cancel, runDone := startShutdownTestApp(t, beamfall)
@@ -223,7 +227,7 @@ func TestShutdownSequenceBlocksOnControlledWorkerExitRepeatedly(t *testing.T) {
 }
 
 func TestRunShutdownWithIdleEventStreamExitsPromptly(t *testing.T) {
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false
 	cfg.SeedDevelopmentData = true
@@ -280,7 +284,7 @@ func TestRunShutdownWithIdleEventStreamExitsPromptly(t *testing.T) {
 }
 
 func TestDrainHTTPServerClosesIdleEventStreamWhileDrainingInFlightRequest(t *testing.T) {
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false
 	cfg.SeedDevelopmentData = true
@@ -469,6 +473,7 @@ func TestShutdownSequenceCheckpointsAndClosesStorePastTheWorkerJoinBound(t *test
 // failed store close must each survive in the joined result, and the store must
 // still close after the checkpoint fails.
 func TestShutdownSequencePreservesJoinCheckpointAndCloseFaultsTogether(t *testing.T) {
+	t.Parallel()
 	checkpointFault := errors.New("checkpoint fault")
 	closeFault := errors.New("close-store fault")
 	var phases []string
@@ -516,6 +521,7 @@ func TestShutdownSequencePreservesJoinCheckpointAndCloseFaultsTogether(t *testin
 // outlast any graceful window. drainHTTPServer must close it outright at the
 // bound rather than leave the connection and its handler goroutine alive.
 func TestDrainHTTPServerClosesLiveConnectionsAtTheBound(t *testing.T) {
+	t.Parallel()
 	requestArrived := make(chan struct{})
 	releaseHandler := make(chan struct{})
 	t.Cleanup(func() { close(releaseHandler) })
@@ -580,6 +586,7 @@ func assertShutdownBodyEnded(t *testing.T, body io.Reader) {
 }
 
 func TestDrainHTTPServerJoinsServeGoroutineOnTheGracefulPath(t *testing.T) {
+	t.Parallel()
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.NewServeMux()}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -611,6 +618,7 @@ func TestDrainHTTPServerJoinsServeGoroutineOnTheGracefulPath(t *testing.T) {
 // and the store's close. A second Run once panicked on the latch; it must be
 // refused instead, both while the first is live and after it returned.
 func TestRunRefusesASecondStart(t *testing.T) {
+	t.Parallel()
 	beamfall := newShutdownTestApp(t)
 	cancel, runDone := startShutdownTestApp(t, beamfall)
 	if err := beamfall.Run(context.Background()); !errors.Is(err, errAlreadyRun) {
@@ -677,6 +685,7 @@ func TestRunRecordsMigrationBootOnlyAfterListenerBinds(t *testing.T) {
 // Close after Run is the in-process harness pattern; it must stay quiet rather
 // than re-report a resource it no longer owns.
 func TestCloseAfterRunStaysQuiet(t *testing.T) {
+	t.Parallel()
 	beamfall := newShutdownTestApp(t)
 	cancel, runDone := startShutdownTestApp(t, beamfall)
 	cancel()
@@ -687,6 +696,7 @@ func TestCloseAfterRunStaysQuiet(t *testing.T) {
 }
 
 func TestRunReportsScratchCleanupError(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("the fixture needs directory permissions to prevent unlink")
 	}
@@ -792,7 +802,7 @@ func (c *observedWriteConn) Write(p []byte) (int, error) {
 
 func newShutdownHLSTestApp(t *testing.T) (*App, string, string) {
 	t.Helper()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false
 	cfg.SeedDevelopmentData = true
@@ -849,7 +859,7 @@ func assertShutdownPortReleased(t *testing.T, addr string) {
 
 func newShutdownTestApp(t *testing.T) *App {
 	t.Helper()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false
 	beamfall, err := New(context.Background(), cfg, discardLogger(), nil)
@@ -930,7 +940,7 @@ func assertShutdownStoreClosed(t *testing.T, beamfall *App) {
 // A listener bind failure must release Addr waiters at once with "", not leave
 // them blocked until their own deadline (CORE-0730).
 func TestAddrReturnsEmptyPromptlyAfterListenFailure(t *testing.T) {
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false
 	ctx := t.Context()
@@ -959,6 +969,7 @@ func TestAddrReturnsEmptyPromptlyAfterListenFailure(t *testing.T) {
 // CORE-0559: a checkpoint that never returns must not hang Close; the store
 // still closes and the timeout is reported.
 func TestCloseBoundedReturnsWithinBoundWhenCheckpointHangs(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	storeClosed := false

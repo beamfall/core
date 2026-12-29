@@ -12,6 +12,7 @@ import (
 // role, but a bound display is a receiver: manager- and admin-gated fields are
 // refused (ADR-0240 D1, D2).
 func TestPlayerBoundManagerDeviceCannotRunManagerOrAdminFields(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"trashmedia", "setdevicerole"} {
 		handler := fieldHandlerRegistry[field]
 		if len(handler.run) == 0 {

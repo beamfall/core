@@ -71,6 +71,7 @@ func verifyPhoneAdminSession(t *testing.T, srv *Server) {
 }
 
 func TestDevicePairingPhoneApprovalNeedsAFreshAdminSession(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	if err := st.SetAdminPassword(ctx, phoneAdminPassword, time.Unix(0, 0).UTC()); err != nil {
@@ -103,6 +104,7 @@ func TestDevicePairingPhoneApprovalNeedsAFreshAdminSession(t *testing.T) {
 }
 
 func TestDevicePairingPhoneDenyAfterStepUp(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	if err := st.SetAdminPassword(ctx, phoneAdminPassword, time.Unix(0, 0).UTC()); err != nil {
@@ -124,6 +126,7 @@ func TestDevicePairingPhoneDenyAfterStepUp(t *testing.T) {
 // A managed profile on the owner's phone may not approve, even when the
 // session still holds an unexpired admin window from the owner.
 func TestDevicePairingPhoneManagedProfileCannotApprove(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	child, err := st.CreateProfile(ctx, "Kid", store.ProfileManaged, store.LibraryFilter{AllLibraries: true})

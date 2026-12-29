@@ -30,6 +30,7 @@ type revealPinResp struct {
 }
 
 func TestSetRevealPinRefusesManagedProfileWithWeakPIN(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetSessionProfile(t.Context(), "session-manager", "profile-managed"); err != nil {
 		t.Fatal(err)
@@ -47,6 +48,7 @@ func TestSetRevealPinRefusesManagedProfileWithWeakPIN(t *testing.T) {
 // (old PIN rejected, new PIN reveals restricted content, wrong PIN throttles),
 // and non-manager callers are refused with the real role error.
 func TestSetRevealPinPersistsAndGatesByRole(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
@@ -177,6 +179,7 @@ func TestSetRevealPinPersistsAndGatesByRole(t *testing.T) {
 // with that PIN still works after the re-send (no lockout, no double-write
 // corruption of the verifier).
 func TestSetRevealPinIsIdempotentOverwrite(t *testing.T) {
+	t.Parallel()
 	// feature:reveal-contract
 	handler := newTestHandler(t)
 

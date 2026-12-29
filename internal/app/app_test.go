@@ -294,6 +294,7 @@ func TestBuildScrobbleDispatcherTargetHintsFailClosed(t *testing.T) {
 }
 
 func TestScrobbleHTTPClientRefusesCredentialBearingOriginChanges(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		statusCode int
@@ -385,6 +386,7 @@ func newBoundaryScrobbleDispatcher(t *testing.T, st *store.Store, doer scrobble.
 }
 
 func TestFeedDirectorySearcherQueriesBothDirectoriesAndMergesResults(t *testing.T) {
+	t.Parallel()
 	var calls []string
 	results, err := searchFeedDirectories(
 		t.Context(),
@@ -457,6 +459,7 @@ func TestFeedDirectorySearcherQueriesBothDirectoriesAndMergesResults(t *testing.
 }
 
 func TestAppWiresRoutesAndSurfaces(t *testing.T) {
+	t.Parallel()
 	beamfall, err := New(context.Background(), testConfig(t), nil, nil)
 	if err != nil {
 		t.Fatalf("New returned error: %v", err)
@@ -502,6 +505,7 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 }
 
 func TestAppWiresJellyfinCompatToggle(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		enabled bool
@@ -561,6 +565,7 @@ func TestNewReleasesScratchAfterBootstrapSetupTokenFailure(t *testing.T) {
 }
 
 func TestNewReleasesScratchAndStoreAfterPluginFactoryPanic(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	bundle := testBundle(testPathPluginID)
 	want := errors.New("plugin factory panic")
@@ -597,6 +602,7 @@ func TestNewReleasesScratchAndStoreAfterPluginFactoryPanic(t *testing.T) {
 }
 
 func TestNewHonorsConsoleScratchWhenItMatchesLexicalDefault(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true
 	a, err := filepath.EvalSymlinks(cfg.DataDir)
@@ -662,6 +668,7 @@ func TestNewHonorsConsoleScratchWhenItMatchesLexicalDefault(t *testing.T) {
 }
 
 func TestClearingConsoleScratchAlreadyAtDefaultNeedsNoRestart(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true
 	active, err := filepath.EvalSymlinks(t.TempDir())
@@ -715,6 +722,7 @@ func TestClearingConsoleScratchAlreadyAtDefaultNeedsNoRestart(t *testing.T) {
 }
 
 func TestAppCompatIdentityAndRefreshSurviveRestart(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	cfg := testConfig(t)
 	cfg.ServerName = "Integration Test Server"
@@ -801,6 +809,7 @@ func TestAppCompatIdentityAndRefreshSurviveRestart(t *testing.T) {
 }
 
 func TestCompatRefreshQueuesEligibleRoots(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		allowed  int
@@ -969,6 +978,7 @@ func TestCompatRefreshQueuesEligibleRoots(t *testing.T) {
 }
 
 func TestCompatMediaUpdateQueuesContainingRoots(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	profile, err := st.CreateProfile(ctx, "Integration", store.ProfileAdult, store.LibraryFilter{})
@@ -1033,6 +1043,7 @@ func TestCompatMediaUpdateQueuesContainingRoots(t *testing.T) {
 }
 
 func TestRootContains(t *testing.T) {
+	t.Parallel()
 	sep := string(filepath.Separator)
 	root := filepath.Join(sep+"media", "movies")
 	for _, tc := range []struct {
@@ -1078,6 +1089,7 @@ func TestNewClosesOwnedWatcherOnLateConstructorFailure(t *testing.T) {
 }
 
 func TestPluginScanHooksOnlyUseActiveValidatedBundles(t *testing.T) {
+	t.Parallel()
 	if got := scanParsers(nil, nil); got != nil {
 		t.Fatalf("nil registry parsers = %#v, want nil", got)
 	}
@@ -1098,6 +1110,7 @@ func TestPluginScanHooksOnlyUseActiveValidatedBundles(t *testing.T) {
 }
 
 func TestMigrationSourceResolverRequiresDeclaredActiveImporter(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testPathBundle(), testSerialBundle()})
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
@@ -1115,6 +1128,7 @@ func TestMigrationSourceResolverRequiresDeclaredActiveImporter(t *testing.T) {
 }
 
 func TestLibEncryptByteAdapterDecryptsAtRestStream(t *testing.T) {
+	t.Parallel()
 	const libraryID = store.LibraryID("library-local")
 	manager := libencrypt.NewManagerWithParams(memSecretStore{}, libencrypt.TestArgon2Params)
 	if _, err := manager.Provision(string(libraryID), libencrypt.UnsealModeAuto, ""); err != nil {
@@ -1171,6 +1185,7 @@ func TestLibEncryptByteAdapterDecryptsAtRestStream(t *testing.T) {
 }
 
 func TestRetentionSweepReconcilesSeenPathsAndKeepsNewestEntries(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	sub, older, newer := retentionFixture(t, st)
@@ -1201,6 +1216,7 @@ func TestRetentionSweepReconcilesSeenPathsAndKeepsNewestEntries(t *testing.T) {
 }
 
 func TestRetentionSweepDeleteAfterPlayedRequiresAllFollowersAndSkipsFavorites(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	sub, older, newer := retentionFixture(t, st)
@@ -1252,6 +1268,7 @@ func openTrashDisabledStore(t *testing.T) (*store.Store, string) {
 }
 
 func TestRetentionSweepSkipsWhenTrashDisabled(t *testing.T) {
+	t.Parallel()
 	st, _ := openTrashDisabledStore(t)
 	ctx := context.Background()
 	sub, older, newer := retentionFixture(t, st)
@@ -1300,6 +1317,7 @@ func TestRetentionSweepSkipsWhenTrashDisabled(t *testing.T) {
 }
 
 func TestRetentionSweepLogsManagedFileTrashFailure(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
@@ -1318,6 +1336,7 @@ func TestRetentionSweepLogsManagedFileTrashFailure(t *testing.T) {
 }
 
 func TestExpiredTrashPurgeSkipsWithTrashDisabled(t *testing.T) {
+	t.Parallel()
 	st, dataDir := openTrashDisabledStore(t)
 	ctx := context.Background()
 	_, older, _ := retentionFixture(t, st)
@@ -1342,7 +1361,8 @@ func TestExpiredTrashPurgeSkipsWithTrashDisabled(t *testing.T) {
 }
 
 func TestRetentionPurgeReconcilesCandidatePreviewCache(t *testing.T) {
-	dataDir := t.TempDir()
+	t.Parallel()
+	dataDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(context.Background(), dataDir, store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1384,7 +1404,8 @@ func TestRetentionPurgeReconcilesCandidatePreviewCache(t *testing.T) {
 // artwork directory of each purged Media and leaves every other Media's alone
 // (CORE-1281).
 func TestRetentionPurgeRemovesPurgedMediaArtwork(t *testing.T) {
-	dataDir := t.TempDir()
+	t.Parallel()
+	dataDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(context.Background(), dataDir, store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1434,6 +1455,7 @@ func writeCandidatePreview(t *testing.T, art *artwork.Service, candidateID strin
 }
 
 func TestAppRequiresStreamTokenKey(t *testing.T) {
+	t.Parallel()
 	_, err := New(context.Background(), config.Default(), nil, nil)
 	if err == nil {
 		t.Fatal("New accepted empty stream token key")
@@ -1441,6 +1463,7 @@ func TestAppRequiresStreamTokenKey(t *testing.T) {
 }
 
 func TestAppDoesNotSeedDevelopmentCredentialsByDefault(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = false
 	beamfall, err := New(context.Background(), cfg, nil, nil)
@@ -1462,6 +1485,7 @@ func TestAppDoesNotSeedDevelopmentCredentialsByDefault(t *testing.T) {
 }
 
 func TestAppSeedsDevelopmentCredentialsOnlyWhenEnabled(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, nil)
@@ -1485,7 +1509,7 @@ func TestAppSeedsDevelopmentCredentialsOnlyWhenEnabled(t *testing.T) {
 func TestDatabaseBackupHandlerPrunesToKeepN(t *testing.T) {
 	ctx := context.Background()
 	dest := t.TempDir()
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(ctx, dataDir, store.Options{SeedDevelopmentData: true, AllowedRoots: []string{dest}})
 	if err != nil {
 		t.Fatal(err)
@@ -1514,9 +1538,10 @@ func TestDatabaseBackupHandlerPrunesToKeepN(t *testing.T) {
 }
 
 func TestDatabaseBackupHandlerReturnsBackupError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true, AllowedRoots: []string{dest}})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true, AllowedRoots: []string{dest}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1540,6 +1565,7 @@ func TestDatabaseBackupHandlerReturnsBackupError(t *testing.T) {
 // exactly as the serve loop runs it), and asserts a backup set actually landed
 // on disk under the sanctioned DataDir/backups destination.
 func TestScheduledDatabaseBackupEnqueuesAndWritesThroughWorker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true // give the store real data to back up
@@ -1590,6 +1616,7 @@ func TestScheduledDatabaseBackupEnqueuesAndWritesThroughWorker(t *testing.T) {
 }
 
 func TestAppRegistersScanJobHandler(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	clip := filepath.Join(root, "clip.mp4")
 	if err := os.WriteFile(clip, []byte("clip bytes"), 0o600); err != nil {
@@ -1601,7 +1628,7 @@ func TestAppRegistersScanJobHandler(t *testing.T) {
 	if err := os.Chtimes(clip, settled, settled); err != nil {
 		t.Fatal(err)
 	}
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	var outcomes []bool
 	beamfall, err := New(context.Background(), cfg, nil, nil, Hooks{HostScanResult: func(ok bool) { outcomes = append(outcomes, ok) }})
@@ -1672,7 +1699,8 @@ func TestAppRegistersScanJobHandler(t *testing.T) {
 // TestMigrationWizardPathSourceReachesHandlerEndToEnd proves an operator source
 // path reaches a declared hook and the generic migration handler.
 func TestMigrationWizardPathSourceReachesHandlerEndToEnd(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, []plugin.Bundle{testPathBundle()}, migrationTestHooks())
 	if err != nil {
@@ -1784,7 +1812,8 @@ func TestMigrationWizardPathSourceReachesHandlerEndToEnd(t *testing.T) {
 // fixture scrobble matched by metadata applies a play
 // count to the importing Profile's engagement.
 func TestMigrationWizardMetadataEventsApplyPlayCountsEndToEnd(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, []plugin.Bundle{testEventBundle()}, migrationTestHooks())
 	if err != nil {
@@ -1891,7 +1920,8 @@ func TestMigrationWizardMetadataEventsApplyPlayCountsEndToEnd(t *testing.T) {
 }
 
 func TestMigrationWizardExternalIDWatchStateEndToEnd(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, []plugin.Bundle{testPathBundle()}, migrationTestHooks())
 	if err != nil {
@@ -1934,7 +1964,8 @@ func TestMigrationWizardExternalIDWatchStateEndToEnd(t *testing.T) {
 }
 
 func TestMigrationWizardExternalIDEventsApplyPlayCountsEndToEnd(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, []plugin.Bundle{testEventBundle()}, migrationTestHooks())
 	if err != nil {
@@ -1983,7 +2014,8 @@ func TestMigrationWizardExternalIDEventsApplyPlayCountsEndToEnd(t *testing.T) {
 }
 
 func TestMigrationWizardMetadataFallbackEndToEnd(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, []plugin.Bundle{testEventBundle()}, migrationTestHooks())
 	if err != nil {
@@ -2084,7 +2116,8 @@ func runMigrationImportForTest(t *testing.T, beamfall *App, pluginID, importerID
 // handler creates/follows Library subscriptions without storing feed secrets in
 // the deprecated auth_header plane.
 func TestMigrationWizardSubscriptionApplyEndToEnd(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, []plugin.Bundle{testSerialBundle()}, migrationTestHooks())
 	if err != nil {
@@ -2172,7 +2205,8 @@ func TestMigrationWizardSubscriptionApplyEndToEnd(t *testing.T) {
 }
 
 func TestMigrationWizardItemStateReplaysEndToEnd(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, []plugin.Bundle{testSerialBundle()}, migrationTestHooks())
 	if err != nil {
@@ -2267,7 +2301,8 @@ func TestMigrationWizardItemStateReplaysEndToEnd(t *testing.T) {
 }
 
 func TestMigrationWizardResumeItemStateReplaysEndToEnd(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, []plugin.Bundle{testSerialBundle()}, migrationTestHooks())
 	if err != nil {
@@ -2356,7 +2391,7 @@ func TestMigrationWizardResumeItemStateReplaysEndToEnd(t *testing.T) {
 
 func TestAppWiresWatcherToScanLibraryMutation(t *testing.T) {
 	root := t.TempDir()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, nil)
 	if err != nil {
@@ -2439,7 +2474,7 @@ func (b *appBlockingWatchBackend) Events() <-chan fsnotify.Event { return b.even
 func (b *appBlockingWatchBackend) Errors() <-chan error          { return b.errs }
 
 func TestRunServesWhilePersistedRootWatchAddBlocks(t *testing.T) {
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false
 	cfg.SeedDevelopmentData = true
@@ -2520,7 +2555,7 @@ func TestRunServesWhilePersistedRootWatchAddBlocks(t *testing.T) {
 }
 
 func TestRunEventuallyWatchesHealthyPersistedRoot(t *testing.T) {
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false
 	cfg.SeedDevelopmentData = true
@@ -2575,7 +2610,7 @@ func TestWatcherOffSwitchSuppressesEveryObservePath(t *testing.T) {
 		return watcher.NewService(opts)
 	}
 	t.Cleanup(func() { newWatcherService = realNewWatcherService })
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	if err != nil {
@@ -2625,6 +2660,7 @@ func (q *appFakeQueue) ClearUnmatched(_ context.Context, mediaID store.MediaID) 
 }
 
 func TestScanIdentifierQueuesManualPolicyMatches(t *testing.T) {
+	t.Parallel()
 	queue := &appFakeQueue{}
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testQueueBundle()})
 	if err != nil {
@@ -2652,6 +2688,7 @@ func TestScanIdentifierQueuesManualPolicyMatches(t *testing.T) {
 }
 
 func TestScanIdentifierReportsActiveBundleMediaClasses(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testHydrationBundle()})
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
@@ -2670,6 +2707,7 @@ func TestScanIdentifierReportsActiveBundleMediaClasses(t *testing.T) {
 }
 
 func TestScanIdentifierDoesNotQueueAutoPolicyScraperlessPlugin(t *testing.T) {
+	t.Parallel()
 	const pluginID = "scraperless-stub"
 	queue := &appFakeQueue{}
 	bundle := testQueueBundle()
@@ -2694,6 +2732,7 @@ func TestScanIdentifierDoesNotQueueAutoPolicyScraperlessPlugin(t *testing.T) {
 }
 
 func TestScanQueuedPluginEndToEndQueuesAndClearsUnmatched(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	dir := filepath.Join(root, "Summer Picnic")
@@ -2824,6 +2863,16 @@ func testConfig(t *testing.T) config.Config {
 	cfg := config.Default()
 	cfg.DataDir = t.TempDir()
 	cfg.StreamTokenKey = []byte("12345678901234567890123456789012")
+	return cfg
+}
+
+// migratedTestConfig is testConfig on a data directory whose databases are
+// already at the current schema, for tests about a feature rather than about
+// first boot, migration, seeding or restart: those keep testConfig.
+func migratedTestConfig(t *testing.T) config.Config {
+	t.Helper()
+	cfg := testConfig(t)
+	cfg.DataDir = storetest.MigratedDataDir(t)
 	return cfg
 }
 
@@ -3004,8 +3053,9 @@ func writeDirectHTTPSCache(t *testing.T, cacheDir, domain string) []byte {
 }
 
 func TestRemoteAccessProviderOmitsDirectEndpointUntilTLSActive(t *testing.T) {
+	t.Parallel()
 	const domain = "home.example.com"
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.Discovery.Enabled = false
 	cfg.RemoteAccess.DirectHTTPS.PublicDomain = domain
 	cfg.RemoteAccess.DirectHTTPS.ACMETermsAccepted = true
@@ -3030,8 +3080,9 @@ func TestRemoteAccessProviderOmitsDirectEndpointUntilTLSActive(t *testing.T) {
 }
 
 func TestRunDirectHTTPSServesTLSHealth(t *testing.T) {
+	t.Parallel()
 	const domain = "home.example.com"
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false
 	cfg.RemoteAccess.DirectHTTPS.PublicDomain = domain
@@ -3091,7 +3142,8 @@ func TestRunDirectHTTPSServesTLSHealth(t *testing.T) {
 // captures at LAN enrollment), proving the overlay endpoint is no longer a dead
 // https endpoint and that the captured pin is the served identity.
 func TestRunSelfSignedServesBothSchemesAndPinMatches(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false // LAN-only: no direct HTTPS, no ACME
 
@@ -3366,6 +3418,7 @@ func writeRelayToken(t *testing.T, dataDir, token string) {
 }
 
 func TestRemoteAccessEndpointsOmitRelayWhenDisconnected(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ra := config.RemoteAccessConfig{Relay: config.RelayConfig{
 		Endpoint:   "relay.example.com:7443",
@@ -3476,6 +3529,7 @@ func TestStartupWithLegacyUploadAndNoFFmpeg(t *testing.T) {
 }
 
 func TestStartupFailsWhenCommittedArtworkCannotBeRecovered(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true
@@ -3646,6 +3700,7 @@ func spkiPinOfPEM(t *testing.T, pemBytes []byte) string {
 // hands back the identity the server actually serves, closing the pin loop
 // end-to-end.
 func TestLANEnrollmentPinCaptureAndPinnedReconnect(t *testing.T) {
+	t.Parallel()
 	const reviewKey = "review-demo-key-123456"
 	cfg := config.Default()
 	cfg.Addr = "127.0.0.1:0"
@@ -3724,7 +3779,8 @@ func mutatePin(pin string) string {
 }
 
 func TestRunStopsJobsBeforeClosingStore(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	// Occupy the port so ListenAndServe fails immediately — the historical
 	// trigger for jobs continuing against a closed store.
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -3761,7 +3817,7 @@ func TestRunStopsRelayCarrierOnHTTPServerError(t *testing.T) {
 	}
 	defer func() { listenTCP = oldListenTCP }()
 
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.Discovery.Enabled = false
 	cfg.RemoteAccess.DirectHTTPS.PublicDomain = "example.com"
 	cfg.RemoteAccess.DirectHTTPS.ACMETermsAccepted = true
@@ -3809,7 +3865,7 @@ func TestRunStopsRelayCarrierOnHTTPServerError(t *testing.T) {
 }
 
 func TestRunJobsUsesConsoleConfiguredWorkerPool(t *testing.T) {
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.GenerationWorkers = 1
 	cfg.BackgroundCPUBudget = 1
 	ctx := context.Background()
@@ -3929,6 +3985,7 @@ func TestNewComposesGovernedPhotoScanWithArtworkService(t *testing.T) {
 }
 
 func TestAppSchedulesMaintenanceWithoutBootHerd(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, nil)
@@ -4023,6 +4080,7 @@ func scanScheduleFixture(t *testing.T) (*store.Store, store.Library, string) {
 }
 
 func TestScanScheduleSpecAbortsWhenSchedulerContextCanceled(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, library, _ := scanScheduleFixture(t)
 	spec := scanScheduleSpec(st, library.ID)
@@ -4038,6 +4096,7 @@ func TestScanScheduleSpecAbortsWhenSchedulerContextCanceled(t *testing.T) {
 }
 
 func TestScanScheduleSpecBuildsSharedScanJob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, library, root := scanScheduleFixture(t)
 	now := time.Now().UTC()
@@ -4058,7 +4117,8 @@ func TestScanScheduleSpecBuildsSharedScanJob(t *testing.T) {
 }
 
 func TestRetentionRunsOnlyAsScheduledJob(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	ctx := context.Background()
 	st, err := store.Open(ctx, cfg.DataDir, store.Options{SeedDevelopmentData: true})
@@ -4108,6 +4168,7 @@ func TestRetentionRunsOnlyAsScheduledJob(t *testing.T) {
 }
 
 func TestEventsCompactionConfigAndAuditSurviveRestart(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	ctx := context.Background()
 	beamfall, err := New(ctx, cfg, nil, nil)
@@ -4170,7 +4231,8 @@ func TestEventsCompactionConfigAndAuditSurviveRestart(t *testing.T) {
 }
 
 func TestOfflinePackExpiryRunsAsScheduledJob(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	ctx := context.Background()
 	beamfall, err := New(ctx, cfg, nil, nil)
@@ -4218,7 +4280,8 @@ func TestOfflinePackExpiryRunsAsScheduledJob(t *testing.T) {
 }
 
 func TestAppRunsOfflinePackReclaimWatchedJob(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	ctx := context.Background()
 	beamfall, err := New(ctx, cfg, nil, nil)
@@ -4335,6 +4398,7 @@ func discardLogger() *slog.Logger {
 // the sealed DB reopens only under the library that
 // wrote it, never under another library's context, even with the same paths.
 func TestLibEncryptDBAdapterBindsLibraryIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	manager := libencrypt.NewManagerWithParams(memSecretStore{}, libencrypt.TestArgon2Params)
 	if _, err := manager.Provision("library-a", libencrypt.UnsealModeAuto, ""); err != nil {
@@ -4377,6 +4441,7 @@ func TestLibEncryptDBAdapterBindsLibraryIdentity(t *testing.T) {
 // and the wrapper maps the preemption to jobs.ErrYielded with the checkpoint
 // preserved and a bounded retry — never a completion or a failure.
 func TestGovernedGenerationYieldsOnTranscodePreemption(t *testing.T) {
+	t.Parallel()
 	g := governor.New()
 	started := make(chan struct{})
 	checkpoint := []byte(`{"cursor":"preempted"}`)
@@ -4417,6 +4482,7 @@ func TestGovernedGenerationYieldsOnTranscodePreemption(t *testing.T) {
 // while the transcode stays active. Before the fix scans took no lease and
 // kept the Tower's disks busy through a 4K transcode's first segment.
 func TestScanYieldsToLivePlayback(t *testing.T) {
+	t.Parallel()
 	g := governor.New()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
@@ -4474,6 +4540,7 @@ func TestScanYieldsToLivePlayback(t *testing.T) {
 // governor refuses admission and the wrapper yields with the job's own
 // checkpoint and a bounded retry.
 func TestGovernedGenerationThrottleYieldsWithoutRunning(t *testing.T) {
+	t.Parallel()
 	g := governor.New()
 	g.BeginTranscode() // a transcode already holds the CPU
 
@@ -4501,6 +4568,7 @@ func TestGovernedGenerationThrottleYieldsWithoutRunning(t *testing.T) {
 // generation that runs to completion with no transcode preemption returns its
 // handler's result and error verbatim, releasing its budget slot.
 func TestGovernedGenerationCompletesWhenUnpreempted(t *testing.T) {
+	t.Parallel()
 	g := governor.New()
 	want := jobs.Result{Checkpoint: []byte(`{"cursor":"done"}`)}
 	handler := governedGeneration(g, nil, func(context.Context, store.Job) (jobs.Result, error) {
@@ -4533,7 +4601,8 @@ func TestGovernedGenerationCompletesWhenUnpreempted(t *testing.T) {
 // and a handler with no schedule is never triggered — so both are asserted here
 // rather than trusting the wiring by inspection.
 func TestSubtitleOffsetPruneIsScheduledAndRegistered(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	ctx := context.Background()
 	beamfall, err := New(ctx, cfg, nil, nil)
 	if err != nil {
@@ -4584,6 +4653,7 @@ func TestSubtitleOffsetPruneIsScheduledAndRegistered(t *testing.T) {
 }
 
 func TestSubtitleSidecarGuardMapsOversizeRejection(t *testing.T) {
+	t.Parallel()
 	err := (subtitleSidecarGuard{}).CheckSize("srt", subtitleingest.MaxTextBytes+1)
 	if !errors.Is(err, jobs.ErrSubtitleSidecarTooLarge) {
 		t.Fatalf("CheckSize error = %v, want ErrSubtitleSidecarTooLarge", err)
@@ -4594,6 +4664,7 @@ func TestSubtitleSidecarGuardMapsOversizeRejection(t *testing.T) {
 // became Encrypted: it waits for the unseal to seal it under the Library key,
 // and nothing proves it orphaned while the Library is Sealed (CORE-4480).
 func TestManagedSubtitleMaintenanceSweepKeepsPlaintextAwaitingSeal(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	if err := st.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
@@ -4625,6 +4696,7 @@ func TestManagedSubtitleMaintenanceSweepKeepsPlaintextAwaitingSeal(t *testing.T)
 }
 
 func TestOpenOriginFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "approval")
 	if err := os.WriteFile(path, []byte("ok"), 0600); err != nil {

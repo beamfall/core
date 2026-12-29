@@ -148,6 +148,7 @@ func importScrapeFailure(t *testing.T, st *store.Store, libraryID, title, finger
 //
 // feature:library-health
 func TestBulkRescrapeScrapeFailuresAdminGatedEnqueues(t *testing.T) {
+	t.Parallel()
 	st, handler := setupHealthStore(t)
 	ctx := context.Background()
 
@@ -191,6 +192,7 @@ func TestBulkRescrapeScrapeFailuresAdminGatedEnqueues(t *testing.T) {
 //
 // feature:library-health
 func TestBulkFetchMissingArtworkAdminGatedEnqueues(t *testing.T) {
+	t.Parallel()
 	st, handler := setupHealthStore(t)
 	ctx := context.Background()
 
@@ -240,6 +242,7 @@ func TestBulkFetchMissingArtworkAdminGatedEnqueues(t *testing.T) {
 //
 // feature:library-health
 func TestBulkRescanUnmatchedSelectedAdminGatedScopesIdentify(t *testing.T) {
+	t.Parallel()
 	st, handler, libraryID := setupHealthIdentifyStore(t)
 	ctx := context.Background()
 
@@ -280,6 +283,7 @@ func TestBulkRescanUnmatchedSelectedAdminGatedScopesIdentify(t *testing.T) {
 //
 // feature:library-health
 func TestBulkTrashBrokenSelectedAdminGatedTrashes(t *testing.T) {
+	t.Parallel()
 	st, handler := setupHealthStore(t)
 	ctx := context.Background()
 
@@ -338,6 +342,7 @@ func TestBulkTrashBrokenSelectedAdminGatedTrashes(t *testing.T) {
 //
 // feature:library-health
 func TestBulkRescrapeScrapeFailuresSelectedAdminGatedScopesIdentify(t *testing.T) {
+	t.Parallel()
 	st, handler, libraryID := setupHealthIdentifyStore(t)
 	ctx := context.Background()
 
@@ -378,6 +383,7 @@ func TestBulkRescrapeScrapeFailuresSelectedAdminGatedScopesIdentify(t *testing.T
 //
 // feature:library-health
 func TestBulkFetchMissingArtworkSelectedAdminGatedEnqueues(t *testing.T) {
+	t.Parallel()
 	st, handler := setupHealthStore(t)
 	ctx := context.Background()
 
@@ -430,6 +436,7 @@ func TestBulkFetchMissingArtworkSelectedAdminGatedEnqueues(t *testing.T) {
 //
 // feature:library-health
 func TestSelectedJobRemediationNoopsForOutOfScopeIDs(t *testing.T) {
+	t.Parallel()
 	st, handler := setupHealthStore(t)
 	ctx := context.Background()
 	openAdmin(t, handler)
@@ -469,6 +476,7 @@ func TestSelectedJobRemediationNoopsForOutOfScopeIDs(t *testing.T) {
 //
 // feature:library-health
 func TestBulkMergeDuplicatesSelectedAdminGatedTrashes(t *testing.T) {
+	t.Parallel()
 	st, handler := setupHealthStore(t)
 	ctx := context.Background()
 
@@ -534,6 +542,7 @@ func TestBulkMergeDuplicatesSelectedAdminGatedTrashes(t *testing.T) {
 //
 // feature:library-health
 func TestBulkTrashBrokenSummaryRemediatesBeyondDrilldownCap(t *testing.T) {
+	t.Parallel()
 	st, handler := setupHealthStore(t)
 	ctx := context.Background()
 
@@ -586,6 +595,7 @@ func TestBulkTrashBrokenSummaryRemediatesBeyondDrilldownCap(t *testing.T) {
 //
 // feature:library-health
 func TestBulkMergeDuplicatesSelectedRequiresWholeCluster(t *testing.T) {
+	t.Parallel()
 	st, handler := setupHealthStore(t)
 	ctx := context.Background()
 	all := store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}
@@ -655,6 +665,7 @@ func TestBulkMergeDuplicatesSelectedRequiresWholeCluster(t *testing.T) {
 //
 // feature:library-health
 func TestBulkMergeDuplicatesSelectedRequiresWholeMergeApplySet(t *testing.T) {
+	t.Parallel()
 	st, handler := setupHealthStore(t)
 	ctx := context.Background()
 	all := store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}
@@ -740,6 +751,7 @@ func TestBulkMergeDuplicatesSelectedRequiresWholeMergeApplySet(t *testing.T) {
 }
 
 func TestBulkMergeDuplicatesSelectedRejectsOversizedSelection(t *testing.T) {
+	t.Parallel()
 	_, handler := setupHealthStore(t)
 	ids := make([]any, 201)
 	for i := range ids {

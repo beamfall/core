@@ -10,6 +10,7 @@ import (
 )
 
 func TestWebhookArtworkUsesTheNotificationLibrary(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	art := artwork.NewService(st, nil, dataDir)
@@ -31,6 +32,7 @@ func TestWebhookArtworkUsesTheNotificationLibrary(t *testing.T) {
 // A Library restricted between the event and the attachment read is hidden
 // from the unrevealed grant, so its artwork never leaves the server.
 func TestWebhookArtworkSkipsLibraryRestrictedAfterEvent(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	art := artwork.NewService(st, nil, dataDir)
@@ -52,6 +54,7 @@ func TestWebhookArtworkSkipsLibraryRestrictedAfterEvent(t *testing.T) {
 // A Library restricted after the visibility read but before the attachment
 // opens is refused by the guard that opens the file.
 func TestWebhookArtworkRefusesLibraryRestrictedBeforeOpen(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	art := artwork.NewService(st, nil, dataDir)

@@ -15,6 +15,7 @@ import (
 // --- CreateNotification validation -------------------------------------------
 
 func TestCreateNotificationValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	base := Notification{
@@ -42,6 +43,7 @@ func TestCreateNotificationValidation(t *testing.T) {
 }
 
 func TestRequestNotificationDeduplicationSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := migratedDataDir(t)
 	open := func() *Store {
@@ -95,6 +97,7 @@ func TestRequestNotificationDeduplicationSurvivesRestart(t *testing.T) {
 // --- CRUD round-trip: create → list → mark read → unread count ---------------
 
 func TestNotificationCRUDRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openConformanceSeed(t)
 	ctx := context.Background()
 	// Adult profile-default can see both libraries; revealed filter so a
@@ -197,6 +200,7 @@ func TestNotificationCRUDRoundTrip(t *testing.T) {
 // profile-default can see both when revealed, only library-local when not.
 
 func TestNotificationRevealContract(t *testing.T) {
+	t.Parallel()
 	st := openConformanceSeed(t)
 	ctx := context.Background()
 
@@ -296,6 +300,7 @@ func TestNotificationRevealContract(t *testing.T) {
 // --- Recipient-gating: a Profile reads/marks only its own notifications ------
 
 func TestNotificationRecipientGating(t *testing.T) {
+	t.Parallel()
 	st := openConformanceSeed(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}

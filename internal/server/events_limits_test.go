@@ -64,6 +64,7 @@ func newStreamClient(t *testing.T) *http.Client {
 // and the stream wakes to write it then, so the interval itself must leave
 // room under the 15 s bound.
 func TestEventStreamKeepaliveBoundStaysUnder15s(t *testing.T) {
+	t.Parallel()
 	// feature:sse-events
 	if eventKeepaliveInterval > 12*time.Second {
 		t.Fatalf("keepalive interval = %v, want headroom under 15s", eventKeepaliveInterval)
@@ -167,6 +168,7 @@ func TestEventStreamPerSessionCap(t *testing.T) {
 }
 
 func TestEventStreamStateReleasesSlots(t *testing.T) {
+	t.Parallel()
 	var state eventStreamState
 	if !state.acquire("session:a", 1) {
 		t.Fatal("first acquire refused")
@@ -253,6 +255,7 @@ func serveStreamFor(t *testing.T, srv *Server, d time.Duration, during func()) s
 // further outbox reads, no Scope re-derivation and no Media or Library lookups
 // (CORE-1158). Before, every stream read the outbox four times a second.
 func TestEventStreamIdleDoesNotPollStore(t *testing.T) {
+	t.Parallel()
 	// feature:sse-events
 	srv, st := newTestServerWithStore(t)
 	counting := &countingEventStore{EventStore: st}
@@ -402,6 +405,7 @@ func TestEventStreamRederivesScopeWhenEventsArrive(t *testing.T) {
 // poll re-derives the Scope: the header flush after the handshake can block
 // long enough for a revocation, so the handshake Scope is not trusted for it.
 func TestEventStreamBacklogRederivesScope(t *testing.T) {
+	// Not parallel: it has a short network deadline.
 	// feature:sse-events
 	srv, st := newTestServerWithStore(t)
 	scopes := countScopes(srv)
@@ -507,6 +511,7 @@ func (flushFailWriter) FlushError() error { return errors.New("flush failed") }
 func (flushFailWriter) Flush()            {}
 
 func TestKeepaliveFlushErrorSurfacesThroughWrappers(t *testing.T) {
+	t.Parallel()
 	var inner http.ResponseWriter = flushFailWriter{httptest.NewRecorder()}
 	_, tracked := trackResponseWriter(inner)
 	wrapped := &baseURLResponseWriter{ResponseWriter: tracked}

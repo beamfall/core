@@ -10,6 +10,7 @@ import (
 )
 
 func TestNewPortMappingNeedsAKnownPort(t *testing.T) {
+	t.Parallel()
 	for _, port := range []int{0, -1, 70000} {
 		if newPortMapping(port, nil, nil) != nil {
 			t.Fatalf("newPortMapping(%d) built a mapper for an unusable port", port)
@@ -29,6 +30,7 @@ func TestNewPortMappingNeedsAKnownPort(t *testing.T) {
 }
 
 func TestGraphPortMappingStatus(t *testing.T) {
+	t.Parallel()
 	expires := time.Date(2026, 11, 15, 12, 0, 0, 0, time.FixedZone("x", 3600))
 	got := graphPortMappingStatus(remoteaccess.PortMapStatus{
 		Enabled:         true,
@@ -56,6 +58,7 @@ func TestGraphPortMappingStatus(t *testing.T) {
 }
 
 func TestGraphReachabilityReport(t *testing.T) {
+	t.Parallel()
 	got := graphReachabilityReport(remoteaccess.ReachReport{
 		CheckedAt: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC),
 		Direct:    remoteaccess.ReachVerdict{Path: remoteaccess.ReachPathDirect, Method: remoteaccess.ReachMethodGatewayLoopback, Reason: remoteaccess.ReachReasonHairpinUnverified},
@@ -73,6 +76,7 @@ func TestGraphReachabilityReport(t *testing.T) {
 // both verdicts without dialing anything when nothing is mapped and no relay
 // is configured.
 func TestPortMappingSelfTestWithoutMappingOrRelay(t *testing.T) {
+	t.Parallel()
 	p := newPortMapping(8443, nil, nil)
 	report := p.CheckReachability(context.Background())
 	if report.Verdicts[0].Reason != "not_mapped" || report.Verdicts[1].Reason != "relay_not_configured" {

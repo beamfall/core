@@ -195,6 +195,7 @@ func TestWASMEventQueueStopCancelsAndJoinsBeforeDeadline(t *testing.T) {
 }
 
 func TestWASMEventQueueWatchedObserver(t *testing.T) {
+	t.Parallel()
 	subs := &stubEventSubscribers{}
 	q := newWASMEventQueueWithDispatch(4, subs, nil, slog.Default())
 
@@ -376,6 +377,7 @@ func TestWASMOutboxEventSourceAllEventsAndTailSeed(t *testing.T) {
 }
 
 func TestWASMOutboxEventSourcePlaybackProfileSwitch(t *testing.T) {
+	t.Parallel()
 	const start, stop = "playback.started", "playback.stopped"
 	for _, tc := range []struct {
 		name   string
@@ -490,6 +492,7 @@ func TestWASMOutboxEventSourcePlaybackProfileSwitch(t *testing.T) {
 }
 
 func TestBFPSkinToThemeDocumentAndActiveEntries(t *testing.T) {
+	t.Parallel()
 	skin := plugin.BFPManifestSkin{
 		ID:   "midnight",
 		Name: "Midnight Cinema With A Very Long Descriptive Name That Definitely Exceeds Sixty Four Runes",
@@ -793,6 +796,7 @@ func TestWASMEventQueuePerSubscriberTimeout(t *testing.T) {
 }
 
 func TestWASMEventDispatcherEnforcesApprovedEventGrantScope(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	libA, err := st.CreateLibrary(ctx, "Lib A", false, "demo", "profile-default")
@@ -857,6 +861,7 @@ func TestWASMEventDispatcherEnforcesApprovedEventGrantScope(t *testing.T) {
 }
 
 func TestWASMEventLoopGuardSuppressesSelfUpdateAndCapsChain(t *testing.T) {
+	t.Parallel()
 	f := newWASMCatalogFixture(t)
 	ctx := t.Context()
 	f.grant(t, integrationhost.PermWriteMetadata, true, "", true)
@@ -944,6 +949,7 @@ func TestWASMEventLoopGuardSuppressesSelfUpdateAndCapsChain(t *testing.T) {
 }
 
 func TestBFPSkinCatalogConcurrentRefreshAndRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	inv, err := plugin.OpenInventory(t.TempDir(), nil)
@@ -975,6 +981,7 @@ func TestBFPSkinCatalogConcurrentRefreshAndRead(t *testing.T) {
 }
 
 func TestWASMEventQueuePreservesPlaybackDeliveryOrder(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		delivered := make(chan string, 2)

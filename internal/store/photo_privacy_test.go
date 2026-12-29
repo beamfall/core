@@ -149,6 +149,7 @@ func photoReadPaths(t *testing.T, st *Store, filter LibraryFilter, fx photoPriva
 // Profile not granted the Library and a Sealed Library, while the revealed
 // adult sees it on each path, so no leak assertion is vacuous.
 func TestPrivatePhotosNeverLeak(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	fx := seedPrivatePhoto(t, st)
 
@@ -174,6 +175,7 @@ func TestPrivatePhotosNeverLeak(t *testing.T) {
 // probes: every prior year's calendar day matches edge to edge, its
 // neighbours and this year do not, and 29 February matches only leap years.
 func TestOnThisDayMatchesWholeUTCDayInEveryPriorYear(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name  string

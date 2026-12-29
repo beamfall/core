@@ -56,7 +56,7 @@ type convertSuccessionFixture struct {
 func newConvertSuccessionFixture(t *testing.T) convertSuccessionFixture {
 	t.Helper()
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	root := t.TempDir()
 	canonicalRoot, err := filepath.EvalSymlinks(root)
@@ -83,6 +83,7 @@ func newConvertSuccessionFixture(t *testing.T) convertSuccessionFixture {
 // reclaim, restart resume, reclaim — the generation strictly increases and a
 // superseded token is refused by the fenced verbs.
 func TestConvertLeaseGenerationMonotonicAcrossSuccession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Now().UTC()
@@ -131,6 +132,7 @@ func TestConvertLeaseGenerationMonotonicAcrossSuccession(t *testing.T) {
 // the old generation's ConvertManagedFile is refused at the entry fence — the
 // converter never runs and nothing on disk moves.
 func TestConvertManagedFileRejectsStaleOwnerAtEntry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fx := newConvertSuccessionFixture(t)
 	stale := claimConvertLease(t, fx.st)
@@ -156,6 +158,7 @@ func TestConvertManagedFileRejectsStaleOwnerAtEntry(t *testing.T) {
 // over WHILE the converter runs; the journal fence rejects the now-stale owner
 // before any side effect, and its staging artifact is removed on the way out.
 func TestConvertManagedFileAbandonsOnMidConvertSuccession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fx := newConvertSuccessionFixture(t)
 	lease := claimConvertLease(t, fx.st)
@@ -282,6 +285,7 @@ func assertConvertConverged(t *testing.T, fx convertSuccessionFixture, result st
 // imported, original live; K5 imported and original preserved, job never
 // completed. Restart is a real close-and-reopen of the same bytes.
 func TestConvertSuccessionRestartKillMatrix(t *testing.T) {
+	t.Parallel()
 	t.Run("K1-staging-residue", func(t *testing.T) {
 		fx := newConvertSuccessionFixture(t)
 		lease := claimConvertLease(t, fx.st)
@@ -428,6 +432,7 @@ func TestConvertSuccessionRestartKillMatrix(t *testing.T) {
 // a destination file this job's journal does NOT name is foreign — it is never
 // removed, and the conversion refuses.
 func TestConvertManagedFileRefusesForeignDestination(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fx := newConvertSuccessionFixture(t)
 	lease := claimConvertLease(t, fx.st)
@@ -451,6 +456,7 @@ func TestConvertManagedFileRefusesForeignDestination(t *testing.T) {
 // checkpoint of its own) must not erase the durable succession journal; an
 // explicit checkpoint still updates it.
 func TestYieldWithoutCheckpointPreservesJournal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Now().UTC()
@@ -498,7 +504,8 @@ func TestYieldWithoutCheckpointPreservesJournal(t *testing.T) {
 // TestSweepConvertStagingFiltersSuffix: the startup sweep removes convert and
 // import staging residue while leaving unrelated entries intact.
 func TestSweepConvertStagingFiltersSuffix(t *testing.T) {
-	dataDir := t.TempDir()
+	t.Parallel()
+	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	stagingDir := filepath.Join(dataDir, "convert-staging")
 	if err := os.MkdirAll(stagingDir, 0o700); err != nil {

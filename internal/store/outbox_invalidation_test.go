@@ -11,6 +11,7 @@ import (
 // invalidation primitive writes a content-free, Profile-scoped outbox row and
 // validates its inputs.
 func TestAppendInvalidationEvent(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -51,6 +52,7 @@ func TestAppendInvalidationEvent(t *testing.T) {
 // guards: a missing Profile and an unknown Reason both fail rather than writing a
 // malformed (over-deliverable / off-vocabulary) outbox row.
 func TestAppendInvalidationEventValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.AppendInvalidationEvent(ctx, InvalidationPayload{Reason: InvalidationReasonAccessChanged}, time.Unix(0, 0).UTC()); err == nil {
@@ -109,6 +111,7 @@ func readNotificationEventsAfter(t *testing.T, st *Store, afterSeq int64) []Outb
 }
 
 func TestCreateNotificationEmitsNotificationEventAndDeduplicates(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -171,6 +174,7 @@ func TestCreateNotificationEmitsNotificationEventAndDeduplicates(t *testing.T) {
 }
 
 func TestSubscriptionNotificationEmitsNotificationEvent(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := context.Background()
 	const recipient ProfileID = "profile-default"

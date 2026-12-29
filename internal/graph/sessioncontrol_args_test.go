@@ -52,6 +52,7 @@ func sessionControlPayloads(t *testing.T, st *store.Store) []store.SessionContro
 //
 // feature:cross-device-session-control
 func TestControlSessionArgumentVerbs(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	recordActive(t, st, "session-default", "profile-default", "device-tv", "media-direct", "media-alpha", false)
@@ -96,6 +97,7 @@ func TestControlSessionArgumentVerbs(t *testing.T) {
 //
 // feature:cross-device-session-control
 func TestControlSessionRejectsBadArguments(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	recordActive(t, st, "session-default", "profile-default", "device-tv", "media-direct", "media-alpha", false)
@@ -138,6 +140,7 @@ func TestControlSessionRejectsBadArguments(t *testing.T) {
 //
 // feature:cross-device-session-control
 func TestControlSessionPlayMedia(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 

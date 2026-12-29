@@ -16,9 +16,10 @@ import (
 // another Library), every bucket size and direction, seeks and offsets past
 // the dated items and past the end, and entity facets with members.
 func TestLibraryBrowseDatesSQLMatchesGoPath(t *testing.T) {
+	t.Parallel()
 	const library = LibraryID("library-dates-sql")
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{})
+	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +152,7 @@ func TestLibraryBrowseDatesSQLMatchesGoPath(t *testing.T) {
 // TestLibraryBrowseChunksCoverTheRange checks the read chunks tile the range
 // exactly, without gaps, overlaps or more than libraryBrowseReadChunks parts.
 func TestLibraryBrowseChunksCoverTheRange(t *testing.T) {
+	t.Parallel()
 	for _, r := range [][2]int64{{0, 0}, {-5, 5}, {1, 8}, {1, 9}, {-100, 7300}, {1, 100_003}, {math.MinInt64, math.MaxInt64}, {math.MinInt64 / 2, math.MaxInt64 / 2}} {
 		chunks := libraryBrowseChunks(r[0], r[1])
 		if len(chunks) == 0 || len(chunks) > libraryBrowseReadChunks || chunks[0][0] != r[0] || chunks[len(chunks)-1][1] != r[1] {

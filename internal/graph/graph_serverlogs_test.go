@@ -15,6 +15,7 @@ import (
 // first, honours limit, and reports a missing tail as unavailable rather than
 // failing.
 func TestServerLogsFieldIsAdminGatedAndRedacted(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -58,6 +59,7 @@ func TestServerLogsFieldIsAdminGatedAndRedacted(t *testing.T) {
 // root, filtered reads included (CORE-2015). The raw values are written to
 // the tail unredacted, so removing any redaction step fails this test.
 func TestServerLogsAndDiagnosticsBundleScrubSensitiveValues(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	if _, err := st.CreateLibraryWithRoots(context.Background(), "Movies", false, "demo", "profile-default", []string{"/srv/media/Movies/"}, ""); err != nil {

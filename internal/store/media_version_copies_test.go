@@ -7,6 +7,7 @@ import (
 )
 
 func TestMergeVerifiedCopyRestoresAllVersions(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const library = "library-local"
@@ -78,6 +79,7 @@ func TestMergeVerifiedCopyRestoresAllVersions(t *testing.T) {
 }
 
 func TestVerifiedCopyProgressSurvivesRetryAndProjectionRebuild(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const survivor, legacy, profile = "media-alpha", "media-beta", "profile-default"
@@ -151,6 +153,7 @@ func TestVerifiedCopyProgressSurvivesRetryAndProjectionRebuild(t *testing.T) {
 }
 
 func TestVersionCopyCandidatesSkipMultipartMedia(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{"sample1:", "sha256:"} {
 		t.Run(prefix, func(t *testing.T) {
 			st := openSeeded(t)

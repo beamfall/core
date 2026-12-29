@@ -14,6 +14,7 @@ import (
 // and the 0-10 community score, omit both keys for an unrated item, and drop
 // a score off the 0-10 scale.
 func TestCardsAndMediaCarryRating(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.UpsertMediaFields(ctx, "media-alpha", []store.MediaField{

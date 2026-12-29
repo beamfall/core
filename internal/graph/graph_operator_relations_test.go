@@ -74,6 +74,7 @@ func operatorRelationTestMedia(t *testing.T, st *store.Store, restricted bool) s
 }
 
 func TestOperatorRelationMutationAndBundleUpgrade(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	bundle := operatorRelationTestBundle()
@@ -189,6 +190,7 @@ func TestOperatorRelationMutationAndBundleUpgrade(t *testing.T) {
 }
 
 func TestOperatorRelationRefusals(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := operatorRelationTestHandler(t, st, operatorRelationTestBundle())
 	media := operatorRelationTestMedia(t, st, false)
@@ -238,6 +240,7 @@ func TestOperatorRelationRefusals(t *testing.T) {
 }
 
 func TestOperatorRelationLeavesPlaybackCertificationLockAlone(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	handler := operatorRelationTestHandler(t, st, operatorRelationTestBundle())
@@ -289,6 +292,7 @@ func TestOperatorRelationLeavesPlaybackCertificationLockAlone(t *testing.T) {
 }
 
 func TestOperatorRelationUndoConflictIsLocalized(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	handler := operatorRelationTestHandler(t, st, operatorRelationTestBundle())

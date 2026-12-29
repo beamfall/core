@@ -10,6 +10,7 @@ import (
 // A change made while an equal job is already under way needs one more run
 // after it: the running one may have passed the changed file.
 func TestEnqueueJobForChangeRunsAgainAfterClaimedJob(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1000, 0).UTC()
@@ -70,6 +71,7 @@ func TestEnqueueJobForChangeRunsAgainAfterClaimedJob(t *testing.T) {
 
 // Plain deduplication and a cancelled job queue nothing more.
 func TestRunAgainNeedsAChangeAndACompletedJob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Unix(1000, 0).UTC()
 	request := Job{Kind: "scan", DedupeKey: "k", CreatedAt: now}

@@ -11,6 +11,7 @@ import (
 // round-trip with dedup + stable order, a non-managed target is refused, and a
 // malformed window is rejected by validation. feature:access-schedules
 func TestProfileAccessWindowsRoundTripAndValidate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -78,6 +79,7 @@ func TestProfileAccessWindowsRoundTripAndValidate(t *testing.T) {
 // semantics: no windows is always-allowed; the interval is half-open
 // [start, end); only the matching weekday counts. feature:access-schedules
 func TestAllowedAtHalfOpenBoundary(t *testing.T) {
+	t.Parallel()
 	// Monday 10:00 local (weekday 1, minute 600).
 	at := time.Date(2026, time.June, 15, 10, 0, 0, 0, time.Local)
 

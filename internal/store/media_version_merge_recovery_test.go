@@ -11,6 +11,7 @@ import (
 )
 
 func TestVerifiedVersionMergeCommitFailureAndRecovery(t *testing.T) {
+	t.Parallel()
 	const missingSeq = "missing survivor sequence"
 	for _, failure := range []string{"catalog commit", "events commit", "after events commit", "erase after events failure",
 		"erase profile after events failure", "erase unrelated Media after events failure", "purge and re-import after events failure",
@@ -254,6 +255,7 @@ func TestVerifiedVersionMergeCommitFailureAndRecovery(t *testing.T) {
 }
 
 func TestVerifiedVersionMergeReplaysProgressIndependentOfPlayHistory(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name       string
 		importTo   bool

@@ -16,6 +16,7 @@ import (
 // feed health, a follower may refresh a Subscription, a non-follower viewer
 // sees it as unknown, and a second refresh inside five minutes is refused.
 func TestSubscriptionHealthAndRefreshOverGraph(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -102,6 +103,7 @@ func hasJobKind(jobs []store.Job, kind store.JobKind) bool {
 // fix: refresh-all neither refreshes nor counts a feed in a Library the
 // Manager cannot see, so the count never reveals that Library's feeds.
 func TestRefreshAllSubscriptionsHonoursLibraryScope(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	added := time.Now().UTC()
@@ -150,6 +152,7 @@ func TestRefreshAllSubscriptionsHonoursLibraryScope(t *testing.T) {
 // review: a Library the Manager is granted but which is Sealed is hidden, so
 // refresh-all neither refreshes nor counts its feeds.
 func TestRefreshAllSubscriptionsSkipsSealedLibrary(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	added := time.Now().UTC()
@@ -201,6 +204,7 @@ func TestRefreshAllSubscriptionsSkipsSealedLibrary(t *testing.T) {
 // review: a Manager granted a Sealed Library cannot list, refresh or add its
 // Subscriptions, and is refused exactly as for a Library that does not exist.
 func TestSealedLibrarySubscriptionsReadAsMissing(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	sealedLibrary, err := st.CreateLibrary(ctx, "Sealed Feeds", false, "feedkit", "profile-default")
@@ -253,6 +257,7 @@ func TestSealedLibrarySubscriptionsReadAsMissing(t *testing.T) {
 // Libraries stay visible) and fails closed so the sealed Library's
 // Subscriptions and Media cannot be listed, removed or refreshed.
 func TestSealedFilterFailsClosedWhenSecureStoreRefusesReads(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	added := time.Now().UTC()
@@ -450,6 +455,7 @@ func TestSealedFilterFailsClosedWhenSecureStoreRefusesReads(t *testing.T) {
 }
 
 func TestSealedFilterKeepsSubscriptionsHiddenWhenSecretsDirDisappears(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	added := time.Now().UTC()

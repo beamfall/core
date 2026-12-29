@@ -19,8 +19,9 @@ import (
 // a queue of N quick background jobs must drain in ONE claim
 // window (one drainBackgroundJobs call), not one job per ticker tick.
 func TestDrainBackgroundJobsDrainsQueueInOneTickWindow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	beamfall, err := New(ctx, cfg, nil, nil)
 	if err != nil {
 		t.Fatalf("New returned error: %v", err)
@@ -50,6 +51,7 @@ func TestDrainBackgroundJobsDrainsQueueInOneTickWindow(t *testing.T) {
 }
 
 func TestJobWakeBroadcastCoalescesWithoutLostWakeups(t *testing.T) {
+	t.Parallel()
 	wake := newJobWake()
 	const claimers = 4
 	subscriptions := make([]<-chan struct{}, 0, claimers)
@@ -251,7 +253,7 @@ func BenchmarkIdleJobClaimerClaimCount(b *testing.B) {
 
 func newJobClaimerTestApp(t *testing.T) *App {
 	t.Helper()
-	beamfall, err := New(t.Context(), testConfig(t), nil, nil)
+	beamfall, err := New(t.Context(), migratedTestConfig(t), nil, nil)
 	if err != nil {
 		t.Fatalf("New returned error: %v", err)
 	}
@@ -384,8 +386,9 @@ func (*countingJobStore) RecoverExpiredJobLeases(context.Context, time.Time) (in
 }
 
 func TestDrainBackgroundJobsClaimsStrandedInteractiveJobs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	beamfall, err := New(ctx, cfg, nil, nil)
 	if err != nil {
 		t.Fatalf("New returned error: %v", err)

@@ -117,6 +117,7 @@ const (
 // the rest in order, is idempotent on re-send, does not touch another
 // Profile's queue, and cannot reach a Media the session may not reveal.
 func TestQueueRemoveRemovesRightItemAndIsProfileOwnedAndRevealFiltered(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	handler := newTestHandler(t)
 
@@ -179,6 +180,7 @@ func TestQueueRemoveRemovesRightItemAndIsProfileOwnedAndRevealFiltered(t *testin
 // does not touch another Profile's queue, and a hidden Media cannot be moved
 // through an unrevealed session (no existence oracle).
 func TestQueueMoveReordersToRequestedIndexAndIsProfileOwnedAndRevealFiltered(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	handler := newTestHandler(t)
 
@@ -237,6 +239,7 @@ func TestQueueMoveReordersToRequestedIndexAndIsProfileOwnedAndRevealFiltered(t *
 // Profile's queue leaves another's intact, and that an unrevealed clear leaves
 // the session's hidden entries (which reappear on reveal).
 func TestQueueClearEmptiesQueueAndIsProfileOwnedAndRevealFiltered(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	handler := newTestHandler(t)
 

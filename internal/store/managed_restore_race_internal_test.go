@@ -152,6 +152,7 @@ func TestRestoreManagedPathRaceSwappedEntrySymlinkNotPublished(t *testing.T) {
 // CORE-4770: the rooted verified copy keeps temporary names as short as
 // os.CreateTemp's, so long Library file names still fit one path component.
 func TestRootManagedMoveCreateTempKeepsShortToken(t *testing.T) {
+	t.Parallel()
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -328,6 +329,7 @@ func (fsys publishHookFS) Rename(oldname, newname string) error {
 // CORE-4770: a verified-copy source swapped for a symlink must not have the
 // link target's contents published in its place.
 func TestVerifiedCopyRefusesSymlinkSource(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	move, root, dir := verifiedCopyFixture(t)
 	if err := os.Rename(filepath.Join(dir, "entry"), filepath.Join(dir, "saved")); err != nil {
@@ -355,6 +357,7 @@ func TestVerifiedCopyRefusesSymlinkSource(t *testing.T) {
 // CORE-4770: a source replaced during the copy is not removed in place of the
 // file that was copied, and the copy is withdrawn.
 func TestVerifiedCopyKeepsReplacedSource(t *testing.T) {
+	t.Parallel()
 	move, root, dir := verifiedCopyFixture(t)
 	fsys := publishHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, beforePublish: func() {
 		if err := os.Rename(filepath.Join(dir, "entry"), filepath.Join(dir, "saved")); err != nil {
@@ -419,6 +422,7 @@ func TestRestoreManagedPathRaceSwappedTrashDirInsideRootRefused(t *testing.T) {
 // CORE-4770: a verified copy bound to the validated entry refuses a regular
 // file that replaced it under the same name, and copies nothing.
 func TestVerifiedCopyRefusesReplacedPinnedSource(t *testing.T) {
+	t.Parallel()
 	move, root, dir := verifiedCopyFixture(t)
 	validated, err := root.Lstat("entry")
 	if err != nil {
@@ -503,6 +507,7 @@ func swapTrashDirForDecoy(t *testing.T, dir string) {
 // link is made must not cost the link target's folder its entry: the source is
 // removed through the pinned directory, so the validated entry is the one moved.
 func TestHardlinkMoveRemovesSourceThroughPinnedDir(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	root, dir, move := pinnedMoveFixture(t, managedMoveHardlink)
 	fsys := linkHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, afterLink: func() { swapTrashDirForDecoy(t, dir) }}
@@ -523,6 +528,7 @@ func TestHardlinkMoveRemovesSourceThroughPinnedDir(t *testing.T) {
 // CORE-4770: a hard link made through a source redirected before the move is
 // refused, and nothing is removed.
 func TestHardlinkMoveRefusesRedirectedSource(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	root, dir, move := pinnedMoveFixture(t, managedMoveHardlink)
 	swapTrashDirForDecoy(t, dir)
@@ -541,6 +547,7 @@ func TestHardlinkMoveRefusesRedirectedSource(t *testing.T) {
 // CORE-4770: a file swapped in at the verified copy's temporary name after
 // verification is refused, preserved rather than deleted, and the source kept.
 func TestVerifiedCopyRefusesSwappedTemporary(t *testing.T) {
+	t.Parallel()
 	root, dir, move := pinnedMoveFixture(t, managedMoveVerifiedCopy)
 	fsys := publishHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, beforePublish: func() {
 		matches, err := filepath.Glob(filepath.Join(dir, ".clip.move-*"))
@@ -571,6 +578,7 @@ func TestVerifiedCopyRefusesSwappedTemporary(t *testing.T) {
 // in-Library link after publishing removes the validated source through the
 // pinned directory, not the link target's entry.
 func TestVerifiedCopyRemovesSourceThroughPinnedDir(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	root, dir, move := pinnedMoveFixture(t, managedMoveVerifiedCopy)
 	fsys := publishHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, beforePublish: func() { swapTrashDirForDecoy(t, dir) }}
@@ -603,6 +611,7 @@ func (fsys afterPublishFS) Rename(oldname, newname string) error {
 // CORE-4770: a published copy whose contents change before the source is
 // removed is withdrawn, and the source is kept.
 func TestVerifiedCopyRefusesChangedPublishedCopy(t *testing.T) {
+	t.Parallel()
 	root, dir, move := pinnedMoveFixture(t, managedMoveVerifiedCopy)
 	fsys := afterPublishFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, afterPublish: func() {
 		if err := os.WriteFile(filepath.Join(dir, "clip"), []byte("changed"), 0o600); err != nil {
@@ -623,6 +632,7 @@ func TestVerifiedCopyRefusesChangedPublishedCopy(t *testing.T) {
 // CORE-4770: a hard-link target replaced right after the link is made is not
 // removed, though its identity is what the cleanup would otherwise trust.
 func TestHardlinkMovePreservesReplacedTarget(t *testing.T) {
+	t.Parallel()
 	root, dir, move := pinnedMoveFixture(t, managedMoveHardlink)
 	fsys := linkHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, afterLink: func() {
 		if err := os.Remove(filepath.Join(dir, "clip")); err != nil {
@@ -662,6 +672,7 @@ func (fsys sourceRemoveHookFS) Remove(name string) error {
 // source is removed, does not lose the media: it is written back at the
 // source name from the open copy, and the replacement is kept.
 func TestVerifiedCopyRecoversSourceWhenTargetLost(t *testing.T) {
+	t.Parallel()
 	root, dir, move := pinnedMoveFixture(t, managedMoveVerifiedCopy)
 	move.sourceDir, move.sourceName = nil, ""
 	fsys := sourceRemoveHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, source: "trash/id/entry", beforeRemove: func() {
@@ -761,6 +772,7 @@ func (fsys targetLstatHookFS) Lstat(name string) (fs.FileInfo, error) {
 // check, the source removed through the pinned directory is written back
 // there from the open copy, and the replacement is kept.
 func TestVerifiedCopyRecoversPinnedSourceWhenTargetLost(t *testing.T) {
+	t.Parallel()
 	root, dir, move := pinnedMoveFixture(t, managedMoveVerifiedCopy)
 	calls := 0
 	// Lstat(target): before the move, before publishing, then the final check.
@@ -878,6 +890,7 @@ func TestPurgeExpiredManagedTrashKeepsSwappedDirectory(t *testing.T) {
 // CORE-4770: validation keeps the entry it checked open, so its identity cannot
 // be reused by a replacement before the restore finishes.
 func TestOpenManagedTrashEntryHoldsEntry(t *testing.T) {
+	t.Parallel()
 	_, trash, _, _ := restoreRaceFixture(t)
 	pinned, err := openManagedTrashEntry(filepath.Dir(trash.TrashPath))
 	if err != nil {
@@ -896,6 +909,7 @@ func TestOpenManagedTrashEntryHoldsEntry(t *testing.T) {
 // CORE-4770: the sweep applies restore's manifest ID check, so a manifest
 // naming another entry is not Core's and its directory is not purged.
 func TestPurgeExpiredManagedTrashKeepsMismatchedID(t *testing.T) {
+	t.Parallel()
 	trashRoot := t.TempDir()
 	entryDir := filepath.Join(trashRoot, "expired")
 	if err := os.Mkdir(entryDir, 0o700); err != nil {
@@ -920,6 +934,7 @@ func TestPurgeExpiredManagedTrashKeepsMismatchedID(t *testing.T) {
 // CORE-4770: the sweep refuses a trash directory replaced by a symlink rather
 // than removing expired-looking folders wherever it points.
 func TestPurgeExpiredManagedTrashRefusesSymlinkedTrashRoot(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	base := t.TempDir()
 	elsewhere := filepath.Join(base, "elsewhere")

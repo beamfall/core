@@ -77,6 +77,7 @@ func prePlayQueueIDs(t *testing.T, handler http.Handler) ([]PrePlayItem, []strin
 }
 
 func TestPrePlayQueueOrdersClipsThenSuggestedAndFiltersVisibility(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	h := newTestHandlerWithStore(st)
@@ -131,6 +132,7 @@ func TestPrePlayQueueOrdersClipsThenSuggestedAndFiltersVisibility(t *testing.T) 
 }
 
 func TestPrePlayQueueEmptyWhenIneligibleOrPolicyFails(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	h := newTestHandlerWithStore(st)
@@ -161,6 +163,7 @@ func TestPrePlayQueueEmptyWhenIneligibleOrPolicyFails(t *testing.T) {
 }
 
 func TestPrePlaySettingsDefaultsAndClamps(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	h := newTestHandlerWithStore(st)
@@ -187,6 +190,7 @@ func TestPrePlaySettingsDefaultsAndClamps(t *testing.T) {
 }
 
 func TestPrePlayClipsAreAdminGatedAndVisibilityChecked(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	clip := importPrePlayMedia(t, st, "library-local", "clip-a")

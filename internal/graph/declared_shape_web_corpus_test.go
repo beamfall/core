@@ -36,6 +36,7 @@ var webUnservedFields = map[string]string{}
 // value the file does not define as a constant are built at runtime and are
 // counted, not checked.
 func TestWebClientDocumentsUseOnlyDeclaredShape(t *testing.T) {
+	t.Parallel()
 	root, err := os.OpenRoot(filepath.Join("..", "web", "app", "src"))
 	if err != nil {
 		t.Fatal(err)

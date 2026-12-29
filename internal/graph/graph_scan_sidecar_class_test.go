@@ -33,6 +33,7 @@ func sidecarClassBundle(id string, classes ...string) plugin.Bundle {
 // the estimate for a Library whose plugin declares the image class, and is
 // left out for a video-only plugin, as the scan imports it or not.
 func TestScanPreviewAndEstimateFollowPluginImageClass(t *testing.T) {
+	t.Parallel()
 	registry, err := newTestPluginRegistry([]plugin.Bundle{
 		sidecarClassBundle("stills", "image", "video"),
 		sidecarClassBundle("reels", "video"),

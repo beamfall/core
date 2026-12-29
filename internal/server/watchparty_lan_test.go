@@ -17,6 +17,7 @@ import (
 //
 // feature:watch-party
 func TestWatchPartyGraphQLHomeNetworkOnly(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	wrapped, ok := srv.graph.(testServerGraphHandler)
 	if !ok {

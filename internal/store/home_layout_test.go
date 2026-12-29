@@ -66,6 +66,7 @@ func roundTripHomeLayout(t *testing.T, doc HomeLayoutDocument) *HomeLayoutDocume
 }
 
 func TestConvertHomeLayoutsV1ResolvesToSameHome(t *testing.T) {
+	t.Parallel()
 	base := homeConfigWithSmart(homeLayoutTestSmart)
 	playlist := testShelf("hs_aaaaaa", "Road Trip", HomeShelfSource{Type: "playlist", PlaylistID: "pl-1"})
 	rules := testShelf("hs_bbbbbb", "Short Films", HomeShelfSource{Type: "rules", Rules: &SmartRuleGroup{Match: "all"}, LibraryIDs: []LibraryID{"lib-a"}})
@@ -154,6 +155,7 @@ func TestConvertHomeLayoutsV1ResolvesToSameHome(t *testing.T) {
 }
 
 func TestResolveHomeLayoutAnchorsUnorderedRows(t *testing.T) {
+	t.Parallel()
 	base := HomeLayoutDefaults(nil)
 	// The template moves watchlist first; a Profile saved before then only
 	// ordered recent ahead of continue.
@@ -174,6 +176,7 @@ func TestResolveHomeLayoutAnchorsUnorderedRows(t *testing.T) {
 }
 
 func TestValidateHomeLayoutDocument(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", MaxHomeLayoutTitleLen+1)
 	for _, tc := range []struct {
 		name string
@@ -221,6 +224,7 @@ func hideRows(keys ...string) HomeLayoutDocument {
 }
 
 func TestHomeLayoutRevisionsResetRestoreAndConflict(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.UnixMilli(1_000_000)
@@ -294,6 +298,7 @@ func TestHomeLayoutRevisionsResetRestoreAndConflict(t *testing.T) {
 }
 
 func TestHomeLayoutSaveRejectsOversizeDocument(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	doc := HomeLayoutDocument{Rows: map[string]HomeLayoutRowOverride{}}
 	for i := range 200 {
@@ -308,6 +313,7 @@ func TestHomeLayoutSaveRejectsOversizeDocument(t *testing.T) {
 }
 
 func TestHomeLayoutRowLimitCountsResolvedRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.UnixMilli(5_000)
@@ -413,6 +419,7 @@ func TestHomeLayoutRowLimitCountsResolvedRows(t *testing.T) {
 }
 
 func TestHomeLayoutLocks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.UnixMilli(5_000)
@@ -484,6 +491,7 @@ func TestHomeLayoutLocks(t *testing.T) {
 }
 
 func TestPrivacyDeleteRemovesHomeLayouts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.UnixMilli(9_000)
@@ -518,6 +526,7 @@ func TestPrivacyDeleteRemovesHomeLayouts(t *testing.T) {
 }
 
 func TestCatalogMigration0177ConvertsV1HomeState(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "catalog.db")

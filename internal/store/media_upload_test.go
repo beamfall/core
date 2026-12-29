@@ -57,6 +57,7 @@ func (r *failingReader) Read(p []byte) (int, error) {
 }
 
 func TestMediaUploadResumesAtStagedOffset(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := mediaUploadFixture(t)
 	now := time.Now()
@@ -105,6 +106,7 @@ func TestMediaUploadResumesAtStagedOffset(t *testing.T) {
 }
 
 func TestMediaUploadRefusesBadSessions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _, filter := mediaUploadFixture(t)
 	now := time.Now()
@@ -136,6 +138,7 @@ func TestMediaUploadRefusesBadSessions(t *testing.T) {
 }
 
 func TestMediaUploadCommitConflictsAndBounds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := mediaUploadFixture(t)
 	now := time.Now()
@@ -197,6 +200,7 @@ func TestMediaUploadCommitConflictsAndBounds(t *testing.T) {
 }
 
 func TestMediaUploadRefusesNestedLibraryAndTrashSpellings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := mediaUploadFixture(t)
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)

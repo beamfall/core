@@ -39,6 +39,7 @@ func (b fixtureScraperBundles) Bundle(id plugin.ID) (plugin.Bundle, bool) {
 }
 
 func TestFixMatchChildrenRecordedListings(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -152,6 +153,7 @@ func TestFixMatchChildrenRecordedListings(t *testing.T) {
 }
 
 func TestFixMatchChildrenRequiresManagerVisibleMediaAndDeclaredListing(t *testing.T) {
+	t.Parallel()
 	handler, _ := newIdentifyTestHandler(t)
 	assertFixMatchChildError(t, handler, authorizeViewer, "media-alpha", "42", 1, nil, ErrorCodeForbidden, "manager role required")
 	assertFixMatchChildError(t, handler, authorizeManager, "media-archive", "42", 1, nil, ErrorCodeNotFound, "unknown media")

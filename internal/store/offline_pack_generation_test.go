@@ -13,6 +13,7 @@ import (
 // A build whose Profile is deleted before it seals is listed for no Profile:
 // the Profile's generation went with it, so the seal is refused.
 func TestOfflinePackSealAfterTheProfileIsDeletedIsRefused(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -63,6 +64,7 @@ func TestOfflinePackSealAfterTheProfileIsDeletedIsRefused(t *testing.T) {
 // can neither seal nor restart, a track under the old generation is refused,
 // and the same clientKey on the same Device joins one build.
 func TestOfflinePackGenerationReplacedByDeletion(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)

@@ -150,6 +150,7 @@ func newEmptyWASMHost(t *testing.T) *wasmrt.Host {
 }
 
 func TestWASMBridgeDepsAccessorsAndBundles(t *testing.T) {
+	t.Parallel()
 	var nilDeps *wasmBridgeDeps
 	nilDeps.setHost(nil)
 	nilDeps.setLifecycle(nil)
@@ -214,6 +215,7 @@ func TestWASMBridgeDepsAccessorsAndBundles(t *testing.T) {
 }
 
 func TestWASMOutboundAdapterEnforcesApprovedOrigins(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	const origin = "https://approved.example.test"
@@ -281,6 +283,7 @@ func TestWASMOutboundAdapterEnforcesApprovedOrigins(t *testing.T) {
 }
 
 func TestWASMSecretAdapterResolvesOnlyScopedRefs(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -330,6 +333,7 @@ func TestWASMSecretAdapterResolvesOnlyScopedRefs(t *testing.T) {
 }
 
 func TestWASMStateAdapterRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	a := wasmStateAdapter{store: integrationStateStore{st: st}}
@@ -375,6 +379,7 @@ func TestWASMStateAdapterRoundTrip(t *testing.T) {
 }
 
 func TestWASMExternalIDLookupIsRevealAndProfileFiltered(t *testing.T) {
+	t.Parallel()
 	f := newWASMCatalogFixture(t)
 	ctx := t.Context()
 	for _, add := range []struct {
@@ -477,6 +482,7 @@ func (b *fakeExtensionBroker) InvokeExtension(_ context.Context, req integration
 }
 
 func TestCompositeExtensionBrokerMergesAndFallsBack(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	none := compositeExtensionBroker{deps: newWASMBridgeDeps(nil)}
 	list, err := none.ListExtensions(ctx, "parent")
@@ -537,6 +543,7 @@ func TestCompositeExtensionBrokerMergesAndFallsBack(t *testing.T) {
 }
 
 func TestIntegrationManagerWASMExtensionBroker(t *testing.T) {
+	t.Parallel()
 	var nilMgr *integrationManager
 	if nilMgr.wasmExtensionBroker() != nil {
 		t.Fatal("nil manager returned a broker")
@@ -561,6 +568,7 @@ func TestIntegrationManagerWASMExtensionBroker(t *testing.T) {
 }
 
 func TestResolveWASMGrantScope(t *testing.T) {
+	t.Parallel()
 	f := newWASMCatalogFixture(t)
 	ctx := t.Context()
 
@@ -614,6 +622,7 @@ func TestResolveWASMGrantScope(t *testing.T) {
 }
 
 func TestWASMCatalogAdapterReads(t *testing.T) {
+	t.Parallel()
 	f := newWASMCatalogFixture(t)
 	ctx := t.Context()
 	a := &wasmCatalogAdapter{st: f.st, deps: newWASMBridgeDeps(nil)}
@@ -669,6 +678,7 @@ func TestWASMCatalogAdapterReads(t *testing.T) {
 }
 
 func TestWASMCatalogAdapterWriteMetadata(t *testing.T) {
+	t.Parallel()
 	f := newWASMCatalogFixture(t)
 	ctx := t.Context()
 	a := &wasmCatalogAdapter{st: f.st, deps: newWASMBridgeDeps(nil)}
@@ -718,6 +728,7 @@ func TestWASMCatalogAdapterWriteMetadata(t *testing.T) {
 }
 
 func TestWASMCatalogAdapterCollections(t *testing.T) {
+	t.Parallel()
 	f := newWASMCatalogFixture(t)
 	ctx := t.Context()
 	a := &wasmCatalogAdapter{st: f.st, deps: newWASMBridgeDeps(nil)}
@@ -780,6 +791,7 @@ func (w *recordingArtworkWriter) ImportArtwork(_ context.Context, id store.Media
 }
 
 func TestWASMCatalogAdapterSetArtworkAndMarkers(t *testing.T) {
+	t.Parallel()
 	f := newWASMCatalogFixture(t)
 	ctx := t.Context()
 	deps := newWASMBridgeDeps(nil)
@@ -830,6 +842,7 @@ func TestWASMCatalogAdapterSetArtworkAndMarkers(t *testing.T) {
 }
 
 func TestWASMPlaybackAdapter(t *testing.T) {
+	t.Parallel()
 	f := newWASMCatalogFixture(t)
 	ctx := t.Context()
 	a := &wasmPlaybackAdapter{st: f.st}
@@ -895,6 +908,7 @@ func (s *fakeSurfaceService) InvokePluginSurfaceAction(_ context.Context, plugin
 var _ graph.PluginSurfaceService = (*fakeSurfaceService)(nil)
 
 func TestCompositePluginSurfaceService(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 
@@ -969,6 +983,7 @@ func (r *inputActionRunner) RunActionWithInputs(_ context.Context, pluginID, act
 }
 
 func TestWASMBridgeEmptyHostAdapters(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	host := newEmptyWASMHost(t)
@@ -1110,6 +1125,7 @@ func TestWASMBridgeEmptyHostAdapters(t *testing.T) {
 }
 
 func TestWASMCatalogAdapterProfileBoundary(t *testing.T) {
+	t.Parallel()
 	f := newWASMCatalogFixture(t)
 	ctx := t.Context()
 	deps := newWASMBridgeDeps(nil)
@@ -1377,6 +1393,7 @@ func main() {
 }
 
 func TestWASMBridgeBatchParserScorerAndCustomMetadata(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	wasmBytes := compileBridgeGuestWASM(t)
 
@@ -1515,6 +1532,7 @@ func TestWASMBridgeBatchParserScorerAndCustomMetadata(t *testing.T) {
 }
 
 func TestWASMWebhookFormattersLegacyAliasAndCollisionSafety(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	wasmBytes := compileBridgeGuestWASM(t)
 	host := newEmptyWASMHost(t)
@@ -1622,6 +1640,7 @@ func stageTestWASMBFP(t *testing.T, inv *plugin.Inventory, pluginID, version str
 }
 
 func TestWASMHotReloaderUpdatesSubtitleAndWebhookRegistries(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	wasmBytes := compileBridgeGuestWASM(t)
@@ -1720,6 +1739,7 @@ func (m *memWebhookSecrets) SetSecret(ref, value string) error {
 }
 
 func TestWASMCatalogAdapterEnforcesProfileRatingLimitsAndAccessGrants(t *testing.T) {
+	t.Parallel()
 	f := newWASMCatalogFixture(t)
 	ctx := t.Context()
 	f.st.SetCertificationScales(map[string][]string{

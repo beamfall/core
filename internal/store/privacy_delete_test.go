@@ -8,6 +8,7 @@ import (
 )
 
 func TestProfileFootprintDeleteResumesAfterCatalogFailure(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}

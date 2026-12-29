@@ -17,6 +17,7 @@ import (
 // path that commits a job row wakes the claimers once, and a rejected enqueue
 // does not.
 func TestJobEnqueueObserverFiresOncePerCommittedEnqueue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -75,6 +76,7 @@ func TestJobEnqueueObserverFiresOncePerCommittedEnqueue(t *testing.T) {
 // exactly one function, and each function that commits that insert calls the
 // enqueue observer, so a new enqueue path cannot skip the wake.
 func TestEveryJobInsertWakesClaimers(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

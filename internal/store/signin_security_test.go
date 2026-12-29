@@ -8,6 +8,7 @@ import (
 )
 
 func TestSignInSecurityModeDefaultsToHome(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -20,6 +21,7 @@ func TestSignInSecurityModeDefaultsToHome(t *testing.T) {
 }
 
 func TestBootstrapOwnerStoresSignInSecurityMode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in   SignInSecurityMode
 		want SignInSecurityMode
@@ -43,6 +45,7 @@ func TestBootstrapOwnerStoresSignInSecurityMode(t *testing.T) {
 }
 
 func TestBootstrapOwnerRejectsUnknownSignInSecurityMode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -61,6 +64,7 @@ func TestBootstrapOwnerRejectsUnknownSignInSecurityMode(t *testing.T) {
 }
 
 func TestBootstrapOwnerFailureStoresNoSignInSecurityMode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -84,6 +88,7 @@ func TestBootstrapOwnerFailureStoresNoSignInSecurityMode(t *testing.T) {
 }
 
 func TestSetSignInSecurityModeReturnsOldMode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -109,6 +114,7 @@ func TestSetSignInSecurityModeReturnsOldMode(t *testing.T) {
 }
 
 func TestSetSignInSecurityModeAsOwnerRechecksTheCaller(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openBackoffStore(t)
 	now := time.Unix(1_000_000, 0).UTC()
@@ -152,6 +158,7 @@ func TestSetSignInSecurityModeAsOwnerRechecksTheCaller(t *testing.T) {
 }
 
 func TestEnrollAdminSignInDeviceRereadsModeAndOwner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openBackoffStore(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -208,6 +215,7 @@ func TestEnrollAdminSignInDeviceRereadsModeAndOwner(t *testing.T) {
 // password, but before enrollment commits, must refuse the enrollment instead
 // of opening a fresh Admin Session with the old credential.
 func TestEnrollAdminSignInDeviceRefusesAfterPasswordReset(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openBackoffStore(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)

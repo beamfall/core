@@ -44,6 +44,7 @@ func relatedEntityIDs(t *testing.T, st *Store, from EntityID, relation string) [
 // winner, and a relation that collides with one the winner already holds is
 // deduped against the unique index (one row, not two).
 func TestMergeEntitiesRepointsRelationsAndDedupesCollisions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC()
@@ -96,6 +97,7 @@ func TestMergeEntitiesRepointsRelationsAndDedupesCollisions(t *testing.T) {
 // trashed (invisible to the read path, never hard-deleted) and UndoBatch
 // restores it to live state.
 func TestMergeEntitiesTrashesLoserRestorable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC()
@@ -137,6 +139,7 @@ func TestMergeEntitiesTrashesLoserRestorable(t *testing.T) {
 // restores BOTH entities' relation sets exactly as they were before the merge,
 // including the deduped collision and the dropped self-loop case.
 func TestMergeEntitiesUndoFullyReverses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC()
@@ -186,6 +189,7 @@ func TestMergeEntitiesUndoFullyReverses(t *testing.T) {
 // TestMergeEntitiesUndoSkipsPurgedEnds: a Media or Entity purged after the
 // merge has no relation to restore, and must not block the rest of the undo.
 func TestMergeEntitiesUndoSkipsPurgedEnds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	all := LibraryFilter{AllLibraries: true}
@@ -233,6 +237,7 @@ func TestMergeEntitiesUndoSkipsPurgedEnds(t *testing.T) {
 // the loser/winner pair (the winner is journaled, not inferred) and leave every
 // one of T's own relations untouched.
 func TestAuditUndoEntityMergePreservesThirdParty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 
@@ -285,6 +290,7 @@ func TestAuditUndoEntityMergePreservesThirdParty(t *testing.T) {
 // merge journal written before the winner was recorded is refused with a
 // validation error and Undo changes nothing (no guessed winner).
 func TestUndoEntityMergeRefusesJournalWithoutWinner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 
@@ -383,6 +389,7 @@ func snapshotRelations(t *testing.T, st *Store) string {
 // TestMergeEntitiesUndoKeepsSearchOptOut: undoing a merge brings the loser back
 // to search only when its Kind opted in, as every other write does.
 func TestMergeEntitiesUndoKeepsSearchOptOut(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllLibraries: true}
@@ -418,6 +425,7 @@ func TestMergeEntitiesUndoKeepsSearchOptOut(t *testing.T) {
 // hard-deleting it, and RestoreEntity (which sees past the read-path trash
 // filter) brings it back.
 func TestTrashEntityHidesAndRestoreBrings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 
@@ -446,6 +454,7 @@ func TestTrashEntityHidesAndRestoreBrings(t *testing.T) {
 // TestMergeEntitiesDifferentKindErrors covers acceptance (d): merging entities
 // of different Kinds is a validation error and mutates nothing.
 func TestMergeEntitiesDifferentKindErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 
@@ -475,6 +484,7 @@ func TestMergeEntitiesDifferentKindErrors(t *testing.T) {
 // TestMergeEntitiesTrashedExcludedFromListing covers acceptance (e): a trashed
 // (merged-away) loser is absent from EntitiesByKind and the entity-items Source.
 func TestMergeEntitiesTrashedExcludedFromListing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC()
@@ -511,6 +521,7 @@ func TestMergeEntitiesTrashedExcludedFromListing(t *testing.T) {
 }
 
 func TestMergeEntitiesUndoOutOfOrderRefusedUntilLatestUndone(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
 

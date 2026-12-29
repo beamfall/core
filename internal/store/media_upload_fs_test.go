@@ -11,6 +11,7 @@ import (
 )
 
 func TestMediaUploadSweepPreservesUnreadableSidecar(t *testing.T) {
+	t.Parallel()
 	staging := t.TempDir()
 	now := time.Now()
 	const unreadable = "11111111111111111111111111111111"
@@ -57,6 +58,7 @@ func TestMediaUploadSweepPreservesUnreadableSidecar(t *testing.T) {
 }
 
 func TestMediaUploadPublishOverReservationDoesNotClobber(t *testing.T) {
+	t.Parallel()
 	dir, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

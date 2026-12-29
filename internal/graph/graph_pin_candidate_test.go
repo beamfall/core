@@ -124,6 +124,7 @@ func runBounded(ctx context.Context, change func(context.Context) error) error {
 // while it normalizes is refused and leaves files and catalog unchanged
 // (CORE-2794, CORE-3748).
 func TestRefusedArtworkPinPreservesImageAndMarkers(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"candidate", "upload", "multipart"} {
 		for changeName, change := range artworkScopeChanges {
 			t.Run(operation+"/"+changeName, func(t *testing.T) {
@@ -313,6 +314,7 @@ func (f movingArtworkFetcher) FetchResource(context.Context, string) ([]byte, er
 }
 
 func TestPinArtworkCandidateRejectsLibraryMoveBeforeImport(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	const mediaID, slot, source = "media-alpha", artwork.SlotPoster, "https://img.example.test/race.jpg"
@@ -343,6 +345,7 @@ func TestPinArtworkCandidateRejectsLibraryMoveBeforeImport(t *testing.T) {
 // prepared apply carries the caller's write scope, so a device revoked in
 // between is refused at commit and nothing is published (CORE-2794).
 func TestUploadedArtworkRefusesRevokedWriteScopeAtCommit(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -377,6 +380,7 @@ func TestUploadedArtworkRefusesRevokedWriteScopeAtCommit(t *testing.T) {
 // Every known slot is pinnable and lockable: a pin never changes the image
 // and then fails on an unknown lock field (CORE-2905).
 func TestPinArtworkCandidateLocksEveryKnownSlot(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	handler := newTestHandlerWithStore(st)
@@ -415,6 +419,7 @@ func (r *revertRecordingImporter) WithArtworkRevert(ctx context.Context, _ store
 // Revert is not a plain unlock: it clears the slot's applied pick and gives
 // the slot back, while an unlock keeps the picked image (CORE-2905).
 func TestSetMediaFieldLockRevertGivesArtworkSlotBack(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	importer := &revertRecordingImporter{fakeManualArtworkImporter: &fakeManualArtworkImporter{}}
@@ -477,6 +482,7 @@ func TestSetMediaFieldLockRevertGivesArtworkSlotBack(t *testing.T) {
 // pick, a pinned candidate or an upload, overrides it and replaces the art,
 // while an automatic scrape is still refused (CORE-1489).
 func TestManualArtworkPickOverridesSidecarLock(t *testing.T) {
+	t.Parallel()
 	picked := func(t *testing.T) []byte {
 		t.Helper()
 		img := image.NewRGBA(image.Rect(0, 0, 20, 30))

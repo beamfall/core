@@ -8,6 +8,7 @@ import (
 )
 
 func TestCopyFile0600CleansTempWhenRenameFails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	source := filepath.Join(dir, "source")
 	if err := os.WriteFile(source, []byte("encrypted backup"), 0o600); err != nil {
@@ -40,6 +41,7 @@ func TestCopyFile0600CleansTempWhenRenameFails(t *testing.T) {
 }
 
 func TestBackupEncryptedLibraryCiphertextPublishesPrivateCopy(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	source := filepath.Join(dir, "encrypted_library"+encryptedLibraryDBCipherExt)
 	want := []byte("ciphertext fixture")

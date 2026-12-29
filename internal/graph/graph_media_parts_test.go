@@ -54,6 +54,7 @@ func partEditPost(t *testing.T, handler *Handler, query string, vars map[string]
 // TestPartEditMutationsOverGraphQL: combineMedia, reorderParts and splitMedia
 // run end to end for a manager, each returning an undoable batch.
 func TestPartEditMutationsOverGraphQL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
@@ -83,6 +84,7 @@ func TestPartEditMutationsOverGraphQL(t *testing.T) {
 
 // TestPartEditMutationsRequireManagerRole: a viewer cannot edit Parts.
 func TestPartEditMutationsRequireManagerRole(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := graphPost(t, handler, authorizeViewer,
 		`{"query":"mutation{ reorderParts(mediaID:\"media-alpha\", partIDs:[\"x\"]){ batchID } }"}`)

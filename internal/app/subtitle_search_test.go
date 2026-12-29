@@ -23,12 +23,14 @@ type noSubtitleKey struct{}
 func (noSubtitleKey) Secret(string) (string, error) { return "", fs.ErrNotExist }
 
 func TestSubtitleSearchIsOffUnlessAProviderIsConfigured(t *testing.T) {
+	t.Parallel()
 	if got := newSubtitleSearcher(nil, noSubtitleKey{}); got != nil {
 		t.Fatalf("searcher with no providers = %v, want nil", got)
 	}
 }
 
 func TestSubtitleSearchWithoutKeyNeverDials(t *testing.T) {
+	t.Parallel()
 	searcher := newSubtitleSearcher([]string{subtitlesearch.OpenSubtitlesID}, noSubtitleKey{})
 	if searcher == nil {
 		t.Fatal("configured provider produced no searcher")
@@ -46,6 +48,7 @@ func TestSubtitleSearchWithoutKeyNeverDials(t *testing.T) {
 }
 
 func TestSubtitleSearchPolicyNamesOnlyProviderOrigins(t *testing.T) {
+	t.Parallel()
 	policy := subtitleSearchPolicy{origins: map[string][]string{"opensubtitles": {subtitlesearch.OpenSubtitlesAPIOrigin}}}
 	if _, ok, _ := policy.OutboundPolicy(context.Background(), "other"); ok {
 		t.Fatal("policy granted an unconfigured provider")
@@ -62,6 +65,7 @@ func TestSubtitleSearchPolicyNamesOnlyProviderOrigins(t *testing.T) {
 // TestSubtitleSearchIgnoresBundledCredentials: a release-injected key under
 // the OpenSubtitles ref never reaches the searcher (owner decision 2026-11-21).
 func TestSubtitleSearchIgnoresBundledCredentials(t *testing.T) {
+	t.Parallel()
 	files := secretFiles{dir: t.TempDir()}
 	bundled := withBundledCredentials(files, subtitlesearch.OpenSubtitlesKeyRef+"=bundled-test-value")
 	if got, err := bundled.Secret(subtitlesearch.OpenSubtitlesKeyRef); err != nil || got == "" {
@@ -104,6 +108,7 @@ func (p testSubtitleProvider) Download(ctx context.Context, fileID string) ([]by
 }
 
 func TestSubtitleSearchCustomProviderRegistration(t *testing.T) {
+	t.Parallel()
 	extra := []subtitlesearch.ProviderRegistration{{
 		ID:      "custom-subs",
 		Origins: []string{"https://subs.example"},
@@ -140,6 +145,7 @@ func (m mapSecretSource) Secret(ref string) (string, error) {
 }
 
 func TestWireLiveSubtitleSearchEmptyMapsToDisabled404AndHotEnables(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	if err := st.EnrollDevice(ctx, store.Device{

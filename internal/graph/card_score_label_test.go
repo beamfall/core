@@ -17,6 +17,7 @@ import (
 // field and the vote count on its card, its search card and its media(id)
 // read; an unscored item carries neither, and a missing vote count is omitted.
 func TestScoredCardsNameTheScoreSourceAndVotes(t *testing.T) {
+	t.Parallel()
 	scoreLabel := plugin.LocaleString{"en": "Critic rating", "fr": "Note critique"}
 	bundle := plugin.Bundle{
 		ID:          "scorekit",

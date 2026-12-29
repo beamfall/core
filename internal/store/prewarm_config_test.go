@@ -18,6 +18,7 @@ func openTestPrewarmStore(t *testing.T) *Store {
 }
 
 func TestPrewarmConfigDefaultsAndRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openTestPrewarmStore(t)
 
@@ -90,6 +91,7 @@ func TestPrewarmConfigDefaultsAndRoundTrip(t *testing.T) {
 }
 
 func TestPrewarmConfigValidation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openTestPrewarmStore(t)
 

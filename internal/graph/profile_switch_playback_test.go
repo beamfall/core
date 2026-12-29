@@ -52,6 +52,7 @@ func (e *profileSwitchEncoder) StartHLSSegments(ctx context.Context, src, dir st
 }
 
 func TestSwitchProfileFencesLivePlaybackAndKeepsTheOldProfileCharge(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)

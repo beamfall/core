@@ -12,6 +12,7 @@ import (
 // title across folded terms, the last-played bounds are inclusive/exclusive,
 // and both apply before offset so later pages stay full.
 func TestPlayedFilterNarrowsHistoryBeforePaging(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -92,6 +93,7 @@ func TestPlayedFilterNarrowsHistoryBeforePaging(t *testing.T) {
 // first 1000 still gets them back, in play-count order, with limit and offset
 // applied to the artist's own ranking.
 func TestMostPlayedScopedToEntityRanksBeyondProfileCut(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}

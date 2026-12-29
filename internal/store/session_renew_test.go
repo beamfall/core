@@ -20,6 +20,7 @@ func deviceSessionCount(t *testing.T, st *Store, deviceID DeviceID) int {
 }
 
 func TestRenewDeviceSessionReplacesTheDevicesRow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC()
@@ -65,6 +66,7 @@ func TestRenewDeviceSessionReplacesTheDevicesRow(t *testing.T) {
 }
 
 func TestRenewDeviceSessionCollapsesExtraRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC()
@@ -91,6 +93,7 @@ func TestRenewDeviceSessionCollapsesExtraRows(t *testing.T) {
 // TestConcurrentRenewDeviceSessionConverges: overlapping renewals of one
 // device all return the same session, and the device keeps one row.
 func TestConcurrentRenewDeviceSessionConverges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -141,6 +144,7 @@ func TestConcurrentRenewDeviceSessionConverges(t *testing.T) {
 // window is on it, renewal (which needs only the device secret) replaces it
 // with a fresh locked row instead of returning the unlock.
 func TestRenewDeviceSessionDoesNotReuseUnlockedSession(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		unlock func(*Store, SessionID, time.Time) error
@@ -194,6 +198,7 @@ func TestRenewDeviceSessionDoesNotReuseUnlockedSession(t *testing.T) {
 // TestRenewDeviceSessionReusesRecentLockedSession: a locked session minted a
 // moment ago is still handed back, so overlapping renewals converge.
 func TestRenewDeviceSessionReusesRecentLockedSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -220,6 +225,7 @@ func TestRenewDeviceSessionReusesRecentLockedSession(t *testing.T) {
 }
 
 func TestRenewDeviceSessionRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC()

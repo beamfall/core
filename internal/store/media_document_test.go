@@ -12,6 +12,7 @@ import (
 )
 
 func TestPublishMediaDocumentRollsBackDerivedData(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{MediaDocumentChapters, MediaDocumentTranscript} {
 		t.Run(kind, func(t *testing.T) {
 			st := openSeeded(t)
@@ -80,6 +81,7 @@ func TestPublishMediaDocumentRollsBackDerivedData(t *testing.T) {
 }
 
 func TestPublishMediaDocumentPreservesTrashedChapter(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -106,6 +108,7 @@ func TestPublishMediaDocumentPreservesTrashedChapter(t *testing.T) {
 }
 
 func TestPublishMediaDocumentMatchesTrashedChapterAcrossReorder(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}
@@ -140,6 +143,7 @@ func TestPublishMediaDocumentMatchesTrashedChapterAcrossReorder(t *testing.T) {
 }
 
 func TestPublishMediaDocumentPreservesRenamedLegacyChapterAcrossReorder(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -220,6 +224,7 @@ func seedLegacyChapterOverride(t *testing.T, dataDir string, mediaID MediaID, bo
 }
 
 func TestPublishMediaDocumentRecoversChapterRenamedBeforeMarkerSourceMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dataDir := t.TempDir()
 	const mediaID MediaID = "media-old"
@@ -287,6 +292,7 @@ func TestPublishMediaDocumentRecoversChapterRenamedBeforeMarkerSourceMigration(t
 }
 
 func TestPublishMediaDocumentLeavesRemovedLegacyChapterUnboundAcrossRefreshes(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dataDir := t.TempDir()
 	const mediaID MediaID = "media-old"
@@ -325,6 +331,7 @@ func TestPublishMediaDocumentLeavesRemovedLegacyChapterUnboundAcrossRefreshes(t 
 }
 
 func TestUnpublishedMediaDocumentIsReadableAndCanBeRetried(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -356,6 +363,7 @@ func TestUnpublishedMediaDocumentIsReadableAndCanBeRetried(t *testing.T) {
 }
 
 func TestRepairSubscriptionDocumentsKeepsNewerPublication(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := t.Context()
 	entries, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, catalogueEntries(1), now)
@@ -394,6 +402,7 @@ func TestRepairSubscriptionDocumentsKeepsNewerPublication(t *testing.T) {
 }
 
 func TestMediaDocumentPutAndRead(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -437,6 +446,7 @@ func TestMediaDocumentPutAndRead(t *testing.T) {
 }
 
 func TestPreferredChapterMarkers(t *testing.T) {
+	t.Parallel()
 	markers := []Marker{
 		{Title: "Notes", Provenance: ProvenanceDetected, Method: ChapterNotesMarkerMethod},
 		{Title: "File", Provenance: ProvenanceDetected, Method: ChapterImportMarkerMethod},

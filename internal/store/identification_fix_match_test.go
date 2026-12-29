@@ -97,6 +97,7 @@ func TestFixMatchCommitsAuditOnceOnOwnPlane(t *testing.T) {
 // filter, or failing validation, leaves metadata, pin, queue and audit as they
 // were; the transaction is all-or-nothing.
 func TestFixMatchRefusalCommitsNothing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, media := seededSharedMedia(t)
 	defer func() { _ = st.Close() }()
@@ -256,6 +257,7 @@ func TestFixMatchTransactionalRelationArtworkAndLocalClearsOnOwnPlane(t *testing
 }
 
 func TestCommitFixMatchEnforces1024ChangeBound(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, media := seededSharedMedia(t)
 	defer func() { _ = st.Close() }()
@@ -324,6 +326,7 @@ func TestCommitFixMatchEnforces1024ChangeBound(t *testing.T) {
 }
 
 func TestIdentificationReconcilesOwnedExternalIDsAndPreservesUnrelated(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, media := seededSharedMedia(t)
 	defer func() { _ = st.Close() }()
@@ -433,6 +436,7 @@ func TestIdentificationReconcilesOwnedExternalIDsAndPreservesUnrelated(t *testin
 }
 
 func TestIdentificationEmptyOwnershipDoesNotFallbackToCandidateID(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, media := seededSharedMedia(t)
 	defer func() { _ = st.Close() }()

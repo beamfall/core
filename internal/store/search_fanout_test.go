@@ -75,6 +75,7 @@ func TestAdaptiveSearchFanoutCancelsPeersOnFailure(t *testing.T) {
 }
 
 func TestAdaptiveSearchFanoutNeverAdmitsBeyondGlobalBudget(t *testing.T) {
+	t.Parallel()
 	queries := make([]searchPlaneQuery[int], 17)
 	for plane := range queries {
 		queries[plane] = func(_ context.Context, offset, limit int) (searchPlanePage[int], error) {
@@ -99,6 +100,7 @@ func TestAdaptiveSearchFanoutNeverAdmitsBeyondGlobalBudget(t *testing.T) {
 }
 
 func TestSearchPerPlaneBudgetPreservesIndexedRecall(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name             string
 		perPlane, planes int
@@ -119,6 +121,7 @@ func TestSearchPerPlaneBudgetPreservesIndexedRecall(t *testing.T) {
 }
 
 func TestIndexedFanoutKeepsLaterHighQualityCandidateFromEveryPlane(t *testing.T) {
+	t.Parallel()
 	const (
 		planes   = 2
 		window   = 256

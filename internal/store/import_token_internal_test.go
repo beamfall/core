@@ -13,6 +13,7 @@ import (
 // "unknown import token" answer, and another session's attempt does not burn
 // the owner's token.
 func TestImportTokenIsSessionBoundAndOneUse(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	token, err := st.RegisterImportSource("session-a", "/outside/drag-in.mkv")
 	if err != nil {
@@ -35,6 +36,7 @@ func TestImportTokenIsSessionBoundAndOneUse(t *testing.T) {
 // TestImportTokenRequiresSession proves a token cannot be minted without a
 // session to bind it to.
 func TestImportTokenRequiresSession(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	if _, err := st.RegisterImportSource("", "/outside/drag-in.mkv"); err == nil {
 		t.Fatal("RegisterImportSource with no session succeeded")
@@ -44,6 +46,7 @@ func TestImportTokenRequiresSession(t *testing.T) {
 // TestImportTokenExpires proves an unspent token is refused once importTokenTTL
 // has elapsed, and that registration sweeps expired tokens from the registry.
 func TestImportTokenExpires(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	clock := time.Unix(1_800_000_000, 0).UTC()
 	st.now = func() time.Time { return clock }
@@ -74,6 +77,7 @@ func TestImportTokenExpires(t *testing.T) {
 // TestTerminateSessionPurgesImportTokens proves logout leaves the session
 // nothing to spend, while another session's token survives.
 func TestTerminateSessionPurgesImportTokens(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	expires := time.Now().UTC().Add(time.Hour)

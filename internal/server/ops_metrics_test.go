@@ -89,6 +89,7 @@ func scrapeMetrics(t *testing.T, body string) map[string]float64 {
 // transcoding), one started transcode, and the two-Media development seed, the
 // gauges read the expected values.
 func TestMetricsExposesOpsGauges(t *testing.T) {
+	t.Parallel()
 	srv, st, gov := newTestServerWithMetrics(t)
 	ctx := context.Background()
 	future := time.Now().UTC().Add(time.Hour)
@@ -131,6 +132,7 @@ func TestMetricsExposesOpsGauges(t *testing.T) {
 // waiting job makes the queue-depth gauge non-zero and the oldest-age gauge
 // report a positive age derived from the job's server-clock enqueue time.
 func TestMetricsExposesJobQueueSLIs(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := newTestServerWithMetrics(t)
 	ctx := context.Background()
 
@@ -165,6 +167,7 @@ func TestMetricsExposesJobQueueSLIs(t *testing.T) {
 }
 
 func TestMetricsKeepsOTelLayerDefaultOff(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := newTestServerWithMetrics(t)
 	srv.SetObservability(observability.New(2))
 
@@ -181,6 +184,7 @@ func TestMetricsKeepsOTelLayerDefaultOff(t *testing.T) {
 }
 
 func TestMetricsAppendsEnabledOTelScrape(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := newTestServerWithMetrics(t)
 	controller := observability.New(4)
 	if err := controller.SetEnabled(t.Context(), true); err != nil {
@@ -234,6 +238,7 @@ func (panickingObservability) PrometheusText(*http.Request) string {
 }
 
 func TestMetricsPanicBeforeResponseCommitReturnsJSONError(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.SetObservability(panickingObservability{})
 	req := authorizedScrape(t, srv)
@@ -259,6 +264,7 @@ func (s stubRelayMetrics) RelayMetrics() (uint64, uint64) {
 }
 
 func TestMetricsExposesRelayCounters(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := newTestServerWithMetrics(t)
 	srv.SetRelayMetricsSource(stubRelayMetrics{dialFailures: 3, capRefusals: 7})
 
@@ -282,6 +288,7 @@ func TestMetricsExposesRelayCounters(t *testing.T) {
 // readiness: a reachable store is live and ready (200); a store
 // reporting not-ready is still live but not ready (503).
 func TestHealthDistinguishesReadyFromLive(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := newTestServerWithMetrics(t)
 	srv.SetBuildMetadata("sha-test", "acceptance", store.AcceptanceSeedVersion)
 	srv.SetCapabilities([]string{"conversion", "rename"})
@@ -394,6 +401,7 @@ func TestHealthReportsBuildIdentity(t *testing.T) {
 // empty capability set as [] rather than null, in every build: App Store builds
 // enable none, and clients read the field as a list (CORE-4267).
 func TestHealthReportsNoCapabilitiesAsEmptyList(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.SetCapabilities(nil)
 	rec := httptest.NewRecorder()
@@ -409,6 +417,7 @@ func TestHealthReportsNoCapabilitiesAsEmptyList(t *testing.T) {
 // whether ffmpeg and ffprobe resolve, derives status from ready, and keeps a
 // missing FFmpeg from changing readiness or the response status.
 func TestHealthReportsFFmpegPresenceWithoutGatingReadiness(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := newTestServerWithMetrics(t)
 	present := map[string]bool{"ffprobe": true}
 	var looked []string
@@ -443,6 +452,7 @@ func TestHealthReportsFFmpegPresenceWithoutGatingReadiness(t *testing.T) {
 // TestHealthAdvertisesScanPreview asserts /health lists the scan-preview
 // feature clients probe before enabling a previewed rescan (CORE-1054).
 func TestHealthAdvertisesScanPreview(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := newTestServerWithMetrics(t)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
@@ -464,6 +474,7 @@ func TestHealthAdvertisesScanPreview(t *testing.T) {
 // has a handler and FFmpeg resolves (CORE-4128). Every partial composition
 // omits it, and advertising never mutates the shared feature list.
 func TestHealthAdvertisesLiveReadOnlyWhenWired(t *testing.T) {
+	t.Parallel()
 	liveHandler := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
 	cases := []struct {
 		name   string

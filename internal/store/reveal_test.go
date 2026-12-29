@@ -20,11 +20,13 @@ func readRevealHash(t *testing.T, st *Store, id ProfileID) string {
 }
 
 func TestSetProfileRevealPINEnrollmentPolicy(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	testPINEnrollmentPolicy(t, st.SetProfileRevealPIN, st.VerifyRevealPIN)
 }
 
 func TestSetProfileRevealPINRefusesManagedProfileWithWeakPIN(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	if err := st.SetProfileRevealPIN(t.Context(), "profile-managed", "1234"); !errors.Is(err, ErrNoRevealPath) {
 		t.Fatalf("managed Reveal PIN setup with a weak PIN = %v, want ErrNoRevealPath", err)
@@ -32,6 +34,7 @@ func TestSetProfileRevealPINRefusesManagedProfileWithWeakPIN(t *testing.T) {
 }
 
 func TestSetRevealPINSaltsPerProfile(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -67,6 +70,7 @@ func TestSetRevealPINSaltsPerProfile(t *testing.T) {
 }
 
 func TestVerifyRevealPINLegacyUpgradePreservesConcurrentRotation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const profileID, oldPIN, newPIN = "profile-default", "9876", "Ab42x7"
@@ -103,6 +107,7 @@ func TestVerifyRevealPINLegacyUpgradePreservesConcurrentRotation(t *testing.T) {
 }
 
 func TestVerifyRevealPINCorrectAndWrong(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -123,6 +128,7 @@ func TestVerifyRevealPINCorrectAndWrong(t *testing.T) {
 }
 
 func TestVerifyRevealPINUpgradesLegacySHA256(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 

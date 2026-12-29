@@ -10,6 +10,7 @@ import (
 )
 
 func TestSetLibraryFollowExternalSymlinksMutationIsAdminGatedAuditedAndEchoesState(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	type reply struct {

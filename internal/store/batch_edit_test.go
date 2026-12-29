@@ -33,6 +33,7 @@ func importBatchMedia(t *testing.T, st *Store, n int) []Media {
 }
 
 func TestBatchEditPreviewWritesNothing(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	media := importBatchMedia(t, st, 100)
@@ -78,6 +79,7 @@ func TestBatchEditPreviewWritesNothing(t *testing.T) {
 }
 
 func TestBatchEditApplyLandsAtManualTierAndSurvivesRescan(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	media := importBatchMedia(t, st, 3)
@@ -124,6 +126,7 @@ func TestBatchEditApplyLandsAtManualTierAndSurvivesRescan(t *testing.T) {
 }
 
 func TestBatchEditInvalidRowFailsOnlyThatRow(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	media := importBatchMedia(t, st, 2)
@@ -155,6 +158,7 @@ func TestBatchEditInvalidRowFailsOnlyThatRow(t *testing.T) {
 }
 
 func TestBatchEditScopeAndBound(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	hidden := LibraryFilter{AllLibraries: true}
@@ -177,6 +181,7 @@ func TestBatchEditScopeAndBound(t *testing.T) {
 }
 
 func TestBatchEditPreviewMatchesApplyForSortTitle(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	media := importBatchMedia(t, st, 1)
@@ -202,6 +207,7 @@ func TestBatchEditPreviewMatchesApplyForSortTitle(t *testing.T) {
 }
 
 func TestBatchEditPreviewResolvesFieldTypesOutsideStoreLock(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	media := importBatchMedia(t, st, 1)
@@ -225,6 +231,7 @@ func TestBatchEditPreviewResolvesFieldTypesOutsideStoreLock(t *testing.T) {
 }
 
 func TestBatchEditHonoursLiveWriteScope(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	media := importBatchMedia(t, st, 1)

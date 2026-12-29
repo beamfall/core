@@ -12,6 +12,7 @@ import (
 // both directions, letter-indexes only the valued items, and a text filter
 // also matches the named fields.
 func TestLibraryBrowseSortsAndSearchesByMediaField(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ctx := context.Background()
 	tx, err := st.catalogW.BeginTx(ctx, nil)
@@ -78,6 +79,7 @@ func TestLibraryBrowseSortsAndSearchesByMediaField(t *testing.T) {
 // count each value over the whole Library, most items first, and field filters
 // keep only the items holding every named value.
 func TestLibraryBrowseFiltersAndFacetsByMediaField(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ctx := context.Background()
 	tx, err := st.catalogW.BeginTx(ctx, nil)
@@ -137,6 +139,7 @@ func TestLibraryBrowseFiltersAndFacetsByMediaField(t *testing.T) {
 // TestLibraryBrowseFieldFacetKeepsTheMostCommonValues: a free-text field
 // cannot make a facet Library-sized; it reports the most common values only.
 func TestLibraryBrowseFieldFacetKeepsTheMostCommonValues(t *testing.T) {
+	t.Parallel()
 	counts := map[string]int{"duet": 9, "solo": 9, "trio": 4}
 	for i := range maxLibraryBrowseFieldFacetValues + 20 {
 		counts[fmt.Sprintf("free-%03d", i)] = 1

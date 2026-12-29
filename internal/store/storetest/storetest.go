@@ -85,7 +85,8 @@ var (
 // MigratedDataDir returns a fresh temp data dir (removed at test end) whose
 // db/catalog.db and db/events.db are private copies of a database migrated to
 // the current schema. Pass it to store.Open in place of t.TempDir() when the
-// test does not assert migration behaviour itself.
+// test does not assert migration behaviour itself. Every copy carries the same
+// live-source server scope, so a test about two distinct servers needs its own.
 func MigratedDataDir(t testing.TB) string {
 	t.Helper()
 	templateOnce.Do(func() { templateCatalog, templateEvents, templateErr = buildTemplate() })

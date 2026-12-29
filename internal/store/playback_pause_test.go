@@ -6,6 +6,7 @@ import (
 )
 
 func TestPlaybackPauseTimesMSFollowSavedPosition(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := migratedDataDir(t)
 	st, err := Open(ctx, dir, Options{SeedDevelopmentData: true})

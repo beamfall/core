@@ -17,6 +17,7 @@ import (
 // database_corrupt, refuses every other request, and stops on cancel
 // (CORE-0483).
 func TestNewBootsDegradedOnCorruptCatalog(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false

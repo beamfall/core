@@ -72,6 +72,7 @@ const pinTestPassphrase = "operator unlock passphrase"
 // TestLibraryPINLifecycleOverGraphQL covers enroll-needs-unlocked, a PIN
 // unlock, the wrong-PIN countdown and throttle, and removal (CORE-3837).
 func TestLibraryPINLifecycleOverGraphQL(t *testing.T) {
+	t.Parallel()
 	handler, mgr, libID := newPINTestLibrary(t)
 	lib := map[string]any{"libraryID": libID}
 	withPIN := func(pin string) map[string]any { return map[string]any{"libraryID": libID, "pin": pin} }
@@ -122,6 +123,7 @@ func TestLibraryPINLifecycleOverGraphQL(t *testing.T) {
 // TestLibraryPINFieldsNeedAnAdminSession: a viewer session cannot enroll,
 // use or remove a PIN.
 func TestLibraryPINFieldsNeedAnAdminSession(t *testing.T) {
+	t.Parallel()
 	handler, mgr, libID := newPINTestLibrary(t)
 	for _, mut := range []string{enrollPINMut, unlockPINMut, removePINMut} {
 		rec := postGraphQL(t, handler, authorizeViewer, mut, map[string]any{"libraryID": libID, "pin": "246810"})
@@ -137,6 +139,7 @@ func TestLibraryPINFieldsNeedAnAdminSession(t *testing.T) {
 // TestLibraryPINRefusesHiddenAndOtherProfileLibraries: a restricted library
 // outside the caller's scope is an "unknown library" for every PIN field.
 func TestLibraryPINRefusesHiddenAndOtherProfileLibraries(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	handler.SetLibEncrypt(libencrypt.NewManagerWithParams(newMemSecretStore(), libencrypt.TestArgon2Params))
@@ -174,6 +177,7 @@ func TestLibraryPINRefusesHiddenAndOtherProfileLibraries(t *testing.T) {
 // PIN, since a disk holding the KEK would make the stored record an offline
 // PIN oracle (CORE-3837).
 func TestLibraryPINRefusesAutoModeLibrary(t *testing.T) {
+	t.Parallel()
 	handler, mgr, libID := newPINTestLibraryInMode(t, "auto")
 	rec := postGraphQL(t, handler, authorizeManager, enrollPINMut, map[string]any{"libraryID": libID, "pin": "246810", "passphrase": pinTestPassphrase})
 	requireGraphError(t, rec, "a PIN needs a passphrase-mode library")

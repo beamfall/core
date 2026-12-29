@@ -56,6 +56,7 @@ func trashedLibraryIDs(t *testing.T, st *Store, filter LibraryFilter) []LibraryI
 }
 
 func TestTrashedLibrariesListsDeletedLibraryWithCountAndPurgeTime(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	library, mediaID, _ := trashFixtureLibrary(t, st, "Films")
@@ -106,6 +107,7 @@ func TestTrashedLibrariesListsDeletedLibraryWithCountAndPurgeTime(t *testing.T) 
 }
 
 func TestTrashedLibrariesFollowsLibraryVisibility(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	restricted, err := st.CreateLibrary(ctx, "Private", true, "", "profile-default")
@@ -127,6 +129,7 @@ func TestTrashedLibrariesFollowsLibraryVisibility(t *testing.T) {
 }
 
 func TestTrashedLibraryCustodialIsNotPurgeable(t *testing.T) {
+	t.Parallel()
 	entry := TrashedLibrary{Library: Library{Custodial: true}, TrashedAt: time.Now()}
 	if entry.Purgeable() {
 		t.Fatal("Custodial library reported purgeable")
@@ -137,6 +140,7 @@ func TestTrashedLibraryCustodialIsNotPurgeable(t *testing.T) {
 }
 
 func TestRestoreLibraryBringsBackMediaHistoryGrantsRootsAndSchedule(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	library, mediaID, _ := trashFixtureLibrary(t, st, "Films")
@@ -184,6 +188,7 @@ func TestRestoreLibraryBringsBackMediaHistoryGrantsRootsAndSchedule(t *testing.T
 }
 
 func TestRestoreLibraryRefusesWhenALiveLibraryClaimedItsRoot(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	library, _, _ := trashFixtureLibrary(t, st, "Films")
@@ -209,6 +214,7 @@ func TestRestoreLibraryRefusesWhenALiveLibraryClaimedItsRoot(t *testing.T) {
 }
 
 func TestRestoreLibraryRefusesLiveAndUnknownLibraries(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []LibraryID{"library-local", "no-such-library", ""} {
@@ -221,6 +227,7 @@ func TestRestoreLibraryRefusesLiveAndUnknownLibraries(t *testing.T) {
 }
 
 func TestPurgeLibraryRemovesRecordsAndLeavesFilesOnDisk(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	library, mediaID, path := trashFixtureLibrary(t, st, "Films")
@@ -320,6 +327,7 @@ func TestPurgeLibraryRemovesRecordsAndLeavesFilesOnDisk(t *testing.T) {
 }
 
 func TestPurgeLibraryRefusesLiveUnknownAndCustodialLibraries(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	library, mediaID, _ := trashFixtureLibrary(t, st, "Films")
@@ -353,6 +361,7 @@ func TestPurgeLibraryRefusesLiveUnknownAndCustodialLibraries(t *testing.T) {
 }
 
 func TestPurgedLibraryIDIsNeverReissued(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	library, _, _ := trashFixtureLibrary(t, st, "Films")
@@ -375,6 +384,7 @@ func TestPurgedLibraryIDIsNeverReissued(t *testing.T) {
 }
 
 func TestSweepPurgeTrashedLibrariesHonoursRetentionAndCustodial(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	films, _, _ := trashFixtureLibrary(t, st, "Films")
@@ -417,8 +427,9 @@ func TestSweepPurgeTrashedLibrariesHonoursRetentionAndCustodial(t *testing.T) {
 }
 
 func TestSweepPurgeTrashedLibrariesYieldsWhileTrashDisabled(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{SeedDevelopmentData: true, TrashDisabled: true})
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, TrashDisabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,6 +450,7 @@ func TestSweepPurgeTrashedLibrariesYieldsWhileTrashDisabled(t *testing.T) {
 }
 
 func TestPurgeLibraryLockedHonoursTrashedBeforeBound(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	library, _, _ := trashFixtureLibrary(t, st, "Films")

@@ -223,6 +223,7 @@ func TestRelayCarrierRotatesAtTwoMinutesWithoutRedial(t *testing.T) {
 // initial dial and for a rotation dial; each retry is a fresh Connect (which
 // mints a fresh token).
 func TestRelayCarrierRetriesUnauthorizedWithBackoff(t *testing.T) {
+	t.Parallel()
 	unauthorized := errors.New("relay registration: relay rejected carrier: unauthorized")
 	carrier := newFakeRelayCarrier()
 	carrier.connectErrs = []error{unauthorized, unauthorized}
@@ -263,6 +264,7 @@ func TestRelayCarrierRetriesUnauthorizedWithBackoff(t *testing.T) {
 }
 
 func TestRelayCarrierRetriesInvalidHelloOnSlowSchedule(t *testing.T) {
+	t.Parallel()
 	carrier := newFakeRelayCarrier()
 	carrier.connectErrs = []error{remoteaccess.ErrRelayInvalidHello}
 	h := startRelayLoop(t, carrier)
@@ -286,6 +288,7 @@ func TestRelayCarrierRetriesInvalidHelloOnSlowSchedule(t *testing.T) {
 }
 
 func TestRelayCarrierHealthySessionRedialsWithin250ms(t *testing.T) {
+	t.Parallel()
 	// Pin the boundary independently of the randomized delay, whose
 	// healthy and exponential ranges overlap.
 	if relayCarrierHealthyDuration != 10*time.Second {

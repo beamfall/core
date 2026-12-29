@@ -24,6 +24,7 @@ import (
 )
 
 func TestRevokeDeviceAbortsTranscodeAfterSessionRenewal(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -135,6 +136,7 @@ func TestRevokeDeviceAbortsTranscodeAfterSessionRenewal(t *testing.T) {
 }
 
 func TestRevokeAllDevicesRetriesSessionOnlyTranscodeAfterLookupFailure(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)

@@ -10,6 +10,7 @@ import (
 // log names the source of the cap that is in force, in the order
 // graph.ResolveTranscodeCap applies.
 func TestTranscodeCapSourceFollowsResolvePrecedence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		stored store.TranscodeConfig

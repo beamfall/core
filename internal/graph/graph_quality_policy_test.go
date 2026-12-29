@@ -18,6 +18,7 @@ type qualityPolicyWire struct {
 // operator config: it is invisible until the manager opens an Admin Session
 // (feature:quality-policy, ADR-0009 §4).
 func TestQualityPolicyAdminGate(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -43,6 +44,7 @@ func TestQualityPolicyAdminGate(t *testing.T) {
 // through the store policy validator, returns the persisted shape, and rejects
 // invalid closed-vocabulary tiers.
 func TestSetQualityPolicyPersistsAndValidates(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)

@@ -131,6 +131,7 @@ func partySyncRows(t *testing.T, st *store.Store, partyID string, cursor int64, 
 //
 // feature:watch-party
 func TestWatchPartyHostTransportIsAuthoritative(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -190,6 +191,7 @@ func TestWatchPartyHostTransportIsAuthoritative(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyNonHostTransportIsRequestNotAuthoritative(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -246,6 +248,7 @@ func TestWatchPartyNonHostTransportIsRequestNotAuthoritative(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyRelaxedAutoApprovesNonHostSeek(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -310,6 +313,7 @@ func TestWatchPartyRelaxedAutoApprovesNonHostSeek(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyAutoSkipPrecedence(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -388,6 +392,7 @@ func TestWatchPartyAutoSkipPrecedence(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyAutoSkipRelaxedAppliesForNonHost(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -423,6 +428,7 @@ func TestWatchPartyAutoSkipRelaxedAppliesForNonHost(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyAutoSkipRejectsNonMember(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -437,6 +443,7 @@ func TestWatchPartyAutoSkipRejectsNonMember(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyAutoSkipRejectsPreviousItem(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	party := createParty(t, h, "media-alpha", true, authorizeRevealed)
@@ -470,6 +477,7 @@ func TestWatchPartyAutoSkipRejectsPreviousItem(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyFormationInviteAcceptJoin(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -543,6 +551,7 @@ func TestWatchPartyFormationInviteAcceptJoin(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyRevealIntersectionRejectsIneligible(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -585,6 +594,7 @@ func TestWatchPartyRevealIntersectionRejectsIneligible(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyHostCannotHostUnseeableContent(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -602,6 +612,7 @@ func TestWatchPartyHostCannotHostUnseeableContent(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyLateJoinerSyncsToAnchor(t *testing.T) {
+	t.Parallel()
 	base := time.Unix(1_700_000_000, 0).UTC()
 	cur := base
 	st := storetest.Open(t)
@@ -661,6 +672,7 @@ func acceptDegradedBody(partyID string) string {
 // when it can — an advisory heads-up that a transcode-needing client will be
 // served the lowest rung while still joining (the party stays whole).
 func TestWatchPartyAcceptReportsCapacityDegrade(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 
 	accept := func(t *testing.T, admit bool) AcceptWatchPartyResult {
@@ -699,6 +711,7 @@ func TestWatchPartyAcceptReportsCapacityDegrade(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyIsEphemeral(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -732,6 +745,7 @@ func leavePartyBody(partyID string) string {
 //
 // feature:watch-party
 func TestWatchPartyParticipantExposureIsMinimal(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -800,6 +814,7 @@ func TestWatchPartyParticipantExposureIsMinimal(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyRevocationPropagation(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -867,6 +882,7 @@ func TestWatchPartyRevocationPropagation(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyOraclePrevention(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -927,6 +943,7 @@ func TestWatchPartyOraclePrevention(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyRevealIntersectionRecomputedOnJoin(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -972,6 +989,7 @@ func TestWatchPartyRevealIntersectionRecomputedOnJoin(t *testing.T) {
 //
 // feature:watch-party
 func TestWatchPartyNonHostTransportRefusalIgnoresTheItem(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	party := createParty(t, h, "media-alpha", false, authorizeViewer)

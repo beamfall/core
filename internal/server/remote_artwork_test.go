@@ -14,6 +14,7 @@ func (r *recordingRemoteArtwork) Serve(w http.ResponseWriter, _ *http.Request, k
 }
 
 func TestRemoteArtworkRouteNeedsASessionAndAWiredProxy(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	get := func(authorize bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/api/remote-artwork/0123456789abcdef0123456789abcdef", nil)

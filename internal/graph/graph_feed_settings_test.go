@@ -43,6 +43,7 @@ const setFeedCredentialMutation = `mutation Cred($key: String, $secret: String) 
 }`
 
 func TestFeedSettingsDefaultsAndManagerGate(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	fx.handler.SetFeedSearcher(&fakeDirectorySearcher{})
 
@@ -71,6 +72,7 @@ func TestFeedSettingsDefaultsAndManagerGate(t *testing.T) {
 }
 
 func TestFeedSettingsGateViewerFollowAndSetDefaultPolicy(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 
 	var settings FeedSettingsInfo
@@ -99,6 +101,7 @@ func TestFeedSettingsGateViewerFollowAndSetDefaultPolicy(t *testing.T) {
 }
 
 func TestSetFeedDirectoryCredentialIsWriteOnly(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	searcher := &fakeDirectorySearcher{}
 	fx.handler.SetFeedSearcher(searcher)
@@ -137,6 +140,7 @@ func TestSetFeedDirectoryCredentialIsWriteOnly(t *testing.T) {
 }
 
 func TestAddSubscriptionDerivesRootAndCountsFollowers(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	const add = `mutation Add($libraryID: String!, $feedURL: String!) { addSubscription(libraryID: $libraryID, feedURL: $feedURL) { id root title downloadPolicy downloadLatestN } }`
 	var added SubscriptionInfo

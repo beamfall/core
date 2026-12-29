@@ -26,6 +26,7 @@ func requestLibraryRefresh(t *testing.T, handler *Handler, libraryID string) Job
 // TestRefreshLibraryMetadataQueuesOneJobPerLibrary covers job creation, the
 // Operations target, dedupe and the mutation's authority (CORE-1136).
 func TestRefreshLibraryMetadataQueuesOneJobPerLibrary(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 
 	// Without an Admin Session the manager is refused and nothing is queued.
@@ -73,6 +74,7 @@ func TestRefreshLibraryMetadataQueuesOneJobPerLibrary(t *testing.T) {
 // with locked fields kept, items that cannot be refreshed are skipped, a
 // trashed item is not walked, and progress counts every live item.
 func TestRefreshLibraryMetadataJobKeepsLocksAndReportsProgress(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	openManagerAdminSession(t, st)
 	ctx := context.Background()
@@ -172,6 +174,7 @@ func TestRefreshLibraryMetadataJobKeepsLocksAndReportsProgress(t *testing.T) {
 // through jobCancel: the handler's per-item lease check refuses before the
 // first provider call, so no item is refreshed and the job stays canceled.
 func TestRefreshLibraryMetadataCancelStopsTheWalk(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	openManagerAdminSession(t, st)
 	ctx := context.Background()

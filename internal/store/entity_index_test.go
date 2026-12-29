@@ -36,6 +36,7 @@ func registerWidgetKindPolicy(t *testing.T, st *Store) {
 }
 
 func TestRegisterEntityFieldIndexesValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	cases := []EntityFieldIndex{
 		{Kind: "Widget", Field: "color", Type: EntityFieldText, Filterable: true},                 // kind not a slug
@@ -62,6 +63,7 @@ func TestRegisterEntityFieldIndexesValidation(t *testing.T) {
 }
 
 func TestRegisterEntityFieldIndexesCreatesIndexesIdempotently(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)
 	// Second registration (a restart) must not error or duplicate.
@@ -123,6 +125,7 @@ func seedColoredWidgets(t *testing.T, st *Store) {
 }
 
 func TestEntitiesByKindFiltersByRegisteredField(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)
 	seedColoredWidgets(t, st)
@@ -156,6 +159,7 @@ func TestEntitiesByKindFiltersByRegisteredField(t *testing.T) {
 // narrow correctly via distinct join aliases rather than colliding on the
 // single hard-coded "ff" alias the query used before entityFilterJoins.
 func TestEntitiesByKindFiltersComposeMultipleFields(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)
 	if err := st.RegisterEntityFieldIndexes(context.Background(), []EntityFieldIndex{
@@ -201,6 +205,7 @@ func TestEntitiesByKindFiltersComposeMultipleFields(t *testing.T) {
 }
 
 func TestEntitiesByKindSortsByRegisteredField(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)
 	seedColoredWidgets(t, st)
@@ -248,6 +253,7 @@ func TestEntitiesByKindSortsByRegisteredField(t *testing.T) {
 }
 
 func TestSearchEntitiesMatchesTitleAndSearchableFields(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)
 	ctx := context.Background()
@@ -284,6 +290,7 @@ func TestSearchEntitiesMatchesTitleAndSearchableFields(t *testing.T) {
 }
 
 func TestSearchEntitiesFoldsDiacriticsTyposAndFiltersBeforeRanking(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)
 	ctx := context.Background()
@@ -317,6 +324,7 @@ func TestSearchEntitiesFoldsDiacriticsTyposAndFiltersBeforeRanking(t *testing.T)
 }
 
 func TestSearchEntitiesSyncsOnUpsertAndDelete(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)
 	ctx := context.Background()
@@ -362,6 +370,7 @@ func TestSearchEntitiesSyncsOnUpsertAndDelete(t *testing.T) {
 }
 
 func TestSearchEntitiesRevealFiltering(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)
 	ctx := context.Background()
@@ -462,8 +471,9 @@ func assertStoredFieldRow(t *testing.T, st *Store, table string, id EntityID, fi
 // it later restores both. A fresh Store on the SAME data dir models the real boot:
 // the DB keeps the persisted indexes, the registry starts empty.
 func TestReconcileEntityFieldIndexesDropsRetiredFieldSurface(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := migratedDataDir(t)
 	open := func() *Store {
 		st, err := Open(ctx, dir, Options{SeedDevelopmentData: true})
 		if err != nil {
@@ -550,8 +560,9 @@ func TestReconcileEntityFieldIndexesDropsRetiredFieldSurface(t *testing.T) {
 // its FTS contribution is cleared via the retired-FTS resync (the Kind being absent
 // from the registry, RegisterEntityFieldIndexes never resyncs it). Data stays inert.
 func TestReconcileEntityFieldIndexesClearsRemovedKind(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := migratedDataDir(t)
 	open := func() *Store {
 		st, err := Open(ctx, dir, Options{SeedDevelopmentData: true})
 		if err != nil {
@@ -612,6 +623,7 @@ func TestReconcileEntityFieldIndexesClearsRemovedKind(t *testing.T) {
 }
 
 func TestRegisterEntityFieldIndexesResyncsExistingEntities(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -654,6 +666,7 @@ func TestRegisterEntityFieldIndexesResyncsExistingEntities(t *testing.T) {
 }
 
 func TestQuoteSQLiteString(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want string
@@ -674,6 +687,7 @@ func TestQuoteSQLiteString(t *testing.T) {
 // A new Entity skips the search-row delete, so an ID that is written, deleted
 // and written again must still end with one row holding the current text.
 func TestEntitySearchRowIsSingleAcrossRecreation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)
 	ctx := t.Context()

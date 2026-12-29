@@ -19,6 +19,7 @@ import (
 //
 // feature:ambient-group-conductor
 func TestGroupCalibrateLANOnly(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 
 	body := func() *bytes.Reader {
@@ -90,6 +91,7 @@ func TestGroupCalibrateLANOnly(t *testing.T) {
 //
 // feature:ambient-group-conductor
 func TestGroupCalibrateRequiresSession(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	b, _ := json.Marshal(map[string]any{"t1MS": int64(0)})
 	req := newJSONRequest(http.MethodPost, "/api/group/calibrate", bytes.NewReader(b))

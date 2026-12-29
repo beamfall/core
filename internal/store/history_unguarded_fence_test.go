@@ -31,6 +31,7 @@ func offlineLedgerRows(t *testing.T, st *Store) int {
 // imported again, then the phone replays the play. The replay carries no
 // token, so the purge fence must refuse it by its played-at time (CORE-3838).
 func TestOfflineReplayPlayedBeforeAPurgeIsIgnored(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	base := time.Now().UTC()
@@ -66,6 +67,7 @@ func TestOfflineReplayPlayedBeforeAPurgeIsIgnored(t *testing.T) {
 // time as the event time and no token. The store answers success, so the
 // queue drains, and records nothing (CORE-3838).
 func TestBackdatedUnguardedReportBeforeAPurgeIsIgnored(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	base := time.Now().UTC()
 	st.now = func() time.Time { return base }
@@ -95,6 +97,7 @@ func TestBackdatedUnguardedReportBeforeAPurgeIsIgnored(t *testing.T) {
 // play resent afterwards is not a duplicate. Its played-at time is what keeps
 // the deleted history from coming back (CORE-3838).
 func TestUnguardedReplayFromBeforeAHistoryDeletionIsIgnored(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	base := time.Now().UTC()
@@ -134,6 +137,7 @@ func TestUnguardedReplayFromBeforeAHistoryDeletionIsIgnored(t *testing.T) {
 // every Media: an unguarded report from before it is ignored whatever Media
 // it names (CORE-3838).
 func TestSealedLibraryPurgeFencesUnguardedReportsForEveryMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	base := time.Now().UTC()

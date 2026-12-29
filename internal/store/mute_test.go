@@ -10,6 +10,7 @@ import (
 // set/clear of Entity and Tag targets, include-descendants persistence, per-Profile
 // isolation (§2.9 "other Profiles unaffected"), and the My-Data "clear all" (§2.8).
 func TestMuteRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -119,6 +120,7 @@ func mediaIDSet(items []SourceItem) map[MediaID]bool {
 // entity-mute (no include-descendants) drops the entity's Media even from the
 // continue-watching rail (ADR-0054 §2.6 bullet 1).
 func TestMuteDirectEntityBeatsContinueWatching(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"
@@ -158,6 +160,7 @@ func TestMuteDirectEntityBeatsContinueWatching(t *testing.T) {
 // continue-watching on the specific Media (ADR-0054 §2.6 bullet 2). The plain
 // member with no positive signal drops.
 func TestMuteBroadCategoryYieldsToPositiveSignal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"
@@ -219,6 +222,7 @@ func TestMuteBroadCategoryYieldsToPositiveSignal(t *testing.T) {
 // include-descendants over the generic entity graph), and a positive signal
 // still overrides at the leaf.
 func TestMuteIncludeDescendantsWalksHierarchy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"
@@ -256,6 +260,7 @@ func TestMuteIncludeDescendantsWalksHierarchy(t *testing.T) {
 // item even when favorited; clearing the mute brings it back (ADR-0054 §2.6
 // bullet 3 — no stored tie-break state).
 func TestMuteFavoriteLastActionWins(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"
@@ -293,6 +298,7 @@ func TestMuteFavoriteLastActionWins(t *testing.T) {
 // TestMuteIsPerProfileOnly is specificity case (d): a mute affects only the
 // authoring Profile's rails; another Profile is untouched.
 func TestMuteIsPerProfileOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const muter ProfileID = "profile-default"
@@ -321,6 +327,7 @@ func TestMuteIsPerProfileOnly(t *testing.T) {
 // restricted target. A muted entity living in a restricted
 // Library produces no Media on an unrevealed rail, with or without the mute.
 func TestMuteNeverSurfacesRestricted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"
@@ -351,6 +358,7 @@ func TestMuteNeverSurfacesRestricted(t *testing.T) {
 // removal. The predicate lives in SourceItems, not SearchMedia
 // or Media.
 func TestMuteKeepsSearchAndDirectFetch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"
@@ -385,6 +393,7 @@ func TestMuteKeepsSearchAndDirectFetch(t *testing.T) {
 
 // TestSetMuteValidates covers the input guards.
 func TestSetMuteValidates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -421,6 +430,7 @@ func mutedIDSet(items []SourceItem) map[MediaID]bool {
 // explicit search: a directly-muted target stays SEARCHABLE (§2.2) and its Media
 // carries Muted=true, while an unmuted item is left Muted=false.
 func TestAnnotateMutedFlagsSearchResults(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"
@@ -465,6 +475,7 @@ func TestAnnotateMutedFlagsSearchResults(t *testing.T) {
 // positive signal (§2.6 bullet 2) — still appears WITH the Muted badge. Badge is
 // by mute reach, not the suppression drop set.
 func TestAnnotateMutedBadgesFavoriteOverriddenCard(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"
@@ -510,6 +521,7 @@ func TestAnnotateMutedBadgesFavoriteOverriddenCard(t *testing.T) {
 // muted ENTITY appears in entity search with Muted=true, and a same-id muted TAG
 // does NOT badge a different entity that happens not to be muted.
 func TestAnnotateMutedFlagsEntitySearch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"

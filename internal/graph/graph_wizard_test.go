@@ -35,6 +35,7 @@ func newTestHandlerWithPlugins(st *store.Store, registry *plugin.Registry) *Hand
 // orchestrates the EXISTING mutations; this test drives one (createLibrary)
 // through the handler and asserts setupState reflects server truth at each step.
 func TestFirstRunWizardSetupState(t *testing.T) {
+	t.Parallel()
 	// feature:first-run-wizard
 	st := storetest.Open(t)
 
@@ -118,6 +119,7 @@ func TestFirstRunWizardSetupState(t *testing.T) {
 // request is rejected (401) before execute runs (it never leaks completion
 // state to an unenrolled caller).
 func TestFirstRunWizardSetupStateNeedsSession(t *testing.T) {
+	t.Parallel()
 	// feature:first-run-wizard
 	handler := newTestHandler(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(`{"query":"query { setupState { complete } }"}`)))
@@ -146,6 +148,7 @@ func querySetupState(t *testing.T, handler *Handler) SetupState {
 // that status reads it back, and that an unknown source or an unsupported data
 // category is refused.
 func TestMigrationWizardImporterRegistry(t *testing.T) {
+	t.Parallel()
 	// feature:migration-wizard
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
@@ -276,6 +279,7 @@ func TestMigrationWizardImporterRegistry(t *testing.T) {
 }
 
 func TestMigrationWizardSuppressesPluginImporters(t *testing.T) {
+	t.Parallel()
 	// feature:migration-wizard
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
@@ -368,6 +372,7 @@ func credentialsImporterHandler(t *testing.T, st *store.Store, secretSet bool) *
 // stored the secret, and accepted once it is — the secret itself never crosses
 // the wire (only the ref + a readiness word).
 func TestMigrationWizardCredentialsImporterGating(t *testing.T) {
+	t.Parallel()
 	// feature:migration-wizard
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
@@ -421,6 +426,7 @@ func TestMigrationWizardCredentialsImporterGating(t *testing.T) {
 // refuses an unknown Profile or an unknown Library so a run never routes
 // imported engagement to a phantom history or a Library the scope can't see.
 func TestMigrationWizardProfileLibraryMapping(t *testing.T) {
+	t.Parallel()
 	// feature:migration-wizard
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
@@ -475,6 +481,7 @@ func TestMigrationWizardProfileLibraryMapping(t *testing.T) {
 // TestMigrationWizardGatedByAdminSession asserts the wizard's Console operations
 // require an open Admin Session (ADR-0007 §4 Console mutation class).
 func TestMigrationWizardGatedByAdminSession(t *testing.T) {
+	t.Parallel()
 	// feature:migration-wizard
 	handler := newTestHandler(t)
 	_, errs := post(t, handler, `{"query":"query { importers { id } }"}`, authorizeManager)
@@ -487,6 +494,7 @@ func TestMigrationWizardGatedByAdminSession(t *testing.T) {
 // a server whose active plugins declare no Importer surfaces no sources (the
 // shell + extension point with nothing plugged in yet).
 func TestMigrationWizardEmptyWithoutImportPlugin(t *testing.T) {
+	t.Parallel()
 	// feature:migration-wizard
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{

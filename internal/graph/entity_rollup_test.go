@@ -49,6 +49,7 @@ func readMediaForEntity(t *testing.T, f rollUpFixture, entityID string, rollUp a
 }
 
 func TestMediaForEntityRollUpListsOutermostContainers(t *testing.T) {
+	t.Parallel()
 	f := newRollUpFixture(t, 3, 2, 2, 2)
 	for _, entity := range []string{string(f.person), string(f.topic)} {
 		cards := readMediaForEntity(t, f, entity, true)
@@ -90,6 +91,7 @@ func TestMediaForEntityRollUpListsOutermostContainers(t *testing.T) {
 }
 
 func TestMediaForEntityRollUpKeepsAContainersOwnChildren(t *testing.T) {
+	t.Parallel()
 	f := newRollUpFixture(t, 1, 2, 3, 0)
 	cards := readMediaForEntity(t, f, string(f.parts[0]), true)
 	if len(cards) != 3 {
@@ -103,6 +105,7 @@ func TestMediaForEntityRollUpKeepsAContainersOwnChildren(t *testing.T) {
 }
 
 func TestMediaForEntityWithoutRollUpListsEveryItem(t *testing.T) {
+	t.Parallel()
 	f := newRollUpFixture(t, 2, 2, 2, 1)
 	for _, rollUp := range []any{nil, false} {
 		cards := readMediaForEntity(t, f, string(f.person), rollUp)
@@ -155,6 +158,7 @@ func BenchmarkEntityPage(b *testing.B) {
 // (>= 2 visible children) up into Entity cards while keeping 1-item audio
 // releases and person pages (track listings) unrolled.
 func TestMediaForEntityAudioCategoryRollsUpMultiItemContainers(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	bundle := plugin.Bundle{

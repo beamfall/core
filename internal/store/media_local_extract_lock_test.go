@@ -11,6 +11,7 @@ import (
 // different value, and clearing the lock must let the next scan value replace
 // it (CORE-4201).
 func TestApplyLocalExtractionHonoursManualFieldLocks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {

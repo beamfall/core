@@ -17,6 +17,7 @@ import (
 // so the classifier is exercised against the full runtime route table. A new
 // route added without a classification fails here.
 func TestEveryMountedRouteIsClassified(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.SetTestFaults(true) // mounts POST /api/test/faults so it is covered too.
 
@@ -39,6 +40,7 @@ func TestEveryMountedRouteIsClassified(t *testing.T) {
 // exactly the /v1/ prefix and nothing else, and no private/UI/internal route
 // leaks onto it.
 func TestAccessClassPolicyConsistency(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.SetTestFaults(true)
 
@@ -60,6 +62,7 @@ func TestAccessClassPolicyConsistency(t *testing.T) {
 }
 
 func TestAccessClassPolicyMatrix(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	type policyCase struct {
 		name                   string
@@ -175,6 +178,7 @@ func TestAccessClassPolicyMatrix(t *testing.T) {
 // its scope set, and refused outright on the private GraphQL surface — for a
 // mutation and for a read alike — with no resolver side effect.
 func TestScopedKeySurfaceSplit(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	key := mintKey(t, st, "surface-split", "", store.ScopeReadCatalog)
 
@@ -202,6 +206,7 @@ func TestScopedKeySurfaceSplit(t *testing.T) {
 }
 
 func TestPackKeyIsNotGenericCrossOriginByteStreaming(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 
 	key := httptest.NewRequest(http.MethodGet, "/api/pack/key/grant", nil)
@@ -232,6 +237,7 @@ func TestPackKeyIsNotGenericCrossOriginByteStreaming(t *testing.T) {
 // allow-origin, while an originless request (native client, <img>) still
 // reaches the handler's own session check.
 func TestSessionArtworkIsNotTokenByteCrossOrigin(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	for _, path := range []string{"/api/media/artwork/media-alpha/poster", "/api/entity/artwork/entity-alpha/poster"} {
 		cross := httptest.NewRequest(http.MethodGet, path, nil)
@@ -288,6 +294,7 @@ var v1PublicLine = []string{
 // equal v1PublicLine exactly. Adding or removing a /v1 route without updating
 // the pin (and the promotion rule in docs/api/route-classes.md) fails here.
 func TestV1RouteSetIsPinned(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 
 	var mounted []string

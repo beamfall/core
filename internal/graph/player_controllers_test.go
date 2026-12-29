@@ -41,6 +41,7 @@ func setupPlayerDisplayFixture(t *testing.T, st *store.Store, h *Handler, clock 
 }
 
 func TestPlayerControllersGraphOwnerOnlyAndProfileField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -106,6 +107,7 @@ func TestPlayerControllersGraphOwnerOnlyAndProfileField(t *testing.T) {
 }
 
 func TestPlayerControlNonLeakingRefusalsAndVerbTable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	clock := time.Now().UTC().Truncate(time.Millisecond)
@@ -350,6 +352,7 @@ func TestPlayerControlNonLeakingRefusalsAndVerbTable(t *testing.T) {
 }
 
 func TestPlayerDisplaysObservationPrivateItemAndPresence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	clock := time.Now().UTC().Truncate(time.Millisecond)
@@ -511,6 +514,7 @@ func TestPlayerDisplaysObservationPrivateItemAndPresence(t *testing.T) {
 }
 
 func TestPlayerControlRateLimitPerControllerProfile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	clock := time.Now().UTC().Truncate(time.Millisecond)
@@ -593,6 +597,7 @@ func TestPlayerControlRateLimitPerControllerProfile(t *testing.T) {
 // player target, even for a listed controller; only controlRendererSession
 // drives a display.
 func TestLegacyControlSessionRefusesPlayerTargetForController(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	clock := time.Now().UTC().Truncate(time.Millisecond)
@@ -630,6 +635,7 @@ func withPlayerControl(authorize func(*http.Request)) func(*http.Request) {
 // before Player Profiles existed, and the same profile with the capability
 // gets the rows.
 func TestOlderControllerWithoutPlayerControlSeesNoPlayerRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)

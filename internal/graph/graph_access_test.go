@@ -64,6 +64,7 @@ func firstAccessError(resp response) string {
 // pending requests that appear in the adult inbox and pollute audit logs.
 // The test fails if the managed-kind check in requestAccess is removed.
 func TestRequestAccessRejectsAdultProfile(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := accessPost(t, handler,
 		`{"query":"mutation { requestAccess { id } }","variables":{"mediaID":"media-alpha"}}`,
@@ -80,6 +81,7 @@ func TestRequestAccessRejectsAdultProfile(t *testing.T) {
 // Without a working positive resolve path, the family-supervision flow
 // cannot approve managed-Profile access even if the guard is correct.
 func TestResolveAccessRequestAdultSucceeds(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	// Create a pending request as the managed Profile.
 	created, err := st.CreateAccessRequest(t.Context(), store.AccessRequestInput{
@@ -109,6 +111,7 @@ func TestResolveAccessRequestAdultSucceeds(t *testing.T) {
 // Profile may not self-approve"). Without this check the family-supervision
 // invariant breaks: a child could self-grant access.
 func TestResolveAccessRequestRejectsManagedProfile(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	// First create a pending access request from the managed Profile.
 	created, err := st.CreateAccessRequest(t.Context(), store.AccessRequestInput{
@@ -140,6 +143,7 @@ func TestResolveAccessRequestRejectsManagedProfile(t *testing.T) {
 // confirming whether another Profile has grants at all.
 // The test fails if the caller-identity check in accessGrantsForProfile is removed.
 func TestAccessGrantsForProfileRejectsCrossProfileManagedCaller(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 
 	// Create a second managed profile that the first managed caller will attempt to probe.
@@ -167,6 +171,7 @@ func TestAccessGrantsForProfileRejectsCrossProfileManagedCaller(t *testing.T) {
 // "which items do I have access to?" surface). Without this a managed user
 // can never see their own parental grants.
 func TestAccessGrantsForProfileAllowsManagedCallerOwnProfile(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body, _ := json.Marshal(map[string]any{
 		"query":     `query { accessGrantsForProfile { profileID mediaID } }`,
@@ -185,6 +190,7 @@ func TestAccessGrantsForProfileAllowsManagedCallerOwnProfile(t *testing.T) {
 // Removing the adult-kind guard in revokeAccessGrant would let a managed
 // Profile revoke its own grants, bypassing family-supervision control.
 func TestRevokeAccessGrantRejectsManagedProfile(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body, _ := json.Marshal(map[string]any{
 		"query":     `mutation { revokeAccessGrant { profileID mediaID } }`,
@@ -204,6 +210,7 @@ func TestRevokeAccessGrantRejectsManagedProfile(t *testing.T) {
 // "Ask a parent" entry-point. Without a working positive path,
 // the managed Profile has no route to access locked content.
 func TestRequestAccessManagedProfileSucceeds(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	fixture := setupAccessRequestCeiling(t, st, handler)
@@ -240,6 +247,7 @@ func TestRequestAccessManagedProfileSucceeds(t *testing.T) {
 }
 
 func TestAccessRequestStorePusherMinimalPayload(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.UpsertDevicePushToken(ctx, store.DevicePushToken{
@@ -324,6 +332,7 @@ func setupAccessRequestCeiling(t *testing.T, st *store.Store, h *Handler) access
 // restricted archive) and an already-playable id all answer the same error
 // and write no request.
 func TestRequestAccessIsNotAnExistenceOracle(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	fixture := setupAccessRequestCeiling(t, st, handler)
@@ -362,6 +371,7 @@ func TestRequestAccessIsNotAnExistenceOracle(t *testing.T) {
 // the fix the media_id foreign key told an unknown id apart from a hidden
 // one, and a hidden or playable item was recorded.
 func TestRequestAccessRefusesUnrequestableMediaIdentically(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		setup func(t *testing.T) (*Handler, *store.Store, store.MediaID)
@@ -535,6 +545,7 @@ func mediaAccess(t *testing.T, handler *Handler, id store.MediaID, auth func(*ht
 // TestMediaReadFlagsLockedForManagedOnly: a direct media read carries locked
 // for the managed caller whose ceiling blocks the item and not for an adult.
 func TestMediaReadFlagsLockedForManagedOnly(t *testing.T) {
+	t.Parallel()
 	handler, _, id := lockedAccessFixture(t)
 	if got := mediaAccess(t, handler, id, authorizeManaged); !got.Locked || got.AccessRequest != nil {
 		t.Fatalf("managed media = %+v, want locked with no request", got)
@@ -547,6 +558,7 @@ func TestMediaReadFlagsLockedForManagedOnly(t *testing.T) {
 // TestMediaReadCarriesOwnLatestAccessRequest: pending then denied verdicts
 // surface on the requester's read, and never on another managed Profile's.
 func TestMediaReadCarriesOwnLatestAccessRequest(t *testing.T) {
+	t.Parallel()
 	handler, st, id := lockedAccessFixture(t)
 	ctx := context.Background()
 	created, err := st.CreateAccessRequest(ctx, store.AccessRequestInput{ProfileID: "profile-managed", MediaID: id})

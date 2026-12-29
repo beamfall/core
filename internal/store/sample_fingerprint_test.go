@@ -8,6 +8,7 @@ import (
 )
 
 func TestSampleMediaFileContentSmallFileEncoding(t *testing.T) {
+	t.Parallel()
 	const expected = "sample1:c3494ca1a2cf8eeb8a11ded316fb55b83c3bbbedb6313cd50415251e5d09e12f"
 	got, err := SampleMediaFileContentAt(t.Context(), strings.NewReader("abc"), 3)
 	if err != nil || got != expected {
@@ -22,6 +23,7 @@ func (read sampleReaderAtFunc) ReadAt(p []byte, offset int64) (int, error) {
 }
 
 func TestSampleMediaFileContentHonorsReaderAtByteCount(t *testing.T) {
+	t.Parallel()
 	input := strings.Repeat("x", mediaSampleChunk) + "tail"
 	want, err := SampleMediaFileContentAt(t.Context(), strings.NewReader(input), int64(len(input)))
 	if err != nil {

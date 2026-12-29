@@ -10,6 +10,7 @@ import (
 )
 
 func TestPathPickerAllowedRootsRejectBlocklistOnOpen(t *testing.T) {
+	t.Parallel()
 	_, err := Open(context.Background(), migratedDataDir(t), Options{AllowedRoots: []string{"/etc"}})
 	if !errors.Is(err, ValidationError("path is blocklisted")) {
 		t.Fatalf("Open err = %v, want blocklisted validation", err)
@@ -17,8 +18,9 @@ func TestPathPickerAllowedRootsRejectBlocklistOnOpen(t *testing.T) {
 }
 
 func TestPathPickerAddRootPersistsCanonicalRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	root := t.TempDir()
 	link := filepath.Join(t.TempDir(), "media-link")
 	if err := os.Symlink(root, link); err != nil {
@@ -58,7 +60,7 @@ func TestPathPickerAddRootPersistsCanonicalRoot(t *testing.T) {
 
 func TestPathPickerAddRootRejectsSwapBeforeOpenRoot(t *testing.T) {
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	root := filepath.Join(t.TempDir(), "media")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -101,7 +103,7 @@ func TestPathPickerAddRootRejectsSwapBeforeOpenRoot(t *testing.T) {
 
 func TestPathPickerAddRootRejectsDirectorySwapBeforeOpenRoot(t *testing.T) {
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	parent := t.TempDir()
 	root := filepath.Join(parent, "media")
 	replacement := filepath.Join(parent, "replacement")
@@ -156,6 +158,7 @@ func pathPickerRootContains(roots []PathPickerRoot, path string) bool {
 }
 
 func TestPathPickerRoleEligibilityAndPreview(t *testing.T) {
+	// Not parallel: the preview has a real 75 ms deadline.
 	ctx := context.Background()
 	base := t.TempDir()
 	libraryRoot := filepath.Join(base, "library")
@@ -208,6 +211,7 @@ func TestPathPickerRoleEligibilityAndPreview(t *testing.T) {
 }
 
 func TestPathPickerLibraryRootRefusesFoldersOverlappingAnotherLibrary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := t.TempDir()
 	tv := filepath.Join(base, "tv")
@@ -265,6 +269,7 @@ func TestPathPickerLibraryRootRefusesFoldersOverlappingAnotherLibrary(t *testing
 }
 
 func TestPathPickerHidesDotChildrenButBrowsesDotPathDirectly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := t.TempDir()
 	for _, dir := range []string{"Films", ".Trash-99", ".cache", managedFileTrashDir} {
@@ -476,6 +481,7 @@ func TestPathPickerListsLinkedFoldersWithoutReadingThem(t *testing.T) {
 }
 
 func TestPathPickerLibraryRootIgnoresEditedLibrarysOwnRoots(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := t.TempDir()
 	tv := filepath.Join(base, "tv")

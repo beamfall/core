@@ -10,6 +10,7 @@ import (
 )
 
 func TestCollectionNestMembershipTrashRestore(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 6, 17, 12, 0, 0, 0, time.UTC)
@@ -64,6 +65,7 @@ func TestCollectionNestMembershipTrashRestore(t *testing.T) {
 }
 
 func TestImportCollectionSnapshotPersistsExactOrderAndReplaysIdempotently(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
@@ -133,6 +135,7 @@ func TestImportCollectionSnapshotPersistsExactOrderAndReplaysIdempotently(t *tes
 }
 
 func TestImportCollectionSnapshotChangedReplayFillsMembershipGaps(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
@@ -180,6 +183,7 @@ func TestImportCollectionSnapshotChangedReplayFillsMembershipGaps(t *testing.T) 
 }
 
 func TestImportCollectionSnapshotReplayPreservesLocallyEditedOrder(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
@@ -243,6 +247,7 @@ func TestImportCollectionSnapshotReplayPreservesLocallyEditedOrder(t *testing.T)
 }
 
 func TestImportCollectionSnapshotRollsBackAfterEveryWriteFailpoint(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		memberPosition int
@@ -320,6 +325,7 @@ func TestImportCollectionSnapshotRollsBackAfterEveryWriteFailpoint(t *testing.T)
 }
 
 func TestImportCollectionSnapshotRollsBackAcrossBatchBoundary(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	ids := make([]MediaID, 0, bulkWriteChunkSize+1)
@@ -373,6 +379,7 @@ func TestImportCollectionSnapshotRollsBackAcrossBatchBoundary(t *testing.T) {
 }
 
 func TestImportCollectionSnapshotGapFillRollsBackWhenFinalCollectionWriteFails(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
@@ -427,6 +434,7 @@ func TestImportCollectionSnapshotGapFillRollsBackWhenFinalCollectionWriteFails(t
 // so an inaccessible/restricted-unrevealed member is dropped (not gapped) and the
 // visibility-filtered count differs from the raw MemberCount.
 func TestResolveCollectionMembersRevealFiltering(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC)
@@ -488,6 +496,7 @@ func TestResolveCollectionMembersRevealFiltering(t *testing.T) {
 // Library is NOT restricted and the session is fully allowed/revealed. library-local
 // is unrestricted; sealing it via filter.SealedIDs must hide its member.
 func TestResolveCollectionMembersSealedFiltering(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC)
@@ -529,6 +538,7 @@ func TestResolveCollectionMembersSealedFiltering(t *testing.T) {
 }
 
 func TestCollectionRejectsParentCycle(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 6, 17, 12, 0, 0, 0, time.UTC)
@@ -548,6 +558,7 @@ func TestCollectionRejectsParentCycle(t *testing.T) {
 }
 
 func TestUpdateSmartCollectionSourceAndSort(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 6, 17, 12, 0, 0, 0, time.UTC)
@@ -575,6 +586,7 @@ func TestUpdateSmartCollectionSourceAndSort(t *testing.T) {
 }
 
 func TestSmartCollectionSourceItemsUsesSavedExpression(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC)
@@ -603,6 +615,7 @@ func TestSmartCollectionSourceItemsUsesSavedExpression(t *testing.T) {
 // Trashing a Collection leaves its children listed, so they stay editable. Only
 // a move still needs a live parent.
 func TestUpdateChildOfTrashedCollection(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Unix(100, 0).UTC()

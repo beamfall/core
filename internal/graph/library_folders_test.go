@@ -36,6 +36,7 @@ func newFolderLibraryHandler(t *testing.T) (handler *Handler, root string) {
 }
 
 func TestLibraryFolderOpensTheRootAndListsMediaByFolder(t *testing.T) {
+	t.Parallel()
 	handler, root := newFolderLibraryHandler(t)
 
 	var top LibraryFolderResponse
@@ -50,6 +51,7 @@ func TestLibraryFolderOpensTheRootAndListsMediaByFolder(t *testing.T) {
 }
 
 func TestLibraryFolderRefusesPathsOutsideTheLibrary(t *testing.T) {
+	t.Parallel()
 	handler, root := newFolderLibraryHandler(t)
 	for name, variables := range map[string]map[string]any{
 		"outside":  {"libraryID": "library-demo-open", "path": filepath.Dir(root)},
@@ -68,6 +70,7 @@ func TestLibraryFolderRefusesPathsOutsideTheLibrary(t *testing.T) {
 }
 
 func TestLibraryFolderHidesLibrariesOutsideTheSessionScope(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := postGraphJSON(t, handler, authorizeViewer, libraryFolderTestQuery, map[string]any{"libraryID": "library-archive"})
 	if len(resp.Errors) == 0 || resp.Errors[0].Message != "unknown library" {

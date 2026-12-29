@@ -87,6 +87,7 @@ func counterWire(t *testing.T, h *Handler, authorize func(*http.Request), mediaI
 // remove-last correction (a compensating event) drops the net to 1 while the
 // history GROWS to 3 (append-only — the cancelled increment survives).
 func TestEngagementCounterIncrementCorrectCountHistory(t *testing.T) {
+	t.Parallel()
 	// feature:engagement-counter
 	h := newCounterHandler(t)
 
@@ -150,6 +151,7 @@ func TestEngagementCounterIncrementCorrectCountHistory(t *testing.T) {
 // single increment can attribute to a Media AND an Entity, and the per-Entity
 // roll-up totals the Profile's events for that Entity independently of any Media.
 func TestEngagementCounterEntityAggregate(t *testing.T) {
+	t.Parallel()
 	// feature:engagement-counter
 	h := newCounterHandler(t)
 
@@ -178,6 +180,7 @@ func TestEngagementCounterEntityAggregate(t *testing.T) {
 }
 
 func TestEngagementTargetsAreRevealFilteredBeforeReadOrWrite(t *testing.T) {
+	t.Parallel()
 	h := newCounterHandler(t)
 	tests := []struct {
 		name      string
@@ -257,6 +260,7 @@ func TestEngagementTargetsAreRevealFilteredBeforeReadOrWrite(t *testing.T) {
 }
 
 func TestEngagementTargetsAllowRestrictedRowsWhenRevealed(t *testing.T) {
+	t.Parallel()
 	h := newCounterHandler(t)
 	for _, target := range []struct {
 		field string
@@ -278,6 +282,7 @@ func TestEngagementTargetsAllowRestrictedRowsWhenRevealed(t *testing.T) {
 // media-alpha; profile-managed (a different Profile) reads zero and increments
 // independently without touching profile-default's count.
 func TestEngagementCounterProfileScoped(t *testing.T) {
+	t.Parallel()
 	// feature:engagement-counter
 	h := newCounterHandler(t)
 
@@ -301,6 +306,7 @@ func TestEngagementCounterProfileScoped(t *testing.T) {
 // TestEngagementCounterRejectsUnknownKind: Core never accepts a kind no
 // activated plugin declared (invariant #1 — the kind vocabulary is plugin-owned).
 func TestEngagementCounterRejectsUnknownKind(t *testing.T) {
+	t.Parallel()
 	// feature:engagement-counter
 	h := newCounterHandler(t)
 	body := `{"query":"mutation { recordEngagement(kind: \"not-a-declared-kind\", mediaID: \"media-alpha\") { count } }",` +
@@ -315,6 +321,7 @@ func TestEngagementCounterRejectsUnknownKind(t *testing.T) {
 // (a) engagement events appear in the Profile's My-Data export, and (b) the
 // hard-delete-all clears them with the rest of the Profile's data.
 func TestEngagementCounterMyDataExportAndDelete(t *testing.T) {
+	t.Parallel()
 	// feature:engagement-counter
 	h := newCounterHandler(t)
 

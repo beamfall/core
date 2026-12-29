@@ -12,6 +12,7 @@ import (
 // while it is still video (a resumed repair is a no-op), and records a
 // per-Library marker.
 func TestAttachedPictureReclassify(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {

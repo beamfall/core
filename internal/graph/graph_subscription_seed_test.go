@@ -37,6 +37,7 @@ func (f *fakeSeeder) Accept(ctx context.Context, libraryID store.LibraryID, fold
 // proposals with matched and unmatched counts, accepts one on its proposed
 // feed and skips another; a folder outside every root and a Viewer are refused.
 func TestSubscriptionSeedFolderOverGraph(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	now := time.Now().UTC()

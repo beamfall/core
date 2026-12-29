@@ -28,6 +28,7 @@ func requireSingleInvalid(t *testing.T, resp response, message string) {
 // queries and mutations: an undeclared argument, input-object field or nested
 // field fails the whole request with an INVALID error naming it.
 func TestUndeclaredArgumentsAndFieldsAreRefused(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	for _, tc := range []struct {
 		name  string
@@ -52,6 +53,7 @@ func TestUndeclaredArgumentsAndFieldsAreRefused(t *testing.T) {
 // TestDeclaredSelectionsStillRun pins what strict validation keeps: declared
 // arguments and fields, __typename anywhere, and aliases.
 func TestDeclaredSelectionsStillRun(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	query := `query { items: sourceItems(kind: "recently-added", limit: 5) { __typename id label: title artwork { poster } } }`
 	resp := decodeGraphResponse(t, postGraphQL(t, handler, authorizeViewer, query, nil).Body.Bytes())
@@ -65,6 +67,7 @@ func TestDeclaredSelectionsStillRun(t *testing.T) {
 // saveHomeConfig/previewHomeShelf), and WireShaper-declared result types
 // (plugins) all fail closed on undeclared keys while admitting valid inputs.
 func TestUndeclaredMapAndRecursiveInputsAreRefused(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 
 	// Map of union: undeclared field in range object fails closed.

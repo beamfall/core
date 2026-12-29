@@ -196,6 +196,7 @@ func newMusicArtistBrowseFixture(t *testing.T) (*Handler, store.LibraryID) {
 }
 
 func TestLibraryEntitiesMusicArtistBrowse(t *testing.T) {
+	t.Parallel()
 	handler, libraryID := newMusicArtistBrowseFixture(t)
 	var resp LibraryEntitiesResponse
 	execGraph(t, handler, authorizeViewer, libraryEntitiesTestQuery,
@@ -213,6 +214,7 @@ func TestLibraryEntitiesMusicArtistBrowse(t *testing.T) {
 }
 
 func TestSourceItemsMusicArtistsHomeShelf(t *testing.T) {
+	t.Parallel()
 	handler, _ := newMusicArtistBrowseFixture(t)
 	var source plugin.SourceSpec
 	for _, layout := range music.Bundle().Layouts {
@@ -243,6 +245,7 @@ func TestSourceItemsMusicArtistsHomeShelf(t *testing.T) {
 // the Artists browse excludes stays off the Collection while the album artist
 // remains (CORE-2779).
 func TestSourceItemsSmartCollectionOverArtistsAppliesBrowseRules(t *testing.T) {
+	t.Parallel()
 	handler, libraryID := newMusicArtistBrowseFixture(t)
 	collection, err := handler.store.CreateSmartCollection(t.Context(), store.SmartCollection{
 		LibraryID: libraryID, Name: "Artists", SourceExpr: `{"kind":"entity-items","entityKind":"artist"}`,
@@ -263,6 +266,7 @@ func TestSourceItemsSmartCollectionOverArtistsAppliesBrowseRules(t *testing.T) {
 // another kind points at comes first, a kind with no Entities is left out,
 // and the Media view takes the plugin's unfiltered grid title.
 func TestLibraryEntitiesListsThePluginsBrowseKinds(t *testing.T) {
+	t.Parallel()
 	handler, libraryID, _ := newShelfLibrary(t, false)
 	var resp LibraryEntitiesResponse
 	execGraph(t, handler, authorizeViewer, libraryEntitiesTestQuery,
@@ -299,6 +303,7 @@ func TestLibraryEntitiesListsThePluginsBrowseKinds(t *testing.T) {
 // A kind's page carries child and Media counts, parents in relation order and
 // the class its Media share; paging keeps the kind's total.
 func TestLibraryEntitiesPagesAKindWithCountsAndParents(t *testing.T) {
+	t.Parallel()
 	handler, libraryID, _ := newShelfLibrary(t, false)
 	var first, second LibraryEntitiesResponse
 	execGraph(t, handler, authorizeViewer, libraryEntitiesTestQuery,
@@ -342,6 +347,7 @@ func TestLibraryEntitiesPagesAKindWithCountsAndParents(t *testing.T) {
 // A Library the session cannot see, and a plugin-less Library, answer no
 // kinds; a missing libraryID is a client error.
 func TestLibraryEntitiesHidesWhatTheSessionCannotBrowse(t *testing.T) {
+	t.Parallel()
 	handler, libraryID, _ := newShelfLibrary(t, true)
 	var hidden LibraryEntitiesResponse
 	execGraph(t, handler, authorizeViewer, libraryEntitiesTestQuery,
@@ -370,6 +376,7 @@ func TestLibraryEntitiesHidesWhatTheSessionCannotBrowse(t *testing.T) {
 // Audio Media and containers credit their person-archetype Entities in link
 // order on the Library grids and in search.
 func TestAudioCardsCarryTheirByline(t *testing.T) {
+	t.Parallel()
 	handler, libraryID, media := newShelfLibrary(t, false)
 	ctx := context.Background()
 	if err := handler.store.UpsertEntity(ctx, store.Entity{
@@ -446,6 +453,7 @@ const libraryEntitiesBrowseTestQuery = `query($libraryID: String!, $kind: String
 // a title sort answers the letter index, a filter narrows the total but not
 // the kind totals, and an unknown sort is a client error.
 func TestLibraryEntitiesSortsAndFiltersAKind(t *testing.T) {
+	t.Parallel()
 	handler, libraryID, _ := newShelfLibrary(t, false)
 	browse := func(vars map[string]any) LibraryEntitiesResponse {
 		t.Helper()
@@ -487,6 +495,7 @@ func TestLibraryEntitiesSortsAndFiltersAKind(t *testing.T) {
 }
 
 func TestMusicBundleGenreAndHomeShelfRollUpAlbumsVsSingles(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{music.Bundle()})
 	if err != nil {
@@ -575,6 +584,7 @@ func TestMusicBundleGenreAndHomeShelfRollUpAlbumsVsSingles(t *testing.T) {
 // kind by under a certification ceiling (CORE-3832): the kinds that declare a
 // relation to it, less a kind it names as a parent.
 func TestLibraryBrowsePlanReachKinds(t *testing.T) {
+	t.Parallel()
 	got := libraryBrowsePlanFor(shelfBundle()).reachKinds()
 	want := map[string][]string{"box": {"lid"}, "maker": {"box"}}
 	if !reflect.DeepEqual(got, want) {
@@ -588,6 +598,7 @@ func TestLibraryBrowsePlanReachKinds(t *testing.T) {
 // lid. A restricted viewer gets neither Wren nor Gamma in any total or page;
 // an unrestricted one gets both, with Wren counting the grandchild's Media.
 func TestLibraryEntitiesCeilingHidesDeepReach(t *testing.T) {
+	t.Parallel()
 	handler, libraryID, _ := newShelfLibrary(t, false)
 	st := handler.store
 	ctx := context.Background()

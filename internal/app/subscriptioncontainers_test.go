@@ -84,6 +84,7 @@ func feedBundle() plugin.Bundle {
 }
 
 func TestPublishContainerCreatesContainerWithInheritedArtwork(t *testing.T) {
+	t.Parallel()
 	st := &fakeShowStore{entries: []store.SubscriptionEntry{
 		{MediaID: "m-own", GUID: "own", PublishedAt: time.Unix(200, 0)},
 		{MediaID: "m-plain", GUID: "plain", PublishedAt: time.Unix(100, 0)},
@@ -119,6 +120,7 @@ func TestPublishContainerCreatesContainerWithInheritedArtwork(t *testing.T) {
 }
 
 func TestPublishContainerSkipsPluginWithoutHolderKind(t *testing.T) {
+	t.Parallel()
 	st := &fakeShowStore{}
 	p := newSubscriptionContainers(st, fakeBundles{plugin.Bundle{}}, nil, nil, slog.Default())
 	if err := p.PublishContainer(context.Background(), store.Subscription{ID: "s", LibraryID: "l"}, scrape.FeedDocument{Title: "T"}, nil); err != nil || len(st.entities) != 0 {
@@ -136,6 +138,7 @@ func (f failingShowFetcher) FetchResource(_ context.Context, u string) ([]byte, 
 }
 
 func TestPublishContainerRetriesItemArtworkInsteadOfKeepingFallback(t *testing.T) {
+	t.Parallel()
 	st := &fakeShowStore{entries: []store.SubscriptionEntry{{MediaID: "m-own", GUID: "own", PublishedAt: time.Unix(200, 0)}}}
 	art := &fakeShowArtwork{entityPoster: map[store.EntityID]bool{}, posters: map[store.MediaID]string{}, thumbs: map[store.MediaID]bool{}}
 	fetcher := failingShowFetcher{"https://x/own.jpg": true}
@@ -158,6 +161,7 @@ func TestPublishContainerRetriesItemArtworkInsteadOfKeepingFallback(t *testing.T
 }
 
 func TestContainerMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := &fakeShowStore{}
 	p := newSubscriptionContainers(st, fakeBundles{feedBundle()}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))

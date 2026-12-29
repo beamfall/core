@@ -28,6 +28,7 @@ func authorizeBoundDevice(deviceID store.DeviceID, sessionID store.SessionID, se
 }
 
 func TestPlayerProfileGraphPoliciesAndBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)

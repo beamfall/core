@@ -43,6 +43,7 @@ const libraryItemsTestQuery = `query($libraryID: String!, $sort: String, $direct
 }`
 
 func TestLibraryItemsCountsEveryVisibleItemAndPages(t *testing.T) {
+	t.Parallel()
 	handler := newDemoLibraryHandler(t)
 	var all []SourceItem
 	execGraph(t, handler, authorizeDemoViewer,
@@ -76,6 +77,7 @@ func TestLibraryItemsCountsEveryVisibleItemAndPages(t *testing.T) {
 }
 
 func TestLibraryItemsHidesLibrariesOutsideTheSessionScope(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	var hidden LibraryItemsResponse
 	execGraph(t, handler, authorizeViewer, libraryItemsTestQuery,
@@ -92,6 +94,7 @@ func TestLibraryItemsHidesLibrariesOutsideTheSessionScope(t *testing.T) {
 }
 
 func TestLibraryItemsRejectsUnknownSortAndFilters(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	for name, variables := range map[string]map[string]any{
 		"missing library":           {"libraryID": " "},
@@ -115,6 +118,7 @@ func TestLibraryItemsRejectsUnknownSortAndFilters(t *testing.T) {
 // The query narrows the whole Library by title on the server (CORE-2568): the
 // total is the matches', not the page's, and a blank query narrows nothing.
 func TestLibraryItemsNarrowsByTitleQuery(t *testing.T) {
+	t.Parallel()
 	handler := newDemoLibraryHandler(t)
 	const q = `query($libraryID: String!, $query: String, $limit: Int) {
 		libraryItems(libraryID: $libraryID, query: $query, limit: $limit) { total items { id title } }
@@ -135,6 +139,7 @@ func TestLibraryItemsNarrowsByTitleQuery(t *testing.T) {
 // declares with the grouping archetype, labelled by the plugin, and nothing
 // core names itself.
 func TestLibraryItemsGroupsByThePluginsDeclaredKinds(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:          "starlog",
@@ -235,6 +240,7 @@ func TestLibraryItemsGroupsByThePluginsDeclaredKinds(t *testing.T) {
 // The full Library grid carries the same playback state every other card
 // surface does, so a grid card shows progress and completion.
 func TestLibraryItemsCarryTheProfilesPlaybackState(t *testing.T) {
+	t.Parallel()
 	handler := newDemoLibraryHandler(t)
 	var page LibraryItemsResponse
 	execGraph(t, handler, authorizeDemoViewer,
@@ -257,6 +263,7 @@ func TestLibraryItemsCarryTheProfilesPlaybackState(t *testing.T) {
 // A title sort reports where each title initial starts across the whole
 // filtered set, so a client can jump to a letter without loading every item.
 func TestLibraryItemsReportWhereEachTitleInitialStarts(t *testing.T) {
+	t.Parallel()
 	handler := newDemoLibraryHandler(t)
 	const query = `query($libraryID: String!, $sort: String, $limit: Int, $offset: Int) {
 		libraryItems(libraryID: $libraryID, sort: $sort, limit: $limit, offset: $offset) {
@@ -297,6 +304,7 @@ func TestLibraryItemsReportWhereEachTitleInitialStarts(t *testing.T) {
 
 // CORE-2552: the facet count follows the same outermost containers as cards.
 func TestLibraryCategoryCountsBrowseContainers(t *testing.T) {
+	t.Parallel()
 	h, library, media := newContainerLibrary(t)
 	ctx := context.Background()
 	// Same-titled containers remain distinct browse units.

@@ -19,6 +19,7 @@ import (
 )
 
 func TestLibraryInfoSourceHealth(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
@@ -144,6 +145,7 @@ func TestLibraryInfoSourceHealth(t *testing.T) {
 }
 
 func TestScanLibraryMissingConfiguredRootStartsJob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)

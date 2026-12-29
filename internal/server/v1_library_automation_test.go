@@ -46,6 +46,7 @@ func decodeAvailability(t *testing.T, rec *httptest.ResponseRecorder) v1Availabi
 // only by where it wrote the file can find its Media, and hidden Media answer
 // exactly like absent ones.
 func TestV1LookupMediaByPath(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	visible := importLACMedia(t, st, "library-local", "/media/local/lac/one.mkv")
 	importLACMedia(t, st, "library-archive", "/media/archive/lac/two.mkv")
@@ -94,6 +95,7 @@ func TestV1LookupMediaByPath(t *testing.T) {
 // them, trashed Media are known but not present, and purged or hidden Media
 // count in neither.
 func TestV1AvailabilityCountsTrashAndContainers(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := t.Context()
 	srv.SetV1ProviderSchemes(map[string][]store.MetadataScraper{
@@ -167,6 +169,7 @@ func TestV1AvailabilityCountsTrashAndContainers(t *testing.T) {
 }
 
 func TestV1AvailabilityRejectsBadQueriesAndScopes(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	key := mintKey(t, st, "availability", "profile-managed", store.ScopeReadCatalog)
 	for _, path := range []string{

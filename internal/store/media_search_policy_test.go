@@ -9,6 +9,7 @@ import (
 )
 
 func TestMediaFieldSearchMigrationBackfillsAndMaintainsFTS(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -65,6 +66,7 @@ func TestMediaFieldSearchMigrationBackfillsAndMaintainsFTS(t *testing.T) {
 }
 
 func TestMetadataFTSAggregatesTermsAcrossTitleAndFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	if _, err := st.catalogW.ExecContext(ctx, `
@@ -169,6 +171,7 @@ func assertFTSCount(t *testing.T, db queryRower, query string, want int) {
 }
 
 func TestMediaFieldSearchPoliciesArePluginScopedAndReplaced(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	if _, err := st.catalogW.ExecContext(ctx, `
@@ -212,6 +215,7 @@ func TestMediaFieldSearchPoliciesArePluginScopedAndReplaced(t *testing.T) {
 }
 
 func TestMetadataFTSFindsMediaBeyondTitleScanAndPaginatesAfterDedupe(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	if _, err := st.catalogW.ExecContext(ctx, `UPDATE library SET plugin_id = 'photos' WHERE id = 'library-local'`); err != nil {

@@ -13,6 +13,7 @@ import (
 // fields it touches; a later identification or refresh (operator source)
 // lands only on unlocked fields, and clearing a lock lets it land again.
 func TestManualEditLocksFieldsAgainstIdentification(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}
@@ -75,6 +76,7 @@ func TestManualEditLocksFieldsAgainstIdentification(t *testing.T) {
 // later identification without one retracts it, but never an admin's value,
 // locked or unlocked.
 func TestProviderSortTitleFollowsIdentificationAndSparesAdminValue(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}
@@ -138,6 +140,7 @@ func TestProviderSortTitleFollowsIdentificationAndSparesAdminValue(t *testing.T)
 }
 
 func TestSortTitleRoundTripAndClear(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}
@@ -163,6 +166,7 @@ func TestSortTitleRoundTripAndClear(t *testing.T) {
 }
 
 func TestFieldLocksCoverArtworkAndHeldPluginFields(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}
@@ -207,6 +211,7 @@ func TestFieldLocksCoverArtworkAndHeldPluginFields(t *testing.T) {
 }
 
 func TestLibraryBrowseSortsBySortTitle(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}

@@ -23,6 +23,7 @@ import (
 // tier rules apply (the catalog and bundle are admin reads a cli token cannot
 // reach).
 func TestAgentAccessFieldMatrix(t *testing.T) {
+	t.Parallel()
 	if !auth.AgentAPICompiled {
 		t.Skip("this build has no agent API")
 	}
@@ -90,6 +91,7 @@ func TestAgentAccessFieldMatrix(t *testing.T) {
 // TestAgentFieldsHiddenFromSessionsWhenOff (CORE-4044): with agent access off
 // even an admin session sees no agent fields.
 func TestAgentFieldsHiddenFromSessionsWhenOff(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	h := newTestHandlerWithStore(st)
@@ -104,6 +106,7 @@ func TestAgentFieldsHiddenFromSessionsWhenOff(t *testing.T) {
 // TestDiagnosticsProfilesNeedOptIn (CORE-4044): the bundle carries logs and
 // stats by default; profiles need agentAllowProfiles.
 func TestDiagnosticsProfilesNeedOptIn(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	allowAgentAccess(t, h)
@@ -127,6 +130,7 @@ func TestDiagnosticsProfilesNeedOptIn(t *testing.T) {
 // made with an API token is audited with the token's id, name and tier, the
 // field and the outcome, and the record never carries the secret.
 func TestAPITokenMutationAuditNamesTokenNotSecret(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	allowAgentAccess(t, h)
@@ -168,6 +172,7 @@ func TestAPITokenMutationAuditNamesTokenNotSecret(t *testing.T) {
 // TestRefusedTokenAuditNamesToken (CORE-4044): a token whose secret verified
 // but whose tier agent access refuses is attributed in the refusal record.
 func TestRefusedTokenAuditNamesToken(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	created, secret, err := st.CreateAPITokenWithAccess(t.Context(), "ops-diag", store.APITokenAccessDiagnostics, testTokenExpiry(), time.Now().UTC())
@@ -223,6 +228,7 @@ func postAnyStatus(t *testing.T, handler *Handler, body string, authorize func(*
 // session tier in the wire contract but is gated at runtime, so a manager
 // session without an Admin Session is refused.
 func TestAgentCatalogNeedsAdminSession(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t)
 	allowAgentAccess(t, h)
 	if !runtimeAdminFields["agentcatalog"] || fieldHandlerRegistry["agentcatalog"].roleGate&roleAdmin == 0 {

@@ -35,6 +35,7 @@ type memSecretStore struct {
 func newMemSecretStore() *memSecretStore { return &memSecretStore{values: map[string]string{}} }
 
 func TestSecretStoreAbsenceContract(t *testing.T) {
+	t.Parallel()
 	secretstoretest.AssertAbsence(t, newMemSecretStore())
 }
 
@@ -112,6 +113,7 @@ func postGraphQL(t *testing.T, handler http.Handler, authorize func(*http.Reques
 // gated and, with an Admin Session, returns the Recovery Key exactly once with
 // the acknowledgement contract — and never leaks key material on the wire.
 func TestProvisionEncryptedLibraryAdminGated(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	secrets := newMemSecretStore()
@@ -168,6 +170,7 @@ func TestProvisionEncryptedLibraryAdminGated(t *testing.T) {
 }
 
 func TestEncryptedLibraryStatusReportsAutoUnsealKeyLocus(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name               string
 		locus              libencrypt.KeyLocusInfo
@@ -251,6 +254,7 @@ func TestEncryptedLibraryStatusReportsAutoUnsealKeyLocus(t *testing.T) {
 // graph for both the passphrase and Recovery-Key paths, including wrong-credential
 // rejection.
 func TestSealUnsealLifecycle(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	secrets := newMemSecretStore()
@@ -309,6 +313,7 @@ func TestSealUnsealLifecycle(t *testing.T) {
 }
 
 func TestSealUnsealWrapsStoreLifecycle(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	secrets := newMemSecretStore()
@@ -567,6 +572,7 @@ func (p *recordingDerivativePurger) PurgeEncryptedDerivatives(_ context.Context,
 // TestProvisionRejectsNonEncryptedLibrary confirms a Library not flagged
 // encrypted cannot be provisioned.
 func TestProvisionRejectsNonEncryptedLibrary(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	handler.SetLibEncrypt(libencrypt.NewManagerWithParams(newMemSecretStore(), libencrypt.TestArgon2Params))
@@ -583,6 +589,7 @@ func TestProvisionRejectsNonEncryptedLibrary(t *testing.T) {
 }
 
 func TestProvisionCryptoAuditFailureRollsBackKeyGeneration(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	secrets := newMemSecretStore()
@@ -672,6 +679,7 @@ func TestRewrapCryptoAuditCancellationRestoresOldGeneration(t *testing.T) {
 }
 
 func TestProvisionKeyWriteFailureLeavesPreparedIntentNotCompletedChange(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	secrets := newMemSecretStore()
@@ -711,6 +719,7 @@ func TestProvisionKeyWriteFailureLeavesPreparedIntentNotCompletedChange(t *testi
 // — the export schema has no field that could carry a DEK/KEK/Recovery Key, and
 // provisioning a key for the Profile's Library adds nothing to it.
 func TestEncryptedLibraryNotInMyDataExport(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	secrets := newMemSecretStore()

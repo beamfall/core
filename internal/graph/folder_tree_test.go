@@ -10,6 +10,7 @@ import (
 )
 
 func TestFolderTreeOverGraphQL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
@@ -47,6 +48,7 @@ func TestFolderTreeOverGraphQL(t *testing.T) {
 }
 
 func TestFolderTreeRequiresManagerRole(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := graphPost(t, handler, authorizeViewer,
 		`{"query":"query($libraryID:String!){ folderTree(libraryID:$libraryID){ name } }","variables":{"libraryID":"library-local"}}`)
@@ -60,6 +62,7 @@ func TestFolderTreeRequiresManagerRole(t *testing.T) {
 }
 
 func TestFolderTreeRejectsPathOutsideLibraryRoot(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
@@ -80,6 +83,7 @@ func TestFolderTreeRejectsPathOutsideLibraryRoot(t *testing.T) {
 }
 
 func TestManagedPathOpsOverGraphQL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
@@ -168,6 +172,7 @@ func TestManagedPathOpsOverGraphQL(t *testing.T) {
 }
 
 func TestManagedPathOpsRejectViewerAndRootEscape(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()

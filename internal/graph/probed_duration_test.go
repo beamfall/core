@@ -21,6 +21,7 @@ func (runtimeProber) Probe(context.Context, string) (ffmpeg.Probe, error) {
 }
 
 func TestMediaDurationAfterPlaybackProbe(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"original", "replacement"} {
 		t.Run(name, func(t *testing.T) { testMediaDurationAfterPlaybackProbe(t, name == "replacement") })
 	}

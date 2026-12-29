@@ -8,6 +8,7 @@ import (
 )
 
 func TestActiveEntityBrowseRulesKeepsOnlyDeclaredRules(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testHydrationBundle()})
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +38,7 @@ func TestActiveEntityBrowseRulesKeepsOnlyDeclaredRules(t *testing.T) {
 }
 
 func TestDeclaredCreditFilterSupersedesLegacyBrowseRule(t *testing.T) {
+	t.Parallel()
 	bundle := testHydrationBundle()
 	rule := EntityBrowseRule{PluginID: string(bundle.ID), Kind: "artist", Sources: []EntityBrowseSource{{Relation: "appears-on"}}}
 	legacy, err := plugin.NewRegistry([]plugin.Bundle{bundle})

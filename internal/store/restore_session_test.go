@@ -9,6 +9,7 @@ import (
 )
 
 func TestRestoreExpiresTemporaryAccess(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
@@ -57,6 +58,7 @@ func TestRestoreExpiresTemporaryAccess(t *testing.T) {
 }
 
 func TestRestoreExpiresLegacyReveal(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	db, err := openSQLiteWriter(path)
 	if err != nil {
@@ -76,6 +78,7 @@ func TestRestoreExpiresLegacyReveal(t *testing.T) {
 }
 
 func TestRestoreDrillDetectsSessionDrift(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dest := t.TempDir()
 	s := seedBackupStore(t, dest)

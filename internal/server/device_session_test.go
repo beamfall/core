@@ -76,6 +76,7 @@ func assertIssueRefusal(t *testing.T, rec *httptest.ResponseRecorder, status int
 }
 
 func TestDeviceSessionIssueAnswersOwnerAndProtocol(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ends := &recordingTranscodeTerminator{}
 	srv.SetSessionTranscodeTerminator(ends)
@@ -128,6 +129,7 @@ func TestDeviceSessionIssueAnswersOwnerAndProtocol(t *testing.T) {
 }
 
 func TestDeviceSessionIssueRefusals(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	enrollPhone(t, st, "device-phone", "session-phone", "profile-default")
@@ -193,6 +195,7 @@ func TestDeviceSessionIssueRefusals(t *testing.T) {
 // A request refused for a stale replaces counts no PIN attempt; refused PIN
 // checks count on the switchProfile lane and end in PROFILE_PIN_THROTTLED.
 func TestDeviceSessionIssueReplacesMismatchCountsNoPINAttempt(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	enrollPhone(t, st, "device-phone", "session-phone", "profile-default")
@@ -217,6 +220,7 @@ func TestDeviceSessionIssueReplacesMismatchCountsNoPINAttempt(t *testing.T) {
 }
 
 func TestDeviceSessionReasonsCoverEveryIssueReason(t *testing.T) {
+	t.Parallel()
 	table := DeviceSessionReasons()
 	if len(table) != len(pairing.IssueReasons()) {
 		t.Fatalf("reason table has %d rows, want %d", len(table), len(pairing.IssueReasons()))
@@ -232,6 +236,7 @@ func TestDeviceSessionReasonsCoverEveryIssueReason(t *testing.T) {
 // Parallel secret guesses from one source cannot exceed the source lane's
 // free attempts: each reserves its failure before the secret check.
 func TestDeviceSessionIssueParallelSecretGuessesStayInBudget(t *testing.T) {
+	t.Parallel()
 	const freeAttempts = 5 // pairing's enrollBackoff.FreeAttempts
 	srv, st := newTestServerWithStore(t)
 	enrollPhone(t, st, "device-phone", "session-phone", "profile-default")

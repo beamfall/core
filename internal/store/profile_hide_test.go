@@ -10,6 +10,7 @@ import (
 // TestMuteMediaKindHidesOneItem covers CORE-2836: a media Mute removes that
 // one Media from shelves and browse for its Profile only.
 func TestMuteMediaKindHidesOneItem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"
@@ -47,6 +48,7 @@ func TestMuteMediaKindHidesOneItem(t *testing.T) {
 // the Media of its child containers along the plugin parent relations, and
 // drops it and its children from Entity browse.
 func TestMuteDirectEntityReachesTree(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	st.SetMuteParentRelations(func() []MuteTreeEdge { return []MuteTreeEdge{{Relation: "part-of"}} })
@@ -111,6 +113,7 @@ func TestMuteDirectEntityReachesTree(t *testing.T) {
 // container of another Kind (a roll-up parent) is still under the hidden one,
 // and a same-named relation between other Kinds is not followed.
 func TestMuteDirectEntityCrossesKinds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	st.SetMuteParentRelations(func() []MuteTreeEdge {
@@ -162,6 +165,7 @@ func TestMuteDirectEntityCrossesKinds(t *testing.T) {
 // shelves and unfiltered browse drop finished Media; the Profile's own lists
 // and an explicit watch filter keep them.
 func TestHideWatchedPref(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"
@@ -256,6 +260,7 @@ func TestHideWatchedPagesAfterTheDrop(t *testing.T) {
 // TestRolledUpCardNeedsOneMemberPassingBoth covers CORE-2836: a rolled-up card
 // whose one member is hidden and other is finished shows nothing, so it drops.
 func TestRolledUpCardNeedsOneMemberPassingBoth(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"
@@ -283,6 +288,7 @@ func TestRolledUpCardNeedsOneMemberPassingBoth(t *testing.T) {
 // addressed all-items section follows explicit search, where a muted Media
 // stays searchable (mute suppresses rails only, §2.2).
 func TestMuteKeepsSectionSearchResults(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const profile ProfileID = "profile-default"

@@ -9,6 +9,7 @@ import (
 )
 
 func TestApplyLocalExtractionRollsBackAtomicallyOnMidTxFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := migratedDataDir(t)
 	st, err := Open(ctx, dir, Options{SeedDevelopmentData: true})
@@ -127,6 +128,7 @@ func TestApplyLocalExtractionRollsBackAtomicallyOnMidTxFailure(t *testing.T) {
 }
 
 func TestReconcileStandaloneLibraryMediaSplitsPartsAndVersionsPreservingLinks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	root := t.TempDir()
@@ -320,6 +322,7 @@ func TestReconcileStandaloneLibraryMediaSplitsPartsAndVersionsPreservingLinks(t 
 }
 
 func TestReconcileStandaloneLibraryMediaAllOfflineCuratedAndScanFieldRules(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	root := t.TempDir()

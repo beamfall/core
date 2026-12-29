@@ -215,6 +215,7 @@ func TestRequestRefusedBeforeRoutingCarriesRequestID(t *testing.T) {
 }
 
 func TestMetricsCountRequestsByStatusClass(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 
 	// A first scrape is a 2xx (the test server is not ready, so /health is a
@@ -262,6 +263,7 @@ func TestMetricsCountRequestsByStatusClass(t *testing.T) {
 }
 
 func TestTrackedResponseWriterReportsFinalStatus(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		write func(http.ResponseWriter)
@@ -291,6 +293,7 @@ func TestTrackedResponseWriterReportsFinalStatus(t *testing.T) {
 // routine requests are Debug, a 5xx is Info, and a response that was slow to
 // start is Warn whatever its status.
 func TestAccessLevelFollowsOutcome(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		status    int
@@ -375,6 +378,7 @@ func TestLongResponseThatStartedPromptlyIsRoutine(t *testing.T) {
 // without writing: net/http commits the response then, so the wait is the
 // whole request.
 func TestFirstByteFallsBackToElapsedWithoutAWrite(t *testing.T) {
+	t.Parallel()
 	tracked, _ := trackResponseWriter(httptest.NewRecorder())
 	if got := tracked.firstByte(time.Now(), 3*time.Second); got != 3*time.Second {
 		t.Fatalf("firstByte = %v, want the elapsed 3s", got)

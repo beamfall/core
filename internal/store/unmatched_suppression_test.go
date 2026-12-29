@@ -26,6 +26,7 @@ func queueSuppressionRecord(t *testing.T, st *Store, id string) {
 // candidate scope in particular must not un-suppress the whole record, and
 // resetting the record must not restore an individually-ignored candidate.
 func TestSuppressionScopesAreIndependent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	queueSuppressionRecord(t, st, "urec-1")
@@ -71,6 +72,7 @@ func TestSuppressionScopesAreIndependent(t *testing.T) {
 // TestCandidateSuppressionIsPerRecord keeps an ignored suggestion scoped to the
 // one record it was wrong for: the same candidate stays eligible everywhere else.
 func TestCandidateSuppressionIsPerRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	queueSuppressionRecord(t, st, "urec-1")
@@ -95,6 +97,7 @@ func TestCandidateSuppressionIsPerRecord(t *testing.T) {
 // retried suppression refreshes provenance instead of creating a second row, so
 // a reset can never leave a duplicate behind.
 func TestSuppressUnmatchedIsIdempotent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	queueSuppressionRecord(t, st, "urec-1")
@@ -129,6 +132,7 @@ func TestSuppressUnmatchedIsIdempotent(t *testing.T) {
 // TestSuppressUnmatchedRejectsUnknownScope keeps a typo from creating a
 // suppression nothing knows how to reset.
 func TestSuppressUnmatchedRejectsUnknownScope(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	queueSuppressionRecord(t, st, "urec-1")
@@ -144,6 +148,7 @@ func TestSuppressUnmatchedRejectsUnknownScope(t *testing.T) {
 // record no readable plane holds (unknown, or on a sealed Encrypted Library
 // plane) out of the shared catalog instead of writing it there.
 func TestSuppressUnmatchedRefusesUnknownRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	err := st.SuppressUnmatched(ctx, UnmatchedSuppression{
@@ -163,6 +168,7 @@ func TestSuppressUnmatchedRefusesUnknownRecord(t *testing.T) {
 // rather than written to the shared catalog, and a reset is confined to the
 // record it names.
 func TestFileSuppressionMustNameItsRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	queueSuppressionRecord(t, st, "urec-1")
@@ -193,6 +199,7 @@ func TestFileSuppressionMustNameItsRecord(t *testing.T) {
 // TestResetLiftsLegacyRecordlessSuppression keeps catalog rows written before
 // suppressions were plane-routed resettable from any record naming that key.
 func TestResetLiftsLegacyRecordlessSuppression(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	queueSuppressionRecord(t, st, "urec-1")

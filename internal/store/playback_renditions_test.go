@@ -8,6 +8,7 @@ import (
 )
 
 func TestPlaybackRenditionsAreVisibleCacheObjectsNotMediaFiles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	dir := t.TempDir()
@@ -74,6 +75,7 @@ func TestPlaybackRenditionsAreVisibleCacheObjectsNotMediaFiles(t *testing.T) {
 }
 
 func TestPlaybackRenditionsRespectRevealFilterAndStatus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Unix(300, 0).UTC()
@@ -129,6 +131,7 @@ func TestPlaybackRenditionsRespectRevealFilterAndStatus(t *testing.T) {
 }
 
 func TestEvictPlaybackRenditionsOverBudgetMarksOldestDisposableObjects(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	base := time.Unix(400, 0).UTC()
@@ -169,6 +172,7 @@ func TestEvictPlaybackRenditionsOverBudgetMarksOldestDisposableObjects(t *testin
 }
 
 func TestPlaybackRenditionCacheHealthReportsCountsAndBytes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	base := time.Unix(900, 0).UTC()
@@ -216,6 +220,7 @@ func TestPlaybackRenditionCacheHealthReportsCountsAndBytes(t *testing.T) {
 }
 
 func TestPlaybackRenditionValidation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	err := st.UpsertPlaybackRendition(ctx, PlaybackRendition{

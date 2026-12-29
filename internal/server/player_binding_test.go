@@ -14,6 +14,7 @@ import (
 )
 
 func TestServerPlayerDisplayCapabilityAndWalkUpEndToEnd(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	srv, st := newTestServerWithStore(t)
 
@@ -183,6 +184,7 @@ func TestServerPlayerDisplayCapabilityAndWalkUpEndToEnd(t *testing.T) {
 // ADR-0240: a Device bound as a player display acts as a viewer even when its
 // stored role is manager, on REST and GraphQL alike.
 func TestServerPlayerBoundManagerDeviceResolvesAsViewer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	srv, st := newTestServerWithStore(t)
 

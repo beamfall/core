@@ -31,6 +31,7 @@ func probeSecurityMode(t *testing.T, srv *Server) string {
 }
 
 func TestWebSetupStoresSecurityMode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ field, want string }{
 		{``, "home"},
 		{`,"securityMode":"home"`, "home"},
@@ -51,6 +52,7 @@ func TestWebSetupStoresSecurityMode(t *testing.T) {
 }
 
 func TestWebSetupRejectsUnknownSecurityMode(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.pairing.SetBootstrapToken("setup-tok")
 	if rec := postSetup(srv, `{"token":"setup-tok","deviceName":"B","securityMode":"open"}`, true); rec.Code != http.StatusBadRequest {
@@ -59,6 +61,7 @@ func TestWebSetupRejectsUnknownSecurityMode(t *testing.T) {
 }
 
 func TestWebAdminSignInStrictModeRefusesUniformly(t *testing.T) {
+	t.Parallel()
 	srv, st := newAdminSignInServer(t, "correct horse")
 	if _, err := st.SetSignInSecurityMode(context.Background(), store.SignInSecurityStrict, time.Unix(0, 0).UTC()); err != nil {
 		t.Fatal(err)
@@ -94,6 +97,7 @@ func postSignInSecurity(srv *Server, body string, authorize func(*http.Request))
 }
 
 func TestWebSignInSecuritySwitchWithPassword(t *testing.T) {
+	t.Parallel()
 	srv, st := newAdminSignInServer(t, "correct horse")
 	rec := postSignInSecurity(srv, `{"mode":"strict","adminPassword":"correct horse"}`, authorizeManager)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"securityMode":"strict"`) {
@@ -125,6 +129,7 @@ func TestWebSignInSecuritySwitchWithPassword(t *testing.T) {
 }
 
 func TestWebSignInSecuritySwitchRefusals(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		body      string
@@ -151,6 +156,7 @@ func TestWebSignInSecuritySwitchRefusals(t *testing.T) {
 }
 
 func TestWebSignInSecuritySwitchThrottlesWrongPasswords(t *testing.T) {
+	t.Parallel()
 	srv, _ := newAdminSignInServer(t, "correct horse")
 	for attempt := 1; attempt <= 20; attempt++ {
 		rec := postSignInSecurity(srv, `{"mode":"strict","adminPassword":"wrong"}`, authorizeManager)

@@ -36,6 +36,7 @@ func (f failingControlV1Store) Profile(ctx context.Context, id store.ProfileID) 
 // route answers 404 for an unknown session or Profile and 500 for a store
 // failure, so a failed read never tells the caller the session is gone.
 func TestV1PlaybackControlSeparatesNotFoundFromStoreFailure(t *testing.T) {
+	t.Parallel()
 	const body = `{"sessionID":"session-default","command":"pause"}`
 	failure := errors.New("database is locked")
 	for _, tc := range []struct {

@@ -63,6 +63,7 @@ func itemState(t *testing.T, st *Store, profile ProfileID, target ItemTarget) It
 }
 
 func TestSetItemWatchedMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	target := ItemTarget{MediaID: "media-alpha"}
@@ -119,6 +120,7 @@ func TestSetItemWatchedMedia(t *testing.T) {
 }
 
 func TestSetItemWatchedUnwatchedNeverCreatesProgress(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if _, err := st.SetItemWatched(ctx, "profile-default", ItemTarget{MediaID: "media-alpha"}, false, itemOpenFilter); err != nil {
@@ -130,6 +132,7 @@ func TestSetItemWatchedUnwatchedNeverCreatesProgress(t *testing.T) {
 }
 
 func TestSetItemWatchedEntityTree(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	parent, child, ids := seedItemTree(t, st)
@@ -208,6 +211,7 @@ func TestSetItemWatchedEntityTree(t *testing.T) {
 // nests in a show (CORE-3056). Without the declared nesting the whole holds no
 // Media of its own and the mark reached nothing.
 func TestSetItemWatchedNestedContainers(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	library, err := st.CreateLibrary(ctx, "Nested", false, "nest-kit", "profile-default")
@@ -303,6 +307,7 @@ func TestSetItemWatchedNestedContainers(t *testing.T) {
 }
 
 func TestSetItemWatchedSurvivesProjectionRebuild(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	parent, _, ids := seedItemTree(t, st)
@@ -325,6 +330,7 @@ func TestSetItemWatchedSurvivesProjectionRebuild(t *testing.T) {
 }
 
 func TestItemActionsRefuseHiddenTargets(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	hidden := ItemTarget{MediaID: "media-archive"}
@@ -352,6 +358,7 @@ func TestItemActionsRefuseHiddenTargets(t *testing.T) {
 }
 
 func TestWatchlistSource(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	parent, _, _ := seedItemTree(t, st)
@@ -392,6 +399,7 @@ func TestWatchlistSource(t *testing.T) {
 }
 
 func TestItemRating(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	parent, _, _ := seedItemTree(t, st)
@@ -437,6 +445,7 @@ func TestItemRating(t *testing.T) {
 }
 
 func TestItemActionRowsPrunedWithTheirTargets(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, stmt := range []string{
@@ -465,6 +474,7 @@ func TestItemActionRowsPrunedWithTheirTargets(t *testing.T) {
 // A page of the watchlist counts visible items: a hidden target ahead of the
 // window must not shorten the page or shift the next one.
 func TestWatchlistSourcePagesVisibleItems(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	parent, child, _ := seedItemTree(t, st)
@@ -502,6 +512,7 @@ func TestWatchlistSourcePagesVisibleItems(t *testing.T) {
 // A muted target takes no page slot: the page behind it still fills, and the
 // next page does not skip an item.
 func TestWatchlistSourcePagesPastMutedItems(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	_, child, ids := seedItemTree(t, st)
@@ -585,6 +596,7 @@ func TestWatchlistSourceDropsMutedEncryptedItems(t *testing.T) {
 // A row whose Entity left the catalog is dropped, not an error, by the Sources
 // and by the My Data export.
 func TestItemActionSourcesDropPurgedEntities(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, stmt := range []string{
@@ -717,6 +729,7 @@ func TestItemActionsReachAnEncryptedLibrary(t *testing.T) {
 // A playback report observed before a manual mark and delivered after it must
 // not undo the mark; a report observed after it still moves the row.
 func TestManualMarkOutranksAnOlderPlaybackReport(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	target := ItemTarget{MediaID: "media-alpha"}
@@ -768,6 +781,7 @@ func TestManualMarkOutranksAnOlderPlaybackReport(t *testing.T) {
 }
 
 func TestFavoritesSource(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}

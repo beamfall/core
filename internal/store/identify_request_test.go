@@ -13,6 +13,7 @@ import (
 // Library's requests oldest first, and deleting the older seq leaves a newer
 // re-queue for the next pass.
 func TestIdentifyRequestsQueueReplaceAndDelete(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1_700_000_000, 0).UTC()

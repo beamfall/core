@@ -47,6 +47,7 @@ func openQBTBootStore(t *testing.T, ctx context.Context) *store.Store {
 }
 
 func TestBuildQBittorrentIngestorCapturesApprovedRootsAtBoot(t *testing.T) {
+	t.Parallel()
 	// feature:qbittorrent-ingest
 	ctx := context.Background()
 	st := openQBTBootStore(t, ctx)
@@ -67,6 +68,7 @@ func TestBuildQBittorrentIngestorCapturesApprovedRootsAtBoot(t *testing.T) {
 }
 
 func TestBuildQBittorrentIngestorBootsFailClosedWhenEndpointUnreachable(t *testing.T) {
+	t.Parallel()
 	// feature:qbittorrent-ingest
 	ctx := context.Background()
 	st := openQBTBootStore(t, ctx)

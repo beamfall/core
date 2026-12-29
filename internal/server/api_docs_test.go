@@ -14,6 +14,7 @@ import (
 // The served document must be the contract-checked docs/api/openapi.json,
 // byte for byte (CORE-1714).
 func TestAPIDocsServesContractOpenAPIDocument(t *testing.T) {
+	t.Parallel()
 	want, err := os.ReadFile("../../docs/api/openapi.json")
 	if err != nil {
 		t.Fatal(err)
@@ -33,6 +34,7 @@ func TestAPIDocsServesContractOpenAPIDocument(t *testing.T) {
 }
 
 func TestAPIDocsReferenceListsEveryOperation(t *testing.T) {
+	t.Parallel()
 	spec, err := os.ReadFile("../../docs/api/openapi.json")
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +95,7 @@ func TestAPIDocsReferenceListsEveryOperation(t *testing.T) {
 }
 
 func TestAPIDocsRoutesNeedNoCredential(t *testing.T) {
+	t.Parallel()
 	for _, pattern := range []string{"GET " + apiDocsPath, "GET " + apiDocsOpenAPIPath} {
 		if got := exactRouteClasses[pattern]; got != AccessInternalOnly {
 			t.Fatalf("%s class = %q, want %q", pattern, got, AccessInternalOnly)

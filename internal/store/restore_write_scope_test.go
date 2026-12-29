@@ -45,6 +45,7 @@ func assertMediaLive(t *testing.T, st *Store, ids ...MediaID) {
 // caller's live Reveal, grants and credentials inside the write transaction,
 // not the request-time snapshot (CORE-3164).
 func TestRestoreMediaRechecksLiveScope(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"allowed", "Reveal exited", "Library revoked", "device revoked",
 		"session expired", "Profile disabled", "Manager demoted",

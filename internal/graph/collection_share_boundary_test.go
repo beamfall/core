@@ -19,6 +19,7 @@ import (
 // shared it to. The Ambient share opens it to shared screens only, never to a
 // Profile asking for an Ambient queue from its own Device.
 func TestPrivateCollectionStrangerReadsNothingOnAnyPath(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := t.Context()

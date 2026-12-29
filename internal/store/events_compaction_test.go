@@ -13,6 +13,7 @@ import (
 // attempts older than retention) and leaves fresh/recent rows — and the
 // append-only audit log — alone.
 func TestCompactEvents(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -104,6 +105,7 @@ func TestCompactEvents(t *testing.T) {
 // Finished jobs leave the queue after their retention; failed ones stay longer,
 // and queued or running work is never touched (CORE-2285).
 func TestCompactEventsPrunesFinishedJobs(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1_700_000_000, 0).UTC()

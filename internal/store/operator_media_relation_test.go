@@ -11,6 +11,7 @@ import (
 )
 
 func TestOperatorRelationConcurrentHydrationAndRestart(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := migratedDataDir(t)
 	st, err := Open(ctx, dir, Options{SeedDevelopmentData: true})
@@ -72,6 +73,7 @@ func TestOperatorRelationConcurrentHydrationAndRestart(t *testing.T) {
 }
 
 func TestOperatorRelationAuditRecoversAfterPublicationFailure(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllLibraries: true}
@@ -166,6 +168,7 @@ func TestOperatorRelationSurvivesEncryptedSeal(t *testing.T) {
 }
 
 func TestOperatorRelationRemovalSurvivesMergeUndo(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllLibraries: true}
@@ -303,6 +306,7 @@ func assertRelationRows(t *testing.T, st *Store, row EntityRelation, want int, l
 // loser's scraper link to the winner as the operator's row, so the scraper's
 // cleanup keeps it; undo restores the scraper's row and its cleanup.
 func TestMergedRelationLeavesScraperCleanup(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllLibraries: true}
@@ -343,6 +347,7 @@ func TestMergedRelationLeavesScraperCleanup(t *testing.T) {
 // says false when an operator's lock kept the derived link out and true for
 // a written Media or Entity link.
 func TestHydratedRelationWrittenReportsLock(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllLibraries: true}
@@ -370,6 +375,7 @@ func TestHydratedRelationWrittenReportsLock(t *testing.T) {
 }
 
 func TestOperatorEntityPrefixUsesTitleIndex(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	rows, err := st.catalogR.QueryContext(t.Context(), `
 		EXPLAIN QUERY PLAN
@@ -400,6 +406,7 @@ func TestOperatorEntityPrefixUsesTitleIndex(t *testing.T) {
 }
 
 func TestOperatorEntityPrefixMergesPublicLibraryIndexStreams(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	statement, args := entityNameWindow([]LibraryID{"library-local", "library-archive"}, "series", "north%", 50, 0)
 	rows, err := st.catalogR.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+statement, args...)
@@ -427,6 +434,7 @@ func TestOperatorEntityPrefixMergesPublicLibraryIndexStreams(t *testing.T) {
 }
 
 func TestOperatorEntityPrefixScopesBeforeTitleSeekAndMergesPages(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const kind = "operator-prefix-fixture"
@@ -467,6 +475,7 @@ func TestOperatorEntityPrefixScopesBeforeTitleSeekAndMergesPages(t *testing.T) {
 }
 
 func TestOperatorEntityPrefixDuplicateOrderIsDeterministic(t *testing.T) {
+	t.Parallel()
 	a := Entity{ID: "shared", LibraryID: "library-a", Title: "Same"}
 	b := Entity{ID: "shared", LibraryID: "library-b", Title: "same"}
 	if got := compareEntitySearchOrder(a, b); got >= 0 {
@@ -478,6 +487,7 @@ func TestOperatorEntityPrefixDuplicateOrderIsDeterministic(t *testing.T) {
 }
 
 func TestOperatorEntityPrefixEscapesWildcardsAndCancels(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const kind = "operator-prefix-literal"
@@ -505,6 +515,7 @@ func TestOperatorEntityPrefixEscapesWildcardsAndCancels(t *testing.T) {
 }
 
 func TestOperatorEntityPrefixReclaimsSparsePlaneQuota(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const kind = "operator-prefix-skew"
@@ -536,6 +547,7 @@ func TestOperatorEntityPrefixReclaimsSparsePlaneQuota(t *testing.T) {
 }
 
 func TestOperatorEntityPrefixMergesDenseManyLibraryChunks(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const (
@@ -603,6 +615,7 @@ func TestOperatorEntityPrefixMergesDenseManyLibraryChunks(t *testing.T) {
 // test, not a latency benchmark. Executing a search across all 40,000 Libraries
 // would intentionally read one head from each of the 1,250 bounded streams.
 func TestOperatorEntityPrefixChunksPastSQLiteBindLimit(t *testing.T) {
+	t.Parallel()
 	const libraryCount = 40_000 // exceeds modernc SQLite's 32,766 bind-variable ceiling
 	libraries := make([]LibraryID, libraryCount)
 	for i := range libraries {

@@ -116,6 +116,7 @@ func (f *encryptedEntityArtworkFixture) assertPurged(t *testing.T) {
 }
 
 func TestEncryptLibraryPurgesExclusiveEntityArtwork(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newEncryptedEntityArtworkFixture(t)
 	storetest.BackdateTrashedMedia(t, f.dataDir, "media-archive", time.Now().UTC())
@@ -128,6 +129,7 @@ func TestEncryptLibraryPurgesExclusiveEntityArtwork(t *testing.T) {
 }
 
 func TestStartupReconcilePurgesExclusiveEntityArtworkLeftovers(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newEncryptedEntityArtworkFixture(t)
 
@@ -151,6 +153,7 @@ func TestStartupReconcilePurgesExclusiveEntityArtworkLeftovers(t *testing.T) {
 }
 
 func TestEncryptedLibraryRefusesExclusiveEntityArtworkWrites(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newEncryptedEntityArtworkFixture(t)
 	f.st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(f.art, nil, nil, nil, ""))

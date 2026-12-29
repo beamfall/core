@@ -9,6 +9,7 @@ import (
 // capture the entity page (CORE-2035): an outer container whose ordered child
 // is an inner container, which holds ordered Media.
 func TestConformanceSeedHasOrderedContainerOfContainers(t *testing.T) {
+	t.Parallel()
 	st := openConformanceSeed(t)
 	ctx := context.Background()
 

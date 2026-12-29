@@ -13,6 +13,7 @@ import (
 )
 
 func TestPurgeTrashAdminRevealedConfirmGated(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -81,6 +82,7 @@ func TestPurgeTrashAdminRevealedConfirmGated(t *testing.T) {
 }
 
 func TestPurgeTrashConfirmedPurgesWhenTrashDisabled(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true, TrashDisabled: true})
 	if err != nil {

@@ -16,6 +16,7 @@ import (
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // showDetailsBundle is containerLookupBundle with genre and person kinds, the
@@ -53,6 +54,7 @@ func showDetailsBundle(endpoint string) singleBundle {
 // a match with other genres and cast replaces the links rather than adding to
 // them, and a match with an empty cast clears the cast.
 func TestIdentifyHydratesShowDetails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ folder, matched, want string }{
 		{"A Mothers Son", `"name":"A Mother's Son",`, "A Mother's Son"},
 		{"90 Day Fiance", `"name":"90 Day Fiancé",`, "90 Day Fiancé"},
@@ -73,7 +75,7 @@ func TestIdentifyHydratesShowDetails(t *testing.T) {
 					"genres":[%s],"credits":{"cast":[%s]}}`, tc.matched, genres, cast)
 			}))
 			defer server.Close()
-			st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+			st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -162,6 +164,7 @@ func TestIdentifyHydratesShowDetails(t *testing.T) {
 // replaces nor clears the show's cast, whether season 2 has a cast or none,
 // since that cast describes the operator's season, not the Entity written.
 func TestOperatorOrdinalKeepsLinksFromSequenceSelectedSiblingMaps(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"path", "lookup template"} {
 		for _, secondCast := range []string{"Season Two Actor", ""} {
 			t.Run(fmt.Sprintf("%s/season 2 cast %q", route, secondCast), func(t *testing.T) {
@@ -193,7 +196,7 @@ func operatorOrdinalKeepsSiblingLinks(t *testing.T, route, secondCast string) {
 		}
 	}))
 	defer server.Close()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 // CORE-2442: mediaTracks lists Versions and their tracks before playback,
 // with the ids playbackInfo uses, from stored inventory only.
 func TestMediaTracksListsVersionsAndTracks(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	handler := newTestHandlerWithStore(st)
@@ -112,6 +113,7 @@ func TestMediaTracksListsVersionsAndTracks(t *testing.T) {
 }
 
 func TestMediaTracksUnknownMedia(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	body := graphPost(t, handler, authorizeViewer,

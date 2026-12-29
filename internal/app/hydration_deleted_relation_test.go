@@ -34,6 +34,7 @@ func (r *rehydrationScan) removeRelation(name, title string) {
 // CORE-3032: a file changed on disk is hydrated again, and that hydration's
 // absent-only write must not recreate a link the user deleted.
 func TestRescanKeepsUserDeletedRelationDeleted(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.adapter = newTestAdapterWithMapper(r.counted, fixedHydrationMapper{marker: testHydrationMarkerField, plan: HydrationPlan{
 		MarkComplete: true,
@@ -68,6 +69,7 @@ func TestRescanKeepsUserDeletedRelationDeleted(t *testing.T) {
 // CORE-3032: a re-tagged file replaces its relations, and the replace adds the
 // new tags' links while a link the user deleted stays deleted.
 func TestRehydrationReplaceKeepsUserDeletedRelationDeleted(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.write("original audio bytes padding padding", 2*time.Hour, map[string]string{
 		"title": "One", "contributors": "Contributor Alpha,Contributor Beta", "category": "Category One",

@@ -9,6 +9,7 @@ import (
 // bulk card read returns only the named text and number fields, keyed by
 // Media. Card annotation preserves provenance from the browse read.
 func TestMediaCardFieldValuesReadsNamedTextAndNumberFields(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ctx := context.Background()
 	all := mustLibraryBrowse(t, st, LibraryBrowseQuery{Limit: 2})

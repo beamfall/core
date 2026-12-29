@@ -24,6 +24,7 @@ import (
 // backupBootstrapHTTPHandler itself — deleting either production invocation
 // breaks this test instead of leaving it green.
 func TestBackupBootstrapFirstBootAndConsoleRequestLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testConfig(t)
 	dataDir := cfg.DataDir

@@ -75,6 +75,7 @@ func assertSignInCookies(t *testing.T, rec *httptest.ResponseRecorder, wantSessi
 }
 
 func TestWebSessionRenewReplacesLapsedSession(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	enrollLapsedBrowser(t, st, "device-browser", "session-lapsed")
 
@@ -102,6 +103,7 @@ func TestWebSessionRenewReplacesLapsedSession(t *testing.T) {
 }
 
 func TestWebSessionRenewRefusals(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	enrollLapsedBrowser(t, st, "device-browser", "session-lapsed")
 	enrollLapsedBrowser(t, st, "device-gone", "session-gone")
@@ -136,6 +138,7 @@ func TestWebSessionRenewRefusals(t *testing.T) {
 }
 
 func TestWebSessionRenewRequiresCSRFHeader(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := newJSONRequest(http.MethodPost, "/api/web/session/renew", nil)
 	req.RemoteAddr = "127.0.0.1:5000"
@@ -147,6 +150,7 @@ func TestWebSessionRenewRequiresCSRFHeader(t *testing.T) {
 }
 
 func TestWebEnrollCookieExpiries(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	cookies, _ := enrollWebBrowser(t, srv)
 	byName := map[string]*http.Cookie{}
@@ -191,6 +195,7 @@ func newAdminSignInServer(t *testing.T, password string) (*Server, *store.Store)
 const lanHost = "192.168.4.10:8800"
 
 func TestWebAdminSignInFromLANEnrollsManager(t *testing.T) {
+	t.Parallel()
 	srv, st := newAdminSignInServer(t, "correct horse")
 	rec := postAdminSignIn(srv, "192.168.4.20:51000", lanHost, `{"password":"correct horse","deviceName":"Laptop"}`)
 	if rec.Code != http.StatusCreated {
@@ -214,6 +219,7 @@ func TestWebAdminSignInFromLANEnrollsManager(t *testing.T) {
 }
 
 func TestWebAdminSignInOpensAdminSessionForConsoleAndOperations(t *testing.T) {
+	t.Parallel()
 	srv, st := newAdminSignInServer(t, "correct horse")
 	rec := postAdminSignIn(srv, "192.168.4.20:51000", lanHost, `{"password":"correct horse","deviceName":"Laptop"}`)
 	if rec.Code != http.StatusCreated {
@@ -288,6 +294,7 @@ func TestWebAdminSignInOpensAdminSessionForConsoleAndOperations(t *testing.T) {
 }
 
 func TestWebAdminSignInRefusals(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		password string // stored admin password; empty means none set
@@ -322,6 +329,7 @@ func TestWebAdminSignInRefusals(t *testing.T) {
 }
 
 func TestWebAdminSignInThrottlesRepeatedFailures(t *testing.T) {
+	t.Parallel()
 	srv, _ := newAdminSignInServer(t, "correct horse")
 	for attempt := 1; attempt <= 20; attempt++ {
 		rec := postAdminSignIn(srv, "192.168.4.20:51000", lanHost, `{"password":"wrong","deviceName":"L"}`)

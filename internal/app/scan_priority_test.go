@@ -19,9 +19,11 @@ import (
 	scanpkg "github.com/beamfall/core/internal/scan"
 	schedulepkg "github.com/beamfall/core/internal/schedule"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 func TestGovernedSweepYieldsToScanAndResumes(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	g := governor.New()
@@ -85,6 +87,7 @@ func TestGovernedSweepYieldsToScanAndResumes(t *testing.T) {
 }
 
 func TestGovernedGenerationIsNotCancelledByScan(t *testing.T) {
+	t.Parallel()
 	g := governor.New()
 	generation := governedGeneration(g, nil, func(ctx context.Context, _ store.Job) (jobs.Result, error) {
 		scan := scanYieldsToPlayback(g, nil, func(context.Context, store.Job) (jobs.Result, error) {
@@ -105,8 +108,9 @@ func TestGovernedGenerationIsNotCancelledByScan(t *testing.T) {
 }
 
 func TestQueuedScanPreemptsSweepHoldingOnlyWorker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +186,7 @@ func TestQueuedScanPreemptsSweepHoldingOnlyWorker(t *testing.T) {
 }
 
 func TestAssetSweepScheduleBuildsCanonicalJob(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	want, err := genassets.NewSweepJob(now)
 	if err != nil {
@@ -198,8 +203,9 @@ func TestAssetSweepScheduleBuildsCanonicalJob(t *testing.T) {
 }
 
 func TestScanWithoutNewMediaDoesNotEnqueueCatchUp(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(ctx, cfg, nil, nil)
 	if err != nil {
@@ -230,8 +236,9 @@ func TestScanWithoutNewMediaDoesNotEnqueueCatchUp(t *testing.T) {
 }
 
 func TestCatchUpRegistrationYieldsToScan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(ctx, cfg, nil, nil)
 	if err != nil {
@@ -275,8 +282,9 @@ func TestCatchUpRegistrationYieldsToScan(t *testing.T) {
 }
 
 func TestAssetCatchUpArmsOnlyForMediaAboveFloorAndKeepsEarliestFloor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(ctx, cfg, nil, nil)
 	if err != nil {

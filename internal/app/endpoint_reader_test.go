@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/beamfall/core/internal/apptest/testbinary"
+	"github.com/beamfall/core/internal/apptest/testparallel"
 )
 
 // endpointReaderEnv makes the test binary an endpoint reader: it fetches the
@@ -25,6 +26,7 @@ func TestMain(m *testing.M) {
 	if url := os.Getenv(endpointReaderEnv); url != "" {
 		os.Exit(readEndpointAsHelper(url))
 	}
+	testparallel.LimitSQLite()
 	var env []string
 	if runtime.GOOS == "linux" {
 		env = []string{"CGO_ENABLED=0"}

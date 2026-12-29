@@ -14,6 +14,7 @@ import (
 // Library-scoped read; a regression that re-opened the empty default would let
 // a zero-grant Profile session see every unrestricted Library/Media here.
 func TestZeroGrantFilterFailsClosedEndToEnd(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -49,6 +50,7 @@ func TestZeroGrantFilterFailsClosedEndToEnd(t *testing.T) {
 // sentinel actually threads through Libraries/SourceItems/Media — not just the
 // helper — so the 14 server-internal callers that set it keep working.
 func TestAllLibrariesSentinelGrantsThroughRealReads(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 

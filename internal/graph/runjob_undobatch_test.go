@@ -25,6 +25,7 @@ import (
 // so a non-admin runJob must fail with the real "admin session required" string
 // and must NOT have invoked the runner.
 func TestRunJobRejectsNonAdmin(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	runner := &recordingJobRunner{job: store.Job{ID: "job-x", Kind: "scan", Status: store.JobStatusCompleted}}
 	handler.SetJobRunner(runner)
@@ -57,6 +58,7 @@ func TestRunJobRejectsNonAdmin(t *testing.T) {
 // runner actually ran (the completion signal, per the determinism note — NOT a
 // wall-clock timestamp) and the resolver returned that job's terminal status.
 func TestRunJobRunsAndSignalsCompletion(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -94,6 +96,7 @@ func TestRunJobRunsAndSignalsCompletion(t *testing.T) {
 }
 
 func TestRunEventsCompactionEnqueuesDurableJob(t *testing.T) {
+	t.Parallel()
 	// feature:operations
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -134,6 +137,7 @@ func TestRunEventsCompactionEnqueuesDurableJob(t *testing.T) {
 }
 
 func TestJobCancelRetryAndEventsOverGraphQL(t *testing.T) {
+	t.Parallel()
 	// feature:operations
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -192,6 +196,7 @@ func TestJobCancelRetryAndEventsOverGraphQL(t *testing.T) {
 // TestJobEventsPagesNewestFirst covers CORE-2307: jobEvents returns a bounded
 // page of the newest events in time order, and beforeID reads further back.
 func TestJobEventsPagesNewestFirst(t *testing.T) {
+	t.Parallel()
 	// feature:operations
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -251,6 +256,7 @@ func (recordingGovernor) ActiveGeneration() int    { return 1 }
 func (recordingGovernor) GenerationAllowed() bool  { return false }
 
 func TestOperationsGovernorStatusOverGraphQL(t *testing.T) {
+	t.Parallel()
 	// feature:resource-governor
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -280,6 +286,7 @@ func TestOperationsGovernorStatusOverGraphQL(t *testing.T) {
 // the group manager gate (graph.go:1091): a viewer is rejected with the real
 // error string.
 func TestUndoBatchRejectsNonManager(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := graphPost(t, handler, authorizeViewer,
 		`{"query":"mutation($batchID:String!){ undoBatch(batchID:$batchID){ batchID affected } }","variables":{"batchID":"batch-anything"}}`)
@@ -298,6 +305,7 @@ func TestUndoBatchRejectsNonManager(t *testing.T) {
 // undo — a destructive op must be idempotent: the second undo is rejected with
 // "batch already undone" rather than double-reverting.
 func TestUndoBatchRestoresBulkEditAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	if err := st.SetMediaFields(t.Context(), "media-alpha", []store.MediaField{
@@ -383,6 +391,7 @@ func TestUndoBatchRestoresBulkEditAndIsIdempotent(t *testing.T) {
 // trashes the dropped Media), then undo by the returned batch id and assert the
 // dropped Media is visible again — the original two-Media state is restored.
 func TestUndoBatchRestoresMerge(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()

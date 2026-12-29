@@ -40,6 +40,7 @@ func v1DeviceRequest(t *testing.T, srv *Server, method, path, body, bearer strin
 // client routes: a device Session passes, while a scoped key (even one holding
 // every scope) and an admin API token get 403 and no credential gets 401.
 func TestV1ClientRoutesAcceptOnlyEnrolledDeviceSessions(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	allScopes := mintKey(t, st, "all-scopes", "profile-default",
 		store.ScopeReadCatalog, store.ScopeReadSessions, store.ScopePlaybackControl, store.ScopeIngest, store.ScopeBackup)
@@ -73,6 +74,7 @@ func TestV1ClientRoutesAcceptOnlyEnrolledDeviceSessions(t *testing.T) {
 // TestV1CatalogReadsAcceptDeviceSessions pins the browse and detail reads for
 // a device Session, filtered by its Profile like a key bound to that Profile.
 func TestV1CatalogReadsAcceptDeviceSessions(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	for _, path := range []string{"/v1/libraries", "/v1/libraries/library-local/media", "/v1/media/media-alpha"} {
 		rec := v1DeviceRequest(t, srv, http.MethodGet, path, "", "", authorizeManaged)
@@ -97,6 +99,7 @@ func TestV1CatalogReadsAcceptDeviceSessions(t *testing.T) {
 // scoped-key only (ADR-0234 D1). An upload-grant route reads no Authorization
 // header at all, so a device session there is a missing credential (CORE-4186).
 func TestV1AutomationRoutesRejectDeviceSessions(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	for _, route := range v1RouteContracts {
 		if slices.Contains(route.Credentials, V1CredentialDeviceSession) {
@@ -117,6 +120,7 @@ func TestV1AutomationRoutesRejectDeviceSessions(t *testing.T) {
 // TestV1PlaybackInfoProjectsTheDecision checks the frozen projection: a direct
 // stream whose URL carries its own token, and the Media duration.
 func TestV1PlaybackInfoProjectsTheDecision(t *testing.T) {
+	t.Parallel()
 	srv := newTestServerWithMediaFile(t, "media-alpha", []byte("beamfall file bytes"))
 	rec := v1DeviceRequest(t, srv, http.MethodPost, "/v1/media/media-alpha/playback-info", v1TestCapabilityProfile, "", authorizeViewer)
 	if rec.Code != http.StatusOK {
@@ -155,6 +159,7 @@ func TestV1PlaybackInfoProjectsTheDecision(t *testing.T) {
 }
 
 func TestV1PlaybackInfoRejectsHiddenAndMalformedRequests(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	for _, id := range []string{"media-archive", "media-missing"} {
 		rec := v1DeviceRequest(t, srv, http.MethodPost, "/v1/media/"+id+"/playback-info", v1TestCapabilityProfile, "", authorizeViewer)
@@ -170,6 +175,7 @@ func TestV1PlaybackInfoRejectsHiddenAndMalformedRequests(t *testing.T) {
 // TestV1ReportProgressRecordsPositionAndWatched checks the resume write and the
 // watched transition the first-party clients use.
 func TestV1ReportProgressRecordsPositionAndWatched(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 
@@ -206,6 +212,7 @@ func TestV1ReportProgressRecordsPositionAndWatched(t *testing.T) {
 // so play history can tell two devices' concurrent plays apart (CORE-1703).
 // An ID with surrounding whitespace or over 64 characters is refused.
 func TestV1ReportProgressRecordsPlaybackID(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	rec := v1DeviceRequest(t, srv, http.MethodPut, "/v1/media/media-alpha/progress", `{"positionSeconds":42,"eventTimeMS":1000,"playbackID":"play-v1","paused":true,"playedMS":41500}`, "", authorizeViewer)
 	if rec.Code != http.StatusOK {
@@ -237,6 +244,7 @@ func TestV1ReportProgressRecordsPlaybackID(t *testing.T) {
 }
 
 func TestV1ReportProgressRejectsHiddenAndNegativeReports(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 
@@ -259,6 +267,7 @@ func TestV1ReportProgressRejectsHiddenAndNegativeReports(t *testing.T) {
 // TestV1PreflightAllowsDeviceSessionHeaders lets a browser client send the
 // device Session headers and the progress PUT cross-origin.
 func TestV1PreflightAllowsDeviceSessionHeaders(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := httptest.NewRequest(http.MethodOptions, "/v1/media/media-alpha/progress", nil)
 	req.Header.Set("Origin", "https://client.example")
@@ -282,6 +291,7 @@ func TestV1PreflightAllowsDeviceSessionHeaders(t *testing.T) {
 // TestV1PlaybackInfoKeepsCaptionStreamIndex keeps the stream index of a muxed
 // subtitle track, with or without a URL to fetch.
 func TestV1PlaybackInfoKeepsCaptionStreamIndex(t *testing.T) {
+	t.Parallel()
 	index := 3
 	out := v1PlaybackInfoFrom(playback.InfoResponse{CaptionTracks: []playback.CaptionTrack{
 		{ID: "muxed", Format: "pgs", StreamIndex: &index},
@@ -307,6 +317,7 @@ func TestV1PlaybackInfoKeepsCaptionStreamIndex(t *testing.T) {
 // name and JSON type, and which ones are required, so a client generated from
 // the served contract sends what the handler reads (Codex CORE-1703 r5 and r6).
 func TestOpenAPIProgressRequestMatchesHandler(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../docs/api/openapi.json")
 	if err != nil {
 		t.Fatal(err)
@@ -365,6 +376,7 @@ func TestOpenAPIProgressRequestMatchesHandler(t *testing.T) {
 // offline history guard is GraphQL-only, so a /v1 report naming eventID or
 // expectedHistoryToken is refused and writes nothing.
 func TestV1ReportProgressRefusesAHistoryGuard(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	for _, body := range []string{
 		`{"positionSeconds":42,"eventID":"event-1","expectedHistoryToken":"ht-x"}`,

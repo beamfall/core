@@ -18,6 +18,7 @@ const (
 // Session sets the server-wide and per-Profile remote bitrate caps, both read
 // back on the wire and in the store, and out-of-range values are refused.
 func TestRemoteMaxBitrateAdminWrites(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -95,6 +96,7 @@ func TestRemoteMaxBitrateAdminWrites(t *testing.T) {
 // Admin-Session-gated: a manager without an open Admin Session and a viewer
 // are refused and nothing is stored.
 func TestRemoteMaxBitrateRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	for name, authorize := range map[string]func(*http.Request){

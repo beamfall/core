@@ -26,6 +26,7 @@ func seedHiddenEntity(t *testing.T, st *Store) EntityID {
 }
 
 func TestSetItemFavoriteEntityAndMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	parent, _, _ := seedItemTree(t, st)
@@ -80,6 +81,7 @@ func TestSetItemFavoriteEntityAndMedia(t *testing.T) {
 // A hidden Entity is refused on set and clear and dropped from the favorites
 // Source, so a restricted caller can neither see nor probe it.
 func TestEntityFavoriteHiddenEntity(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	hidden := seedHiddenEntity(t, st)
@@ -129,6 +131,7 @@ func TestEntityFavoriteHiddenEntity(t *testing.T) {
 }
 
 func TestEntityFavoriteRefusesPlayerProfile(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	parent, _, _ := seedItemTree(t, st)
@@ -144,6 +147,7 @@ func TestEntityFavoriteRefusesPlayerProfile(t *testing.T) {
 
 // Footprint delete, prune and an Entity merge each carry entity_favorite.
 func TestEntityFavoriteLifecycle(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	parent, child, _ := seedItemTree(t, st)

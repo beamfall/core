@@ -11,6 +11,7 @@ import (
 // override persists under capability.<id>.enabled and reads back,
 // with absent capabilities carrying no override (POWERTOOLS-9, store half).
 func TestCapabilityStatesPersistAndReadBack(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -54,6 +55,7 @@ func TestCapabilityStatesPersistAndReadBack(t *testing.T) {
 // TestSetCapabilityEnabledRejectsMalformedID proves the store validates the
 // capability id slug shape so a malformed id can never reach the config table.
 func TestSetCapabilityEnabledRejectsMalformedID(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	if err := st.SetCapabilityEnabled(ctx, "Bad ID", true, time.Unix(1700, 0).UTC()); err == nil {

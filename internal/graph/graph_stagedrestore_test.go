@@ -52,6 +52,7 @@ func (f *fakeRestoreStager) Status() (restorestage.Status, error) {
 // admin, never echo the backup key, and report an unwired stager as nothing
 // staged.
 func TestStagedRestoreFieldsStageInspectAndCancel(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 

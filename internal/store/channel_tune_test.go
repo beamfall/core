@@ -55,6 +55,7 @@ func sameSet(a, b []MediaID) bool {
 // Queue via the standard queue-replace path. A channel-unaware reader (the plain
 // "queue" Source, no channel vocabulary) plays exactly the tuned window.
 func TestTuneChannelProducesPlayableOrdinaryQueue(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := profileDefaultFilter(true)
@@ -106,6 +107,7 @@ func TestTuneChannelProducesPlayableOrdinaryQueue(t *testing.T) {
 // foreign Profile first tunes its OWN Channel in that Library; the only
 // remaining explanation for the denial below is Channel ownership.
 func TestTuneChannelIsScopedToOwningProfile(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	ownerFilter := profileDefaultFilter(true)
@@ -180,6 +182,7 @@ func TestTuneChannelIsScopedToOwningProfile(t *testing.T) {
 // items and replacing the Profile's existing Play Queue with an empty one.
 // The owning Profile (which can see the Library) is unaffected.
 func TestTuneChannelDeniedWhenLibraryNotVisible(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	ownerFilter := profileDefaultFilter(true)
@@ -233,6 +236,7 @@ func TestTuneChannelDeniedWhenLibraryNotVisible(t *testing.T) {
 // policy: it reorders the same source set (a permutation, no items lost/added)
 // and is reproducible across tunes (seeded by Channel ID).
 func TestTuneChannelShuffleIsDeterministicPermutation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := profileDefaultFilter(true)

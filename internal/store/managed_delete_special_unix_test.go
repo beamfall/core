@@ -18,6 +18,7 @@ import (
 // CORE-4770: restore brings back only regular files and folders, so delete
 // refuses a FIFO instead of trashing it beyond recovery.
 func TestDeleteManagedPathRefusesSpecialFile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()

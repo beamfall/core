@@ -8,8 +8,9 @@ import (
 )
 
 func TestLegacyFamilyArchiveAliasWriteAndRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	st, err := OpenOwner(ctx, dataDir, Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatalf("OpenOwner: %v", err)
@@ -69,6 +70,7 @@ func TestLegacyFamilyArchiveAliasWriteAndRead(t *testing.T) {
 }
 
 func TestLegacyFamilyArchiveDatabaseUpgradeMigration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	st, err := OpenOwner(ctx, dataDir, Options{SeedDevelopmentData: true})
@@ -170,6 +172,7 @@ func TestLegacyFamilyArchiveDatabaseUpgradeMigration(t *testing.T) {
 }
 
 func TestMigrateLegacyEncryptedLibraryPluginIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {

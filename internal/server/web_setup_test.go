@@ -22,6 +22,7 @@ func postSetup(srv *Server, body string, csrf bool) *httptest.ResponseRecorder {
 }
 
 func TestWebSetupRedeemsTokenOnceAndSetsCredentialCookies(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.pairing.SetBootstrapToken("setup-tok-1")
 
@@ -67,6 +68,7 @@ func TestWebSetupRedeemsTokenOnceAndSetsCredentialCookies(t *testing.T) {
 }
 
 func TestWebSetupRejectsInvalidRequestsWithoutConsumingToken(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		body     string
@@ -101,6 +103,7 @@ func TestWebSetupRejectsInvalidRequestsWithoutConsumingToken(t *testing.T) {
 }
 
 func TestWebSetupThrottlesRepeatedFailures(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.pairing.SetBootstrapToken("setup-tok-1")
 	for attempt := 0; attempt < 50; attempt++ {
@@ -148,6 +151,7 @@ func postSetupFrom(srv *Server, remoteAddr, body string, header map[string]strin
 // TestWebSetupLANClaimWithoutToken covers CORE-1105: while setup is pending a
 // LAN browser completes setup with no token, and setup cannot run again after.
 func TestWebSetupLANClaimWithoutToken(t *testing.T) {
+	t.Parallel()
 	for _, addr := range []string{"192.168.4.20:51000", "127.0.0.1:51000", "[fe80::1%en0]:51000"} {
 		t.Run(addr, func(t *testing.T) {
 			srv := newTestServer(t)
@@ -168,6 +172,7 @@ func TestWebSetupLANClaimWithoutToken(t *testing.T) {
 }
 
 func TestWebSetupLANClaimRefusals(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		addr   string
@@ -199,6 +204,7 @@ func TestWebSetupLANClaimRefusals(t *testing.T) {
 }
 
 func TestSetupHostResistsRebinding(t *testing.T) {
+	t.Parallel()
 	for host, want := range map[string]bool{
 		"192.168.4.10:8800":    true,
 		"192.168.4.10":         true,

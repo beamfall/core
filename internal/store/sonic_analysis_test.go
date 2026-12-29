@@ -33,6 +33,7 @@ func importClassed(t *testing.T, st *store.Store, title string, class store.Medi
 }
 
 func TestSonicAnalysisToggleDefaultOff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	enabled, err := st.SonicAnalysisEnabled(ctx, "library-local")
@@ -54,6 +55,7 @@ func TestSonicAnalysisToggleDefaultOff(t *testing.T) {
 }
 
 func TestSonicAnalysisCandidatesHonourToggleClassAndExistingVectors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	first, firstFP := importClassed(t, st, "first", store.MediaClassAudio)
@@ -111,6 +113,7 @@ func TestSonicAnalysisCandidatesHonourToggleClassAndExistingVectors(t *testing.T
 }
 
 func TestStoreSonicEmbeddingOnlyWhileToggleOn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	id, fp := importClassed(t, st, "guarded", store.MediaClassAudio)

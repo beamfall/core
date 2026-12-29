@@ -15,6 +15,7 @@ import (
 )
 
 func TestQueueAddReturnsCommittedOrderWhenCardReadFails(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	dir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dir)
@@ -38,6 +39,7 @@ func TestQueueAddReturnsCommittedOrderWhenCardReadFails(t *testing.T) {
 }
 
 func TestQueueAddBoundsCardLookupsAndPreservesOffPageTail(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	dir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dir)
@@ -127,6 +129,7 @@ func assertQueueAddReceipt(t *testing.T, resp graphTestResponse, key string, med
 }
 
 func TestQueueAddReturnsLocalizedForbiddenForLockedMedia(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -161,6 +164,7 @@ func TestQueueAddReturnsLocalizedForbiddenForLockedMedia(t *testing.T) {
 }
 
 func TestQueueAddKeepsOffPageTailReceiptWhenLaterAliasIsRefused(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	dir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dir)
@@ -218,6 +222,7 @@ func TestQueueAddKeepsOffPageTailReceiptWhenLaterAliasIsRefused(t *testing.T) {
 }
 
 func TestQueueAddRefusesInvalidatedRevealScope(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	for _, test := range []struct {
 		name       string
@@ -253,6 +258,7 @@ func TestQueueAddRefusesInvalidatedRevealScope(t *testing.T) {
 }
 
 func TestQueueAddResolvesProfileAfterSwitch(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	for _, test := range []struct {
 		name     string
@@ -299,6 +305,7 @@ func TestQueueAddResolvesProfileAfterSwitch(t *testing.T) {
 }
 
 func TestQueueAddUsesSwitchedProfilesEligibility(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)

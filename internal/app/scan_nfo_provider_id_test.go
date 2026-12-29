@@ -35,6 +35,7 @@ func (e nfoIDEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, id string, 
 // the parser's sidecar NFO provider IDs to identification, so the NFO's ID
 // picks its candidate over the better-scored first result.
 func TestScanIdentifierPassesNFOProviderIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	clip := filepath.Join(root, "The Matrix.mp4")
