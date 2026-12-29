@@ -117,6 +117,16 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	if err := s.refreshMovedRow(task); err != nil {
 		return err
 	}
+	// Directory decisions belong to the ordered consumer. If preflight
+	// will not run, perform the deferred read before the usual stream checks.
+	if task.deferTagRead && s.directoryPreflights[filepath.Dir(path)] == nil &&
+		s.directoryContext(path).DirectoryMediaFileCount != DirectoryMediaFileCountMultiple {
+		if err := s.acquireBudget(s.ctx); err != nil {
+			return err
+		}
+		task.probeFile(s.ctx, s.prober)
+		s.releaseBudget()
+	}
 	// Never commit a changed fingerprint on a failed tag probe. A stale
 	// fast-path item also needs the worker's verified probe: retrying here
 	// could read replacement bytes after an unstable sample.
@@ -137,7 +147,7 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	if err != nil {
 		return err
 	}
-	if decision != nil {
+	if decision.useProbe(task) {
 		probe := decision.probes[path]
 		if s.excludesStreams(probe.HasVideo, probe.HasAudio) {
 			return s.skipRejectedStream(path)
@@ -324,7 +334,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// prober never does, so it cannot undo an earlier probed parse.
 	parseProbe := ParseProbe{}
 	authoritative := imported.Class == store.MediaClassImage
-	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil {
+	if decision := s.directoryPreflights[filepath.Dir(path)]; decision.useProbe(task) {
 		parseProbe = decision.probes[path]
 		authoritative = authoritative || !parseProbeEmpty(parseProbe)
 		if !task.probe.succeeded && parseProbe.DurationSeconds > 0 {
@@ -510,8 +520,9 @@ func (s *scanWalkState) retryAutoIdentify(task *workerTask, mediaID store.MediaI
 	// when the tags feed the search: the bundle declares embedded tag hints,
 	// or the parser reads the tag title and year itself, so a filename that
 	// contradicts the tags is not what gets searched (CORE-3026).
+	decision := s.directoryPreflights[filepath.Dir(task.path)]
 	if (len(s.tagHints) > 0 || s.parserReadsTags) && s.parser != nil && s.prober != nil && !task.probe.succeeded &&
-		s.directoryPreflights[filepath.Dir(task.path)] == nil && !imageClassForPath(task.path) {
+		!decision.useProbe(task) && !imageClassForPath(task.path) {
 		if err := s.acquireBudget(s.ctx); err != nil {
 			return err
 		}
@@ -611,7 +622,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	authoritative := probeSucceeded || isImage
 	// A folder preflight parsed the file with its own probe, so the parse and
 	// its field ownership follow that probe, not the worker's (CORE-2554).
-	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil {
+	if decision := s.directoryPreflights[filepath.Dir(path)]; decision.useProbe(task) {
 		parseProbe = decision.probes[path]
 		authoritative = isImage || !parseProbeEmpty(parseProbe)
 	}

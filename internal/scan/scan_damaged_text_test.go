@@ -21,10 +21,11 @@ import (
 // artistProber returns each file's artist tag from a table the test edits
 // between scans, and counts its probes. An absent file fails to probe.
 type artistProber struct {
-	mu      sync.Mutex
-	artists map[string]string
-	album   string
-	probes  map[string]int
+	mu         sync.Mutex
+	artists    map[string]string
+	album      string
+	probes     map[string]int
+	failRepeat bool
 }
 
 func (p *artistProber) Probe(_ context.Context, path string) (ffmpeg.Probe, error) {
@@ -32,6 +33,9 @@ func (p *artistProber) Probe(_ context.Context, path string) (ffmpeg.Probe, erro
 	defer p.mu.Unlock()
 	name := filepath.Base(path)
 	p.probes[name]++
+	if p.failRepeat && p.probes[name] > 1 {
+		return ffmpeg.Probe{}, errors.New("second read failed")
+	}
 	artist, ok := p.artists[name]
 	if !ok {
 		return ffmpeg.Probe{}, errors.New("unreadable")
@@ -611,6 +615,83 @@ func TestRescanRepairsDamagedArtistFromFirstVersion(t *testing.T) {
 			}
 			if len(prober.probes) != 0 {
 				t.Errorf("settled rescan probes = %v, want none", prober.probes)
+			}
+		})
+	}
+}
+
+type contextualArtistParser struct{ episodeParser }
+
+func (p contextualArtistParser) ParseWithContext(path string, probe ParseProbe, _ ParseContext) (ParsedMedia, bool) {
+	return p.Parse(path, probe)
+}
+
+type directoryArtistParser struct {
+	episodeParser
+	decline bool
+}
+
+func (p directoryArtistParser) ParseDirectory(_ string, probes map[string]ParseProbe, _ bool) (map[string]ParsedMedia, string, bool) {
+	if p.decline {
+		return nil, "", false
+	}
+	parsed := make(map[string]ParsedMedia)
+	for path, probe := range probes {
+		parsed[path], _ = p.Parse(path, probe)
+	}
+	return parsed, "", true
+}
+
+// A failed second read must not discard the only usable copy of repaired tags.
+func TestRescanDamagedDirectoryProbesOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		parser FilenameParser
+		single bool
+	}{
+		{"context", contextualArtistParser{}, false},
+		{"directory", directoryArtistParser{}, false},
+		{"declined", directoryArtistParser{decline: true}, false},
+		{"single", contextualArtistParser{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			const bad, good = "Udo J\uFFFDrgens", "Udo Jürgens"
+			prober := &artistProber{artists: map[string]string{"1.mp3": bad}, probes: map[string]int{}}
+			if !tc.single {
+				prober.artists["2.mp3"] = "Other"
+			}
+			for name := range prober.artists {
+				writeScanFile(t, root, name, []byte(name))
+			}
+			st := storetest.Open(t)
+			library, err := st.CreateLibrary(ctx, "Songs", false, "test.directoryartist", "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			scan := func() store.Media {
+				t.Helper()
+				result, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.directoryartist": tc.parser}, nil, nil, Request{LibraryID: library.ID, Root: root})
+				if err != nil || len(result.Files) != len(prober.artists) {
+					t.Fatalf("scan files=%d, err=%v", len(result.Files), err)
+				}
+				m, err := st.Media(ctx, result.Files[0].MediaID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return m
+			}
+			before := scan()
+			if before.Title != bad {
+				t.Fatalf("initial title=%q, want %q", before.Title, bad)
+			}
+			clear(prober.probes)
+			prober.failRepeat = true
+			prober.artists["1.mp3"] = good
+			after := scan()
+			if prober.probes["1.mp3"] != 1 || after.ID != before.ID || after.Title != good {
+				t.Errorf("repair probes=%v, title=%q, same ID=%t; want one read and %q", prober.probes, after.Title, after.ID == before.ID, good)
 			}
 		})
 	}

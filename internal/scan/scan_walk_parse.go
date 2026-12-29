@@ -20,6 +20,7 @@ type contextualDirectoryPreflight struct {
 	probes        map[string]ParseProbe
 	parsed        map[string]ParsedMedia
 	accepted      map[string]bool
+	declined      bool // reuse the probes for damaged text, but parse each file normally
 	fromDirectory bool
 	refused       bool
 	refusal       ParsedMedia
@@ -28,6 +29,12 @@ type contextualDirectoryPreflight struct {
 	// numbered part, so the folder is a parts folder and a still image in it
 	// is never an item (CORE-1833).
 	audioParts bool
+}
+
+// A declined batch still read the tags. Use them only for a deferred
+// repair; ordinary per-file parsing continues to use its worker probe.
+func (d *contextualDirectoryPreflight) useProbe(task *workerTask) bool {
+	return d != nil && (!d.declined || task.deferTagRead)
 }
 
 func (s *scanWalkState) dirHasNonImageMedia(dir string) bool {
@@ -189,9 +196,9 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 	}
 	if !decision.fromDirectory {
 		if !hasContext {
-			// Remember the declined batch, but leave per-file parsing enabled.
-			s.directoryPreflights[dir] = nil
-			return nil, nil
+			decision.declined = true
+			s.directoryPreflights[dir] = decision
+			return decision, nil
 		}
 		for _, candidate := range candidates {
 			isImage := imageClassForPath(candidate)
@@ -295,7 +302,7 @@ func (s *scanWalkState) parseFilename(path string, probe ParseProbe) (ParsedMedi
 }
 
 func (s *scanWalkState) parseFilenameOnly(path string, probe ParseProbe) (ParsedMedia, bool, bool) {
-	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil {
+	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil && !decision.declined {
 		if _, cached := decision.parsed[path]; cached || !decision.fromDirectory || !imageClassForPath(path) {
 			return decision.parsed[path], decision.accepted[path], false
 		}

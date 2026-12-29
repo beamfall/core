@@ -336,8 +336,17 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 			}
 			task.damagedText = damaged
 		}
-		if s.prober != nil && (legacy || durationless || task.damagedText || lacks.Streams || (s.localBackfill && lacks.LocalExtraction) || (stale && s.parserReadsTags)) {
+		if legacy || durationless || lacks.Streams || (s.localBackfill && lacks.LocalExtraction) || (stale && s.parserReadsTags) {
 			task.probeFile(ctx, s.prober)
+		} else if task.damagedText {
+			// Only defer a repair-only read. Other backfills need the full
+			// worker probe, not just the directory parser's tag evidence.
+			switch s.parser.(type) {
+			case ContextFilenameParser, DirectoryFilenameParser:
+				task.deferTagRead = true
+			default:
+				task.probeFile(ctx, s.prober)
+			}
 		}
 		if lacks.PHash && imageClassForPath(task.path) {
 			task.hashImage(ctx)
