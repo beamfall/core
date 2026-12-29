@@ -62,6 +62,7 @@ export const sidebarStrings = {
     sidebarPersonalEmpty: "Nothing pinned. Your lists are still in the profile menu.",
     sidebarNewGroup: "New group",
     sidebarLayout: "Sidebar layout",
+    sidebarSettings: "Sidebar settings",
     sidebarByServer: "By server",
     sidebarFreeform: "Freeform",
     sidebarEditFreeform: "Edit sidebar",
@@ -87,6 +88,7 @@ export const sidebarStrings = {
   },
   fr: {
     sidebarLayout: "Disposition de la barre latérale",
+    sidebarSettings: "Paramètres de la barre latérale",
     sidebarByServer: "Par serveur",
     sidebarFreeform: "Libre",
     ...circlesStrings.fr,
@@ -167,6 +169,7 @@ export const sidebarStrings = {
   },
   de: {
     sidebarLayout: "Seitenleistenlayout",
+    sidebarSettings: "Seitenleisteneinstellungen",
     sidebarByServer: "Nach Server",
     sidebarFreeform: "Frei",
     ...circlesStrings.de,
@@ -247,6 +250,7 @@ export const sidebarStrings = {
   },
   es: {
     sidebarLayout: "Diseño de la barra lateral",
+    sidebarSettings: "Ajustes de la barra lateral",
     sidebarByServer: "Por servidor",
     sidebarFreeform: "Libre",
     ...circlesStrings.es,
@@ -327,6 +331,7 @@ export const sidebarStrings = {
   },
   pt: {
     sidebarLayout: "Layout da barra lateral",
+    sidebarSettings: "Definições da barra lateral",
     sidebarByServer: "Por servidor",
     sidebarFreeform: "Livre",
     ...circlesStrings.pt,

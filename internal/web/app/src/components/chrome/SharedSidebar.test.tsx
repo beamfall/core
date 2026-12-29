@@ -97,6 +97,17 @@ it("edits the automatic and server lists independently and preserves local choic
   );
   try {
     const { rerender } = render(view(prefs));
+    const settings = screen.getByRole("button", { name: "Sidebar settings" });
+    expect(settings).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("link", { name: "Samples · Production" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Reorder sections" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Merge libraries" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Sidebar layout" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Server settings" })).toBeNull();
+    fireEvent.click(settings);
+    expect(screen.getByRole("group", { name: "Sidebar layout" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Merge libraries" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Server settings" })).toBeVisible();
     const edit = (name: string) =>
       fireEvent.click(screen.getByRole("button", { name: "Edit libraries · " + name }));
     edit("Merged libraries");
@@ -177,6 +188,7 @@ it("puts the merged section between servers, retains collapsed and list choices,
   };
   const button = (name: string) => screen.getByRole("button", { name });
   const { unmount } = render(view(start));
+  fireEvent.click(screen.getByRole("button", { name: "Sidebar settings" }));
   fireEvent.click(button("Production"));
   fireEvent.click(button("Reorder sections"));
   fireEvent.click(button("Move Development up"));
@@ -190,6 +202,7 @@ it("puts the merged section between servers, retains collapsed and list choices,
   });
   unmount();
   render(view(stored));
+  fireEvent.click(screen.getByRole("button", { name: "Sidebar settings" }));
   const headings = () =>
     screen
       .getAllByRole("heading")
@@ -234,6 +247,7 @@ it("hides both server sections without changing merged membership, then restores
     sectionOrders: { "circle:sections": ["local", "peer:production", "merged"] },
   };
   const { rerender } = render(view(start));
+  fireEvent.click(screen.getByRole("button", { name: "Sidebar settings" }));
   click("Reorder sections");
   click("Hide Development");
   click("Hide Production");
@@ -288,6 +302,7 @@ it("can hide and restore the only link independently in merged, peer, and local 
   const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
   let prefs: SidebarLibraryPrefs = { order: ["library"], hidden: [] };
   const { rerender } = render(view(prefs));
+  fireEvent.click(screen.getByRole("button", { name: "Sidebar settings" }));
   const choices = [
     ["Edit libraries · Merged libraries", "Samples", "Samples"],
     ["Edit libraries · Production", "Samples", "Samples · Production"],
@@ -398,6 +413,7 @@ it("keeps shared submenus and a mixed-source Freeform layout independently", asy
     </I18nProvider>
   );
   const { rerender } = render(view({ order: [], hidden: [] }));
+  fireEvent.click(screen.getByRole("button", { name: "Sidebar settings" }));
   const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
   const saved = async (count: number) => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(count));

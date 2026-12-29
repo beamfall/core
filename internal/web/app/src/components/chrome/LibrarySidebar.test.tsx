@@ -10,6 +10,11 @@ import type { SidebarLibraryPrefs } from "./sidebarPrefs";
 
 afterEach(cleanup);
 
+function openSidebarSettings() {
+  const settings = screen.getByRole("button", { name: "Sidebar settings" });
+  if (settings.getAttribute("aria-expanded") === "false") fireEvent.click(settings);
+}
+
 describe("libraryMonograms", () => {
   it("uses a single initial when no other library shares it", () => {
     expect(libraryMonograms(["Music", "films"])).toEqual(["M", "F"]);
@@ -190,6 +195,7 @@ describe("LibrarySidebar per-Profile pin and order (CORE-2435)", () => {
   it("reorders with buttons and the keyboard, unpins, and saves on Done", async () => {
     const save = vi.fn(async (_prefs: SidebarLibraryPrefs) => {});
     const { container } = renderSidebar(undefined, save);
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
     await expectNoAxeViolations(container);
 
@@ -219,6 +225,7 @@ describe("LibrarySidebar per-Profile pin and order (CORE-2435)", () => {
   it("reorders by drag", async () => {
     const save = vi.fn(async (_prefs: SidebarLibraryPrefs) => {});
     renderSidebar(undefined, save);
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
     const row = (name: string) => screen.getByText(name).closest("li") as HTMLElement;
     fireEvent.dragStart(row("Photos"));
@@ -234,6 +241,7 @@ describe("LibrarySidebar per-Profile pin and order (CORE-2435)", () => {
       throw new Error("offline");
     });
     renderSidebar(undefined, save);
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
     fireEvent.click(screen.getByRole("button", { name: "Move Photos up" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -246,6 +254,7 @@ describe("LibrarySidebar per-Profile pin and order (CORE-2435)", () => {
   it("keeps Edit inert until the saved choice has loaded", () => {
     const save = vi.fn(async (_prefs: SidebarLibraryPrefs) => {});
     const view = renderSidebar(undefined, save, false, false);
+    openSidebarSettings();
     const edit = screen.getByRole("button", { name: "Edit libraries" });
     expect(edit).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(edit);
@@ -269,6 +278,7 @@ describe("LibrarySidebar per-Profile pin and order (CORE-2435)", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(save.mock.calls[0][0]).toEqual({ order: ["c", "b", "a"], hidden: [] });
@@ -283,6 +293,7 @@ describe("LibrarySidebar per-Profile pin and order (CORE-2435)", () => {
         }),
     );
     renderSidebar(undefined, save);
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
     fireEvent.click(screen.getByRole("button", { name: "Move Photos up" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -324,6 +335,7 @@ describe("LibrarySidebar per-Profile pin and order (CORE-2435)", () => {
       </I18nProvider>
     );
     const view = render(sidebar(false));
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
     fireEvent.click(screen.getByRole("button", { name: "Move Photos up" }));
     view.rerender(sidebar(true));
@@ -340,10 +352,12 @@ describe("LibrarySidebar per-Profile pin and order (CORE-2435)", () => {
 
   it("moves focus into the editor and back to Edit on Cancel and Done", async () => {
     renderSidebar(undefined, async () => {});
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
     expect(screen.getByRole("button", { name: "Pin Films" })).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("button", { name: "Edit libraries" })).toHaveFocus();
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
     expect(screen.getByRole("button", { name: "Pin Films" })).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -468,6 +482,7 @@ describe("LibrarySidebar Your stuff group (CORE-2827)", () => {
   it("leaves an untouched group out of a legacy choice when the libraries are saved", async () => {
     const save = vi.fn(async (_prefs: SidebarLibraryPrefs) => {});
     renderSidebar({ prefs: { order: ["a"], hidden: [] }, onSavePrefs: save });
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
@@ -477,6 +492,7 @@ describe("LibrarySidebar Your stuff group (CORE-2827)", () => {
   it("stores only the unpinned entries when the default order is untouched", async () => {
     const save = vi.fn(async (_prefs: SidebarLibraryPrefs) => {});
     renderSidebar({ prefs: { order: ["a"], hidden: [] }, onSavePrefs: save });
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit your stuff" }));
     fireEvent.click(screen.getByRole("button", { name: "Pin Favorites" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -494,6 +510,7 @@ describe("LibrarySidebar Your stuff group (CORE-2827)", () => {
       prefs: { order: [], hidden: [], personal: { order: [], hidden: ["favorites"] } },
       onSavePrefs: save,
     });
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit your stuff" }));
     fireEvent.click(screen.getByRole("button", { name: "Pin Favorites" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -509,6 +526,7 @@ describe("LibrarySidebar Your stuff group (CORE-2827)", () => {
     const save = vi.fn(async (_prefs: SidebarLibraryPrefs) => {});
     const stored = { order: ["history", "playlists", "favorites"], hidden: [] };
     renderSidebar({ prefs: { order: [], hidden: [], personal: stored }, onSavePrefs: save });
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit your stuff" }));
     fireEvent.click(screen.getByRole("button", { name: "Pin History" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -523,6 +541,7 @@ describe("LibrarySidebar Your stuff group (CORE-2827)", () => {
     const save = vi.fn(async (_prefs: SidebarLibraryPrefs) => {});
     const stored = { order: ["history", "playlists", "favorites"], hidden: ["history"] };
     renderSidebar({ prefs: { order: [], hidden: [], personal: stored }, onSavePrefs: save });
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit your stuff" }));
     fireEvent.click(screen.getByRole("button", { name: "Pin History" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -536,6 +555,7 @@ describe("LibrarySidebar Your stuff group (CORE-2827)", () => {
   it("reorders and unpins the group in its own editor and keeps the library choice", async () => {
     const save = vi.fn(async (_prefs: SidebarLibraryPrefs) => {});
     const { container } = renderSidebar({ prefs: { order: ["a"], hidden: [] }, onSavePrefs: save });
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit your stuff" }));
     // Only one group is edited at a time.
     expect(screen.queryByRole("button", { name: "Edit libraries" })).toBeNull();
@@ -742,6 +762,7 @@ describe("LibrarySidebar groups and dividers", () => {
     const save = vi.fn(async (_prefs: SidebarLibraryPrefs) => {});
     const { container } = renderSidebar({ onSavePrefs: save });
 
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
 
     // Add a group and rename it directly via the auto-focused input.
@@ -803,6 +824,7 @@ describe("LibrarySidebar groups and dividers", () => {
     };
     renderSidebar({ prefs, onSavePrefs: save });
 
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
 
     // Drag Photos into the Audio group (dropping on Music places it at index 0 inside Audio).
@@ -841,6 +863,7 @@ describe("LibrarySidebar groups and dividers", () => {
     cleanup();
     const save2 = vi.fn(async (_prefs: SidebarLibraryPrefs) => {});
     renderSidebar({ prefs: savedPrefs, onSavePrefs: save2 });
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit libraries" }));
 
     // Drag Music out of Sound onto Films (top-level index 0).
@@ -876,6 +899,7 @@ describe("LibrarySidebar groups and dividers", () => {
 
   it("hides group and divider creation controls when editing Your stuff", () => {
     renderSidebar({ onSavePrefs: async () => {} });
+    openSidebarSettings();
     fireEvent.click(screen.getByRole("button", { name: "Edit your stuff" }));
     expect(screen.queryByRole("button", { name: "New group" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Divider" })).toBeNull();

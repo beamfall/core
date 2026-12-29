@@ -1,2 +1,2 @@
-- [ ] Move existing sidebar settings and editing actions behind an accessible disclosure.
-- [ ] Verify browsing and existing Profile customization in the preview.
+- [x] Move existing sidebar settings and editing actions behind an accessible disclosure.
+- [x] Verify browsing and existing Profile customization in the preview.

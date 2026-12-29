@@ -17,6 +17,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { timelineField } from "@/areas/viewer/lib/timeline";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { enabled, peers } from "@/lib/circleDirectory";
@@ -172,6 +174,7 @@ export function LibrarySidebar({
     prefs.personal ?? EMPTY_SIDEBAR_PREFS,
   );
   const [moreOpen, setMoreOpen] = useState(false);
+  const [sidebarToolsOpen, setSidebarToolsOpen] = useState(false);
   // Local collapse overrides handle standalone/mocked renders where prefs doesn't
   // update immediately; synced back whenever the prefs object changes.
   const [toggleState, setToggleState] = useState<{
@@ -204,7 +207,12 @@ export function LibrarySidebar({
     restoreFocus.current = group;
     setEditing(null);
   }
-  const canEditAny = !!onSavePrefs && (!collapsed || drawer);
+  const canCustomize =
+    !!onSavePrefs &&
+    (!collapsed || drawer) &&
+    lensMode !== "sing" &&
+    (allLibraryNodes.length > 0 || showPersonal || enabled);
+  const canEditAny = canCustomize && sidebarToolsOpen;
   const canEdit = canEditAny && allLibraryNodes.length > 0;
   // Collapsing to the icon rail (or losing the saver) shows plain navigation;
   // the draft is kept, so expanding again picks the edit up where it was.
@@ -702,8 +710,25 @@ export function LibrarySidebar({
     >
       <nav aria-label={t("navLabel")}>
         <ModeLensPill variant="sidebar" collapsed={collapsed && !drawer} />
+        <div className="flex items-start gap-1">
+          <ul className="bf-side-list min-w-0 flex-1">{aggregates.map(item)}</ul>
+          {canCustomize && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="mt-1 size-9 shrink-0 p-0 text-muted-foreground aria-expanded:bg-muted aria-expanded:text-foreground"
+              aria-label={t("sidebarSettings")}
+              aria-expanded={sidebarToolsOpen}
+              title={t("sidebarSettings")}
+              disabled={saving || !!editing}
+              onClick={() => setSidebarToolsOpen((open) => !open)}
+            >
+              <SlidersHorizontal aria-hidden className="size-4" />
+            </Button>
+          )}
+        </div>
         {enabled && canEditAny && (
-          <div className="mb-2 [&>.segmented]:w-full [&>.segmented>button]:flex-1">
+          <div className="my-2 [&>.segmented]:w-full [&>.segmented>button]:flex-1">
             <Segmented
               label={t("sidebarLayout")}
               value={prefs.freeform ? "freeform" : "server"}
@@ -716,12 +741,12 @@ export function LibrarySidebar({
             />
           </div>
         )}
-        {enabled && saveError("circle:freeform")}
-        <ul className="bf-side-list">{aggregates.map(item)}</ul>
+        {enabled && canEditAny && saveError("circle:freeform")}
         {enabled ? (
           <>
             <SharedSidebar
               lens={activeLens}
+              showManagementTools={canEditAny || !onSavePrefs}
               freeform={prefs.freeform}
               localEntries={
                 prefs.freeform

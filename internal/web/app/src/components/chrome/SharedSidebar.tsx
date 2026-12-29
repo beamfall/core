@@ -222,6 +222,7 @@ const defaultSection: OrderSection = (group, _label, entries) => ({
 });
 export function SharedSidebar({
   hideServerSettings = false,
+  showManagementTools = true,
   freeform = false,
   localEntries = [],
   localSection,
@@ -232,6 +233,7 @@ export function SharedSidebar({
   onNavigate,
 }: {
   hideServerSettings?: boolean;
+  showManagementTools?: boolean;
   freeform?: boolean;
   localEntries?: SidebarOrderEntry[];
   localSection?: ReactNode;
@@ -337,7 +339,7 @@ export function SharedSidebar({
       key: JSON.stringify([section, entry.key]),
       editLabel: entry.label + " · " + source,
     }));
-  const settings = (
+  const settings = showManagementTools && (
     <Link
       className="bf-side-link"
       title={t("circleServerSettings")}
@@ -350,7 +352,7 @@ export function SharedSidebar({
       <span className="bf-side-label">{t("circleServerSettings")}</span>
     </Link>
   );
-  const mergeTool = (
+  const mergeTool = showManagementTools && (
     <Dialog open={edit} onOpenChange={setEdit}>
       <Button
         disabled={bindingState !== "ready"}
@@ -375,10 +377,12 @@ export function SharedSidebar({
     ]);
     return (
       <>
-        <div className="flex items-center gap-2">
-          {list.tool}
-          {mergeTool}
-        </div>
+        {(list.tool || mergeTool) && (
+          <div className="flex items-center gap-2">
+            {list.tool}
+            {mergeTool}
+          </div>
+        )}
         {list.content}
         {(offline.length > 0 || bindingState === "failed") && (
           <Button
