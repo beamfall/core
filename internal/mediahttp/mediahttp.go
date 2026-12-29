@@ -2626,6 +2626,7 @@ const capacityRetryAfter = "5"
 // Live artifact opens can rerun resolution after a seek. Both entry points
 // report the same result for the bound session.
 func writeLiveHLSError(w http.ResponseWriter, r *http.Request, err error) {
+	recordHLSPlaybackIncident(r, err)
 	switch {
 	case errors.Is(err, playback.ErrSessionEvicted):
 		http.Error(w, "stream ended", http.StatusGone)

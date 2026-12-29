@@ -13,8 +13,8 @@ import (
 	"time"
 )
 
-// TestServeMCP (CORE-2098): the stdio server answers initialize, lists its
-// five tools, proxies tool calls to /api/graphql with the bearer token, turns a
+// TestServeMCP (CORE-2098): the stdio server answers initialize, lists
+// its tools, proxies tool calls to /api/graphql with the bearer token, turns a
 // server refusal into an isError tool result, and never echoes the token.
 func TestServeMCP(t *testing.T) {
 	token := strings.Repeat("t", 12) + "-never-echoed"
@@ -102,7 +102,7 @@ func TestServeMCP(t *testing.T) {
 		Tools []mcpTool `json:"tools"`
 	}
 	_ = json.Unmarshal(replies[1].Result, &list)
-	if len(list.Tools) != 5 {
+	if len(list.Tools) != 6 {
 		t.Fatalf("tools/list = %s", replies[1].Result)
 	}
 	toolResult := func(r reply) mcpToolResult {
@@ -159,5 +159,29 @@ func TestServeMCPReturnsOnCancelWhileIdle(t *testing.T) {
 	// The reader was released: its pipe end is closed, not left blocked.
 	if _, err := writer.Write([]byte("{}\n")); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("write after serveMCP returned = %v, want io.ErrClosedPipe", err)
+	}
+}
+
+func TestMCPPlaybackIncidentsUsesAuthorizedFixedLogFilter(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/graphql" || r.Header.Get("Authorization") != "Bearer diagnostics-test" {
+			t.Errorf("request must use the configured diagnostics token")
+		}
+		var body struct {
+			Query     string
+			Variables map[string]any
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if !strings.Contains(body.Query, "serverLogs") || body.Variables["contains"] != "msg=\"playback incident\"" || body.Variables["level"] != "WARN" || body.Variables["limit"] != float64(7) {
+			t.Errorf("unexpected query or incident filter: %#v", body)
+		}
+		_, _ = io.WriteString(w, `{"errors":[{"message":"admin session required"}]}`)
+	}))
+	defer server.Close()
+	_, err := callMCPTool(t.Context(), cliHTTPOptions{server: server.URL, token: "diagnostics-test"}, "playback_incidents", map[string]any{"limit": 7, "contains": "other logs"})
+	if err == nil || !strings.Contains(err.Error(), "admin session required") {
+		t.Fatalf("expected upstream authorization refusal, got %v", err)
 	}
 }

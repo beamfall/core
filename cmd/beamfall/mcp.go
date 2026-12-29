@@ -91,6 +91,9 @@ var mcpTools = func() []mcpTool {
 		}, "query")},
 		{Name: "logs", Description: "Read recent redacted server log lines, optionally filtered.", InputSchema: objectSchema(logFilterProperties())},
 		{Name: "bundle", Description: "Read the diagnostics bundle: version, uptime, runtime and memory statistics, filtered log lines and text runtime profiles.", InputSchema: objectSchema(bundle)},
+		{Name: "playback_incidents", Description: "Read recent server-observed playback failures with transport, artifact stage and failure category.", InputSchema: objectSchema(map[string]any{
+			"limit": logFilterProperties()["limit"],
+		})},
 		{Name: "health", Description: "Read the server's unauthenticated /health probe.", InputSchema: objectSchema(map[string]any{})},
 	}
 }()
@@ -104,7 +107,7 @@ const (
 const mcpHelp = `Usage: beamfall mcp [--server URL] [--token TOKEN]
 
 Run a Model Context Protocol server over stdio that proxies agent tool calls
-(catalog, graphql, logs, bundle, health) to a running Beamfall server.
+(catalog, graphql, logs, bundle, playback_incidents, health) to a running Beamfall server.
 --server defaults to BEAMFALL_SERVER, --token to BEAMFALL_TOKEN.
 
 The catalog and bundle tools need the server's agent access on
@@ -255,6 +258,12 @@ func callMCPTool(ctx context.Context, opts cliHTTPOptions, name string, args map
 		return mcpGraphQL(ctx, opts, mcpLogsQuery, pickArgs(args, "limit", "contains", "level", "requestId"))
 	case "bundle":
 		return mcpGraphQL(ctx, opts, mcpBundleQuery, pickArgs(args, "profiles", "limit", "contains", "level", "requestId"))
+	case "playback_incidents":
+		variables := map[string]any{"contains": "msg=\"playback incident\"", "level": "WARN"}
+		if limit, ok := args["limit"]; ok {
+			variables["limit"] = limit
+		}
+		return mcpGraphQL(ctx, opts, mcpLogsQuery, variables)
 	case "health":
 		return mcpHealth(ctx, opts)
 	default:
