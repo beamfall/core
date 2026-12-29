@@ -63,6 +63,8 @@ class FakeTasks:
         self.release_adds = []
         self._by_key = {}
         self.dependencies = {}
+        self.records = {}
+        self.show_calls = []
         self._seq = 9000
 
     def _next_id(self):
@@ -81,13 +83,18 @@ class FakeTasks:
         if not reused:
             self._by_key[key] = self._next_id()
             self.dependencies[self._by_key[key]] = payload["dependencies"]
+            self.records[self._by_key[key]] = dict(payload)
         return {
             "outcome": "OK",
             "items": [{"ticketId": self._by_key[key], "status": "EXISTING" if reused else "CREATED"}],
         }
 
-    def ticket_dependencies(self, ticket_id):
-        return self.dependencies.get(ticket_id, [])
+    def ticket_record(self, ticket_id):
+        self.show_calls.append(ticket_id)
+        if ticket_id in self.records:
+            return self.records[ticket_id]
+        title = next((m[2] for ms in self.existing.values() for m in ms if m[0] == ticket_id), None)
+        return {"title": title, "dependencies": self.dependencies.get(ticket_id, [])}
 
     def ticket_key(self, ticket_id):
         return next((key for key, tid in self._by_key.items() if tid == ticket_id), None)
@@ -114,6 +121,7 @@ class FakeTasks:
                 key = line.split("Ledger key: ", 1)[1].strip()
                 self._by_key[key] = tid
                 self.dependencies[tid] = payload["dependencies"]
+                self.records[tid] = dict(payload)
                 self.existing[key] = [(tid, "OPEN", payload["title"])]
                 break
         return {"outcome": "OK", "items": [{"ticketId": tid}]}
@@ -542,6 +550,40 @@ class YamlAndCliTest(unittest.TestCase):
                         self.assertIn("  - id: demo\n", self.reg.read_text())
                         self.mock_sync.assert_called_once()
 
+    def test_interrupted_retry_verifies_target_release(self):
+        base = ["--id", "demo", "--area", "photo-backup", "--summary", "Demo.", "--apply", "--json",
+                "--add-to-release"]
+        server = ["--include", "server"]
+        for native in (True, False):
+            for first, retry, ok in (("1.0", "2.0", False), ("1.0", "1.0", True),
+                                     ("1.0", None, False), (None, "1.0", False)):
+                for extra in ([], server):
+                    with self.subTest(native=native, first=first, retry=retry, extra=extra):
+                        self.reg.write_text(REGISTRY)
+                        self.mock_sync.reset_mock()
+                        tasks = FakeTasks(supports_ensure=native)
+
+                        def argv(rel):
+                            return base[:-1] + (["--release", rel, "--add-to-release"] if rel else []) + extra
+
+                        with mock.patch.object(fi, "publish_entry", side_effect=InterruptedError):
+                            with self.assertRaises(InterruptedError):
+                                self.run_cli(argv(first), tasks)
+                        tasks.show_calls.clear()
+                        tasks.release_adds.clear()
+                        code, out, err = self.run_cli(argv(retry), tasks)
+                        if ok:
+                            self.assertEqual(code, 0, err)
+                            self.assertEqual(len(tasks.show_calls), len(set(tasks.show_calls)))
+                            self.assertIn("  - id: demo\n", self.reg.read_text())
+                            self.mock_sync.assert_called_once()
+                        else:
+                            self.assertEqual(code, 1, err)
+                            self.assertTrue(json.loads(out)["held"])
+                            self.assertEqual(self.reg.read_text(), REGISTRY)
+                            self.mock_sync.assert_not_called()
+                            self.assertEqual(tasks.release_adds, [])
+
     def test_duplicate_override_requires_consistent_intake_marker(self):
         tasks = fi.Tasks(self.tmp.name)
         key = "feature:demo:server"
@@ -569,7 +611,7 @@ class YamlAndCliTest(unittest.TestCase):
 
         def resolve(dependencies, response):
             records = {
-                surface: shown(surface, {"dependencies": dependencies}),
+                surface: shown(surface, {"title": payload["title"], "dependencies": dependencies}),
                 dep: response,
                 manual: shown(manual, {"body": "Manual prerequisite."}),
             }

@@ -710,7 +710,7 @@ class Tasks:
                 found[ticket_id] = (ticket_id, item.get("status"), item.get("title"))
         return list(found.values())
 
-    def _ticket_record(self, ticket_id):
+    def ticket_record(self, ticket_id):
         res = self.run(["ticket", "show", ticket_id])
         if not isinstance(res, dict):
             return None
@@ -732,15 +732,11 @@ class Tasks:
         record = items[0].get("record")
         return record if isinstance(record, dict) else None
 
-    def ticket_dependencies(self, ticket_id):
-        record = self._ticket_record(ticket_id)
-        return None if record is None else record.get("dependencies")
-
     def ticket_key(self, ticket_id):
-        return ledger_key(self._ticket_record(ticket_id))
+        return ledger_key(self.ticket_record(ticket_id))
 
     def is_intake_ticket(self, ticket_id):
-        record = self._ticket_record(ticket_id)
+        record = self.ticket_record(ticket_id)
         key = ledger_key(record)
         # A native key alone is not sufficient to override duplicate detection.
         return bool(key and key.startswith("feature:") and f"Ledger key: {key}" in (record.get("body") or "").splitlines())
@@ -770,10 +766,31 @@ def ensure_one_ticket(tasks, key, payload, log):
     """Check the stored surface links after lookup, native ensure or fallback create."""
     result = _resolve_ticket(tasks, key, payload, log)
     prefix, _, target = key.rpartition(":")
-    if not result or target == SERVER_TARGET:
+    if not result:
         return result
 
-    stored = tasks.ticket_dependencies(result["fullTicketId"])
+    # One show covers every path (lookup, native ensure, fallback replay), and
+    # runs before registry publication or release membership.
+    record = tasks.ticket_record(result["fullTicketId"])
+    if not isinstance(record, dict):
+        log(f"HOLD {key}: cannot verify persisted ticket")
+        return None
+
+    def release_markers(body):
+        lines = body.splitlines() if isinstance(body, str) else []
+        return sorted(line for line in lines if line.startswith("Target release:"))
+
+    if (
+        record.get("title") != payload.get("title")
+        or record.get("milestone") != payload.get("milestone")
+        or release_markers(record.get("body")) != release_markers(payload.get("body"))
+    ):
+        log(f"HOLD {key}: persisted title, milestone or target release conflicts with this retry")
+        return None
+    if target == SERVER_TARGET:
+        return result
+
+    stored = record.get("dependencies")
     if not isinstance(stored, list):
         log(f"HOLD {key}: cannot verify persisted dependencies")
         return None
