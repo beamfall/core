@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -763,5 +764,84 @@ func TestRescanDurationOnlyProbeKeepsDamagedTitle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// numberedAlbumParser makes each folder one multi-part item titled by its
+// artist tag, or by the folder when the file has none. A file's part number
+// is the digits in its name.
+type numberedAlbumParser struct{}
+
+func (numberedAlbumParser) Parse(path string, probe ParseProbe) (ParsedMedia, bool) {
+	title := probe.Tags["artist"]
+	if title == "" {
+		title = filepath.Base(filepath.Dir(path))
+	}
+	index, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(path), ".mp3"))
+	if err != nil {
+		return ParsedMedia{}, false
+	}
+	return ParsedMedia{Title: title, Class: "audio", Index: index, PartGroup: filepath.Dir(path)}, true
+}
+
+func (numberedAlbumParser) ReadsEmbeddedTags() {}
+
+// TestRescanNewPartBetweenRepairedPartsKeepsGroup: a repair that reads a new
+// title from two unchanged parts keeps them in their stored group when a newly
+// found part, titled by its folder, sorts between them. Splitting the group
+// would import the later part alone, reuse the Media at part ordinal 0 and
+// mark the earlier part missing although its file remains.
+func TestRescanNewPartBetweenRepairedPartsKeepsGroup(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	prober := &artistProber{artists: map[string]string{}, probes: map[string]int{}}
+	for _, name := range []string{"1.mp3", "3.mp3"} {
+		writeScanFile(t, root, filepath.Join("album", name), []byte(name))
+		prober.artists[name] = "Udo J\uFFFDrgens"
+	}
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Albums", false, "test.albums", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func() {
+		t.Helper()
+		clear(prober.probes)
+		if _, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.albums": numberedAlbumParser{}}, nil, nil, Request{LibraryID: library.ID, Root: root}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := func() map[string]store.MediaFile {
+		t.Helper()
+		all, err := st.MediaFilesForLibrary(ctx, library.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byName := map[string]store.MediaFile{}
+		for _, file := range all {
+			byName[filepath.Base(file.Path)] = file
+		}
+		return byName
+	}
+	scan()
+	before := files()
+	if len(before) != 2 || before["1.mp3"].MediaID != before["3.mp3"].MediaID {
+		t.Fatalf("first scan files = %+v, want two parts of one Media", before)
+	}
+	writeScanFile(t, root, filepath.Join("album", "2.mp3"), []byte("2.mp3"))
+	prober.artists["1.mp3"], prober.artists["3.mp3"] = "Udo Jürgens", "Udo Jürgens"
+	scan()
+	after := files()
+	for _, name := range []string{"1.mp3", "2.mp3", "3.mp3"} {
+		if file, ok := after[name]; !ok || !file.MissingAt.IsZero() {
+			t.Errorf("%s = %+v (present %v), want a file that is not missing", name, file, ok)
+		}
+	}
+	first, third := after["1.mp3"], after["3.mp3"]
+	if first.MediaID != before["1.mp3"].MediaID || third.MediaID != first.MediaID {
+		t.Errorf("parts 1 and 3 are in %s and %s, want both in the stored group %s", first.MediaID, third.MediaID, before["1.mp3"].MediaID)
+	}
+	if first.PartOrdinal == third.PartOrdinal || first.PartOrdinal > third.PartOrdinal {
+		t.Errorf("part ordinals 1 and 3 = %d and %d, want distinct in walk order", first.PartOrdinal, third.PartOrdinal)
 	}
 }
