@@ -182,8 +182,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4329
-      iphone: CORE-4359
-      ipad: CORE-4375
+      iphone: CORE-5217
+      ipad: CORE-5218
       androidmobile: CORE-4398
       macos: CORE-4404
       windows: CORE-4759
@@ -203,8 +203,8 @@ features:
     tickets:
       tvos: CORE-4329
       androidtv: CORE-4344
-      iphone: CORE-4359
-      ipad: CORE-4375
+      iphone: CORE-5251
+      ipad: CORE-5251
       macos: CORE-4404
       windows: CORE-4759
     release:
@@ -223,8 +223,8 @@ features:
     tickets:
       tvos: CORE-4329
       androidtv: CORE-4344
-      iphone: CORE-4359
-      ipad: CORE-4375
+      iphone: CORE-5251
+      ipad: CORE-5251
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -240,8 +240,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4339
-      iphone: CORE-4370
-      ipad: CORE-4393
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4759
       windows: CORE-4759
     graphql: [reveal, setLibraryRestricted, setRevealPin]
@@ -258,8 +258,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4339
-      iphone: CORE-4370
-      ipad: CORE-4393
+      iphone: CORE-5217
+      ipad: CORE-5217
       androidmobile: CORE-4402
       macos: CORE-4759
       windows: CORE-4759
@@ -277,7 +277,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4375
+      ipad: CORE-5251
       macos: CORE-4404
       windows: CORE-4759
     release:
@@ -298,7 +298,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4375
+      ipad: CORE-5251
       macos: CORE-4404
       windows: CORE-4759
     release:
@@ -319,7 +319,7 @@ features:
     applies: [server, web, ipad, macos]
     status: partial
     tickets:
-      ipad: CORE-4385
+      ipad: CORE-5254
       macos: CORE-4414
     release:
       web: "1.0"
@@ -341,8 +341,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4330
-      iphone: CORE-4360
-      ipad: CORE-4377
+      iphone: CORE-5217
+      ipad: CORE-5218
       androidmobile: CORE-4399
       macos: CORE-4759
       windows: CORE-4759
@@ -359,8 +359,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4330
-      iphone: CORE-4360
-      ipad: CORE-4377
+      iphone: CORE-5217
+      ipad: CORE-5218
       androidmobile: CORE-4399
       macos: CORE-4759
       windows: CORE-4759
@@ -378,8 +378,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4330
-      iphone: CORE-4360
-      ipad: CORE-4377
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4399
       macos: CORE-4759
       windows: CORE-4759
@@ -396,8 +396,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4330
-      iphone: CORE-4360
-      ipad: CORE-4377
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -414,8 +414,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4330
-      iphone: CORE-4360
-      ipad: CORE-4377
+      iphone: CORE-5217
+      ipad: CORE-5218
       androidmobile: CORE-4399
       macos: CORE-4759
       windows: CORE-4759
@@ -433,8 +433,8 @@ features:
     tickets:
       tvos: CORE-4330
       androidtv: CORE-4345
-      iphone: CORE-4360
-      ipad: CORE-4377
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -450,8 +450,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4330
-      iphone: CORE-4360
-      ipad: CORE-4377
+      iphone: CORE-5254
+      ipad: CORE-5218
       androidmobile: CORE-4399
       macos: CORE-4759
       windows: CORE-4759
@@ -469,8 +469,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4330
-      iphone: CORE-4360
-      ipad: CORE-4377
+      iphone: CORE-5254
+      ipad: CORE-5218
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -487,8 +487,8 @@ features:
     tickets:
       tvos: CORE-4334
       androidtv: CORE-4350
-      iphone: CORE-4364
-      ipad: CORE-4383
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4411
       windows: CORE-4759
     release:
@@ -508,8 +508,8 @@ features:
     tickets:
       tvos: CORE-4335
       androidtv: CORE-4351
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -526,8 +526,8 @@ features:
     tickets:
       tvos: CORE-4335
       androidtv: CORE-4351
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5253
+      ipad: CORE-5253
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -544,8 +544,8 @@ features:
     tickets:
       tvos: CORE-4335
       androidtv: CORE-4351
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5253
+      ipad: CORE-5253
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -562,8 +562,8 @@ features:
     tickets:
       tvos: CORE-4335
       androidtv: CORE-4351
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5253
+      ipad: CORE-5253
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -628,8 +628,8 @@ features:
     status: shipped
     tickets:
       tvos: CORE-4335
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4400
       macos: CORE-4759
       windows: CORE-4759
@@ -647,8 +647,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4335
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       androidmobile: CORE-4400
       macos: CORE-4759
       windows: CORE-4759
@@ -665,8 +665,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4335
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -682,8 +682,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4335
-      ipad: CORE-4388
-      iphone: CORE-4759
+      ipad: CORE-5253
+      iphone: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -700,8 +700,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4335
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       androidmobile: CORE-4400
       macos: CORE-4759
       windows: CORE-4759
@@ -719,8 +719,8 @@ features:
     tickets:
       tvos: CORE-4335
       androidtv: CORE-4351
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4400
       macos: CORE-4759
       windows: CORE-4759
@@ -737,8 +737,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4335
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4400
       macos: CORE-4759
       windows: CORE-4759
@@ -756,8 +756,8 @@ features:
     tickets:
       tvos: CORE-4335
       androidtv: CORE-4351
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -774,8 +774,8 @@ features:
     tickets:
       tvos: CORE-4335
       androidtv: CORE-4351
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5253
+      ipad: CORE-5253
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -790,8 +790,8 @@ features:
     applies: [iphone, ipad, web, androidmobile, macos, windows]
     status: planned
     tickets:
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       web: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -808,8 +808,8 @@ features:
     applies: [iphone, ipad, androidmobile, web, tvos, androidtv, macos, windows]
     status: planned
     tickets:
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
@@ -825,8 +825,8 @@ features:
     applies: [iphone, ipad, web, tvos, macos]
     status: planned
     tickets:
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       web: CORE-4759
       tvos: CORE-4759
       macos: CORE-4759
@@ -850,8 +850,8 @@ features:
       androidtv: "Android Cast sender per ADR-0089. Delivery requires trusted reachability."
     tickets:
       web: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4759
       windows: CORE-4759
 
@@ -862,8 +862,8 @@ features:
     applies: [iphone, ipad, server, web, tvos, androidtv, androidmobile, macos, windows]
     status: planned
     tickets:
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
@@ -881,8 +881,8 @@ features:
     status: planned
     tickets:
       tvos: CORE-4335
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       web: CORE-4759
       androidtv: CORE-4759
       androidmobile: CORE-4759
@@ -901,8 +901,8 @@ features:
       tvos: CORE-4339
       androidtv: CORE-4354
       web: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -918,7 +918,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4759
     release:
@@ -939,7 +939,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4759
     release:
@@ -960,7 +960,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4759
     release:
@@ -981,7 +981,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4759
     release:
@@ -1001,7 +1001,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4759
     graphql: [previewManagedMediaMove, moveManagedMedia, createManagedFolder, deleteManagedPath, importManagedFile, moveManagedPath, organizeApply, organizePreview, renameManagedPath, restoreManagedPath]
@@ -1023,7 +1023,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4759
     release:
@@ -1044,7 +1044,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4759
     release:
@@ -1065,7 +1065,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4759
     release:
@@ -1089,7 +1089,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4379
+      ipad: CORE-5251
       macos: CORE-4407
       windows: CORE-4427
     release:
@@ -1110,7 +1110,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4379
+      ipad: CORE-5251
       macos: CORE-4407
       windows: CORE-4427
     release:
@@ -1138,7 +1138,7 @@ features:
       iphone: "Manager operation. Viewer controls do not grant administrative access."
       androidmobile: "Manager operation. Viewer controls do not grant administrative access."
     tickets:
-      ipad: CORE-4759
+      ipad: CORE-5251
       macos: CORE-4759
       windows: CORE-4759
 
@@ -1157,7 +1157,7 @@ features:
       iphone: "Manager operation. Viewer controls do not grant administrative access."
       androidmobile: "Manager operation. Viewer controls do not grant administrative access."
     tickets:
-      ipad: CORE-4759
+      ipad: CORE-5251
       macos: CORE-4759
       windows: CORE-4759
 
@@ -1169,7 +1169,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4379
+      ipad: CORE-5251
       macos: CORE-4407
       windows: CORE-4427
     release:
@@ -1190,7 +1190,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4379
+      ipad: CORE-5251
       macos: CORE-4407
       windows: CORE-4427
     release:
@@ -1210,7 +1210,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4379
+      ipad: CORE-5251
       macos: CORE-4407
       windows: CORE-4427
     release:
@@ -1231,7 +1231,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4379
+      ipad: CORE-5251
       macos: CORE-4407
       windows: CORE-4427
     release:
@@ -1252,7 +1252,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4379
+      ipad: CORE-5251
       macos: CORE-4407
       windows: CORE-4427
     release:
@@ -1273,7 +1273,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4379
+      ipad: CORE-5251
       macos: CORE-4407
       windows: CORE-4427
     release:
@@ -1294,7 +1294,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: planned
     tickets:
-      ipad: CORE-4379
+      ipad: CORE-5251
       macos: CORE-4407
       windows: CORE-4427
     release:
@@ -1332,8 +1332,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4337
-      iphone: CORE-4368
-      ipad: CORE-4391
+      iphone: CORE-5251
+      ipad: CORE-5251
       androidmobile: CORE-4401
       macos: CORE-4759
       windows: CORE-4759
@@ -1386,7 +1386,7 @@ features:
     applies: [server, web, ipad, macos]
     status: shipped
     tickets:
-      ipad: CORE-4382
+      ipad: CORE-5251
       macos: CORE-4410
     release:
       web: "1.0"
@@ -1406,7 +1406,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4386
+      ipad: CORE-5251
       macos: CORE-4415
       windows: CORE-4759
     release:
@@ -1427,7 +1427,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4386
+      ipad: CORE-5251
       macos: CORE-4415
       windows: CORE-4759
     release:
@@ -1450,8 +1450,8 @@ features:
     tickets:
       tvos: CORE-4328
       androidtv: CORE-4343
-      iphone: CORE-4358
-      ipad: CORE-4374
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4397
       macos: CORE-4759
       windows: CORE-4759
@@ -1467,7 +1467,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: planned
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4759
     release:
@@ -1490,8 +1490,8 @@ features:
     tickets:
       tvos: CORE-4340
       androidtv: CORE-4355
-      iphone: CORE-4371
-      ipad: CORE-4394
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4420
       windows: CORE-4759
     release:
@@ -1509,8 +1509,8 @@ features:
     tickets:
       tvos: CORE-4340
       androidtv: CORE-4355
-      iphone: CORE-4371
-      ipad: CORE-4394
+      iphone: CORE-5251
+      ipad: CORE-5251
       macos: CORE-4420
       windows: CORE-4759
     release:
@@ -1528,8 +1528,8 @@ features:
     tickets:
       tvos: CORE-4340
       androidtv: CORE-4355
-      iphone: CORE-4371
-      ipad: CORE-4394
+      iphone: CORE-5251
+      ipad: CORE-5251
       macos: CORE-4420
       windows: CORE-4759
     release:
@@ -1550,8 +1550,8 @@ features:
     tickets:
       tvos: CORE-4340
       androidtv: CORE-4355
-      iphone: CORE-4371
-      ipad: CORE-4394
+      iphone: CORE-5251
+      ipad: CORE-5251
       macos: CORE-4420
       windows: CORE-4759
     release:
@@ -1570,8 +1570,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4336
-      iphone: CORE-4367
-      ipad: CORE-4389
+      iphone: CORE-5201
+      ipad: CORE-5202
       androidmobile: CORE-3374
       macos: CORE-4759
       windows: CORE-4759
@@ -1589,8 +1589,8 @@ features:
     tickets:
       tvos: CORE-4336
       androidtv: CORE-4352
-      iphone: CORE-4367
-      ipad: CORE-4389
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -1607,8 +1607,8 @@ features:
     tickets:
       tvos: CORE-4336
       androidtv: CORE-4352
-      iphone: CORE-4367
-      ipad: CORE-4389
+      iphone: CORE-5253
+      ipad: CORE-5253
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -1627,8 +1627,8 @@ features:
     tickets:
       tvos: CORE-4332
       androidtv: CORE-4347
-      iphone: CORE-4362
-      ipad: CORE-4380
+      iphone: CORE-5226
+      ipad: CORE-5226
       macos: CORE-4408
       windows: CORE-4428
     release:
@@ -1645,7 +1645,7 @@ features:
     status: partial
     tickets:
       web: CORE-2014
-      ipad: CORE-4379
+      ipad: CORE-5251
       macos: CORE-4407
       windows: CORE-4427
     release:
@@ -1665,7 +1665,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4430
     graphql: [mediaManagerFolderTree, mediaManagerItems, folderMetadata, setFolderMetadata, addPathPickerRoot, browseServerFolders, pathPicker]
@@ -1687,7 +1687,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4430
     release:
@@ -1707,7 +1707,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4430
     graphql: [smartCollections, createSmartCollection, updateSmartCollection, deleteSmartCollection, restoreSmartCollection, addCollectionMedia, collections, createCollection, deleteCollection, removeCollectionMedia, reorderCollectionMedia, restoreCollection, updateCollection]
@@ -1728,7 +1728,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4430
     release:
@@ -1749,7 +1749,7 @@ features:
     status: partial
     tickets:
       web: CORE-4321
-      ipad: CORE-4384
+      ipad: CORE-5252
       macos: CORE-4413
       windows: CORE-4430
     unsupported:
@@ -1766,7 +1766,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4376
+      ipad: CORE-5252
       macos: CORE-4405
       windows: CORE-4425
     release:
@@ -1787,7 +1787,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4386
+      ipad: CORE-5251
       macos: CORE-4415
       windows: CORE-4431
     release:
@@ -1807,7 +1807,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4375
+      ipad: CORE-5251
       macos: CORE-4404
       windows: CORE-4424
     release:
@@ -1830,8 +1830,8 @@ features:
     tickets:
       tvos: CORE-4329
       androidtv: CORE-4344
-      iphone: CORE-4359
-      ipad: CORE-4375
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-2124
       windows: CORE-4424
     release:
@@ -1850,8 +1850,8 @@ features:
     tickets:
       tvos: CORE-4329
       androidtv: CORE-4344
-      iphone: CORE-4359
-      ipad: CORE-4375
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4404
       windows: CORE-4424
     release:
@@ -1900,7 +1900,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4375
+      ipad: CORE-5251
       macos: CORE-4404
       windows: CORE-4424
     release:
@@ -1921,7 +1921,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4375
+      ipad: CORE-5251
       macos: CORE-4404
       windows: CORE-4424
     release:
@@ -1942,7 +1942,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4375
+      ipad: CORE-5251
       macos: CORE-4404
       windows: CORE-4424
     release:
@@ -1964,8 +1964,8 @@ features:
     tickets:
       tvos: CORE-4327
       androidtv: CORE-4342
-      iphone: CORE-4357
-      ipad: CORE-4373
+      iphone: CORE-5217
+      ipad: CORE-5218
       macos: CORE-4403
       windows: CORE-4423
     release:
@@ -1983,8 +1983,8 @@ features:
     tickets:
       tvos: CORE-4341
       androidtv: CORE-4356
-      iphone: CORE-4372
-      ipad: CORE-4395
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4421
       windows: CORE-4436
     release:
@@ -2002,8 +2002,8 @@ features:
     tickets:
       tvos: CORE-4333
       androidtv: CORE-4349
-      iphone: CORE-4363
-      ipad: CORE-4381
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4409
       windows: CORE-4429
     release:
@@ -2024,8 +2024,8 @@ features:
       web: CORE-4325
       tvos: CORE-4341
       androidtv: CORE-4356
-      iphone: CORE-4372
-      ipad: CORE-4395
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4421
       windows: CORE-4436
     release:
@@ -2044,8 +2044,8 @@ features:
       web: CORE-4325
       tvos: CORE-4341
       androidtv: CORE-4356
-      iphone: CORE-4372
-      ipad: CORE-4395
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4421
       windows: CORE-4436
     release:
@@ -2062,8 +2062,8 @@ features:
       web: CORE-4325
       tvos: CORE-4341
       androidtv: CORE-4356
-      iphone: CORE-4372
-      ipad: CORE-4395
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4421
       windows: CORE-4436
     release:
@@ -2083,8 +2083,8 @@ features:
       web: CORE-4325
       tvos: CORE-4341
       androidtv: CORE-4356
-      iphone: CORE-4372
-      ipad: CORE-4395
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4421
       windows: CORE-4436
     release:
@@ -2103,8 +2103,8 @@ features:
       web: CORE-4325
       tvos: CORE-4341
       androidtv: CORE-4356
-      iphone: CORE-4372
-      ipad: CORE-4395
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4421
       windows: CORE-4436
     release:
@@ -2122,8 +2122,8 @@ features:
     tickets:
       tvos: CORE-4341
       androidtv: CORE-4356
-      iphone: CORE-4372
-      ipad: CORE-4395
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4421
       windows: CORE-4436
     release:
@@ -2142,8 +2142,8 @@ features:
       web: CORE-4325
       tvos: CORE-4341
       androidtv: CORE-4356
-      iphone: CORE-4372
-      ipad: CORE-4395
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4421
       windows: CORE-4436
     release:
@@ -2163,8 +2163,8 @@ features:
       web: CORE-4323
       tvos: CORE-3287
       androidtv: CORE-4352
-      iphone: CORE-4367
-      ipad: CORE-4389
+      iphone: CORE-5253
+      ipad: CORE-5253
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -2183,8 +2183,8 @@ features:
     tickets:
       tvos: CORE-4335
       androidtv: CORE-4351
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5253
+      ipad: CORE-5253
       windows: CORE-4432
       macos: CORE-4759
     release:
@@ -2200,8 +2200,8 @@ features:
     tickets:
       tvos: CORE-4335
       androidtv: CORE-4351
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5253
+      ipad: CORE-5253
       macos: CORE-4417
       windows: CORE-4432
     release:
@@ -2222,8 +2222,8 @@ features:
       web: CORE-4318
       tvos: CORE-4328
       androidtv: CORE-4343
-      iphone: CORE-4358
-      ipad: CORE-4374
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4759
       windows: CORE-4759
   - id: watch-party-privacy
@@ -2235,8 +2235,8 @@ features:
     tickets:
       tvos: CORE-4335
       androidtv: CORE-4351
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       androidmobile: CORE-4400
       macos: CORE-4759
       windows: CORE-4759
@@ -2253,7 +2253,7 @@ features:
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
-      ipad: CORE-4389
+      ipad: CORE-5253
       macos: CORE-4418
       windows: CORE-4433
     release:
@@ -2308,7 +2308,7 @@ features:
     status: partial
     tickets:
       web: CORE-4326
-      ipad: CORE-4396
+      ipad: CORE-5254
       macos: CORE-4422
       windows: CORE-4437
     unsupported:
@@ -2358,7 +2358,7 @@ features:
     status: planned
     tickets:
       web: CORE-4319
-      ipad: CORE-4376
+      ipad: CORE-5252
       macos: CORE-4405
       windows: CORE-4425
     unsupported:
@@ -2375,7 +2375,7 @@ features:
     status: partial
     tickets:
       web: CORE-4319
-      ipad: CORE-4376
+      ipad: CORE-5252
       macos: CORE-4405
       windows: CORE-4425
     unsupported:
@@ -2514,8 +2514,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4331
-      iphone: CORE-4361
-      ipad: CORE-4378
+      iphone: CORE-5217
+      ipad: CORE-5218
       macos: CORE-4406
     release:
       tvos: "1.0"
@@ -2535,8 +2535,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4335
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4417
     release:
       tvos: "1.0"
@@ -2555,8 +2555,8 @@ features:
     applies: [iphone, ipad, macos]
     status: planned
     tickets:
-      iphone: CORE-4366
-      ipad: CORE-4388
+      iphone: CORE-5217
+      ipad: CORE-5217
       macos: CORE-4417
     release:
       ipad: "1.0"
@@ -2574,7 +2574,7 @@ features:
     applies: [ipad]
     status: partial
     tickets:
-      ipad: CORE-4390
+      ipad: CORE-5251
     release:
       ipad: "1.0"
     unsupported:
@@ -2613,8 +2613,8 @@ features:
     status: partial
     tickets:
       tvos: CORE-4338
-      iphone: CORE-4369
-      ipad: CORE-4392
+      iphone: CORE-5254
+      ipad: CORE-5254
       macos: CORE-4419
     release:
       tvos: "1.0"
@@ -2705,8 +2705,8 @@ features:
     applies: [androidtv, iphone, ipad, androidmobile]
     status: partial
     tickets:
-      iphone: CORE-4357
-      ipad: CORE-4373
+      iphone: CORE-5217
+      ipad: CORE-5218
     release:
       ipad: "1.0"
       androidmobile: "1.0"
@@ -2723,8 +2723,8 @@ features:
     applies: [androidtv, iphone, ipad, androidmobile]
     status: partial
     tickets:
-      iphone: CORE-4357
-      ipad: CORE-4373
+      iphone: CORE-5217
+      ipad: CORE-5218
     release:
       ipad: "1.0"
       androidmobile: "1.0"
@@ -2741,8 +2741,8 @@ features:
     applies: [androidtv, iphone, ipad, androidmobile]
     status: partial
     tickets:
-      iphone: CORE-4357
-      ipad: CORE-4373
+      iphone: CORE-5217
+      ipad: CORE-5217
     release:
       ipad: "1.0"
       androidmobile: "1.0"
@@ -2759,8 +2759,8 @@ features:
     applies: [iphone, ipad]
     status: partial
     tickets:
-      iphone: CORE-4357
-      ipad: CORE-4373
+      iphone: CORE-5217
+      ipad: CORE-5218
     release:
       ipad: "1.0"
     unsupported:
@@ -3216,8 +3216,8 @@ features:
       macos: CORE-4412
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
     release:
       macos: "1.0"
@@ -3316,7 +3316,7 @@ features:
     applies: [iphone]
     status: partial
     tickets:
-      iphone: CORE-4368
+      iphone: CORE-5251
     unsupported:
       web: "UI test specific to its registered platform. Check the underlying behavior separately. (owner 2026-12-18)"
       tvos: "UI test specific to its registered platform. Check the underlying behavior separately."
@@ -3471,7 +3471,7 @@ features:
     applies: [iphone]
     status: partial
     tickets:
-      iphone: CORE-4370
+      iphone: CORE-5217
     unsupported:
       web: "UI test specific to its registered platform. Check the underlying behavior separately. (owner 2026-12-18)"
       tvos: "UI test specific to its registered platform. Check the underlying behavior separately."
@@ -3626,7 +3626,7 @@ features:
     applies: [iphone]
     status: partial
     tickets:
-      iphone: CORE-4359
+      iphone: CORE-5217
     unsupported:
       web: "UI test specific to its registered platform. Check the underlying behavior separately. (owner 2026-12-18)"
       tvos: "UI test specific to its registered platform. Check the underlying behavior separately."
@@ -3661,7 +3661,7 @@ features:
     applies: [iphone]
     status: partial
     tickets:
-      iphone: CORE-4370
+      iphone: CORE-5217
     unsupported:
       web: "UI test specific to its registered platform. Check the underlying behavior separately. (owner 2026-12-18)"
       tvos: "UI test specific to its registered platform. Check the underlying behavior separately."
@@ -3678,7 +3678,7 @@ features:
     applies: [iphone]
     status: partial
     tickets:
-      iphone: CORE-4366
+      iphone: CORE-5217
     unsupported:
       web: "UI test specific to its registered platform. Check the underlying behavior separately. (owner 2026-12-18)"
       tvos: "UI test specific to its registered platform. Check the underlying behavior separately."
@@ -3695,7 +3695,7 @@ features:
     applies: [iphone]
     status: partial
     tickets:
-      iphone: CORE-4360
+      iphone: CORE-5217
     unsupported:
       web: "UI test specific to its registered platform. Check the underlying behavior separately. (owner 2026-12-18)"
       tvos: "UI test specific to its registered platform. Check the underlying behavior separately."
@@ -3768,8 +3768,8 @@ features:
       macos: CORE-4412
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
     release:
       macos: "1.0"
@@ -3854,10 +3854,10 @@ features:
     tickets:
       web: CORE-2992
       tvos: CORE-2992
-      ipad: CORE-4387
+      ipad: CORE-4926
       macos: CORE-4416
       androidtv: CORE-4759
-      iphone: CORE-4759
+      iphone: CORE-4926
       windows: CORE-4759
     release:
       web: "1.0"
@@ -3873,12 +3873,12 @@ features:
     status: planned
     tickets:
       web: CORE-3011
-      ipad: CORE-3015
+      ipad: CORE-5253
       androidmobile: CORE-3018
       macos: CORE-3015
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
+      iphone: CORE-5253
       windows: CORE-4759
     release:
       web: "1.0"
@@ -3892,10 +3892,10 @@ features:
     applies: [web, ipad, androidmobile, tvos, iphone, macos, windows]
     status: planned
     tickets:
-      ipad: CORE-2564
+      ipad: CORE-5253
       androidmobile: CORE-2561
       tvos: CORE-4759
-      iphone: CORE-4759
+      iphone: CORE-5253
       macos: CORE-4759
       windows: CORE-4759
     release:
@@ -3930,8 +3930,8 @@ features:
       web: CORE-3778
       tvos: CORE-3781
       androidtv: CORE-3783
-      iphone: CORE-3780
-      ipad: CORE-3780
+      iphone: CORE-5217
+      ipad: CORE-5217
       androidmobile: CORE-3782
       macos: CORE-3779
       windows: CORE-3784
@@ -3953,7 +3953,7 @@ features:
       androidmobile: CORE-2967
       macos: CORE-4418
       androidtv: CORE-4759
-      iphone: CORE-4759
+      iphone: CORE-5253
       windows: CORE-4759
     release:
       web: "1.0"
@@ -3978,7 +3978,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -3996,7 +3996,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4014,7 +4014,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4032,7 +4032,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4050,7 +4050,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4068,7 +4068,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4086,7 +4086,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4103,7 +4103,7 @@ features:
       iphone: "Operator control on authorized Managers only."
       androidmobile: "Operator control on authorized Managers only."
     tickets:
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4121,7 +4121,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4139,7 +4139,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4157,7 +4157,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4175,7 +4175,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4193,7 +4193,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4211,7 +4211,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4228,7 +4228,7 @@ features:
       iphone: "Operator control on authorized Managers only."
       androidmobile: "Operator control on authorized Managers only."
     tickets:
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4246,7 +4246,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4263,7 +4263,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4281,7 +4281,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4299,7 +4299,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4317,7 +4317,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4335,7 +4335,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4353,7 +4353,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4371,7 +4371,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4389,7 +4389,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4407,7 +4407,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4425,7 +4425,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4443,7 +4443,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4461,7 +4461,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4479,7 +4479,7 @@ features:
       androidmobile: "Operator control on authorized Managers only."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5252
       macos: CORE-4759
       windows: CORE-4759
 
@@ -4605,8 +4605,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5217
+      ipad: CORE-5217
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4621,8 +4621,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4637,8 +4637,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4653,8 +4653,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4669,8 +4669,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4685,8 +4685,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4701,8 +4701,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4717,8 +4717,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4733,8 +4733,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-3925
+      ipad: CORE-3925
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4749,8 +4749,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4765,8 +4765,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4781,8 +4781,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-4926
+      ipad: CORE-4926
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4800,8 +4800,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4817,8 +4817,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4834,8 +4834,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4851,8 +4851,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4868,8 +4868,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4885,8 +4885,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4902,8 +4902,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4919,8 +4919,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4936,8 +4936,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4953,8 +4953,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4970,8 +4970,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -4987,8 +4987,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5004,8 +5004,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5021,8 +5021,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5037,8 +5037,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5053,8 +5053,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5070,8 +5070,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5087,8 +5087,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5104,8 +5104,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5121,8 +5121,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5138,8 +5138,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5155,8 +5155,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5171,8 +5171,8 @@ features:
     tickets:
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5217
+      ipad: CORE-5217
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5243,8 +5243,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5260,8 +5260,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5368,8 +5368,8 @@ features:
       macos: "Apple mobile integration, where exposed by the OS (ADR-0023). No attribution from a shared kit test. (owner 2026-12-18)"
       windows: "Apple mobile integration, where exposed by the OS (ADR-0023). No attribution from a shared kit test. (owner 2026-12-18)"
     tickets:
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5217
+      ipad: CORE-5217
 
   - id: live-activities
     area: apple-mobile
@@ -5385,8 +5385,8 @@ features:
       macos: "Apple mobile integration, where exposed by the OS (ADR-0023). No attribution from a shared kit test. (owner 2026-12-18)"
       windows: "Apple mobile integration, where exposed by the OS (ADR-0023). No attribution from a shared kit test. (owner 2026-12-18)"
     tickets:
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5217
+      ipad: CORE-5217
 
   - id: shareplay
     area: apple-mobile
@@ -5402,8 +5402,8 @@ features:
       macos: "Apple mobile integration, where exposed by the OS (ADR-0023). No attribution from a shared kit test. (owner 2026-12-18)"
       windows: "Apple mobile integration, where exposed by the OS (ADR-0023). No attribution from a shared kit test. (owner 2026-12-18)"
     tickets:
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
 
   - id: widgets
     area: apple-mobile
@@ -5419,8 +5419,8 @@ features:
       macos: "Apple mobile integration, where exposed by the OS (ADR-0023). No attribution from a shared kit test. (owner 2026-12-18)"
       windows: "Apple mobile integration, where exposed by the OS (ADR-0023). No attribution from a shared kit test. (owner 2026-12-18)"
     tickets:
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5254
+      ipad: CORE-5254
 
 
   # Specialized (CORE-4759)
@@ -5435,8 +5435,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5469,8 +5469,8 @@ features:
       androidtv: "Controller for an ambient display."
     tickets:
       web: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5486,8 +5486,8 @@ features:
     tickets:
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5503,8 +5503,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5522,8 +5522,8 @@ features:
       windows: "Distribution-safe information only. Android TV directs users to their phone. No Core entitlement logic. (owner 2026-12-18)"
     tickets:
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-3440
+      ipad: CORE-3440
       androidmobile: CORE-4759
 
   - id: now-playing
@@ -5539,8 +5539,8 @@ features:
       macos: "Mobile playback and automotive audio templates. (owner 2026-12-18)"
       windows: "Mobile playback and automotive audio templates. (owner 2026-12-18)"
     tickets:
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
 
   - id: party-stage
     area: specialized
@@ -5553,8 +5553,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5569,8 +5569,8 @@ features:
       tvos: "Persistent web playback is independent of a mini-player screenshot."
       androidtv: "Persistent web playback is independent of a mini-player screenshot."
     tickets:
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5588,8 +5588,8 @@ features:
       macos: "Manual import independent of automatic camera backup. (owner 2026-12-18)"
       windows: "Manual import independent of automatic camera backup. (owner 2026-12-18)"
     tickets:
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
 
   - id: plugin-karaoke
@@ -5602,8 +5602,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5619,8 +5619,8 @@ features:
     tickets:
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5635,8 +5635,8 @@ features:
       web: CORE-4759
       tvos: CORE-4759
       androidtv: CORE-4759
-      iphone: CORE-4759
-      ipad: CORE-4759
+      iphone: CORE-5253
+      ipad: CORE-5253
       androidmobile: CORE-4759
       macos: CORE-4759
       windows: CORE-4759
@@ -5654,9 +5654,137 @@ features:
       androidmobile: "Worker status only on Linux (shell.rs:1377,1502)."
     tickets:
       web: CORE-4759
-      ipad: CORE-4759
+      ipad: CORE-5253
       macos: CORE-4759
       windows: CORE-4759
+  - id: ios-update-guidance
+    area: apple-mobile
+    summary: Show when this version is out of date and open Apple’s update instructions.
+    adr: ["0063"]
+    applies: [iphone, ipad]
+    status: planned
+    unsupported:
+      web: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      tvos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidtv: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidmobile: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      macos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      windows: Specific to iPhone and iPad viewers (owner 2026-12-28).
+    tickets:
+      iphone: CORE-5226
+      ipad: CORE-5226
+  - id: ios-build-status
+    area: apple-mobile
+    summary: Report the iOS build to the server and clear the outdated decision after an upgrade.
+    adr: ["0063"]
+    applies: [server, iphone, ipad]
+    status: planned
+    unsupported:
+      web: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      tvos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidtv: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidmobile: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      macos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      windows: Specific to iPhone and iPad viewers (owner 2026-12-28).
+    tickets:
+      iphone: CORE-5226
+      ipad: CORE-5226
+  - id: ios-server-verification
+    area: apple-mobile
+    summary: Import a server fingerprint and verify it against the enrollment origin.
+    adr: ["0012"]
+    applies: [iphone, ipad]
+    status: planned
+    unsupported:
+      web: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      tvos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidtv: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidmobile: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      macos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      windows: Specific to iPhone and iPad viewers (owner 2026-12-28).
+    tickets:
+      iphone: CORE-5217
+      ipad: CORE-5217
+  - id: ios-https-downloads
+    area: apple-mobile
+    summary: Download an offline pack over the enrolled HTTPS connection.
+    adr: ["0094"]
+    applies: [iphone, ipad]
+    status: planned
+    unsupported:
+      web: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      tvos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidtv: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidmobile: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      macos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      windows: Specific to iPhone and iPad viewers (owner 2026-12-28).
+    tickets:
+      iphone: CORE-5217
+      ipad: CORE-5217
+  - id: ios-offline-video
+    area: apple-mobile
+    summary: Play, pause, seek and resume a saved movie without contacting the server.
+    adr: ["0094"]
+    applies: [iphone, ipad]
+    status: planned
+    unsupported:
+      web: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      tvos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidtv: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidmobile: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      macos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      windows: Specific to iPhone and iPad viewers (owner 2026-12-28).
+    tickets:
+      iphone: CORE-5217
+      ipad: CORE-5217
+  - id: ios-download-recovery
+    area: apple-mobile
+    summary: Offer Retry and Remove directly on a failed download.
+    adr: ["0094"]
+    applies: [iphone, ipad]
+    status: planned
+    unsupported:
+      web: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      tvos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidtv: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidmobile: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      macos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      windows: Specific to iPhone and iPad viewers (owner 2026-12-28).
+    tickets:
+      iphone: CORE-5217
+      ipad: CORE-5217
+  - id: ios-download-management
+    area: apple-mobile
+    summary: Remove saved downloads for the current profile without affecting other profiles.
+    adr: ["0094"]
+    applies: [iphone, ipad]
+    status: planned
+    unsupported:
+      web: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      tvos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidtv: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidmobile: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      macos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      windows: Specific to iPhone and iPad viewers (owner 2026-12-28).
+    tickets:
+      iphone: CORE-5217
+      ipad: CORE-5217
+  - id: ios-offline-resume
+    area: apple-mobile
+    summary: Start a downloaded item at its saved local position without a playback request.
+    adr: ["0094"]
+    applies: [iphone, ipad]
+    status: planned
+    unsupported:
+      web: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      tvos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidtv: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      androidmobile: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      macos: Specific to iPhone and iPad viewers (owner 2026-12-28).
+      windows: Specific to iPhone and iPad viewers (owner 2026-12-28).
+    tickets:
+      iphone: CORE-5217
+      ipad: CORE-5217
 
 # Evidence — GATE-UICATALOG-FEATURE-REGISTRY-ANDROIDTV-1 (2026-08-21)
 # Command: python3 -c "import yaml,sys; d=yaml.safe_load(open('testing/features.yaml')); ids=[f['id'] for f in d['features']]; assert 'ambient-display' in ids and 'burn-in-mitigation' in ids"

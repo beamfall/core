@@ -489,6 +489,7 @@ func TestHandshakeRebindRequiresADistributionEntitledBuild(t *testing.T) {
 }
 
 // feature:server-authoritative-compat@server
+// feature:ios-build-status@server
 func TestIOSViewerUpdateClearsAtUpgradeHandshake(t *testing.T) {
 	build := func(sequence int) nativeBuild {
 		b := shippedViewerBuild(sequence)
