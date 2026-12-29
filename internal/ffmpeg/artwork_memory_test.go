@@ -2,6 +2,7 @@ package ffmpeg
 
 import (
 	"bytes"
+	"encoding/base64"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -88,27 +89,24 @@ func TestScaleArtworkAcceptsLiteralImageNames(t *testing.T) {
 }
 
 func TestAnimatedPNGArtworkAcceptsLiteralName(t *testing.T) {
-	ffmpegPath, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg unavailable")
+	for _, tool := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s unavailable", tool)
+		}
 	}
-	if _, err := exec.LookPath("ffprobe"); err != nil {
-		t.Skip("ffprobe unavailable")
+	const width, height = 32, 24
+	// A two-frame APNG with a solid red first frame and a solid blue second frame.
+	const fixture = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAACXBIWXMAAAAAAAAAAQCEeRdz" +
+		"AAAACGFjVEwAAAACAAAAAYSKo+YAAAAaZmNUTAAAAAAAAAAgAAAAGAAAAAAAAAAAAAEAAQAA" +
+		"lVyhXQAAACRJREFUeJxj/M9AW8BCY/NHLRi1YNSCUQtGLRi1YNSCUQuoBADC/wFdbstkGwAA" +
+		"ABpmY1RMAAAAAQAAACAAAAAYAAAAAAAAAAAAAQABAAAOL0uJAAAAKmZkQVQAAAACeJxjZGD4" +
+		"z0BLwEJT00ctGLVg1IJRC0YtGLVg1IJRC6gGAMEBAV22azyiAAAAAElFTkSuQmCC"
+	input, err := base64.StdEncoding.DecodeString(fixture)
+	if err != nil {
+		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "Animation %02d.png")
-	const width, height = 32, 24
-	frameSize := width * height
-	frames := bytes.Repeat([]byte{255, 0, 0}, frameSize)
-	frames = append(frames, bytes.Repeat([]byte{0, 0, 255}, frameSize)...)
-	cmd := exec.CommandContext(t.Context(), ffmpegPath, "-v", "error",
-		"-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", "32x24", "-framerate", "1",
-		"-i", "pipe:0", "-frames:v", "2", "-c:v", "apng", "-plays", "1", "-f", "apng", path)
-	cmd.Stdin = bytes.NewReader(frames)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("encode animated PNG fixture: %v: %s", err, out)
-	}
-	input, err := os.ReadFile(path)
-	if err != nil {
+	if err := os.WriteFile(path, input, 0600); err != nil {
 		t.Fatal(err)
 	}
 	runner := New()
