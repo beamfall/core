@@ -1539,6 +1539,29 @@ EOF
 
   make_diff_fake_go "$fake_go" "$real_go"
 
+  # On a 12-core Mac, six promoted shards would compete for four build slots.
+  local budget="$case_dir/.config/build-budget/bin" platform jobs expected
+  mkdir -p "$budget"
+  ln -s "$fake_go/go" "$budget/go"
+  printf '#!/bin/sh\necho "$TEST_PLATFORM"\n' >"$budget/uname"
+  printf '#!/bin/sh\necho 12\n' >"$budget/getconf"
+  chmod +x "$budget/uname" "$budget/getconf"
+  while read -r platform expected jobs; do
+    if (cd "$repo" && PATH="$budget:$PATH" TEST_PLATFORM="$platform" GO_STUB_CC=sh \
+      GATE_DIFF_BASE="$base_sha" GATE_DIFF_HEAD=HEAD EXPLAIN=1 RACE_SHORT_PROMOTED_JOBS="$jobs" \
+      bash script/race-test.sh short >"$case_dir/jobs.out") &&
+      grep -Fq "per package, $expected at a time;" "$case_dir/jobs.out"; then
+      ((PASS++)) || true
+    else
+      echo "FAIL $name $platform promoted jobs: expected $expected with override '$jobs'" >&2
+      ((FAIL++)) || true
+    fi
+  done <<'CASES'
+Darwin 2
+Darwin 3 3
+Linux 6
+CASES
+
   # base mode skips promoted graph
   local ev_base="$case_dir/ev-base" args_base="$case_dir/args-base.txt" status=0
   mkdir -p "$ev_base"

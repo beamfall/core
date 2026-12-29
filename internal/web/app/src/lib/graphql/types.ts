@@ -2025,6 +2025,7 @@ export interface ConsoleConfigInfo {
    * an admin (CORE-2067). Default on; optional so older fixtures compile.
    */
   lanViewerAutoJoin?: boolean;
+  lanViewerSetupUntil?: string;
   plugins: PluginActivationInfo[];
 }
 

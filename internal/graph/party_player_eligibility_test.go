@@ -185,9 +185,14 @@ func TestPartyStageEligibilityPerScreenAndRelockSwitchProfile(t *testing.T) {
 	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyStart(libraryIDs: ["library-local", "library-archive", %q]) { id } }`, certLib.ID), nil, "partyStart", &session)
 	// Current = media-archive (restricted); UpNext[0] = lockedMedia (visible in managed LibraryFilter, denied in PlaybackFilter); UpNext[1] = media-archive.
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-archive", participantName: "Rowan") { id } }`, nil, "partyAdd", &session)
-	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyAdd(mediaID: %q, participantName: "Casey") { id } }`, lockedMedia), nil, "partyAdd", &session)
-	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-archive", participantName: "Blake") { id } }`, nil, "partyAdd", &session)
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdvance { id } }`, nil, "partyAdvance", &session)
+	// Pin the next entry explicitly. Adds in the same millisecond can tie on join time.
+	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyAdd(mediaID: %q, participantName: "Casey") { id entries { id } } }`, lockedMedia), nil, "partyAdd", &session)
+	if len(session.Entries) != 1 {
+		t.Fatalf("expected Casey as the only waiting entry, got %+v", session.Entries)
+	}
+	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyMove(entryID: %q, position: 1) { id } }`, session.Entries[0].ID), nil, "partyMove", &session)
+	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-archive", participantName: "Blake") { id } }`, nil, "partyAdd", &session)
 
 	// Host screen (revealed) + ordinary joined screen on session-default (unrevealed) + managed screen (session-managed).
 	var hostScr, unrevScr, managedScr PartyScreenInfo
@@ -353,8 +358,8 @@ func TestPartyPlayerDisplayJoinLeadInPartyD4AndRelease(t *testing.T) {
 	var popout PartyScreenInfo
 	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyScreenRegister(sessionID: %q, name: "Host Popout", kind: "popout", carrier: "local") { id lead } }`, session.ID), nil, "partyScreenRegister", &popout)
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-archive", participantName: "Rowan") { id } }`, nil, "partyAdd", &session)
-	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-alpha", participantName: "Avery") { id } }`, nil, "partyAdd", &session)
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdvance { id } }`, nil, "partyAdvance", &session)
+	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-alpha", participantName: "Avery") { id } }`, nil, "partyAdd", &session)
 
 	// Host adds Karaoke room TV -> joins as follower, reports missing library-archive.
 	var joinRes PartyScreenJoinResult

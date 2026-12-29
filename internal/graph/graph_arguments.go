@@ -1241,6 +1241,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "eventsRetentionDays", Kind: "number", Optional: true},
 		{Name: "libraryIcon", Kind: "string", Optional: true},
 		{Name: "lanViewerAutoJoin", Kind: "boolean", Optional: true},
+		{Name: "lanViewerSetup", Kind: "boolean", Optional: true},
 		{Name: "libraryID", Kind: "string", Optional: true},
 		{Name: "observabilityEnabled", Kind: "boolean", Optional: true},
 		{Name: "remoteEnrollmentEnabled", Kind: "boolean", Optional: true},

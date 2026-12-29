@@ -501,8 +501,16 @@ func (s *Store) SetConsoleConfig(ctx context.Context, patch ConsoleConfigPatch, 
 			return ConsoleConfig{}, err
 		}
 	}
+	changesJoinPolicy := patch.LANViewerAutoJoin != nil || patch.ViewerPairingCodesDisabled != nil
+	if changesJoinPolicy {
+		s.viewerSetupMu.Lock()
+		defer s.viewerSetupMu.Unlock()
+	}
 	if err := s.setServerConfigValues(ctx, writes, now); err != nil {
 		return ConsoleConfig{}, err
+	}
+	if patch.LANViewerAutoJoin != nil || (patch.ViewerPairingCodesDisabled != nil && *patch.ViewerPairingCodesDisabled) {
+		s.viewerSetup = nil
 	}
 	cfg, err := s.ConsoleConfig(ctx)
 	if err != nil {
@@ -1280,4 +1288,55 @@ func (s *Store) SetPluginActivation(ctx context.Context, pluginID string, active
 			updated_at_ms = excluded.updated_at_ms`,
 		pluginID, boolInt(active), timeToMillis(now))
 	return err
+}
+
+// LANViewerWindow identifies one uninterrupted setup period. A fresh window
+// must never revive uncollected approvals from an earlier one.
+type LANViewerWindow struct{ until time.Time }
+
+// Check elapsed and wall time. A sleeping host can pause its monotonic
+// clock, and a clock rollback must not reopen an expired window.
+func (w *LANViewerWindow) active(now time.Time) bool {
+	return w != nil && now.Before(w.until) && now.UTC().Before(w.until.UTC()) &&
+		!now.UTC().Before(w.until.UTC().Add(-time.Hour))
+}
+
+// Sample the clock under the setup lock. A request timestamp captured before
+// setup opened could otherwise look like a rollback and invalidate it.
+func (s *Store) LANViewerWindow(clock func() time.Time) *LANViewerWindow {
+	s.viewerSetupMu.Lock()
+	defer s.viewerSetupMu.Unlock()
+	if !s.viewerSetup.active(clock()) {
+		s.viewerSetup = nil
+	}
+	return s.viewerSetup
+}
+
+func (s *Store) LANViewerSetupUntil() string {
+	if w := s.LANViewerWindow(time.Now); w != nil {
+		return w.until.UTC().Format(time.RFC3339Nano)
+	}
+	return ""
+}
+
+func (s *Store) SetLANViewerSetup(ctx context.Context, start bool, clock func() time.Time) error {
+	s.viewerSetupMu.Lock()
+	defer s.viewerSetupMu.Unlock()
+	if !start {
+		s.viewerSetup = nil
+		return nil
+	}
+	cfg, err := s.ConsoleConfig(ctx)
+	if err != nil {
+		return err
+	}
+	if cfg.LANViewerAutoJoin || cfg.ViewerPairingCodesDisabled {
+		return errors.New("local setup requires Viewer codes enabled and permanent auto-join disabled")
+	}
+	now := clock()
+	if s.viewerSetup.active(now) {
+		return nil
+	}
+	s.viewerSetup = &LANViewerWindow{until: now.Add(time.Hour)}
+	return nil
 }

@@ -25,10 +25,10 @@
       "consumerProbe": "Tests/BeamfallKitTests/WireContractConformanceTests.swift",
       "artifact": "Tests/BeamfallKitTests/Resources/wire-contract.json",
       "assertedBy": "WireContractConformanceTests.testLiveCoreContractMatchesPin",
-      "refresh": "in beamfall: `make regen-wire-goldens`, then `cp <core>/tools/wire-contract/testdata/wire-contract.json <consumer>/Tests/BeamfallKitTests/Resources/wire-contract.json`",
+      "refresh": "in beamfall: `make regen-wire-goldens`, publish a new version and update the client-core-wire registry and this obligation. Copy the published artifact into the Apple test resources and update wireVersion and WIRE_VERSION in the live checks.",
       "byteCopies": [
         {
-          "producer": "tools/wire-contract/testdata/wire-contract.json",
+          "producer": "internal/conformance/wire-contract-v3.62.0.json",
           "consumer": "Tests/BeamfallKitTests/Resources/wire-contract.json"
         }
       ]
