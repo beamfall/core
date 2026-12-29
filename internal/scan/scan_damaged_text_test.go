@@ -881,3 +881,58 @@ func TestSplitStoredGroups(t *testing.T) {
 		})
 	}
 }
+
+// partGroupSplitFixture stores parts 1 and 3 as one damaged-title Media, then
+// adds part 2, whose folder title differs, and repairs the titles of 1 and 3:
+// the next scan imports the stored group and the new part as two items of one
+// flush.
+func partGroupSplitFixture(t *testing.T) (st *store.Store, library store.Library, root string, scan func(ctx context.Context, identifier Identifier) (Result, error)) {
+	t.Helper()
+	ctx := context.Background()
+	root = t.TempDir()
+	prober := &artistProber{artists: map[string]string{}, probes: map[string]int{}}
+	for _, name := range []string{"1.mp3", "3.mp3"} {
+		writeScanFile(t, root, filepath.Join("album", name), []byte(name))
+		prober.artists[name] = "Udo J\uFFFDrgens"
+	}
+	st = storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Albums", false, "test.albums", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan = func(ctx context.Context, identifier Identifier) (Result, error) {
+		clear(prober.probes)
+		return Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.albums": numberedAlbumParser{}}, nil, identifier, Request{LibraryID: library.ID, Root: root})
+	}
+	if _, err := scan(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	writeScanFile(t, root, filepath.Join("album", "2.mp3"), []byte("2.mp3"))
+	prober.artists["1.mp3"], prober.artists["3.mp3"] = "Udo Jürgens", "Udo Jürgens"
+	return st, library, root, scan
+}
+
+// TestScanReportsFlushWhenLastPartGroupIsSkipped: a flush whose last item is
+// wholly skipped still reports the items it imported and moves the resume
+// point past the flush.
+func TestScanReportsFlushWhenLastPartGroupIsSkipped(t *testing.T) {
+	ctx := context.Background()
+	st, _, _, scan := partGroupSplitFixture(t)
+	other := t.TempDir()
+	writeScanFile(t, other, "2.mp3", []byte("2.mp3"))
+	rival, err := st.CreateLibrary(ctx, "Rival", false, "test.albums", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prober := &artistProber{artists: map[string]string{"2.mp3": "Anna Netrebko"}, probes: map[string]int{}}
+	if _, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.albums": numberedAlbumParser{}}, nil, nil, Request{LibraryID: rival.ID, Root: other}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := scan(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := filepath.Base(result.LastPath); got != "3.mp3" || result.FilesSeen != 2 || len(result.Files) != 2 {
+		t.Errorf("scan = last path %q, %d files seen, %d reported; want 3.mp3, 2 and 2", got, result.FilesSeen, len(result.Files))
+	}
+}
