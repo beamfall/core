@@ -74,10 +74,39 @@ function renderPage() {
 
 async function ask() {
   renderPage();
-  await userEvent.click(screen.getByRole("button", { name: "Ask to join" }));
+  await userEvent.click(screen.getByRole("button", { name: "Join this server" }));
 }
 
 describe("Ask to join", () => {
+  it("joins during local setup without showing an approval code", async () => {
+    vi.mocked(requestToJoin).mockResolvedValue({ ...ticket(), autoApproved: true });
+    vi.mocked(pollJoinRequest).mockImplementation(async () => {
+      expect(screen.queryByText("K7M2QX4D")).toBeNull();
+      return { status: "approved", rebind: "bound" };
+    });
+    await ask();
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+  });
+
+  it("allows cancellation while a code-free join retries a failed poll", async () => {
+    vi.mocked(requestToJoin).mockResolvedValue({ ...ticket(), autoApproved: true });
+    vi.mocked(pollJoinRequest).mockRejectedValue(new ApiError("offline", 503));
+    await ask();
+    await waitFor(() => expect(pollJoinRequest).toHaveBeenCalled());
+    expect(screen.getByText("Connecting…")).toBeVisible();
+    expect(screen.queryByText("K7M2QX4D")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New code" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(cancelJoinRequest).toHaveBeenCalledWith(HANDLE);
+    expect(screen.getByRole("button", { name: "Join this server" })).toBeEnabled();
+  });
+
+  it("shows the code when setup ends before the first poll", async () => {
+    vi.mocked(requestToJoin).mockResolvedValue({ ...ticket(), autoApproved: true });
+    await ask();
+    expect(await screen.findByText("K7M2QX4D")).toBeVisible();
+  });
+
   it("requests as a web viewer, displays the code and binds the browser on approval", async () => {
     await ask();
 
@@ -105,7 +134,7 @@ describe("Ask to join", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("declined this request");
     expect(assign).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Ask to join" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Join this server" })).toBeEnabled();
   });
 
   it("says the code expired once the server's lifetime has run out, without polling", async () => {
@@ -224,7 +253,9 @@ describe("Ask to join", () => {
 
     await ask();
 
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Ask to join" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Join this server" })).toBeNull(),
+    );
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByLabelText("Pairing code")).toBeEnabled();
     expect(screen.getByRole("button", { name: "Connect" })).toBeInTheDocument();
@@ -232,7 +263,7 @@ describe("Ask to join", () => {
 
   it("stops polling when the page unmounts", async () => {
     const view = renderPage();
-    await userEvent.click(screen.getByRole("button", { name: "Ask to join" }));
+    await userEvent.click(screen.getByRole("button", { name: "Join this server" }));
     await waitFor(() => expect(pollJoinRequest).toHaveBeenCalled());
 
     view.unmount();
@@ -275,7 +306,7 @@ describe("Ask to join", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(pollJoinRequest).toHaveBeenCalledTimes(calls);
     // The typed attempt owns the page until it settles.
-    expect(screen.getByRole("button", { name: "Ask to join" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Join this server" })).toBeDisabled();
   });
 
   it("Cancel returns to the button and stops polling", async () => {
@@ -283,7 +314,7 @@ describe("Ask to join", () => {
     await screen.findByText("K7M2QX4D");
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    expect(screen.getByRole("button", { name: "Ask to join" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Join this server" })).toBeEnabled();
     expect(cancelJoinRequest).toHaveBeenCalledTimes(1);
     expect(cancelJoinRequest).toHaveBeenCalledWith(HANDLE);
     const calls = vi.mocked(pollJoinRequest).mock.calls.length;
