@@ -218,7 +218,21 @@ give the device a one-time pairing code. Upgrades preserve explicit settings and
 enrollments. Enable this option only if everyone on the local network, including guests, may
 use the owner Profile as a Viewer.
 
-While it is on, a request is approved at once, with no administrator, only when all of these hold:
+For a single setup session, leave permanent auto-join off and Viewer pairing codes enabled.
+In **Profiles & access → How new devices join**, choose **Allow for 1 hour**. On each device,
+select the server and ask to join. Anyone on this network who meets the checks below can join
+as a Viewer on the owner Profile during this time. Use **End setup** to close access early.
+Closing the window leaves enrolled devices connected.
+
+An administrator starts or stops setup with `setConsoleConfig(lanViewerSetup: true)` or
+`false` in a separate call. `consoleConfig.lanViewerSetupUntil` returns the UTC expiry or
+an empty string. Starting again during the hour does not extend it. Restarting Core, changing
+the permanent setting or disabling Viewer codes ends setup. Pending collection requires the
+same window to still be open, even if another window has since started.
+
+The optional `autoApproved` response flag lets a device skip showing a code while waiting for its first poll. A pending poll still requires normal approval.
+
+Both modes approve requests without an administrator only when all of these hold:
 
 - It asks for the Viewer role. A `manager` request always waits for an administrator, and no
   request can reach a role above Viewer.

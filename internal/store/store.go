@@ -1212,6 +1212,10 @@ type CertificationConstraint struct {
 
 // Store is the single SQL-backed catalog and events state owner.
 type Store struct {
+	// Process-local so restarts and restored backups never reopen enrollment.
+	viewerSetupMu sync.Mutex
+	viewerSetup   *LANViewerWindow
+
 	mu sync.RWMutex
 	// health latches catalog/events corruption (CORE-0483); see sqliteHealth.
 	health *sqliteHealth

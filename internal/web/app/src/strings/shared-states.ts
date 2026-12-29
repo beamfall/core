@@ -21,6 +21,12 @@ export const sharedStateStrings = {
     viewerPairingCodesAllowed: "Allow Viewer pairing codes",
     viewerPairingCodesAllowedHelp:
       "When off, new Viewer codes can't be created and unused ones stop working. Manager pairing and demo enrollment still work.",
+    viewerSetup: "Set up local devices",
+    viewerSetupHelp:
+      "Anyone on this network can join as a Viewer without a code or approval. Devices stay connected after setup ends.",
+    viewerSetupStart: "Allow for 1 hour",
+    viewerSetupEnd: "End setup",
+    viewerSetupStatus: "Local setup until {time}",
     lanViewerAutoJoin: "Let devices on this network join as Viewers",
     lanViewerAutoJoinHelp:
       "On: a device on your local network that asks to join is approved as a Viewer on the owner profile without waiting for you, and each join is recorded in Activity. Remote, relayed and Manager requests always wait for an admin, and disabling Viewer pairing codes stops it. Off: every request waits for an admin.",
@@ -56,6 +62,12 @@ export const sharedStateStrings = {
     viewerPairingCodesAllowed: "Autoriser les codes de jumelage visionneuse",
     viewerPairingCodesAllowedHelp:
       "Si cette option est désactivée, aucun nouveau code de visionneuse ne peut être créé et les codes inutilisés cessent de fonctionner. Le jumelage gestionnaire et l’inscription de démonstration fonctionnent toujours.",
+    viewerSetup: "Configurer les appareils locaux",
+    viewerSetupHelp:
+      "Sur ce réseau, tout le monde peut rejoindre comme visionneuse sans code ni approbation. Les appareils restent connectés.",
+    viewerSetupStart: "Autoriser pendant 1 h",
+    viewerSetupEnd: "Terminer",
+    viewerSetupStatus: "Configuration locale jusqu’à {time}",
     lanViewerAutoJoin: "Laisser les appareils de ce réseau rejoindre en visionneuse",
     lanViewerAutoJoinHelp:
       "Activé : un appareil de votre réseau local qui demande à rejoindre est approuvé comme visionneuse sur le profil propriétaire sans attendre votre accord, et chaque ajout est consigné dans l’activité. Les demandes distantes, relayées ou de gestionnaire attendent toujours un administrateur, et désactiver les codes visionneuse l’arrête. Désactivé : chaque demande attend un administrateur.",
@@ -91,6 +103,12 @@ export const sharedStateStrings = {
     viewerPairingCodesAllowed: "Viewer-Kopplungscodes erlauben",
     viewerPairingCodesAllowedHelp:
       "Wenn ausgeschaltet, können keine neuen Viewer-Codes erstellt werden, und unbenutzte Codes funktionieren nicht mehr. Manager-Kopplung und Demo-Registrierung funktionieren weiterhin.",
+    viewerSetup: "Lokale Geräte einrichten",
+    viewerSetupHelp:
+      "Alle in diesem Netzwerk können ohne Code oder Genehmigung als Viewer beitreten. Geräte bleiben verbunden.",
+    viewerSetupStart: "1 Stunde erlauben",
+    viewerSetupEnd: "Einrichtung beenden",
+    viewerSetupStatus: "Lokale Einrichtung bis {time}",
     lanViewerAutoJoin: "Geräte in diesem Netzwerk als Viewer beitreten lassen",
     lanViewerAutoJoinHelp:
       "An: Ein Gerät im lokalen Netzwerk, das beitreten möchte, wird ohne Ihre Freigabe als Viewer im Besitzerprofil zugelassen, und jeder Beitritt wird in der Aktivität protokolliert. Entfernte, weitergeleitete und Manager-Anfragen warten immer auf einen Admin, und deaktivierte Viewer-Kopplungscodes stoppen es. Aus: Jede Anfrage wartet auf einen Admin.",
@@ -126,6 +144,12 @@ export const sharedStateStrings = {
     viewerPairingCodesAllowed: "Permitir códigos de emparejamiento de visor",
     viewerPairingCodesAllowedHelp:
       "Si se desactiva, no se pueden crear nuevos códigos de visor y los que no se han usado dejan de funcionar. El emparejamiento de administrador y la inscripción de demostración siguen funcionando.",
+    viewerSetup: "Configurar dispositivos locales",
+    viewerSetupHelp:
+      "Cualquiera en esta red puede unirse como visor sin código ni aprobación. Los dispositivos seguirán conectados.",
+    viewerSetupStart: "Permitir durante 1 hora",
+    viewerSetupEnd: "Finalizar",
+    viewerSetupStatus: "Configuración local hasta las {time}",
     lanViewerAutoJoin: "Permitir que los dispositivos de esta red se unan como visores",
     lanViewerAutoJoinHelp:
       "Activado: un dispositivo de tu red local que pide unirse se aprueba como visor en el perfil del propietario sin esperarte, y cada unión queda registrada en la actividad. Las solicitudes remotas, retransmitidas o de gestor siempre esperan a un administrador, y desactivar los códigos de visor lo detiene. Desactivado: cada solicitud espera a un administrador.",
@@ -161,6 +185,12 @@ export const sharedStateStrings = {
     viewerPairingCodesAllowed: "Permitir códigos de pareamento de visualizador",
     viewerPairingCodesAllowedHelp:
       "Quando desativado, novos códigos de visualizador não podem ser criados e os não usados deixam de funcionar. O pareamento de gerente e o cadastro de demonstração continuam funcionando.",
+    viewerSetup: "Configurar dispositivos locais",
+    viewerSetupHelp:
+      "Qualquer pessoa nesta rede pode entrar como visualizador sem código nem aprovação. Os dispositivos continuam conectados.",
+    viewerSetupStart: "Permitir por 1 hora",
+    viewerSetupEnd: "Encerrar",
+    viewerSetupStatus: "Configuração local até {time}",
     lanViewerAutoJoin: "Permitir que dispositivos desta rede entrem como visualizadores",
     lanViewerAutoJoinHelp:
       "Ativado: um dispositivo da sua rede local que pede para entrar é aprovado como visualizador no perfil do proprietário sem esperar por você, e cada entrada fica registrada na atividade. Pedidos remotos, retransmitidos ou de gerente sempre esperam um administrador, e desativar os códigos de visualizador o interrompe. Desativado: todo pedido espera um administrador.",

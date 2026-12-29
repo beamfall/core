@@ -181,3 +181,71 @@ describe("Viewer pairing-code switch", () => {
     expect(toggle).toBeChecked();
   });
 });
+
+it("opens and ends local setup without enabling permanent auto-join", async () => {
+  const user = userEvent.setup();
+  const closed = { ...savedConsole, lanViewerAutoJoin: false, lanViewerSetupUntil: "" };
+  vi.mocked(fetchConsoleConfig).mockResolvedValue(closed);
+  vi.mocked(setConsoleConfig)
+    .mockResolvedValueOnce({
+      ...closed,
+      lanViewerSetupUntil: new Date(Date.now() + 3600000).toISOString(),
+    })
+    .mockResolvedValueOnce(closed);
+  renderRules();
+  await user.click(screen.getByRole("heading", { name: "How new devices join" }));
+  await user.click(await screen.findByRole("button", { name: "Allow for 1 hour" }));
+  expect(setConsoleConfig).toHaveBeenCalledWith({ lanViewerSetup: true });
+  expect(await screen.findByText(/Local setup until/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "End setup" }));
+  expect(setConsoleConfig).toHaveBeenLastCalledWith({ lanViewerSetup: false });
+  expect(await screen.findByRole("button", { name: "Allow for 1 hour" })).toBeEnabled();
+});
+
+it("keeps End setup available after a lost reply even if the browser clock is ahead", async () => {
+  const user = userEvent.setup();
+  renderRules();
+  await user.click(screen.getByRole("heading", { name: "How new devices join" }));
+  const start = await screen.findByRole("button", { name: "Allow for 1 hour" });
+  vi.mocked(setConsoleConfig).mockRejectedValueOnce(new Error("lost reply"));
+  vi.mocked(fetchConsoleConfig).mockResolvedValue({
+    ...savedConsole,
+    lanViewerSetupUntil: new Date(Date.now() - 60000).toISOString(),
+  });
+  await user.click(start);
+  expect(await screen.findByRole("button", { name: "End setup" })).toBeEnabled();
+});
+
+it("keeps End setup available when the refresh after a lost save fails", async () => {
+  const user = userEvent.setup();
+  vi.mocked(fetchConsoleConfig).mockResolvedValue({
+    ...savedConsole,
+    lanViewerSetupUntil: new Date(Date.now() + 60000).toISOString(),
+  });
+  renderRules();
+  await user.click(screen.getByRole("heading", { name: "How new devices join" }));
+  const end = await screen.findByRole("button", { name: "End setup" });
+  vi.mocked(setConsoleConfig).mockRejectedValueOnce(new Error("lost reply"));
+  vi.mocked(fetchConsoleConfig).mockRejectedValueOnce(new Error("offline"));
+  await user.click(end);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.getByRole("button", { name: "End setup" })).toBeEnabled();
+  vi.mocked(fetchConsoleConfig).mockResolvedValue(savedConsole);
+  await user.click(retry);
+  expect(await screen.findByRole("button", { name: "Allow for 1 hour" })).toBeEnabled();
+});
+
+it("lets the admin close setup after losing both the start reply and recovery read", async () => {
+  const user = userEvent.setup();
+  renderRules();
+  await user.click(screen.getByRole("heading", { name: "How new devices join" }));
+  const start = await screen.findByRole("button", { name: "Allow for 1 hour" });
+  vi.mocked(setConsoleConfig).mockRejectedValueOnce(new Error("lost reply"));
+  vi.mocked(fetchConsoleConfig).mockRejectedValueOnce(new Error("offline"));
+  await user.click(start);
+  expect(await screen.findByRole("button", { name: "Try again" })).toBeEnabled();
+  vi.mocked(setConsoleConfig).mockResolvedValueOnce(savedConsole);
+  await user.click(screen.getByRole("button", { name: "End setup" }));
+  expect(setConsoleConfig).toHaveBeenLastCalledWith({ lanViewerSetup: false });
+  expect(await screen.findByRole("button", { name: "Allow for 1 hour" })).toBeEnabled();
+});

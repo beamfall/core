@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 )
@@ -232,5 +233,91 @@ func TestLANViewerAutoJoinIsCappedServerWide(t *testing.T) {
 	}
 	if polled, err := h.lanPoll(req.RequestSecret, "192.168.1.200:5000", true); err != nil || polled.Status != DeviceRequestPending {
 		t.Fatalf("auto-join past the server-wide cap = %+v, %v; want pending", polled, err)
+	}
+}
+
+func TestLANViewerSetupWindow(t *testing.T) {
+	for _, mode := range []string{"active", "expired", "ended", "reopened"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newLANAutoJoinHarness(t)
+			setLANViewerAutoJoin(t, h, false)
+			setup := func(start bool) {
+				t.Helper()
+				if err := h.st.SetLANViewerSetup(context.Background(), start, h.service.now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setup(true)
+			h.now = h.now.Add(time.Hour - time.Second)
+			setup(true) // A retried start must not extend the hour.
+			req, err := h.lanJoin("192.168.1.40:5000", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if list, err := h.service.ListDeviceRequests(context.Background(), h.admin()); err != nil || len(list.Requests) != 0 || !req.AutoApproved {
+				t.Fatalf("request was not auto-approved before %s: %v", mode, err)
+			}
+			switch mode {
+			case "expired":
+				h.now = h.now.Add(time.Second)
+			case "ended":
+				setup(false)
+			case "reopened":
+				setup(false)
+				setup(true)
+			}
+			got, err := h.lanPoll(req.RequestSecret, "192.168.1.40:5001", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "active" {
+				if got.Enrollment == nil || got.Enrollment.DeviceRole != string(store.DeviceRoleViewer) {
+					t.Fatal("missing Viewer enrollment")
+				}
+				setup(false)
+				if len(lanAutoJoinAudits(t, h.st)) != 1 {
+					t.Fatal("missing join audit")
+				}
+			} else if got.Status != DeviceRequestPending || got.Enrollment != nil {
+				t.Fatal("stale approval was not withdrawn")
+			}
+		})
+	}
+}
+
+func TestLANViewerSetupClockBounds(t *testing.T) {
+	h := newDeviceRequestHarness(t)
+	for _, offset := range []time.Duration{-time.Second, time.Hour} {
+		if err := h.st.SetLANViewerSetup(context.Background(), true, h.service.now); err != nil {
+			t.Fatal(err)
+		}
+		if h.st.LANViewerWindow(func() time.Time { return h.now.Add(offset) }) != nil || h.st.LANViewerWindow(h.service.now) != nil {
+			t.Fatalf("window survived out-of-range clock %s", offset)
+		}
+	}
+}
+
+func TestLANViewerSetupOpensDuringRequest(t *testing.T) {
+	h := newLANAutoJoinHarness(t)
+	setLANViewerAutoJoin(t, h, false)
+	// The initial throttle timestamp predates the administrator opening setup.
+	clock := h.service.now
+	opened := false
+	h.service.now = func() time.Time {
+		sampled := clock()
+		if !opened {
+			opened = true
+			h.now = h.now.Add(time.Second)
+			if err := h.st.SetLANViewerSetup(context.Background(), true, clock); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return sampled
+	}
+	if _, err := h.lanJoin("192.168.1.40:5000", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !opened || h.st.LANViewerWindow(clock) == nil {
+		t.Fatal("a request in progress cleared newly opened setup")
 	}
 }
