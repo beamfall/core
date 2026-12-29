@@ -57,7 +57,8 @@ function setup(options: Options = {}) {
   (ref as { current: unknown }).current = video;
   const onAdvance = vi.fn();
   const view = renderHook(
-    (props: Options) => useUpNext({ videoRef: ref, mediaID: "episode-a", next, autoplay: true, onAdvance, ...props }),
+    (props: Options) =>
+      useUpNext({ videoRef: ref, mediaID: "episode-a", next, autoplay: true, onAdvance, ...props }),
     { initialProps: options },
   );
   return { video, view, onAdvance };
@@ -244,7 +245,11 @@ describe("useUpNext", () => {
   it("uses a Part's episode position and ignores a nonfinal Part end", () => {
     let position = 40;
     let finalPart = false;
-    const timeline = { durationSeconds: 100, position: () => position, isFinalPart: () => finalPart };
+    const timeline = {
+      durationSeconds: 100,
+      position: () => position,
+      isFinalPart: () => finalPart,
+    };
     const { video, view } = setup({ credits, timeline });
     act(() => video.finish());
     expect(view.result.current.visible).toBe(false);

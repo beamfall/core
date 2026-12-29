@@ -22,7 +22,6 @@ import {
 } from "vitest";
 import * as api from "@/lib/api";
 import { ApiError, setIdentityEpochSignal } from "@/lib/api";
-import type { NavigationManifest } from "@/lib/graphql/types";
 import {
   acceptWatchParty,
   calibrateWatchPartyClock,
@@ -44,7 +43,7 @@ import {
   watchPartyTransport,
 } from "@/lib/graphql";
 import * as browse from "@/lib/graphql/browse";
-import type { GenericMediaInfo } from "@/lib/graphql/types";
+import type { GenericMediaInfo, NavigationManifest } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { RegisterProvider } from "@/lib/register";
 import { clearViewerCache } from "@/lib/viewerCache";
@@ -1539,9 +1538,7 @@ describe("PlayerPage episode credits Up Next (CORE-5285)", () => {
       profileID: viewer.profileID,
       revealed: true,
       generatedAt: "",
-      libraries: [
-        { id: "tv", title: "TV", pluginID: "filmtv", icon: "tv", previewClips: false },
-      ],
+      libraries: [{ id: "tv", title: "TV", pluginID: "filmtv", icon: "tv", previewClips: false }],
       navigation: [],
       layouts: [],
       theme: { accentColor: "" },

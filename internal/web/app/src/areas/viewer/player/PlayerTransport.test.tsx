@@ -14,6 +14,7 @@ import {
   savePlaybackInfoOverlayEnabled,
 } from "./playbackInfoOverlay";
 import { getTrackChangeMotion, resetTrackChangeMotionForTest } from "./trackChangeMotion";
+import { UpNextCard } from "./UpNextCard";
 import {
   hasDecodedTrack,
   heardDuration,
@@ -24,7 +25,6 @@ import {
 } from "./useGaplessAudio";
 import type { PlayerState } from "./usePlayer";
 import { useUpNext } from "./useUpNext";
-import { UpNextCard } from "./UpNextCard";
 import { resetWaveformCache } from "./useWaveform";
 import { lastViewerIntent } from "./viewerIntent";
 import { foldPeaks } from "./WaveformBars";
@@ -969,7 +969,12 @@ describe("CORE-5285 authored credits through exact EOF", () => {
   const markers = [
     { segmentKind: "credits", title: "Credits", startSeconds: 60, endSeconds: duration },
     { segmentKind: "", title: "First ending studio bumper", startSeconds: 92, endSeconds: 96 },
-    { segmentKind: "", title: "Second ending studio bumper", startSeconds: 96, endSeconds: duration },
+    {
+      segmentKind: "",
+      title: "Second ending studio bumper",
+      startSeconds: 96,
+      endSeconds: duration,
+    },
   ];
   const credits = episodeCreditsRanges(markers, duration);
   const next = {
