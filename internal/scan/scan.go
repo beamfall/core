@@ -498,9 +498,9 @@ type ImportedFile struct {
 
 type parsedPartImport struct {
 	key string
-	// unchangedOf is the Media an unchanged file already belongs to; "" for
-	// a new or changed file.
-	unchangedOf    store.MediaID
+	// storedOf is the Media the file's path already belongs to, whether the
+	// file is unchanged or changed on disk; "" for a file new to the catalog.
+	storedOf       store.MediaID
 	imported       store.ImportMediaFile
 	parsed         ParsedMedia
 	refresh        store.ParserFieldRefresh

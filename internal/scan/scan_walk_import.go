@@ -393,11 +393,11 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		if task.damagedText && authoritative && s.parserReadsTags && !stored.FromCopy {
 			imported.KeepParsedTitle = s.partTitleIsFallback(path, parseProbe, parsed)
 		}
-		unchangedOf := stored.MediaID
+		storedOf := stored.MediaID
 		if stored.FromCopy {
-			unchangedOf = ""
+			storedOf = ""
 		}
-		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, task.probe.succeeded, false, unchangedOf); err != nil {
+		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, task.probe.succeeded, false, storedOf); err != nil {
 			return err
 		}
 		return s.ctx.Err()
@@ -662,7 +662,14 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	// extractor outcomes (CORE-3029).
 	standalone := s.importsStandalone(imported)
 	if !standalone && s.isParsedPart(parsed, parsedOK) {
-		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, probeSucceeded, probeSucceeded, ""); err != nil {
+		// A changed file stays with the Media its path belongs to: imported
+		// apart from that Media's other parts it would reuse the Media and
+		// mark them missing.
+		var storedOf store.MediaID
+		if task.stored.OK && !task.stored.FromCopy {
+			storedOf = task.stored.MediaID
+		}
+		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, probeSucceeded, probeSucceeded, storedOf); err != nil {
 			return err
 		}
 		return s.ctx.Err()

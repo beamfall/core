@@ -414,13 +414,13 @@ func (s *scanWalkState) flushPendingParts() error {
 }
 
 // splitStoredGroups divides the pending parts into the items they import as.
-// Unchanged parts of one stored Media import together, whatever their keys
-// and whatever new part sits between them, so a repair that reads different
-// titles from them cannot import them apart, reuse the Media at part ordinal 0
+// Parts of one stored Media, unchanged or changed on disk, import together,
+// whatever their keys and whatever new part sits between them, so a repair or
+// retag that reads different titles from them cannot import them apart, reuse the Media at part ordinal 0
 // and mark the earlier part missing. Parts of different stored Media stay
 // apart unless the Media carry exactly the same keys, which is a regroup
 // (CORE-3017): a title that only one of them also carries is not evidence
-// that they are one item. A new or changed part joins the one item whose parts
+// that they are one item. A new part joins the one item whose parts
 // carry its key; with no such item, or with several, it imports with the new
 // parts of its own key. Each item keeps its parts in walk order, and items
 // follow the walk order of their first part.
@@ -429,13 +429,13 @@ func splitStoredGroups(parts []parsedPartImport) [][]parsedPartImport {
 	byMedia := map[store.MediaID]int{}
 	mediaKeys := map[int]map[string]bool{} // first part of a stored Media -> its keys
 	for i, part := range parts {
-		if part.unchangedOf == "" {
+		if part.storedOf == "" {
 			continue
 		}
-		first, ok := byMedia[part.unchangedOf]
+		first, ok := byMedia[part.storedOf]
 		if !ok {
 			first = i
-			byMedia[part.unchangedOf] = i
+			byMedia[part.storedOf] = i
 			mediaKeys[first] = map[string]bool{}
 		}
 		item[i] = first
@@ -461,7 +461,7 @@ func splitStoredGroups(parts []parsedPartImport) [][]parsedPartImport {
 	}
 	storedKeys := map[string]map[int]bool{} // key -> items carrying it
 	for i, part := range parts {
-		if part.unchangedOf == "" {
+		if part.storedOf == "" {
 			continue
 		}
 		item[i] = canonical[item[i]]
@@ -472,7 +472,7 @@ func splitStoredGroups(parts []parsedPartImport) [][]parsedPartImport {
 	}
 	byNewKey := map[string]int{}
 	for i, part := range parts {
-		if part.unchangedOf != "" {
+		if part.storedOf != "" {
 			continue
 		}
 		if stored := storedKeys[part.key]; len(stored) == 1 {
@@ -678,9 +678,9 @@ func appendParsedStructuralMediaFields(fields []store.MediaField, parsed ParsedM
 }
 
 // keepsPendingParts says whether a part joins the pending parts instead of
-// flushing them. A repair can read different titles from the unchanged parts of
-// a stored group, and a new or changed part with a title of its own can sort
-// between them. Flushing at either would import the stored group's parts apart
+// flushing them. A repair or retag can read different titles from the parts of
+// a stored group, and a new part with a title of its own can sort between
+// them. Flushing at either would import the stored group's parts apart
 // and mark the earlier ones missing, so every part of the folder waits for the
 // flush, which splits them again (splitStoredGroups).
 func (s *scanWalkState) keepsPendingParts(parsed ParsedMedia, key string) bool {
@@ -688,14 +688,14 @@ func (s *scanWalkState) keepsPendingParts(parsed ParsedMedia, key string) bool {
 		return true
 	}
 	for _, part := range s.pendingParts {
-		if part.unchangedOf != "" && part.parsed.PartGroup == parsed.PartGroup && part.parsed.Class == parsed.Class {
+		if part.storedOf != "" && part.parsed.PartGroup == parsed.PartGroup && part.parsed.Class == parsed.Class {
 			return true
 		}
 	}
 	return false
 }
 
-func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool, unchangedOf store.MediaID) error {
+func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool, storedOf store.MediaID) error {
 	key := s.parsedPartKey(parsed)
 	if len(s.pendingParts) > 0 && !s.keepsPendingParts(parsed, key) {
 		if err := s.flushPendingParts(); err != nil {
@@ -704,7 +704,7 @@ func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed P
 	}
 	s.pendingParts = append(s.pendingParts, parsedPartImport{
 		key:            key,
-		unchangedOf:    unchangedOf,
+		storedOf:       storedOf,
 		imported:       imported,
 		parsed:         parsed,
 		refresh:        refresh,

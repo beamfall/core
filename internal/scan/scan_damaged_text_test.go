@@ -852,7 +852,7 @@ func TestRescanNewPartBetweenRepairedPartsKeepsGroup(t *testing.T) {
 // item, and a new part joins the one Media that carries its title.
 func TestSplitStoredGroups(t *testing.T) {
 	part := func(name, key string, media store.MediaID) parsedPartImport {
-		return parsedPartImport{key: key, unchangedOf: media, imported: store.ImportMediaFile{Path: name}}
+		return parsedPartImport{key: key, storedOf: media, imported: store.ImportMediaFile{Path: name}}
 	}
 	for _, tc := range []struct {
 		name  string
