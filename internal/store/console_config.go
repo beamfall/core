@@ -1330,8 +1330,11 @@ func (s *Store) SetLANViewerSetup(ctx context.Context, start bool, clock func() 
 	if err != nil {
 		return err
 	}
-	if cfg.LANViewerAutoJoin || cfg.ViewerPairingCodesDisabled {
-		return errors.New("local setup requires Viewer codes enabled and permanent auto-join disabled")
+	if cfg.ViewerPairingCodesDisabled {
+		return ValidationError("enable Viewer pairing codes before starting local setup")
+	}
+	if cfg.LANViewerAutoJoin {
+		return ValidationError("turn off permanent auto-join before starting local setup")
 	}
 	now := clock()
 	if s.viewerSetup.active(now) {

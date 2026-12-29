@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -1517,5 +1518,34 @@ func TestSetConsoleConfigLANViewerSetup(t *testing.T) {
 				t.Fatalf("unexpected end %v", end)
 			}
 		}
+	}
+}
+
+func TestSetConsoleConfigLANViewerSetupBlocked(t *testing.T) {
+	for setting, message := range map[string]string{
+		"viewerPairingCodesDisabled": "enable Viewer pairing codes before starting local setup",
+		"lanViewerAutoJoin":          "turn off permanent auto-join before starting local setup",
+	} {
+		t.Run(setting, func(t *testing.T) {
+			st := storetest.Open(t)
+			handler := newConsoleHandler(t, st)
+			openManagerAdminSession(t, st)
+			data, errs := post(t, handler, fmt.Sprintf(`{"query":"mutation { setConsoleConfig(%s:true){ %s } }"}`, setting, setting), authorizeManager)
+			if len(errs) != 0 {
+				t.Fatal(errs)
+			}
+			var enabled map[string]json.RawMessage
+			mustUnmarshal(t, data["setConsoleConfig"], &enabled)
+			if string(enabled[setting]) != "true" {
+				t.Fatalf("%s was not enabled", setting)
+			}
+			_, errs = post(t, handler, `{"query":"mutation { setConsoleConfig(lanViewerSetup:true){ lanViewerSetupUntil } }"}`, authorizeManager)
+			if len(errs) != 1 || errs[0].Extensions.Code != ErrorCodeInvalid || errs[0].Message != message {
+				t.Errorf("want INVALID with %q, got %+v", message, errs)
+			}
+			if until := st.LANViewerSetupUntil(); until != "" {
+				t.Errorf("blocked setup opened until %s", until)
+			}
+		})
 	}
 }

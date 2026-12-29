@@ -134,7 +134,7 @@ export function useAskToJoin(): AskToJoin {
           } else if (answer.status === "denied") {
             fail("denied");
           } else {
-            if (ticket.autoApproved) showCode();
+            if (ticket.autoApproved && !renewing.current) showCode();
             schedule();
           }
         } catch (err) {

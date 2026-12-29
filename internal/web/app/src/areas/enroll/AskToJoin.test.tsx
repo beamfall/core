@@ -211,6 +211,36 @@ describe("Ask to join", () => {
     expect(cancelJoinRequest).not.toHaveBeenCalled();
   });
 
+  it("keeps New code disabled when a delayed auto-approved poll returns pending during renewal", async () => {
+    vi.mocked(requestToJoin).mockResolvedValue(ticket({ autoApproved: true }));
+    let resolvePoll: (value: { status: "pending" }) => void = () => {};
+    vi.mocked(pollJoinRequest)
+      .mockResolvedValueOnce({ status: "pending" })
+      .mockImplementationOnce(() => new Promise((resolve) => (resolvePoll = resolve)));
+    let resolveRenewal: (value: JoinRequest) => void = () => {};
+    vi.mocked(regenerateJoinRequest).mockImplementationOnce(
+      () => new Promise((resolve) => (resolveRenewal = resolve)),
+    );
+
+    await ask();
+    await waitFor(() => expect(pollJoinRequest).toHaveBeenCalledTimes(2));
+    const newCode = () => screen.getByRole("button", { name: "New code" });
+    await userEvent.click(newCode());
+    expect(newCode()).toBeDisabled();
+    expect(regenerateJoinRequest).not.toHaveBeenCalled();
+
+    resolvePoll({ status: "pending" });
+    await waitFor(() => expect(regenerateJoinRequest).toHaveBeenCalledTimes(1));
+    expect(newCode()).toBeDisabled();
+
+    await userEvent.click(newCode());
+    expect(regenerateJoinRequest).toHaveBeenCalledTimes(1);
+
+    resolveRenewal(ticket({ code: "ZZ22YY33", requestSecret: NEXT_HANDLE }));
+    expect(await screen.findByText("ZZ22YY33")).toBeInTheDocument();
+    expect(newCode()).toBeEnabled();
+  });
+
   it("keeps an approval the poll was collecting when New code is pressed", async () => {
     let resolvePoll: (value: { status: "approved"; rebind: "bound" }) => void = () => {};
     vi.mocked(pollJoinRequest).mockImplementationOnce(
