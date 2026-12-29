@@ -255,7 +255,7 @@ func serveStreamFor(t *testing.T, srv *Server, d time.Duration, during func()) s
 // further outbox reads, no Scope re-derivation and no Media or Library lookups
 // (CORE-1158). Before, every stream read the outbox four times a second.
 func TestEventStreamIdleDoesNotPollStore(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a short network deadline.
 	// feature:sse-events
 	srv, st := newTestServerWithStore(t)
 	counting := &countingEventStore{EventStore: st}

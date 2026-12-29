@@ -1165,7 +1165,7 @@ func (r *rendezvousHydrationStore) EntityRelationTargets(ctx context.Context, li
 // different scopes: one adopts it, the other gets its own scoped Entity, and
 // every track's album records only that track's album artist.
 func TestConcurrentHydrationAdoptsTitleOnlyEntityOnce(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the two scans must meet within a short window.
 	inner := newFakeHydrationStore()
 	legacy := identify.EntityIDForName(testLib, "album", "Shared Collection")
 	inner.entities[legacy] = store.Entity{ID: legacy, LibraryID: testLib, Kind: "album", Title: "Shared Collection"}

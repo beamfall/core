@@ -25,7 +25,7 @@ import (
 )
 
 func TestShutdownSequenceStopsClaimsBeforeCancelJoinCheckpointAndStoreClose(t *testing.T) {
-	t.Parallel()
+	// Not parallel: its shutdown bounds run on the wall clock.
 	var phases []string
 	record := func(phase string) func() {
 		return func() { phases = append(phases, phase) }
@@ -473,7 +473,7 @@ func TestShutdownSequenceCheckpointsAndClosesStorePastTheWorkerJoinBound(t *test
 // failed store close must each survive in the joined result, and the store must
 // still close after the checkpoint fails.
 func TestShutdownSequencePreservesJoinCheckpointAndCloseFaultsTogether(t *testing.T) {
-	t.Parallel()
+	// Not parallel: its shutdown bounds run on the wall clock.
 	checkpointFault := errors.New("checkpoint fault")
 	closeFault := errors.New("close-store fault")
 	var phases []string
