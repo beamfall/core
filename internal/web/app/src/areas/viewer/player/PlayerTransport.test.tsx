@@ -2,10 +2,11 @@ import { takeViewerSeek } from "./viewerSeek";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type ComponentProps, createRef, useRef } from "react";
+import { type ComponentProps, createRef, type ReactNode, type RefObject, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { type Locale, STRINGS } from "@/strings";
+import { episodeCreditsRanges } from "../lib/transport";
 import { PlayerTransport } from "./PlayerTransport";
 import {
   INFO_OVERLAY_MS,
@@ -22,6 +23,8 @@ import {
   seekGapless,
 } from "./useGaplessAudio";
 import type { PlayerState } from "./usePlayer";
+import { useUpNext } from "./useUpNext";
+import { UpNextCard } from "./UpNextCard";
 import { resetWaveformCache } from "./useWaveform";
 import { lastViewerIntent } from "./viewerIntent";
 import { foldPeaks } from "./WaveformBars";
@@ -961,6 +964,115 @@ describe("PlayerTransport waveform seek bar (CORE-2401)", () => {
   });
 });
 
+describe("CORE-5285 authored credits through exact EOF", () => {
+  const duration = 100;
+  const markers = [
+    { segmentKind: "credits", title: "Credits", startSeconds: 60, endSeconds: duration },
+    { segmentKind: "", title: "First ending studio bumper", startSeconds: 92, endSeconds: 96 },
+    { segmentKind: "", title: "Second ending studio bumper", startSeconds: 96, endSeconds: duration },
+  ];
+  const credits = episodeCreditsRanges(markers, duration);
+  const next = {
+    mediaID: "next-episode",
+    title: "Next episode",
+    streams: state.stream ? [state.stream] : [],
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function Overlay({
+    videoRef,
+    onAdvance,
+    onAutoAdvance,
+  }: {
+    videoRef: RefObject<HTMLVideoElement | null>;
+    onAdvance: () => void;
+    onAutoAdvance: () => void;
+  }) {
+    const card = useUpNext({
+      videoRef,
+      mediaID: "episode",
+      next,
+      credits,
+      autoplay: true,
+      onAdvance,
+      onAutoAdvance,
+    });
+    return card.visible ? (
+      <UpNextCard
+        title={card.title}
+        countdown={card.countdown}
+        onPlay={card.advance}
+        onDismiss={card.dismiss}
+      />
+    ) : null;
+  }
+
+  function mount() {
+    const onAdvance = vi.fn();
+    const onAutoAdvance = vi.fn();
+    const { video } = renderHarnessVideo({
+      currentTime: 94,
+      duration,
+      playerState: { ...state, markers },
+      renderOverlay: (videoRef) => (
+        <Overlay videoRef={videoRef} onAdvance={onAdvance} onAutoAdvance={onAutoAdvance} />
+      ),
+    });
+    act(() => {
+      void video.play();
+      fireEvent.timeUpdate(video);
+    });
+    expect(screen.getByRole("region", { name: "Up Next" })).toBeVisible();
+    return { video, onAdvance, onAutoAdvance };
+  }
+
+  function finish(video: HTMLVideoElement) {
+    Object.defineProperty(video, "ended", { configurable: true, value: true });
+    fireEvent.ended(video);
+  }
+
+  it("keeps Dismiss through Skip Credits at the authored end after both ending bumpers", () => {
+    const { video, onAdvance, onAutoAdvance } = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    video.currentTime = 98;
+    fireEvent.timeUpdate(video);
+    fireEvent.click(screen.getByRole("button", { name: "Skip Credits" }));
+    expect(video.currentTime).toBe(duration);
+    fireEvent.seeking(video);
+    fireEvent.seeked(video);
+    finish(video);
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(screen.queryByRole("region", { name: "Up Next" })).not.toBeInTheDocument();
+    expect(onAdvance).not.toHaveBeenCalled();
+    expect(onAutoAdvance).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("advances once when EOF before timer is %s", (eofFirst) => {
+    const { video, onAdvance, onAutoAdvance } = mount();
+    act(() => vi.advanceTimersByTime(9000));
+    expect(onAdvance).not.toHaveBeenCalled();
+    act(() => {
+      if (eofFirst) {
+        video.currentTime = duration;
+        finish(video);
+      }
+      vi.advanceTimersByTime(1000);
+      video.currentTime = duration;
+      finish(video);
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(onAdvance).toHaveBeenCalledExactlyOnceWith(next);
+    expect(onAutoAdvance).toHaveBeenCalledExactlyOnceWith(next);
+    expect(screen.queryByRole("region", { name: "Up Next" })).not.toBeInTheDocument();
+  });
+});
+
 function Harness({
   onShare,
   onMenuOpenChange,
@@ -971,6 +1083,7 @@ function Harness({
   playerState = state,
   mediaID,
   extra,
+  renderOverlay,
 }: {
   onShare?: (seconds: number) => void;
   onMenuOpenChange?: (open: boolean) => void;
@@ -981,6 +1094,7 @@ function Harness({
   playerState?: PlayerState;
   mediaID?: string;
   extra?: Partial<ComponentProps<typeof PlayerTransport>>;
+  renderOverlay?: (videoRef: RefObject<HTMLVideoElement | null>) => ReactNode;
 }) {
   const videoRef = createRef<HTMLVideoElement>();
   const hlsRef = createRef<null>();
@@ -989,6 +1103,7 @@ function Harness({
     <I18nProvider initialLocale={locale}>
       <div ref={stageRef} data-testid="stage">
         <video data-testid="video" ref={videoRef} />
+        {renderOverlay?.(videoRef)}
         <PlayerTransport
           videoRef={videoRef}
           hlsRef={hlsRef}
@@ -1017,6 +1132,7 @@ function renderHarnessVideo({
   playerState,
   mediaID,
   extra,
+  renderOverlay,
 }: {
   currentTime?: number;
   duration?: number;
@@ -1026,9 +1142,16 @@ function renderHarnessVideo({
   playerState?: PlayerState;
   mediaID?: string;
   extra?: Partial<ComponentProps<typeof PlayerTransport>>;
+  renderOverlay?: (videoRef: RefObject<HTMLVideoElement | null>) => ReactNode;
 } = {}) {
   const rendered = render(
-    <Harness locale={locale} playerState={playerState} mediaID={mediaID} extra={extra} />,
+    <Harness
+      locale={locale}
+      playerState={playerState}
+      mediaID={mediaID}
+      extra={extra}
+      renderOverlay={renderOverlay}
+    />,
   );
   const video = screen.getByTestId("video") as HTMLVideoElement;
   const stage = screen.getByTestId("stage");
