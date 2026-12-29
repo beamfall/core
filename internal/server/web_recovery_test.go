@@ -329,7 +329,7 @@ func TestWebAdminSignInRefusals(t *testing.T) {
 }
 
 func TestWebAdminSignInThrottlesRepeatedFailures(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	srv, _ := newAdminSignInServer(t, "correct horse")
 	for attempt := 1; attempt <= 20; attempt++ {
 		rec := postAdminSignIn(srv, "192.168.4.20:51000", lanHost, `{"password":"wrong","deviceName":"L"}`)

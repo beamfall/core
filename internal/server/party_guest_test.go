@@ -22,7 +22,7 @@ func partyGuestCall(t *testing.T, srv *Server, method, path, body, token string)
 }
 
 func TestPartyGuestRoutes(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	host := store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}

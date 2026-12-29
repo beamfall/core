@@ -48,7 +48,7 @@ func TestSetRevealPinRefusesManagedProfileWithWeakPIN(t *testing.T) {
 // (old PIN rejected, new PIN reveals restricted content, wrong PIN throttles),
 // and non-manager callers are refused with the real role error.
 func TestSetRevealPinPersistsAndGatesByRole(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	handler := newTestHandler(t)
 
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {

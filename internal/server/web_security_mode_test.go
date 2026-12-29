@@ -156,7 +156,7 @@ func TestWebSignInSecuritySwitchRefusals(t *testing.T) {
 }
 
 func TestWebSignInSecuritySwitchThrottlesWrongPasswords(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	srv, _ := newAdminSignInServer(t, "correct horse")
 	for attempt := 1; attempt <= 20; attempt++ {
 		rec := postSignInSecurity(srv, `{"mode":"strict","adminPassword":"wrong"}`, authorizeManager)

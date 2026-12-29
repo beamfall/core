@@ -103,7 +103,7 @@ func TestWebSetupRejectsInvalidRequestsWithoutConsumingToken(t *testing.T) {
 }
 
 func TestWebSetupThrottlesRepeatedFailures(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	srv := newTestServer(t)
 	srv.pairing.SetBootstrapToken("setup-tok-1")
 	for attempt := 0; attempt < 50; attempt++ {

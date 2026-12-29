@@ -72,7 +72,7 @@ const pinTestPassphrase = "operator unlock passphrase"
 // TestLibraryPINLifecycleOverGraphQL covers enroll-needs-unlocked, a PIN
 // unlock, the wrong-PIN countdown and throttle, and removal (CORE-3837).
 func TestLibraryPINLifecycleOverGraphQL(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	handler, mgr, libID := newPINTestLibrary(t)
 	lib := map[string]any{"libraryID": libID}
 	withPIN := func(pin string) map[string]any { return map[string]any{"libraryID": libID, "pin": pin} }

@@ -176,7 +176,7 @@ func TestDevicePairingRequestExpiryAndValidation(t *testing.T) {
 }
 
 func TestDevicePairingRequestPollIsThrottled(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	srv := newTestServer(t)
 	var last *httptest.ResponseRecorder
 	for i := range 8 {
@@ -478,7 +478,7 @@ func TestDevicePairingRequestReportsServerRelativeExpiry(t *testing.T) {
 // A device polling a secret the server no longer knows (after a restart, say)
 // must not lock its address out of typing a pairing code.
 func TestDevicePairingStalePollsDoNotThrottleCodeEnrollment(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	srv := newTestServer(t)
 	for range 8 {
 		devicePairingCall(t, srv, http.MethodPost, "/api/pairing-requests/poll", secretBody("stale-secret"), nil)

@@ -195,7 +195,7 @@ func TestDeviceSessionIssueRefusals(t *testing.T) {
 // A request refused for a stale replaces counts no PIN attempt; refused PIN
 // checks count on the switchProfile lane and end in PROFILE_PIN_THROTTLED.
 func TestDeviceSessionIssueReplacesMismatchCountsNoPINAttempt(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	enrollPhone(t, st, "device-phone", "session-phone", "profile-default")
@@ -236,7 +236,7 @@ func TestDeviceSessionReasonsCoverEveryIssueReason(t *testing.T) {
 // Parallel secret guesses from one source cannot exceed the source lane's
 // free attempts: each reserves its failure before the secret check.
 func TestDeviceSessionIssueParallelSecretGuessesStayInBudget(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	const freeAttempts = 5 // pairing's enrollBackoff.FreeAttempts
 	srv, st := newTestServerWithStore(t)
 	enrollPhone(t, st, "device-phone", "session-phone", "profile-default")

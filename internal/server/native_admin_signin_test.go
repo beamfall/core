@@ -126,7 +126,7 @@ func TestNativeAdminSignInRefusals(t *testing.T) {
 // admin sign-in throttle lanes as /api/web/admin-signin: failures on one lock
 // the other, and the right password is refused while locked.
 func TestNativeAdminSignInSharesWebLockout(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	srv, _ := newAdminSignInServer(t, "correct horse")
 	const addr = "192.168.4.20:51000"
 	for attempt := 1; attempt <= 20; attempt++ {

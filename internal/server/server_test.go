@@ -1570,7 +1570,7 @@ func TestEnrollRejectsPasswordWithoutPairingCode(t *testing.T) {
 }
 
 func TestEnrollThrottlesRepeatedFailedPairingAttempts(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the lockout runs on the wall clock.
 	srv := newTestServer(t)
 	for i := 0; i < 5; i++ {
 		req := newJSONRequest(http.MethodPost, "/api/enroll", bytes.NewReader([]byte(`{"code":"bad-code","deviceName":"TV"}`)))
