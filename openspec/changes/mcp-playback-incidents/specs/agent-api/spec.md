@@ -18,3 +18,17 @@ The stdio MCP server SHALL offer a read-only playback incident tool using the ex
 
 - **WHEN** the MCP tool's configured token lacks access to server diagnostics
 - **THEN** the tool returns the existing authorization refusal
+
+### Requirement: Accept opted-in iPhone playback diagnostics
+
+The server SHALL accept a bounded, enumerated iPhone player failure report from an enrolled session only for a Media item that session recently negotiated and can still play. Each negotiation SHALL admit at most one report. The incident log SHALL expose the server-observed playback method and sanitized client error domain and code. It SHALL omit media and session identifiers.
+
+#### Scenario: An opted-in player rejects a stream
+
+- **WHEN** the enrolled iPhone reports a failure for a recently negotiated Media item
+- **THEN** authorized MCP diagnostics show the client failure category and server-observed playback method
+
+#### Scenario: The caller retries its diagnostic request
+
+- **WHEN** the same recent playback negotiation already has a report
+- **THEN** the server produces no duplicate event
