@@ -3592,7 +3592,10 @@ function FeaturePlayer({
               <StillWatchingPrompt
                 title={stillWatching.title}
                 onContinue={stillWatching.continueWatching}
-                onStop={stillWatching.stop}
+                onStop={() => {
+                  upNext.dismiss();
+                  stillWatching.stop();
+                }}
               />
             )}
             {playing && autoSkip.skipped && (

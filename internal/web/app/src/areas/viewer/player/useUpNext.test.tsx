@@ -9,6 +9,7 @@ import { nextUpChild } from "../lib/containerChildren";
 import type { PlaybackNext } from "../lib/playback";
 import { buildMarkerStripModel, episodeCreditsRanges, playableUpNext } from "../lib/transport";
 import { playQueueOf } from "../lib/watchQueue";
+import { noteSleepStop } from "./sleepStop";
 import { UpNextCard } from "./UpNextCard";
 import { useUpNext } from "./useUpNext";
 
@@ -74,6 +75,36 @@ describe("useUpNext", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("does not restart after an end-of-item sleep stop restores the offer", () => {
+    const { video, view, onAdvance } = setup({ next: null });
+    act(() => {
+      noteSleepStop();
+      video.paused = true;
+      video.finish();
+    });
+    view.rerender({ next });
+    act(() => video.emit("ended"));
+    act(() => vi.advanceTimersByTime(11_000));
+    expect(view.result.current.visible).toBe(false);
+    expect(onAdvance).not.toHaveBeenCalled();
+    view.rerender({ mediaID: "episode-b", next });
+    video.paused = false;
+    act(() => video.finish());
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(onAdvance).toHaveBeenCalledExactlyOnceWith(next);
+  });
+
+  it("honors Stop while Still Watching owns the ended video", () => {
+    const { video, view, onAdvance } = setup({ next: null });
+    act(() => video.finish());
+    act(() => view.result.current.dismiss());
+    view.rerender({ next });
+    act(() => video.emit("ended"));
+    act(() => vi.advanceTimersByTime(11_000));
+    expect(view.result.current.visible).toBe(false);
+    expect(onAdvance).not.toHaveBeenCalled();
   });
 
   it("keeps the card visible and clickable while chrome auto-hide is active", () => {

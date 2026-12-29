@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { PlaybackNext } from "../lib/playback";
 import { type CreditsRange, shouldShowUpNext } from "../lib/transport";
+import { sleepHoldsAutoplay, sleepStopMark } from "./sleepStop";
 
 const COUNTDOWN_SECONDS = 10;
 const NO_CREDITS_RANGES: readonly CreditsRange[] = [];
@@ -40,6 +41,7 @@ export function useUpNext({
   const [visible, setVisible] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
   const settled = useRef(false);
+  const sleepMark = useRef(sleepStopMark());
   const accept = useRef<((automatic: boolean) => void) | null>(null);
   const hide = useRef<(() => void) | null>(null);
   const latest = useRef({ next, canAdvance, onAdvance, onAutoAdvance });
@@ -48,6 +50,7 @@ export function useUpNext({
 
   useLayoutEffect(() => {
     settled.current = false;
+    sleepMark.current = sleepStopMark();
   }, [mediaID]);
 
   useLayoutEffect(() => {
@@ -73,6 +76,9 @@ export function useUpNext({
     const ended = () => atEnd || (video.ended && (!timeline || timeline.isFinalPart()));
     const inWindow = () =>
       !settled.current &&
+      // The end-of-item timer clears itself before the final ended event.
+      // Its stop still owns this playback even if the offer reattaches.
+      !sleepHoldsAutoplay(sleepMark.current) &&
       (latest.current.canAdvance?.() ?? true) &&
       !video.seeking &&
       !seeking &&
