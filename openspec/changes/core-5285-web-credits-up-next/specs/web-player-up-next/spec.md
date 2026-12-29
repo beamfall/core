@@ -18,7 +18,7 @@ The Web video player SHALL offer Up Next when an episode enters its existing cre
 
 ### Requirement: A credits transition is cancellable and happens once
 
-The Web player SHALL count down only when the resolved profile autoplay policy allows it. Dismissal SHALL cancel the countdown and suppress the offer for the rest of the current episode, including media end. Leaving the credits range by seeking SHALL cancel an undismissed countdown. The existing Skip Credits action SHALL seek to the marker end, preserving content that follows it. An eligible marked offer SHALL take precedence over automatic credits seeking while it owns the transition. Media end and countdown expiry SHALL share a single advance decision. Existing still-watching and sleep controls SHALL retain precedence.
+The countdown SHALL run only if resolved profile autoplay permits it. Dismissal SHALL cancel it and hide Up Next through episode EOF. Seeking out of credits SHALL cancel it. Skip Credits SHALL seek to the marker end, preserving later content. An eligible marked offer SHALL override credits auto-skip while it owns the transition. EOF and the timer SHALL share one advance decision. Still-watching and sleep SHALL retain precedence.
 
 #### Scenario: Autoplay is disabled
 
