@@ -968,6 +968,52 @@ class YamlAndCliTest(unittest.TestCase):
                 self.mock_sync.assert_not_called()
                 self.assertEqual(self.reg.read_text(), text)
 
+    def test_malformed_decision_blocks_rejected_before_side_effects(self):
+        cases = (
+            (
+                REGISTRY.replace("    status: planned\n", "    status: planned\n    tickets: {web: CORE-123}\n"),
+                "must be a block",
+            ),
+            (
+                REGISTRY.replace(
+                    "    status: planned\n",
+                    "    status: planned\n    tickets:\n      web: CORE-1\n    tickets:\n      macos: CORE-2\n",
+                ),
+                "more than one tickets block",
+            ),
+        )
+        for text, want_err in cases:
+            with self.subTest(want_err=want_err):
+                self.reg.write_text(text)
+                self.mock_sync.reset_mock()
+                tasks = FakeTasks()
+                code, _, err = self.run_cli(
+                    ["--id", "demo", "--area", "playback", "--summary", "Demo.", "--apply"], tasks=tasks)
+                self.assertEqual(code, 2)
+                self.assertIn(want_err, err)
+                self.assertEqual(tasks.ensures, [])
+                self.assertEqual(tasks.creates, [])
+                self.mock_sync.assert_not_called()
+                self.assertEqual(self.reg.read_text(), text)
+
+    def test_valid_commented_decision_block_retained_on_apply(self):
+        commented_block = (
+            "    # lead comment\n"
+            "    tickets:  # inline comment\n"
+            "      # keep me\n"
+            "      web: CORE-123\n"
+        )
+        text = REGISTRY.replace("    status: planned\n", "    status: planned\n" + commented_block)
+        self.reg.write_text(text)
+        tasks = FakeTasks()
+        code, _, err = self.run_cli(
+            ["--id", "demo", "--area", "playback", "--summary", "Demo.", "--adr", "0240", "--apply"], tasks=tasks)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(tasks.ensures)
+        updated = self.reg.read_text()
+        self.assertIn(commented_block, updated)
+        self.assertIn("  - id: demo\n", updated)
+
     def test_apply_records_matrix_sync_success_and_non_fatal_failure(self):
         tasks = FakeTasks(supports_ensure=True)
         code, out, err = self.run_cli([

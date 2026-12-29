@@ -302,6 +302,7 @@ def build_plan(
         raise ValueError("--add-to-release requires --release VER")
 
     targets, full_parity, existing_ids = parse_registry_meta(registry_text)
+    record_tickets(registry_text, {}, targets)  # refuse unsupported layouts before any ticket or write
     known = set(targets)
     parity = set(full_parity)
 
