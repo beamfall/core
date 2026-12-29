@@ -86,3 +86,63 @@ func TestScaleArtworkAcceptsLiteralImageNames(t *testing.T) {
 		})
 	}
 }
+
+func TestAnimatedPNGArtworkAcceptsLiteralName(t *testing.T) {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg unavailable")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe unavailable")
+	}
+	path := filepath.Join(t.TempDir(), "Animation %02d.png")
+	const width, height = 32, 24
+	frameSize := width * height
+	frames := bytes.Repeat([]byte{255, 0, 0}, frameSize)
+	frames = append(frames, bytes.Repeat([]byte{0, 0, 255}, frameSize)...)
+	cmd := exec.CommandContext(t.Context(), ffmpegPath, "-v", "error",
+		"-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", "32x24", "-framerate", "1",
+		"-i", "pipe:0", "-frames:v", "2", "-c:v", "apng", "-plays", "1", "-f", "apng", path)
+	cmd.Stdin = bytes.NewReader(frames)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("encode animated PNG fixture: %v: %s", err, out)
+	}
+	input, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := New()
+	probe, err := runner.Probe(t.Context(), path)
+	if err != nil || probe.Container != "apng" {
+		t.Fatalf("probe animated PNG = %q, %v", probe.Container, err)
+	}
+	for _, tc := range []struct {
+		name   string
+		render func() ([]byte, error)
+	}{
+		{"from bytes", func() ([]byte, error) {
+			return runner.NormalizeArtwork(t.Context(), input, width, true)
+		}},
+		{"from file", func() ([]byte, error) {
+			return runner.ScaleArtwork(t.Context(), path, width, true)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := tc.render()
+			if err != nil {
+				t.Fatal(err)
+			}
+			preview, err := png.Decode(bytes.NewReader(out))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if preview.Bounds() != image.Rect(0, 0, width, height) {
+				t.Fatalf("preview size = %v", preview.Bounds())
+			}
+			r, g, b, a := preview.At(width/2, height/2).RGBA()
+			if r != 0xffff || g != 0 || b != 0 || a != 0xffff {
+				t.Fatalf("expected the red first animation frame, got RGBA %x %x %x %x", r, g, b, a)
+			}
+		})
+	}
+}
