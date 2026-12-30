@@ -30,6 +30,7 @@ import {
   fetchClientPrefs,
   fetchMedia,
   fetchMediaForEntity,
+  fetchMemberOrder,
   fetchNotifications,
   fetchPlaybackAdjustmentRanges,
   fetchPlaybackMarkers,
@@ -121,6 +122,7 @@ vi.mock("@/lib/graphql", async (importOriginal) => ({
   fetchItemState: vi.fn().mockResolvedValue(null),
   fetchMedia: vi.fn().mockResolvedValue(null),
   fetchMediaForEntity: vi.fn().mockResolvedValue([]),
+  fetchMemberOrder: vi.fn().mockResolvedValue([]),
   fetchPlaybackAdjustmentRanges: vi.fn().mockResolvedValue(null),
   fetchPlaybackMarkers: vi.fn().mockResolvedValue([]),
   fetchPrePlayQueue: vi.fn().mockResolvedValue([]),
@@ -1650,6 +1652,84 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
   const lastTransportProps = () => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
   const lastPlayedID = () => vi.mocked(usePlayer).mock.calls.at(-1)?.[0];
 
+  const episode = {
+    id: "media-alpha",
+    title: "Current",
+    mediaClass: "video",
+    favorited: false,
+    credits: [
+      {
+        entityID: "group",
+        title: "Group",
+        kind: "group",
+        archetype: "container",
+        relation: "member",
+      },
+    ],
+  };
+  const current = {
+    id: episode.id,
+    kind: "media",
+    title: episode.title,
+    mediaClass: "video",
+  };
+  const following = { ...current, id: "media-next", title: "Next" };
+
+  it("declares the ordered successor on the first playback request on direct entry and reload", async () => {
+    for (let load = 0; load < 2; load++) {
+      vi.mocked(usePlayer).mockClear();
+      vi.mocked(fetchMedia).mockResolvedValueOnce(episode);
+      vi.mocked(fetchMediaForEntity).mockResolvedValueOnce([current, following]);
+      vi.mocked(fetchMemberOrder).mockResolvedValueOnce([
+        { media: current, sortOrder: 0 },
+        { media: following, sortOrder: 7 },
+      ]);
+      const view = renderPlayer(playerState({}), null);
+      await waitFor(() =>
+        expect(vi.mocked(usePlayer).mock.calls.find(([id]) => id === episode.id)?.[3]).toBe(
+          following.id,
+        ),
+      );
+      view.unmount();
+    }
+  });
+
+  it.each([
+    [following, current, 2],
+    [current, { ...following, locked: true }, 2],
+    [current, following, 1],
+    [current, following, undefined],
+    [current, { ...following, playsAlone: true }, 2],
+  ])(
+    "does not infer a successor beyond a boundary or unsafe order %j",
+    async (first, second, order) => {
+      vi.mocked(fetchMemberOrder).mockResolvedValueOnce([
+        { media: current, sortOrder: 1 },
+        { media: following, sortOrder: order },
+      ]);
+      vi.mocked(usePlayer).mockClear();
+      vi.mocked(fetchMedia).mockResolvedValueOnce(episode);
+      vi.mocked(fetchMediaForEntity).mockResolvedValueOnce([first, second]);
+      renderPlayer(playerState({}), null);
+      await waitFor(() =>
+        expect(vi.mocked(usePlayer).mock.calls.some(([id]) => id === episode.id)).toBe(true),
+      );
+      expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[3]).toBeFalsy();
+    },
+  );
+
+  it("cancels a direct video read when the player leaves", async () => {
+    vi.mocked(fetchMedia).mockResolvedValueOnce(episode);
+    vi.mocked(fetchMediaForEntity)
+      .mockClear()
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const view = renderPlayer(playerState({}), null);
+    await waitFor(() => expect(fetchMediaForEntity).toHaveBeenCalled());
+    const signal = vi.mocked(fetchMediaForEntity).mock.calls[0]?.[1];
+    view.unmount();
+    expect(signal?.aborted).toBe(true);
+  });
+
   it.each([
     { lockedIndex: 2, position: 1 },
     { lockedIndex: 1, position: 2 },
@@ -2277,6 +2357,7 @@ describe("PlayerPage server Play Queue", () => {
 
   it("starts a server run explicitly from ordinary audio playback without serializing titles", async () => {
     renderQueue(b.id, c.id, "?t=0");
+    await waitFor(() => expect(playingID()).toBe(b.id));
     expect(readQueue).not.toHaveBeenCalled();
     act(() => controls()?.onPlayMusicQueue?.());
     await waitFor(() => expect(playingID()).toBe(a.id));
