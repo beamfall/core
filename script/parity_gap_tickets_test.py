@@ -349,6 +349,29 @@ class ScannerTargetTest(unittest.TestCase):
         err, _, _ = self.run_cli(text)
         self.assertIsNone(err)
 
+    def test_unicode_space_cannot_fake_an_owner_decision(self):
+        parity = REGISTRY.replace("targets: [server, web, tvos, ipad, windows]\n",
+                                  "targets: [server, web, tvos, ipad, windows]\nfullParity: [tvos]\n", 1)
+
+        def registry(entry):
+            return parity.replace("    status: planned\n", f"    status: planned\n    unsupported:\n{entry}\n", 1)
+
+        for name, entry in (("NBSP before comment", "      tvos:\u00a0# (owner 2026-12-29)"),
+                            ("ideographic space", "      tvos:\u3000# (owner 2026-12-29)")):
+            with self.subTest(refused=name):
+                text = registry(entry)
+                err, ensure, unchanged = self.run_cli(text, "--apply")
+                self.assertIsNotNone(err)
+                self.assertIn("has no reason", str(err))
+                ensure.assert_not_called()
+                self.assertTrue(unchanged)
+        for name, entry in (("plain", "      tvos: Later (owner 2026-12-29) # note"),
+                            ("quoted", '      tvos: "Later (owner 2026-12-29)" # note'),
+                            ("leading unicode space", "      \u00a0tvos:\u00a0Later (owner 2026-12-29)")):
+            with self.subTest(accepted=name):
+                err, _, _ = self.run_cli(registry(entry))
+                self.assertIsNone(err, name)
+
     def test_embedded_separator_refused_before_any_ticket_or_write(self):
         for name, sep in (("CR", "\r"), ("VT", "\x0b"), ("NEL", "\x85"), ("PS", "\u2029")):
             with self.subTest(separator=name):

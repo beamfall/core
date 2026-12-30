@@ -133,12 +133,21 @@ _FEATURE_STATUSES = ("planned", "partial", "shipped")
 _SPACED_DECISION_HEADER = re.compile(r"(?:unsupported|tickets|release|distributions)[ \t]+:")
 
 
+# Go's strings.TrimSpace set (unicode.IsSpace), which featurecheck applies to scalars,
+# comment prefixes and lines. str.strip() with no argument differs (it adds FS/GS/RS/US).
+_GO_SPACE = "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+
+def _go_trim(value):
+    return value.strip(_GO_SPACE)
+
+
 def _flow_items(value):
     """Port of featurecheck parseFlowList: bracket-trimmed, comma-split, non-empty items."""
-    value = value.strip()
+    value = _go_trim(value)
     value = value[1:] if value.startswith("[") else value
     value = value[:-1] if value.endswith("]") else value
-    return [item.strip() for item in value.split(",") if item.strip()]
+    return [_go_trim(item) for item in value.split(",") if _go_trim(item)]
 
 
 def check_registry_structure(text):
@@ -163,7 +172,7 @@ def check_registry_structure(text):
 
     for number, raw in enumerate(text.split("\n"), 1):
         line = (raw[:-1] if raw.endswith("\r") else raw).rstrip(" \t")
-        trimmed = line.strip(" \t")
+        trimmed = _go_trim(line)
         if not trimmed or trimmed.startswith("#"):
             continue
         indent = len(line) - len(line.lstrip(" \t"))
@@ -197,7 +206,7 @@ def check_registry_structure(text):
             continue
         for key in ("area", "summary", "status"):
             if trimmed.startswith(key + ":"):
-                cur[key] = trimmed[len(key) + 1:].strip()
+                cur[key] = _go_trim(trimmed[len(key) + 1:])
         for key in ("adr", "applies"):
             if trimmed.startswith(key + ":"):
                 cur[key] = _flow_items(trimmed[len(key) + 1:])
@@ -236,7 +245,7 @@ def parse_registry_meta(text):
             continue
         if line.startswith("schemaVersion:"):
             # featurecheck: strconv.Atoi of the whole trimmed value (no inline comment), then == 1.
-            value = line[len("schemaVersion:"):].strip()
+            value = _go_trim(line[len("schemaVersion:"):])
             if not re.fullmatch(r"[+-]?[0-9]+", value):
                 raise ValueError(f"registry schemaVersion must be 1, got {value!r}")
             schema_version = int(value)
@@ -296,13 +305,13 @@ def publish_registry(path, expected, updated, after_publish=None):
 
 
 def _is_filler(line):
-    stripped = line.strip()
+    stripped = _go_trim(line)
     return not stripped or stripped.startswith("#")
 
 
 def _strip_comment(value):
     """Port of featurecheck stripComment: drop a trailing ` #` comment outside quotes."""
-    value = value.strip(" \t\r\n")
+    value = _go_trim(value)
     quote = value[0] if value[:1] in ('"', "'") else ""
     i = 1 if quote else 0
     while i < len(value):
@@ -315,7 +324,7 @@ def _strip_comment(value):
             elif ch == quote:
                 quote = ""
         elif ch == "#" and (i == 0 or value[i - 1] in " \t"):
-            return value[:i].strip(" \t\r\n")
+            return _go_trim(value[:i])
         i += 1
     return value
 
@@ -375,10 +384,10 @@ def _scan_feature(feature_lines):
                 if not SHORT_TICKET_ID_RE.fullmatch(value):
                     raise ValueError(f"ticket {value!r} for {key!r} is not a ticket ID (want PREFIX-NUMBER): {line!r}")
             else:
-                key, sep, _ = line.strip().partition(":")
+                key, sep, _ = _go_trim(line).partition(":")
                 if not sep:
                     raise ValueError(f"unsupported {current} entry (want `surface: value`): {line!r}")
-                key = key.strip()
+                key = _go_trim(key)
             if key in blocks[current]["keys"]:
                 raise ValueError(f"feature has duplicate {current} surface {key!r}")
             blocks[current]["keys"].add(key)
@@ -391,7 +400,7 @@ def _scan_feature(feature_lines):
             name = header[1]
             if indent != 4:
                 raise ValueError(f"{name} block must be indented 4 spaces: {line!r}")
-            if header[2].strip() and not re.fullmatch(r"[ \t]+#.*", header[2]):
+            if _go_trim(header[2]) and not re.fullmatch(r"[ \t]+#.*", header[2]):
                 raise ValueError(f"{name} must be a block of `surface: value` lines: {line!r}")
             if name in blocks:
                 raise ValueError(f"feature has more than one {name} block")
@@ -445,10 +454,10 @@ _OWNER_DECISION_RE = re.compile(r"\(owner [0-9]{4}-[0-9]{2}-[0-9]{2}\)")
 
 def _flow_list(value):
     """featurecheck parseFlowList: trim, drop one leading `[` and one trailing `]`, split on commas."""
-    value = value.strip()
+    value = _go_trim(value)
     value = value[1:] if value.startswith("[") else value
     value = value[:-1] if value.endswith("]") else value
-    return [part.strip() for part in value.split(",") if part.strip()]
+    return [_go_trim(part) for part in value.split(",") if _go_trim(part)]
 
 
 def validate_decisions(registry_text, targets, full_parity):
@@ -467,8 +476,8 @@ def validate_decisions(registry_text, targets, full_parity):
         inside = {n for block in blocks.values() for n in range(block["start"], block["end"])}
         applies_list = []
         for n, raw in enumerate(feature):
-            if n and n not in inside and raw.strip().startswith("applies:"):
-                applies_list = _flow_list(raw.strip()[len("applies:"):])
+            if n and n not in inside and _go_trim(raw).startswith("applies:"):
+                applies_list = _flow_list(_go_trim(raw)[len("applies:"):])
         applies = set()
         for surface in applies_list:
             if surface in applies:
@@ -482,8 +491,8 @@ def validate_decisions(registry_text, targets, full_parity):
             for n in range(block["start"] + 1, block["end"]):
                 if _is_filler(feature[n]):
                     continue
-                key, _, rest = feature[n].strip().partition(":")
-                entries[key.strip()] = _unquote(_strip_comment(rest))
+                key, _, rest = _go_trim(feature[n]).partition(":")
+                entries[_go_trim(key)] = _unquote(_strip_comment(rest))
         for name in DECISION_ORDER:
             for surface, value in sorted(values.get(name, {}).items()):
                 if surface not in known or surface == SERVER_TARGET:

@@ -490,6 +490,33 @@ class YamlAndCliTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("    graphql: [switchProfile, listProfiles] # fields\n", self.reg.read_text())
 
+    def test_unicode_space_cannot_fake_an_owner_decision(self):
+        args = ["--id", "owner-new", "--area", "api", "--summary", "Owner.", "--apply"]
+
+        def registry(entry):
+            return REGISTRY.replace("    status: planned\n", f"    status: planned\n    unsupported:\n{entry}\n", 1)
+
+        for name, entry in (("NBSP before comment", "      macos:\u00a0# (owner 2026-12-29)"),
+                            ("ideographic space", "      macos:\u3000# (owner 2026-12-29)")):
+            with self.subTest(refused=name):
+                text = registry(entry)
+                self.reg.write_text(text)
+                self.mock_sync.reset_mock()
+                tasks = FakeTasks()
+                code, _, err = self.run_cli(args, tasks)
+                self.assertEqual(code, 2)
+                self.assertIn("has no reason", err)
+                self.assertEqual(self.reg.read_text(), text)
+                self.assertFalse(tasks.ensures or tasks.creates or tasks.release_adds)
+                self.mock_sync.assert_not_called()
+        for name, entry in (("plain", "      macos: Later (owner 2026-12-29) # note"),
+                            ("quoted", '      macos: "Later (owner 2026-12-29)" # note'),
+                            ("leading unicode space", "      \u00a0macos:\u00a0Later (owner 2026-12-29)")):
+            with self.subTest(accepted=name):
+                self.reg.write_text(registry(entry))
+                code, _, err = self.run_cli(args, FakeTasks())
+                self.assertEqual(code, 0, err)
+
     def test_embedded_separator_refused_before_any_write(self):
         args = ["--id", "sep-new", "--area", "api", "--summary", "Sep.", "--apply"]
         for name, sep in (("CR", "\r"), ("VT", "\x0b"), ("FF", "\x0c"), ("NEL", "\x85"), ("LS", "\u2028")):
