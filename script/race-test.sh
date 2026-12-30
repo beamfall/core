@@ -15,11 +15,13 @@
 #            Fast enough to run on every autonomous merge, and
 #            it INCLUDES the deliberately-racy RED-proving fixture (internal/racefixture)
 #            so the gate proves the detector is live.
+#   prove  — runs only the racy fixture, with the same build flags. It must fail:
+#            `make race-prove` requires a race report from each of its tests.
 #   full   — the nightly tier. `-race ./...` over everything, with a raised
 #            per-package timeout and capped -p/-parallel so graph/store finish.
 #   full-lane — one part of the hosted full race matrix.
 #
-# Usage: script/race-test.sh {short|full|full-lane graph|full-lane store|full-lane other}
+# Usage: script/race-test.sh {short|prove|full|full-lane graph|full-lane store|full-lane other}
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -29,6 +31,21 @@ RACE_SHORT_EXCLUDED_PKGS=(
   github.com/beamfall/core/internal/graph
   github.com/beamfall/core/internal/store
   github.com/beamfall/core/internal/web
+)
+
+# Third-party code built without race instrumentation, on every `go test -race`
+# command below (CORE-4955). sqlite/lib is SQLite translated from C: with
+# instrumentation, each fresh test database takes over ten seconds to open. The
+# wazevo packages are wazero's compiler. Core, the Go SQLite driver and
+# modernc.org/libc, which holds real Go synchronization, stay instrumented.
+# checkptr, which -race turns on, is off for all of them: translated C does its
+# own pointer arithmetic, so those checks cost time and say nothing about Core.
+# `make race-prove` proves that a race through the driver is still caught.
+RACE_BUILD_FLAGS=(
+  '-gcflags=modernc.org/sqlite/lib=-race=false -d=checkptr=0'
+  '-gcflags=modernc.org/libc=-d=checkptr=0'
+  '-gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/backend/...=-race=false -d=checkptr=0'
+  '-gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/ssa=-race=false -d=checkptr=0'
 )
 
 RACE_SHORT_HOT_PKGS=(
@@ -410,8 +427,10 @@ jobs = max(1, int(sys.argv[2]))
 work_dir = sys.argv[3]
 shard_index_arg = sys.argv[4]
 selected_shard = int(shard_index_arg) if shard_index_arg != "" else None
-packages = sys.argv[5:]
-base = ["go", "test", "-race", "-short", "-count=1", "-p", "1", "-parallel", "2",
+flag_count = int(sys.argv[5])
+build_flags = sys.argv[6:6 + flag_count]
+packages = sys.argv[6 + flag_count:]
+base = ["go", "test", "-race", *build_flags, "-short", "-count=1", "-p", "1", "-parallel", "2",
         "-test.timeout=3600s", "-json"]
 name_re = re.compile(r"(Test|Example|Fuzz)\w*")
 
@@ -419,7 +438,7 @@ plan = []  # (package, names or None)
 for pkg in packages:
     names = []
     listed = subprocess.run(
-        ["go", "test", "-race", "-short", "-list", ".*", pkg],
+        ["go", "test", "-race", *build_flags, "-short", "-list", ".*", pkg],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if listed.returncode == 0:
         names = sorted(line for line in listed.stdout.splitlines()
@@ -799,6 +818,7 @@ PY
     else
       echo "==> race-test short: -race -short over $pkg_count packages + $hot_pkg_count focused hot packages (excludes graph/store/web; capped parallelism)"
     fi
+    echo "build flags on every race command:$(printf ' %q' "${RACE_BUILD_FLAGS[@]}")"
     if [ "$pkg_count" -gt 0 ]; then
       echo "resolved ordinary: go test -race -short -count=1 -p $ordinary_p -parallel 2 -test.timeout=$ordinary_timeout ${pkgs[*]}"
     fi
@@ -944,17 +964,17 @@ PY
     if [ "$run_ordinary" -eq 1 ] && [ "$run_promoted" -eq 1 ] &&
       [ "${RACE_SHORT_OVERLAP:-1}" = 1 ]; then
       overlap=1
-      start_side_phase "$ordinary_log" -race -short -count=1 -p "$ordinary_p" -parallel 2 \
+      start_side_phase "$ordinary_log" -race "${RACE_BUILD_FLAGS[@]}" -short -count=1 -p "$ordinary_p" -parallel 2 \
         -test.timeout="$ordinary_timeout" -json "${pkgs[@]}"
     elif [ "$run_ordinary" -eq 1 ]; then
-      run_race_phase truncate -race -short -count=1 -p "$ordinary_p" -parallel 2 \
+      run_race_phase truncate -race "${RACE_BUILD_FLAGS[@]}" -short -count=1 -p "$ordinary_p" -parallel 2 \
         -test.timeout="$ordinary_timeout" -json "${pkgs[@]}"
       ordinary_status=$?
     fi
     sliced_status=0
     if [ "$run_sliced" -eq 1 ]; then
       for ((i = 0; i < sliced_pkg_count; i++)); do
-        run_race_phase append -race -short -count=1 -p 1 -parallel 2 \
+        run_race_phase append -race "${RACE_BUILD_FLAGS[@]}" -short -count=1 -p 1 -parallel 2 \
           -test.timeout=1800s -run "${sliced_patterns[$i]}" -json "${sliced_pkgs[$i]}"
         step_status=$?
         if [ "$sliced_status" -eq 0 ] && [ "$step_status" -ne 0 ]; then
@@ -966,9 +986,10 @@ PY
     if [ "$run_promoted" -eq 1 ]; then
       if [ "$promoted_shards" -gt 1 ]; then
         run_race_command append python3 "$shard_runner" "$promoted_shards" \
-          "$promoted_jobs" "$work_dir" "$promoted_shard_index" "${promoted_pkgs[@]}"
+          "$promoted_jobs" "$work_dir" "$promoted_shard_index" \
+          "${#RACE_BUILD_FLAGS[@]}" "${RACE_BUILD_FLAGS[@]}" "${promoted_pkgs[@]}"
       else
-        run_race_phase append -race -short -count=1 -p 1 -parallel 2 \
+        run_race_phase append -race "${RACE_BUILD_FLAGS[@]}" -short -count=1 -p 1 -parallel 2 \
           -test.timeout=3600s -json "${promoted_pkgs[@]}"
       fi
       promoted_status=$?
@@ -979,7 +1000,7 @@ PY
     fi
     focused_status=0
     if [ "$run_focused" -eq 1 ]; then
-      run_race_phase append -race -short -count=1 -p 4 -parallel 2 \
+      run_race_phase append -race "${RACE_BUILD_FLAGS[@]}" -short -count=1 -p 4 -parallel 2 \
         -test.timeout=600s -run "$RACE_SHORT_HOT_TESTS" -json "${hot_pkgs[@]}"
       focused_status=$?
     fi
@@ -1006,6 +1027,11 @@ PY
       exit "$parser_status"
     fi
     ;;
+  prove)
+    # Expected to fail: `make race-prove` checks that each deliberate race is
+    # reported under the build flags the real tiers use.
+    BEAMFALL_PROVE_RACE=1 CGO_ENABLED=1 go test -race "${RACE_BUILD_FLAGS[@]}" -count=1 ./internal/racefixture
+    ;;
   full|full-lane)
     require_c_toolchain
     packages=(./...)
@@ -1020,7 +1046,7 @@ PY
           shard_count=3
           if [[ "$package" == store ]]; then shard_count=4; fi
           packages=("./internal/$package")
-          discovered="$(CGO_ENABLED=1 go test -race -count=1 -list '^(Test|Fuzz|Example)' "${packages[@]}")"
+          discovered="$(CGO_ENABLED=1 go test -race "${RACE_BUILD_FLAGS[@]}" -count=1 -list '^(Test|Fuzz|Example)' "${packages[@]}")"
           selector="$(python3 -c '
 import re
 import sys
@@ -1066,10 +1092,10 @@ print("^(" + "|".join(map(re.escape, selected)) + ")$")
     # not thrash the runner into the timeout. Measured under these flags:
     # graph ~564s, store ~817s on an M-series dev box; the 1800s per-test budget
     # leaves headroom for the slower shared CI runners.
-    CGO_ENABLED=1 go test -race -count=1 -p 2 -parallel 2 -test.timeout=1800s "${selectors[@]}" "${packages[@]}"
+    CGO_ENABLED=1 go test -race "${RACE_BUILD_FLAGS[@]}" -count=1 -p 2 -parallel 2 -test.timeout=1800s "${selectors[@]}" "${packages[@]}"
     ;;
   *)
-    echo "usage: $0 {short|full|full-lane {graph|store|other}}" >&2
+    echo "usage: $0 {short|prove|full|full-lane {graph|store|other}}" >&2
     exit 2
     ;;
 esac

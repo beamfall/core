@@ -24,6 +24,7 @@ race_prove_shim() {
   local status="$1"; shift
   {
     printf '#!/usr/bin/env bash\n'
+    printf 'printf "%%s\\n" "$*" >"%s"\n' "$TMP/race-prove.args"
     printf 'cat <<%s\n' "'RACEOUT'"
     printf '%s\n' "$@"
     printf 'RACEOUT\n'
@@ -68,6 +69,22 @@ race_prove_rejects "a race warning with no test-level marker" "race detected dur
   "--- FAIL: TestDeliberateDataRace (0.00s)" \
   "FAIL	github.com/beamfall/core/internal/racefixture	0.2s"
 
+race_prove_rejects "a missed database race" "missed the deliberate race in TestDeliberateDatabaseRace" 1 \
+  "WARNING: DATA RACE" \
+  "--- FAIL: TestDeliberateDataRace (0.00s)" \
+  "    testing.go:1712: race detected during execution of test" \
+  "--- PASS: TestDeliberateDatabaseRace (0.00s)" \
+  "FAIL	github.com/beamfall/core/internal/racefixture	0.2s"
+
+race_prove_rejects "a database test that failed without a race" \
+  "missed the deliberate race in TestDeliberateDatabaseRace" 1 \
+  "--- FAIL: TestDeliberateDatabaseRace (0.00s)" \
+  "    race_database_fixture_test.go:30: unable to open database file (14)" \
+  "WARNING: DATA RACE" \
+  "--- FAIL: TestDeliberateDataRace (0.00s)" \
+  "    testing.go:1712: race detected during execution of test" \
+  "FAIL	github.com/beamfall/core/internal/racefixture	0.2s"
+
 # A genuine report must still be accepted, or the tightening would just break the
 # gate rather than sharpen it.
 race_prove_shim 1 \
@@ -77,19 +94,29 @@ race_prove_shim 1 \
   "==================" \
   "--- FAIL: TestDeliberateDataRace (0.00s)" \
   "    testing.go:1712: race detected during execution of test" \
+  "--- FAIL: TestDeliberateDatabaseRace (0.00s)" \
+  "    testing.go:1712: race detected during execution of test" \
   "FAIL	github.com/beamfall/core/internal/racefixture	0.2s" \
   >"$TMP/race-prove.out" 2>&1 || {
     cat "$TMP/race-prove.out" >&2
     echo "race-prove rejected a genuine data-race report" >&2
     exit 1
   }
+# The proof only covers the race tiers if it builds the way they do.
+grep -Fq -- "test -race -gcflags=modernc.org/sqlite/lib=-race=false -d=checkptr=0 -gcflags=modernc.org/libc=-d=checkptr=0 -gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/backend/...=-race=false -d=checkptr=0 -gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/ssa=-race=false -d=checkptr=0 -count=1 ./internal/racefixture" \
+  "$TMP/race-prove.args" || {
+  cat "$TMP/race-prove.args" >&2
+  echo "race-prove did not use the race tiers' build flags" >&2
+  exit 1
+}
 
 # The real detector, when this host has one. Preflighted with the raw go command
 # rather than through the recipe, so a broken recipe can never be misread as an
 # unavailable detector.
 # `set -o pipefail` is in force and the fixture is meant to red, so capture the
 # output first: piping straight into grep would report every host as detectorless.
-( cd "$ROOT" && BEAMFALL_PROVE_RACE=1 CGO_ENABLED=1 go test -race -count=1 ./internal/racefixture ) \
+( cd "$ROOT" && BEAMFALL_PROVE_RACE=1 CGO_ENABLED=1 go test -race -count=1 \
+    -run '^TestDeliberateDataRace$' ./internal/racefixture ) \
   >"$TMP/race-preflight.out" 2>&1 || true
 if grep -q 'WARNING: DATA RACE' "$TMP/race-preflight.out"; then
   make -C "$ROOT" race-prove >"$TMP/race-prove.out" 2>&1 || {

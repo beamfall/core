@@ -356,7 +356,8 @@ if [ "\${1:-}" = test ]; then
   fi
   # Reuse the gate's compiled dependencies, never a cached test result.
   # Record the exact discovery command above before forcing a fresh listing.
-  if [ "\${2:-}\${4:-}" = "-race-list" ]; then
+  case "\$*" in "test -race "*" -short -list "*) race_listing=1 ;; *) race_listing=0 ;; esac
+  if [ "\$race_listing" = 1 ]; then
     "$REAL_GO" test -count=1 "\${@:2}" || exit \$?
     if [ -n "\${RACE_TEST_PHANTOM:-}" ]; then
       printf '%s\n' "\$RACE_TEST_PHANTOM"
@@ -394,6 +395,8 @@ exec "$REAL_GO" "\$@"
 EOF
 chmod +x "$RACE_SHIM/go"
 
+# The build flags script/race-test.sh puts on every race command (CORE-4955).
+RACE_FLAGS='-gcflags=modernc.org/sqlite/lib=-race=false -d=checkptr=0 -gcflags=modernc.org/libc=-d=checkptr=0 -gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/backend/...=-race=false -d=checkptr=0 -gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/ssa=-race=false -d=checkptr=0'
 RACE_TEST_LOG="$TMP/race-test.log"
 RACE_EVIDENCE="$TMP/race-evidence"
 export RACE_TEST_LOG
@@ -454,13 +457,13 @@ RACE_EVIDENCE="$TMP/promoted-evidence"
     script/race-test.sh short ) \
   >"$TMP/race-graph.out" 2>&1 || fail "race-short graph fixture failed"
 PROMOTED_GRAPH_COMMAND='resolved promoted: go test -race -short -count=1 -p 1 -parallel 2 -test.timeout=3600s github.com/beamfall/core/internal/graph'
-PROMOTED_GRAPH_ARGS='test -race -short -count=1 -p 1 -parallel 2 -test.timeout=3600s -json github.com/beamfall/core/internal/graph'
+PROMOTED_GRAPH_ARGS='test -race '"$RACE_FLAGS"' -short -count=1 -p 1 -parallel 2 -test.timeout=3600s -json github.com/beamfall/core/internal/graph'
 grep -Fqx "$PROMOTED_GRAPH_COMMAND" "$TMP/race-graph.out" \
   || fail "race-short did not isolate changed graph package under the promoted policy"
 # The promoted suite is listed once and dealt into one go test process per
 # shard; together the shards name every listed test exactly once.
-PROMOTED_GRAPH_LIST='test -race -short -list .* github.com/beamfall/core/internal/graph'
-PROMOTED_GRAPH_SHARD_PREFIX='test -race -short -count=1 -p 1 -parallel 2 -test.timeout=3600s -json -run '
+PROMOTED_GRAPH_LIST='test -race '"$RACE_FLAGS"' -short -list .* github.com/beamfall/core/internal/graph'
+PROMOTED_GRAPH_SHARD_PREFIX='test -race '"$RACE_FLAGS"' -short -count=1 -p 1 -parallel 2 -test.timeout=3600s -json -run '
 if [ "$(wc -l <"$RACE_TEST_LOG" | tr -d ' ')" -ne 3 ] \
   || ! grep -Fqx "$PROMOTED_GRAPH_LIST" "$RACE_TEST_LOG" \
   || ! grep -Fqx "$PROMOTED_GRAPH_SHARD_PREFIX"'^(TestGraphFixtureFailsOnRequest)$ github.com/beamfall/core/internal/graph' "$RACE_TEST_LOG" \
@@ -618,7 +621,7 @@ grep -Fq 'github.com/beamfall/core/internal/unrelated' "$RACE_TEST_LOG" \
   || fail "race-short go.mod fallback omitted an unrelated full-tree package"
 grep -Fq -- 'resolved ordinary: go test -race -short -count=1 -p 4 -parallel 2 -test.timeout=1800s ' "$TMP/race-full.out" \
   || fail "race-short default ordinary flags drifted from -p 4 -test.timeout=1800s"
-grep -Fq -- 'test -race -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json ' "$RACE_TEST_LOG" \
+grep -Fq -- 'test -race '"$RACE_FLAGS"' -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json ' "$RACE_TEST_LOG" \
   || fail "race-short default go test ordinary flags drifted from -p 4 -test.timeout=1800s"
 
 # Hosted CI overrides (RACE_SHORT_ORDINARY_TIMEOUT / RACE_SHORT_ORDINARY_P)
@@ -634,9 +637,9 @@ grep -Fq -- 'test -race -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -js
   }
 grep -Fq -- 'resolved ordinary: go test -race -short -count=1 -p 2 -parallel 2 -test.timeout=1800s ' "$TMP/race-full-override.out" \
   || fail "race-short did not honor RACE_SHORT_ORDINARY_TIMEOUT/P in explain output"
-grep -Fq -- 'test -race -short -count=1 -p 2 -parallel 2 -test.timeout=1800s -json ' "$RACE_TEST_LOG" \
+grep -Fq -- 'test -race '"$RACE_FLAGS"' -short -count=1 -p 2 -parallel 2 -test.timeout=1800s -json ' "$RACE_TEST_LOG" \
   || fail "race-short did not pass overridden ordinary flags to go test"
-grep -Fq -- 'test -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run ' "$RACE_TEST_LOG" \
+grep -Fq -- 'test -race '"$RACE_FLAGS"' -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run ' "$RACE_TEST_LOG" \
   || fail "race-short ordinary override mutated focused hot-package flags"
 
 # Verify overlap mode (ordinary + promoted running concurrently) honors the
@@ -655,11 +658,11 @@ git -C "$RACE_REPO" -c user.name=t -c user.email=t@e.com commit -qm overlap-chan
     cat "$TMP/race-overlap-override.out" >&2
     fail "race-short overlap override failed"
   }
-grep -Fq -- 'test -race -short -count=1 -p 2 -parallel 2 -test.timeout=1500s -json github.com/beamfall/core/internal/consumer github.com/beamfall/core/internal/foo' "$RACE_TEST_LOG" \
+grep -Fq -- 'test -race '"$RACE_FLAGS"' -short -count=1 -p 2 -parallel 2 -test.timeout=1500s -json github.com/beamfall/core/internal/consumer github.com/beamfall/core/internal/foo' "$RACE_TEST_LOG" \
   || fail "race-short overlap mode did not pass overridden ordinary flags"
-grep -Fq -- 'test -race -short -count=1 -p 1 -parallel 2 -test.timeout=3600s -json github.com/beamfall/core/internal/graph' "$RACE_TEST_LOG" \
+grep -Fq -- 'test -race '"$RACE_FLAGS"' -short -count=1 -p 1 -parallel 2 -test.timeout=3600s -json github.com/beamfall/core/internal/graph' "$RACE_TEST_LOG" \
   || fail "race-short overlap mode mutated promoted flags"
-grep -Fq -- 'test -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run ' "$RACE_TEST_LOG" \
+grep -Fq -- 'test -race '"$RACE_FLAGS"' -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run ' "$RACE_TEST_LOG" \
   || fail "race-short overlap mode mutated focused flags"
 
 # Invalid ordinary overrides must fail closed before running go test.
@@ -833,7 +836,7 @@ grep -Fxq "GATE_DIFF_HEAD=$CI_MAIN2" "$CI_ENV" \
 }
 grep -Fq 'full scope (GATE_DIFF_BASE unset)' "$TMP/ci-push-zero.out" \
   || fail "all-zero push before SHA did not fall back cleanly as GATE_DIFF_BASE unset"
-grep -Fq -- 'test -race -short -count=1 -p 2 -parallel 2 -test.timeout=1800s -json ' "$RACE_TEST_LOG" \
+grep -Fq -- 'test -race '"$RACE_FLAGS"' -short -count=1 -p 2 -parallel 2 -test.timeout=1800s -json ' "$RACE_TEST_LOG" \
   || fail "all-zero push full scope did not receive hosted CI ordinary flags"
 unset RACE_TEST_LOG
 

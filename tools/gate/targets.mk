@@ -36,7 +36,7 @@ race-full:
 # so each rejection reports its true cause (a build failure also exits 1).
 # Regression-tested by tools/gate/gate_rerun_test.sh.
 race-prove:
-	@out="$$(BEAMFALL_PROVE_RACE=1 CGO_ENABLED=1 go test -race ./internal/racefixture 2>&1)"; \
+	@out="$$(script/race-test.sh prove 2>&1)"; \
 	status=$$?; \
 	if printf '%s\n' "$$out" | grep -Eq 'build failed|cannot find package|no Go files|no required module provides'; then \
 		printf '%s\n' "$$out" >&2; \
@@ -57,4 +57,11 @@ race-prove:
 		printf '%s\n' "$$out" >&2; \
 		echo "race-prove: FAIL — no 'race detected during execution of test' marker; the failure was not the race" >&2; exit 1; \
 	fi; \
-	echo "race-prove: ok — race detector flagged the deliberate race (RED as intended)"
+	for name in TestDeliberateDataRace TestDeliberateDatabaseRace; do \
+		if ! printf '%s\n' "$$out" | awk -v want="$$name" '/^--- / { test = ($$2 == "FAIL:") ? $$3 : "" } \
+			/race detected during execution of test/ && test == want { found = 1 } END { exit !found }'; then \
+			printf '%s\n' "$$out" >&2; \
+			echo "race-prove: FAIL — the detector missed the deliberate race in $$name" >&2; exit 1; \
+		fi; \
+	done; \
+	echo "race-prove: ok — race detector flagged every deliberate race (RED as intended)"

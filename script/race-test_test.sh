@@ -7,6 +7,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RACE_TEST="$ROOT/script/race-test.sh"
 RACE_TEST_TEST="$ROOT/script/race-test_test.sh"
 RACE_SHORT_HOT_TESTS='^(TestEventStreamTerminatesOnDeviceRevocation|TestHLSPrecomputedRenditionGatesSegmentAndRange|TestCanDirectPlayRichProfile|TestPrecomputeConcurrentAdmissionNeverExceedsBudget|TestPrecomputeCancellationCleansStagingAndReleasesReservation|TestPrecomputeDiskFullCleansStagingAndReleasesReservation|TestPrecomputeRejectsIncompleteArtifactBeforePublication|TestPrecomputeRejectsPlaylistWithMissingReferencedSegment|TestPrecomputeReplacementFencesStalePublisher|TestPrecomputeInputGenerationChangeCannotPublish|TestPrecomputeAtomicPublicationRejectsReplacedInput|TestSweepPrecomputeResidueRecoversCrashWithoutDeletingReadyGeneration|TestScanJobHandlerYieldsCheckpointAndResumes|TestBootstrapRejectsConcurrentDoubleSubmit|TestRunShutdownCancelsBlockingJobAtDrainBound|TestRunShutdownLetsFastJobDrainWithoutCancellation|TestRunShutdownRepeatedlyJoinsWorkers|TestShutdownSequenceStopsClaimsBeforeCancelJoinCheckpointAndStoreClose|TestDrainBackgroundJobsDrainsQueueInOneTickWindow|TestJobClaimerStartupBacklogRunsImmediatelyAndCancels|TestIntegrationManagerDeactivateCancelsInFlightWorkerAndReports|TestScanScheduleSpecAbortsWhenSchedulerContextCanceled)$'
+# Must match RACE_BUILD_FLAGS in race-test.sh: Beamfall code and the Go SQLite
+# driver stay instrumented (CORE-4955).
+RACE_FLAGS='-race -gcflags=modernc.org/sqlite/lib=-race=false -d=checkptr=0 -gcflags=modernc.org/libc=-d=checkptr=0 -gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/backend/...=-race=false -d=checkptr=0 -gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/ssa=-race=false -d=checkptr=0'
 PROCESS_STARTUP_TIMEOUT_SECONDS=20
 DRIVER_READY_TIMEOUT_SECONDS=$((PROCESS_STARTUP_TIMEOUT_SECONDS + 2))
 CLEANUP_GRACE_SECONDS=4
@@ -300,6 +303,9 @@ fi
 
 if [[ "${1:-}" == "test" ]]; then
   if [[ " $* " == *" -list "* ]]; then
+    if [[ -n "${GO_TEST_LIST_ARGS_FILE:-}" ]]; then
+      printf '%s\n' "$*" >>"$GO_TEST_LIST_ARGS_FILE"
+    fi
     if [[ "${GO_LIST_MODE:-pass}" != empty ]]; then
       printf '%s\n' TestDelta TestEcho TestBravo FuzzCodec TestAlpha ExampleStore TestCharlie
     fi
@@ -447,7 +453,7 @@ run_case() {
     '["example.com/beamfall/core/internal/racefixture","github.com/beamfall/core/internal/app","github.com/beamfall/core/internal/server"]' \
     "$name (discovery evidence)"
   assert_file_eq "$args_file" \
-    $'test -race -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json example.com/beamfall/core/internal/racefixture\ntest -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run '"$RACE_SHORT_HOT_TESTS"$' -json github.com/beamfall/core/internal/app github.com/beamfall/core/internal/server' \
+    $'test '"$RACE_FLAGS"$' -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json example.com/beamfall/core/internal/racefixture\ntest '"$RACE_FLAGS"$' -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run '"$RACE_SHORT_HOT_TESTS"$' -json github.com/beamfall/core/internal/app github.com/beamfall/core/internal/server' \
     "$name (go test arguments)"
 
   if [[ "$expected_exit" != "0" ]]; then
@@ -620,7 +626,7 @@ EOF
   assert_exit_eq "$status" "$expected_exit" "$name (phase precedence)"
   LC_ALL=C sort -o "$args_file" "$args_file"
   assert_file_eq "$args_file" \
-    $'test -race -short -count=1 -p 1 -parallel 2 -test.timeout=3600s -json github.com/beamfall/core/internal/graph github.com/beamfall/core/internal/playback\ntest -race -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json github.com/beamfall/core/internal/foo\ntest -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run '"$RACE_SHORT_HOT_TESTS"$' -json github.com/beamfall/core/internal/app' \
+    $'test '"$RACE_FLAGS"$' -short -count=1 -p 1 -parallel 2 -test.timeout=3600s -json github.com/beamfall/core/internal/graph github.com/beamfall/core/internal/playback\ntest '"$RACE_FLAGS"$' -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json github.com/beamfall/core/internal/foo\ntest '"$RACE_FLAGS"$' -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run '"$RACE_SHORT_HOT_TESTS"$' -json github.com/beamfall/core/internal/app' \
     "$name (all phase arguments)"
   if [[ ! -f "$parser_marker" ]]; then
     echo "FAIL $name parser phase did not execute" >&2
@@ -1069,7 +1075,7 @@ fi
 test_full_lanes() {
   local fake_go_dir="$TMP/full-lanes-go"
   local calls="$TMP/full-lanes-calls"
-  local race_flags='test -race -count=1 -p 2 -parallel 2 -test.timeout=1800s'
+  local race_flags="test $RACE_FLAGS -count=1 -p 2 -parallel 2 -test.timeout=1800s"
   local lane status
   make_fake_go "$fake_go_dir"
   PATH="$fake_go_dir:$PATH" GO_TEST_ARGS_FILE="$calls" "$RACE_TEST" full >/dev/null
@@ -1078,8 +1084,14 @@ test_full_lanes() {
       "$RACE_TEST" full-lane "$lane" >/dev/null
   done
   for lane in store-{1..4} app-{1..3}; do
-    PATH="$fake_go_dir:$PATH" GO_TEST_ARGS_FILE="$calls" "$RACE_TEST" full-lane "$lane" >/dev/null
+    PATH="$fake_go_dir:$PATH" GO_TEST_ARGS_FILE="$calls" GO_TEST_LIST_ARGS_FILE="$calls.list" \
+      "$RACE_TEST" full-lane "$lane" >/dev/null
   done
+  sort -u "$calls.list" | diff -u - <(
+    for lane in app store; do
+      printf '%s\n' "test $RACE_FLAGS -count=1 -list ^(Test|Fuzz|Example) ./internal/$lane"
+    done
+  )
   diff -u - "$calls" <<EOF
 $race_flags ./...
 $race_flags ./internal/graph
@@ -1126,7 +1138,7 @@ run_promoted_phase_case parser-fail-precedence 0 0 0 14 14
 run_promoted_phase_case mixed-fail-precedence 11 12 13 14 11
 run_promoted_phase_case mixed-promoted-over-focused-parser 0 12 13 14 12
 run_promoted_phase_case mixed-focused-over-parser 0 0 13 14 13
-DIFF_ORDINARY='test -race -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json'
+DIFF_ORDINARY="test $RACE_FLAGS -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json"
 DIFF_PKG=github.com/beamfall/core/internal
 run_diff_scope_case diff-web-src-only web-src diff '[]' '' ''
 run_diff_scope_case diff-embed-edit embed-edit full '[]' \
