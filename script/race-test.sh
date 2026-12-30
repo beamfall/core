@@ -36,6 +36,8 @@ RACE_SHORT_EXCLUDED_PKGS=(
 # instrumentation, each fresh test database takes over ten seconds to open. The
 # wazevo packages are wazero's compiler. Core, the Go SQLite driver and
 # modernc.org/libc, which holds real Go synchronization, stay instrumented.
+# checkptr, which -race turns on, is off for all of them: translated C does its
+# own pointer arithmetic, so those checks cost time and say nothing about Core.
 # `make race-prove` proves that a race through the driver is still caught.
 RACE_BUILD_FLAGS=(
   '-gcflags=modernc.org/sqlite/lib=-race=false -d=checkptr=0'
@@ -814,8 +816,8 @@ PY
     else
       echo "==> race-test short: -race -short over $pkg_count packages + $hot_pkg_count focused hot packages (excludes graph/store/web; capped parallelism)"
     fi
+    echo "build flags on every race command: ${RACE_BUILD_FLAGS[*]}"
     if [ "$pkg_count" -gt 0 ]; then
-      echo "build flags on every race command: ${RACE_BUILD_FLAGS[*]}"
       echo "resolved ordinary: go test -race -short -count=1 -p $ordinary_p -parallel 2 -test.timeout=$ordinary_timeout ${pkgs[*]}"
     fi
     if [ "$sliced_pkg_count" -gt 0 ]; then

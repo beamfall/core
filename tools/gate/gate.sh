@@ -1920,7 +1920,7 @@ run_step "Live TV Dev tagged tests" go test -tags beamfall_dev_live -count=1 ./i
 # was no signal and `-race` was running nowhere in the merge path. §3 prescribes
 # exactly this shape: a `-short` race subset in-gate, full `-race ./...` nightly
 # (`make race-full`). Measured 2026-07-24: race-short ~8m under load, race-prove
-# ~0.5s. graph/store stay excluded — they time out under the detector (§3).
+# ~1s once SQLite is compiled. graph/store stay excluded — they time out under the detector (§3).
 #
 # race-prove runs FIRST and is nearly free: it asserts the detector actually
 # fires on a deliberately-racy fixture. Without it a green race-short cannot be

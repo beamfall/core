@@ -24,6 +24,9 @@ database then takes over ten seconds instead of a fraction of one, in every test
 A data race confined to the excluded packages is no longer reported. SQLite keeps its state in
 memory outside the Go heap, which the detector does not track, so little was checked there.
 
+The linker keeps one copy of a generic function that several packages share. If it keeps one compiled
+in an excluded package, races inside that function are missed too.
+
 ## Non-goals
 
 - Changing which packages or tests the race tiers run, or their time limits.

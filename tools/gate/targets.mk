@@ -58,7 +58,8 @@ race-prove:
 		echo "race-prove: FAIL — no 'race detected during execution of test' marker; the failure was not the race" >&2; exit 1; \
 	fi; \
 	for name in TestDeliberateDataRace TestDeliberateDatabaseRace; do \
-		if ! printf '%s\n' "$$out" | grep -q -- "--- FAIL: $$name "; then \
+		if ! printf '%s\n' "$$out" | awk -v want="$$name" '/^--- / { test = ($$2 == "FAIL:") ? $$3 : "" } \
+			/race detected during execution of test/ && test == want { found = 1 } END { exit !found }'; then \
 			printf '%s\n' "$$out" >&2; \
 			echo "race-prove: FAIL — the detector missed the deliberate race in $$name" >&2; exit 1; \
 		fi; \

@@ -258,7 +258,7 @@ fails if production code elsewhere names those marker files. The separate scan-w
 | `skins` | — (leaf; user-authored color Skins, ADR-0125 — server-side WCAG-2.2 contrast math for hard-role validation; stdlib only, no internal deps. Validation/store/wire seams land in later SKIN-* tickets) |
 | `theme` | — (leaf; Go port of the ADR-0231 theme resolver, CORE-1178 — stdlib only, no internal deps) |
 | `push` | — (leaf; the ADR-0039 push-registration seam + no-op stub) |
-| `racefixture` | — (leaf; test-only deliberately-racy RED-proving fixture for the `-race` tier, ADR-0121 §3 / TEST-CORE-1 — a `doc.go` package clause + one `*_test.go`; no production imports) |
+| `racefixture` | — (leaf; test-only deliberately-racy RED-proving fixture for the `-race` tier, ADR-0121 §3 / TEST-CORE-1 — a `doc.go` package clause + two `*_test.go`, one using `internal/store/storetest`; no production imports) |
 | `discovery` | — |
 | `jsonstate` | — (leaf; tiny atomic JSON file load/save helper for private file-backed state stores; stdlib only, no schema/catalog coupling) |
 | `libencrypt` | — (leaf; per-Encrypted-Library key model, ADR-0045 §2.4 / ENC-2 — DEK/KEK/passphrase-KDF/Recovery-Key wraps + Sealed/Unsealed; domain-agnostic crypto over stdlib AES-GCM + x/crypto argon2id, persists wrapped blobs through a consumer-side `SecretStore` seam, no key material in any DB column) |
