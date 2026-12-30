@@ -14,3 +14,7 @@ CORE-5300 implements ratified ADR-0265. A pending first-run wizard creates the s
 
 - Affected specs: first-run-setup
 - Affected code: pairing service, setup HTTP routes, startup output, and web wizard.
+
+## Related sign-in contract
+
+Keep the administrator sign-in LAN refusal code and document the setup status probe separately from the token-required write. Keep the Compose, TrueNAS, and Unraid packaging guides aligned with the startup-console token flow.
