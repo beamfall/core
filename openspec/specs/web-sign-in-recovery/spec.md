@@ -198,8 +198,8 @@ proxy or relay, or on a subnet the browser cannot reach. The refusal itself SHAL
 
 ### Requirement: Setup discovery keeps LAN hints separate from the write
 
-While first-run setup is pending, the setup status endpoint SHALL offer eligible LAN URLs
-under the same reachability constraints. A first-run setup POST with no token SHALL return
+While first-run setup is pending, the setup status endpoint SHALL offer eligible LAN URLs for
+rebindable HTTP hostnames under the same reachability constraints. A first-run setup POST with no token SHALL return
 a plain `400` with the diagnostic `setup token required`. It SHALL create no owner and
 include neither the sign-in refusal code nor LAN URLs.
 
@@ -212,7 +212,8 @@ include neither the sign-in refusal code nor LAN URLs.
 
 #### Scenario: LAN browser checks setup status
 
-- **WHEN** a browser on the server's subnet checks setup status over HTTP while setup is pending
+- **WHEN** a browser on the server's subnet checks setup status through a rebindable hostname over
+  HTTP while setup is pending
 - **THEN** the answer requires a setup token and includes eligible server IP URLs in `lanUrls`
 
 ### Requirement: The enroll page shows its recovery paths
