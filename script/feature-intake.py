@@ -797,9 +797,11 @@ def ensure_one_ticket(tasks, key, payload, log):
     if (
         record.get("title") != payload.get("title")
         or record.get("milestone") != payload.get("milestone")
+        # A missing or different stored priority fails closed like the rest.
+        or record.get("priority") != payload.get("priority")
         or release_markers(record.get("body")) != release_markers(payload.get("body"))
     ):
-        log(f"HOLD {key}: persisted title, milestone or target release conflicts with this retry")
+        log(f"HOLD {key}: persisted title, milestone, priority or target release conflicts with this retry")
         return None
     # Human notes, extra labels and extra dependencies are not intake-owned.
     if scope_lines(record.get("body")) != scope_lines(payload.get("body")):

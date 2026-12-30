@@ -94,7 +94,8 @@ class FakeTasks:
         if ticket_id in self.records:
             return self.records[ticket_id]
         title = next((m[2] for ms in self.existing.values() for m in ms if m[0] == ticket_id), None)
-        return {"title": title, "dependencies": self.dependencies.get(ticket_id, [])}
+        # Every stored ticket carries a priority; pre-existing ones use the CLI default.
+        return {"title": title, "priority": "P2", "dependencies": self.dependencies.get(ticket_id, [])}
 
     def ticket_key(self, ticket_id):
         return next((key for key, tid in self._by_key.items() if tid == ticket_id), None)
@@ -584,6 +585,44 @@ class YamlAndCliTest(unittest.TestCase):
                             self.mock_sync.assert_not_called()
                             self.assertEqual(tasks.release_adds, [])
 
+    def test_interrupted_retry_holds_changed_or_missing_priority(self):
+        def argv(priority):
+            return ["--id", "demo", "--area", "playback", "--summary", "A", "--apply", "--json",
+                    "--release", "1.0", "--add-to-release", "--priority", priority]
+
+        for native in (True, False):
+            for name, mutate, retry, ok in (
+                ("changed", None, "P0", False),
+                ("missing", lambda r: r.pop("priority"), "P3", False),
+                ("matched", None, "P3", True),
+            ):
+                with self.subTest(native=native, case=name):
+                    self.reg.write_text(REGISTRY)
+                    self.mock_sync.reset_mock()
+                    tasks = FakeTasks(supports_ensure=native)
+                    with mock.patch.object(fi, "publish_entry", side_effect=InterruptedError):
+                        with self.assertRaises(InterruptedError):
+                            self.run_cli(argv("P3"), tasks)
+                    tasks.release_adds.clear()
+                    if mutate:
+                        for record in tasks.records.values():
+                            mutate(record)
+                    stored = {tid: dict(r) for tid, r in tasks.records.items()}
+                    code, out, err = self.run_cli(argv(retry), tasks)
+                    if ok:
+                        self.assertEqual(code, 0, err)
+                        self.assertIn("  - id: demo\n", self.reg.read_text())
+                        self.mock_sync.assert_called_once()
+                    else:
+                        self.assertEqual(code, 1, err)
+                        self.assertTrue(json.loads(out)["held"])
+                        self.assertEqual(self.reg.read_text(), REGISTRY)
+                        self.mock_sync.assert_not_called()
+                        self.assertEqual(tasks.release_adds, [])
+                    # A retry never rewrites a stored ticket's priority.
+                    self.assertEqual({tid: r.get("priority") for tid, r in tasks.records.items()},
+                                     {tid: r.get("priority") for tid, r in stored.items()})
+
     def test_interrupted_retry_verifies_intake_owned_scope(self):
         def argv(area="playback", summary="A", *extra):
             return ["--id", "demo", "--area", area, "--summary", summary, "--apply", "--json",
@@ -831,7 +870,7 @@ class YamlAndCliTest(unittest.TestCase):
         ]:
             tasks = FakeTasks(supports_ensure=False, existing={key: matches})
             logs = []
-            result = fi.ensure_one_ticket(tasks, key, {"title": "Foo"}, logs.append)
+            result = fi.ensure_one_ticket(tasks, key, {"title": "Foo", "priority": "P2"}, logs.append)
             self.assertEqual(tasks.creates, [])
             if reuse:
                 self.assertTrue(result["reused"])
