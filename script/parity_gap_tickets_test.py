@@ -289,7 +289,7 @@ class ScannerTargetTest(unittest.TestCase):
     def run_cli(self, text, *extra):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "features.yaml"
-            path.write_text(text)
+            path.write_bytes(text.encode())
             gaps = path.with_name("gaps")
             gaps.write_text("GAPS (1 planned):\n  web/ux (1): ab-loupe\n")
             with mock.patch.object(pgt, "REGISTRY", path), mock.patch.object(
@@ -300,7 +300,7 @@ class ScannerTargetTest(unittest.TestCase):
                     err = None
                 except ValueError as exc:
                     err = exc
-                return err, ensure, path.read_text() == text
+                return err, ensure, path.read_bytes() == text.encode()
 
     def test_mismatch_refused_before_any_ticket_or_write(self):
         unknown = REGISTRY.replace("windows]", "windows, bogus] # commented", 1)
@@ -313,6 +313,20 @@ class ScannerTargetTest(unittest.TestCase):
                 self.assertIn(want, str(err))
                 ensure.assert_not_called()
                 self.assertTrue(unchanged)
+
+    def test_embedded_separator_refused_before_any_ticket_or_write(self):
+        for name, sep in (("CR", "\r"), ("VT", "\x0b"), ("NEL", "\x85"), ("PS", "\u2029")):
+            with self.subTest(separator=name):
+                text = REGISTRY.replace("windows]", "windows]" + sep + "# owner note", 1)
+                err, ensure, unchanged = self.run_cli(text, "--apply")
+                self.assertIsNotNone(err)
+                self.assertIn("line separator featurecheck does not split on", str(err))
+                ensure.assert_not_called()
+                self.assertTrue(unchanged)
+
+    def test_crlf_registry_still_accepted(self):
+        err, _, _ = self.run_cli(REGISTRY.replace("\n", "\r\n"))
+        self.assertIsNone(err)
 
     def test_commented_matching_targets_still_accepted(self):
         err, _, _ = self.run_cli(REGISTRY.replace("windows]", "windows] # commented", 1))

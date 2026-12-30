@@ -451,6 +451,27 @@ class YamlAndCliTest(unittest.TestCase):
                 self.assertFalse(tasks.creates)
                 self.mock_sync.assert_not_called()
 
+    def test_embedded_separator_refused_before_any_write(self):
+        args = ["--id", "sep-new", "--area", "api", "--summary", "Sep.", "--apply"]
+        for name, sep in (("CR", "\r"), ("VT", "\x0b"), ("FF", "\x0c"), ("NEL", "\x85"), ("LS", "\u2028")):
+            with self.subTest(separator=name):
+                text = REGISTRY.replace("fullParity: [web, macos, windows]",
+                                        "fullParity: [web, macos, windows]" + sep + "# owner note", 1)
+                self.reg.write_bytes(text.encode())
+                self.mock_sync.reset_mock()
+                tasks = FakeTasks()
+                code, _, err = self.run_cli(args, tasks)
+                self.assertEqual(code, 2)
+                self.assertIn("line separator featurecheck does not split on", err)
+                self.assertEqual(self.reg.read_bytes(), text.encode())
+                self.assertFalse(tasks.ensures or tasks.creates or tasks.release_adds)
+                self.mock_sync.assert_not_called()
+        for name, eol in (("LF", "\n"), ("CRLF", "\r\n")):
+            with self.subTest(eol=name):
+                self.reg.write_bytes(REGISTRY.replace("\n", eol).encode())
+                code, _, err = self.run_cli(args, FakeTasks())
+                self.assertEqual(code, 0, err)
+
     def test_scanner_target_mismatch_refused_before_any_write(self):
         args = ["--id", "scanner-new", "--area", "api", "--summary", "Scanner.", "--apply"]
         unknown = REGISTRY.replace("windows]", "windows, bogus] # commented", 1)

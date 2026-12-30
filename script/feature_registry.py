@@ -116,8 +116,22 @@ def check_scanner_targets(targets, source):
         )
 
 
+# featurecheck splits only on LF and drops one trailing CR, so these Python
+# splitlines() separators inside a line make it reject what Python would split.
+_SPLITLINES_ONLY = re.compile("[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+
+
+def check_line_separators(text):
+    """Fail closed on a separator only Python's splitlines() honours, before any writer parses it."""
+    for number, raw in enumerate(text.split("\n"), 1):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        if _SPLITLINES_ONLY.search(line):
+            raise ValueError(f"registry line {number} has a line separator featurecheck does not split on")
+
+
 def parse_registry_meta(text):
     """Accept the same one-line, bare-name lists as featurecheck."""
+    check_line_separators(text)
     lists = {}
     schema_version = None
     ids = set()
