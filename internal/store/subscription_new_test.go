@@ -75,6 +75,7 @@ func subscriptionNewIDs(t *testing.T, st *Store, profileID ProfileID, filter Lib
 }
 
 func TestSubscriptionNewIsPerProfileAndDropsPlayedEntries(t *testing.T) {
+	t.Parallel()
 	st, _, created := newEntriesFixture(t, "library-local", NewEntryRouteNew)
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
 
@@ -99,6 +100,7 @@ func TestSubscriptionNewIsPerProfileAndDropsPlayedEntries(t *testing.T) {
 }
 
 func TestSubscriptionNewHonoursLibraryAndRevealFunnels(t *testing.T) {
+	t.Parallel()
 	st, _, created := newEntriesFixture(t, "library-archive", NewEntryRouteNew)
 	if got := subscriptionNewIDs(t, st, "profile-default", LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}}); len(got) != 0 {
 		t.Fatalf("restricted Library without reveal = %v, want none", got)
@@ -126,6 +128,7 @@ func queueMediaIDsFor(t *testing.T, st *Store, profileID ProfileID) []MediaID {
 }
 
 func TestRouteNewSubscriptionEntriesAppendsToFollowerQueue(t *testing.T) {
+	t.Parallel()
 	st, sub, created := newEntriesFixture(t, "library-local", NewEntryRouteQueueEnd)
 	ctx := context.Background()
 	if route, err := st.FollowNewEntryRoute(ctx, "profile-default", sub.ID); err != nil || route != NewEntryRouteQueueEnd {
@@ -152,6 +155,7 @@ func TestRouteNewSubscriptionEntriesAppendsToFollowerQueue(t *testing.T) {
 }
 
 func TestRouteNewSubscriptionEntriesReplaysAfterAnInterruptedPass(t *testing.T) {
+	t.Parallel()
 	st, sub, created := newEntriesFixture(t, "library-local", NewEntryRouteQueueFront)
 	ctx := context.Background()
 	followers, err := st.queueRoutedFollowers(ctx, sub.ID)
@@ -178,6 +182,7 @@ func TestRouteNewSubscriptionEntriesReplaysAfterAnInterruptedPass(t *testing.T) 
 }
 
 func TestRouteNewSubscriptionEntriesSkipsMutedAndPlayed(t *testing.T) {
+	t.Parallel()
 	st, sub, created := newEntriesFixture(t, "library-local", NewEntryRouteQueueEnd)
 	ctx := context.Background()
 	if err := st.SetMute(ctx, "profile-default", MuteKindMedia, string(created[0].MediaID), false, true); err != nil {
@@ -195,6 +200,7 @@ func TestRouteNewSubscriptionEntriesSkipsMutedAndPlayed(t *testing.T) {
 }
 
 func TestSwitchingToAQueueRouteLeavesListedEntriesInTheSource(t *testing.T) {
+	t.Parallel()
 	st, sub, created := newEntriesFixture(t, "library-local", NewEntryRouteNew)
 	ctx := context.Background()
 	if err := st.SetFollowNewEntryRoute(ctx, "profile-default", sub.ID, NewEntryRouteQueueEnd); err != nil {
@@ -212,6 +218,7 @@ func TestSwitchingToAQueueRouteLeavesListedEntriesInTheSource(t *testing.T) {
 }
 
 func TestRepeatedFollowKeepsTheNewEntryBoundary(t *testing.T) {
+	t.Parallel()
 	st, sub, created := newEntriesFixture(t, "library-local", NewEntryRouteNew)
 	ctx := context.Background()
 	if err := st.SetFollow(ctx, "profile-default", sub.ID, true, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
@@ -223,6 +230,7 @@ func TestRepeatedFollowKeepsTheNewEntryBoundary(t *testing.T) {
 }
 
 func TestSubscriptionNewSpansManyFollowsAndHistoricalDates(t *testing.T) {
+	t.Parallel()
 	st, _, created := newEntriesFixture(t, "library-local", NewEntryRouteNew)
 	ctx := context.Background()
 	// A follow that predates 1970 still bounds by date: negative publish
@@ -249,6 +257,7 @@ func TestSubscriptionNewSpansManyFollowsAndHistoricalDates(t *testing.T) {
 // TestPlayedMediaAfterCloseReturnsErrClosed pins the CORE-2959 review: the
 // catalogue's played read holds the store lock and refuses a closed store.
 func TestPlayedMediaAfterCloseReturnsErrClosed(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	if err := st.Close(); err != nil {
 		t.Fatal(err)

@@ -120,6 +120,7 @@ func TestEventStreamPartyStageBindingAndControllerCheck(t *testing.T) {
 }
 
 func TestPlayerDisplayWalkUpOffPlaysPartyCurrentAndGuestsBlocked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	srv, st := newTestServerWithStore(t)
 	now := time.Now().UTC()

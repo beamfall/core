@@ -13,6 +13,7 @@ import (
 )
 
 func TestBrowseServerFoldersListsDirectoriesOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -53,6 +54,7 @@ func TestBrowseServerFoldersListsDirectoriesOnly(t *testing.T) {
 }
 
 func TestBrowseServerFoldersEmptyPathListsFilesystemRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 
@@ -77,6 +79,7 @@ func TestBrowseServerFoldersEmptyPathListsFilesystemRoot(t *testing.T) {
 }
 
 func TestBrowseServerFoldersFollowsSymlinkedDir(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	realTarget := t.TempDir()
@@ -99,6 +102,7 @@ func TestBrowseServerFoldersFollowsSymlinkedDir(t *testing.T) {
 }
 
 func TestBrowseServerFoldersRejectsMissingPath(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
@@ -111,6 +115,7 @@ func TestBrowseServerFoldersRejectsMissingPath(t *testing.T) {
 }
 
 func TestBrowseServerFoldersRejectsFilePath(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	file := filepath.Join(t.TempDir(), "f.txt")
@@ -129,6 +134,7 @@ func TestBrowseServerFoldersRejectsFilePath(t *testing.T) {
 // depth-0 folder check must not pass a folder the server can see but not read,
 // while the picker (depth 1) still gets it as a leaf.
 func TestBrowseServerFoldersDepthZeroRejectsUnreadableFolder(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every folder")
 	}

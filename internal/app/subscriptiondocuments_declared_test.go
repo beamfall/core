@@ -21,6 +21,7 @@ import (
 // feed plugin's own declaration is exercised in cmd/beamfall, since
 // internal/app may not import plugin modules.
 func TestPublishDocumentsReadsDeclaredDocumentMap(t *testing.T) {
+	t.Parallel()
 	fetched := map[string]int{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fetched[r.URL.Path]++

@@ -47,6 +47,7 @@ func wireErrorCode(t *testing.T, entry map[string]any) string {
 // TestGraphQLErrorsCarryExtensionsCode drives one request per code family
 // through the handler and asserts the serialized extensions.code (§7).
 func TestGraphQLErrorsCarryExtensionsCode(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -145,6 +146,7 @@ func TestGraphQLErrorsCarryExtensionsCode(t *testing.T) {
 // errors keep their mapped code, store validation errors are INVALID, and
 // anything else is INTERNAL behind the generic "<field> unavailable" message.
 func TestGraphFailCodesByErrorKind(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		err     error
 		code    ErrorCode
@@ -172,6 +174,7 @@ func TestGraphFailCodesByErrorKind(t *testing.T) {
 // validation error naming a missing record is NOT_FOUND, and re-wrapped store
 // or push text for a closed vocabulary is INVALID, not NOT_FOUND.
 func TestStoreValidationNotFoundAndRewrappedInvalid(t *testing.T) {
+	t.Parallel()
 	if got := errorCode(store.ValidationError("media not found")); got != ErrorCodeNotFound {
 		t.Errorf("media not found = %s, want NOT_FOUND", got)
 	}
@@ -186,6 +189,7 @@ func TestStoreValidationNotFoundAndRewrappedInvalid(t *testing.T) {
 // validation message stays INVALID even when it spells "unavailable", while
 // the server's own capability messages stay INTERNAL.
 func TestRequestValueNeverReadsAsServerFailure(t *testing.T) {
+	t.Parallel()
 	for msg, want := range map[string]ErrorCode{
 		`ceiling "unavailable" is not on the plugin's certification scale`: ErrorCodeInvalid,
 		"offline packs unavailable":                                        ErrorCodeInternal,
@@ -202,6 +206,7 @@ func TestRequestValueNeverReadsAsServerFailure(t *testing.T) {
 // store refuses because the slot moved during normalization reaches the
 // client as CONFLICT with a retry message, not as a generic INTERNAL error.
 func TestArtworkApplySlotChangedIsRetryableConflict(t *testing.T) {
+	t.Parallel()
 	err := artworkApplyError(fmt.Errorf("pin: %w", store.ErrArtworkSlotChanged))
 	var ce clientError
 	if !errors.As(err, &ce) || string(ce) != artworkSlotChangedMessage {

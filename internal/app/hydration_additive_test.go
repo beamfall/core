@@ -9,6 +9,7 @@ import (
 	"github.com/beamfall/core/internal/plugin"
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // additiveRehydratingTestMapper is rehydratingTestMapper opted in to an
@@ -22,8 +23,9 @@ func (additiveRehydratingTestMapper) KeepsWrittenRelations() {}
 // re-hydrates, replacing the credits its old tags wrote, while a credit a
 // scraper wrote survives, including one the tags named for a while.
 func TestRehydrateAdditiveReplaceKeepsScraperCredits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}

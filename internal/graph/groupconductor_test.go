@@ -56,6 +56,7 @@ func jsonNumber(v int64) string {
 //
 // feature:ambient-group-conductor
 func TestGroupFormJoinSameProfile(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 
@@ -88,6 +89,7 @@ func TestGroupFormJoinSameProfile(t *testing.T) {
 //
 // feature:ambient-group-conductor
 func TestGroupCrossProfileRejected(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 
@@ -112,6 +114,7 @@ func TestGroupCrossProfileRejected(t *testing.T) {
 //
 // feature:ambient-group-conductor
 func TestGroupLeaveDissolves(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 
@@ -154,6 +157,7 @@ func transitionBody(groupID, item string, positionMS int64) string {
 //
 // feature:ambient-group-conductor
 func TestGroupTransitionBroadcastReachesMembers(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -236,6 +240,7 @@ func reportDriftBody(groupID string, driftMS int64) string {
 //
 // feature:ambient-group-conductor
 func TestGroupReportDriftNudgeAndResync(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)

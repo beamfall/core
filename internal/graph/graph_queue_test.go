@@ -17,6 +17,7 @@ import (
 const queueStateSelection = "{ entries { id mediaID } currentEntryID positionMS shuffle repeatMode }"
 
 func TestLegacyQueueWriteUsesRevealAtWrite(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		field, body string
 	}{
@@ -55,6 +56,7 @@ func TestLegacyQueueWriteUsesRevealAtWrite(t *testing.T) {
 }
 
 func TestPlayQueueRemoveEntryUsesRevealAtWrite(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	ctx := t.Context()
@@ -91,6 +93,7 @@ func TestPlayQueueRemoveEntryUsesRevealAtWrite(t *testing.T) {
 }
 
 func TestPlayQueueWriteMapsScheduleEndingBeforeCommit(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	now := time.Date(2026, time.June, 15, 10, 0, 0, 0, time.Local)
@@ -136,6 +139,7 @@ func TestPlayQueueWriteMapsScheduleEndingBeforeCommit(t *testing.T) {
 }
 
 func TestQueueClearRefusesScheduleEndingBeforeCommit(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	if got := qaItems(t, h, qaAddAlpha, authorizeManaged, "queueAdd"); !qaEqualIDs(got, "media-alpha") {
@@ -177,6 +181,7 @@ func TestQueueClearRefusesScheduleEndingBeforeCommit(t *testing.T) {
 }
 
 func TestPlayQueueStateWriteRequiresProfile(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	const body = `{"query":"mutation { queueSetRepeat(mode: \"one\") { repeatMode } }"}`
@@ -187,6 +192,7 @@ func TestPlayQueueStateWriteRequiresProfile(t *testing.T) {
 }
 
 func TestPlayQueueEntryOperations(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	h := newTestHandlerWithStore(storetest.Open(t))
 	var state PlayQueueInfo
@@ -235,6 +241,7 @@ func TestPlayQueueEntryOperations(t *testing.T) {
 }
 
 func TestPlayQueueNewWritesRefuseLockedMedia(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -274,6 +281,7 @@ func TestPlayQueueNewWritesRefuseLockedMedia(t *testing.T) {
 }
 
 func TestPlayQueueLegacyReadsDeduplicateBeforePagination(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	var state PlayQueueInfo
 	execGraph(t, h, authorizeRevealed, `mutation {
@@ -305,6 +313,7 @@ func TestPlayQueueLegacyReadsDeduplicateBeforePagination(t *testing.T) {
 }
 
 func TestPlayQueueLegacyPositionsCountDistinctMedia(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	a, b := "media-alpha", "media-archive"
@@ -347,6 +356,7 @@ func TestPlayQueueLegacyPositionsCountDistinctMedia(t *testing.T) {
 }
 
 func TestPlayQueueLegacySamePositionPreservesEntryOrder(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	a, b := "media-alpha", "media-archive"
@@ -384,6 +394,7 @@ func TestPlayQueueLegacySamePositionPreservesEntryOrder(t *testing.T) {
 }
 
 func TestPlayQueueStateAcrossDevicesAndVisibility(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	h := newTestHandlerWithStore(storetest.Open(t))
 	var initial, current, shuffled, otherDevice, unshuffled PlayQueueInfo
@@ -451,6 +462,7 @@ func TestPlayQueueStateAcrossDevicesAndVisibility(t *testing.T) {
 }
 
 func TestPlayQueueWritesHonorExpectedProfile(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	h := newTestHandlerWithStore(storetest.Open(t))
 	for field, args := range map[string]string{

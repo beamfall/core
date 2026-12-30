@@ -8,6 +8,7 @@ import (
 )
 
 func TestPurgeTrashedBeforePrunesExternalIDsAndEngagementOrphans(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}
@@ -67,6 +68,7 @@ func TestPurgeTrashedBeforePrunesExternalIDsAndEngagementOrphans(t *testing.T) {
 }
 
 func TestPurgeTrashedBeforeReportsPruneFailureAndRetryRecovers(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	insertRawProgressRow(t, st, "profile-adult", "media-alpha")
@@ -111,6 +113,7 @@ func TestPurgeTrashedBeforeReportsPruneFailureAndRetryRecovers(t *testing.T) {
 }
 
 func TestPruneOrphanedEngagementRowsUsesExistenceNotVisibility(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}
@@ -168,6 +171,7 @@ func TestPruneOrphanedEngagementRowsUsesExistenceNotVisibility(t *testing.T) {
 // same Media id) does not resurrect watch history or a semantic-search vector of
 // the deleted — possibly restricted — item.
 func TestPurgeTrashedBeforeErasesProgressAndEmbedding(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}

@@ -29,6 +29,7 @@ type systemSurfaceDisclosureResponse struct {
 // Profile with no Library grants changes both playback and manifest disclosure
 // to false because the Media/manifest is no longer visible to every Profile.
 func TestSystemSurfaceDisclosureUsesAllProfilesWithoutReveal(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	path := filepath.Join(t.TempDir(), "media.bin")
 	if err := os.WriteFile(path, []byte("beamfall file bytes"), 0o600); err != nil {
@@ -67,6 +68,7 @@ func TestSystemSurfaceDisclosureUsesAllProfilesWithoutReveal(t *testing.T) {
 // authority. The restricted Media is playable in that session, but remains
 // undisclosable because every Profile is evaluated with Reveal off.
 func TestSystemSurfaceDisclosureNeverInheritsRequestReveal(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	path := filepath.Join(t.TempDir(), "restricted.bin")
 	if err := os.WriteFile(path, []byte("restricted bytes"), 0o600); err != nil {

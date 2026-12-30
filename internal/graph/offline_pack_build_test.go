@@ -78,6 +78,7 @@ func retryOfflinePackForTest(t *testing.T, handler *Handler, id string) (offline
 // states: a queued background build is listed under its pack ID before it
 // seals, and the sealed pack replaces that row once the job finishes.
 func TestOfflinePacksListsBuildingThenReady(t *testing.T) {
+	t.Parallel()
 	handler, _ := newOfflinePackHandler(t)
 	created := queueOfflinePackBuildForTest(t, handler)
 	if created.State != "building" || created.Progress != 0 || created.FailureReason != "" {
@@ -100,6 +101,7 @@ func TestOfflinePacksListsBuildingThenReady(t *testing.T) {
 // closed reason code, a retry by pack ID returns it to building exactly once,
 // and the retried job seals the pack under the same ID.
 func TestOfflinePackFailedBuildRetriesIdempotently(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	file, err := st.PrimaryMediaFile(t.Context(), "media-alpha", store.LibraryFilter{AllLibraries: true, Revealed: true})
 	if err != nil {
@@ -154,6 +156,7 @@ func TestOfflinePackFailedBuildRetriesIdempotently(t *testing.T) {
 // operator jobRetry of the same failed build share one active job, in either
 // order, so two builders never run under one pack ID.
 func TestOfflinePackRetryJoinsOperatorJobRetry(t *testing.T) {
+	t.Parallel()
 	for _, operatorFirst := range []bool{true, false} {
 		handler, st := newOfflinePackHandler(t)
 		file, err := st.PrimaryMediaFile(t.Context(), "media-alpha", store.LibraryFilter{AllLibraries: true, Revealed: true})
@@ -210,6 +213,7 @@ func TestOfflinePackRetryJoinsOperatorJobRetry(t *testing.T) {
 // that pack's job: the retry is refused, the failed pack stays retryable, and
 // it rebuilds under its own ID once the newer build finishes.
 func TestOfflinePackRetryRefusesToJoinAnotherPacksJob(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	file, err := st.PrimaryMediaFile(t.Context(), "media-alpha", store.LibraryFilter{AllLibraries: true, Revealed: true})
 	if err != nil {
@@ -258,6 +262,7 @@ func TestOfflinePackRetryRefusesToJoinAnotherPacksJob(t *testing.T) {
 // with no build cannot be retried, revoking a building build cancels its job
 // and removes it from the list, and revoking a failed build dismisses it.
 func TestOfflinePackRetryAndRevokeOfUnknownOrBuildingIDs(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	unknown, err := offlinepack.NewPackID()
 	if err != nil {
@@ -396,6 +401,7 @@ func (s *cancelAfterRestartStore) RestartOfflinePackBuild(ctx context.Context, i
 // retry request cancelled after its restart commits still ends with a queued
 // job for the pack, never a building row with no job.
 func TestOfflinePackRetryCancelledAfterRestartKeepsAJob(t *testing.T) {
+	t.Parallel()
 	var wrapped *cancelAfterRestartStore
 	handler, st, _, _ := newOfflinePackHandlerWith(t, func(st *store.Store) offlinepack.Store {
 		wrapped = &cancelAfterRestartStore{Store: st}
@@ -447,6 +453,7 @@ func cancelJobAsOperator(t *testing.T, handler *Handler, id store.JobID) {
 // fresh job for it, and once that job is cancelled too the build can be
 // dismissed by revoking it.
 func TestOfflinePackOperatorCancelFailsTheBuild(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	openManagerAdminSession(t, st)
 	created := queueOfflinePackBuildForTest(t, handler)
@@ -489,6 +496,7 @@ func TestOfflinePackOperatorCancelFailsTheBuild(t *testing.T) {
 // cannot start a second job on the same pack folder, until that worker stops.
 // Only then is the build failed, and a retry queues a job that seals it.
 func TestOfflinePackOperatorCancelOfRunningBuildWaitsForTheWorker(t *testing.T) {
+	t.Parallel()
 	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
 	openManagerAdminSession(t, st)
 	created := queueOfflinePackBuildForTest(t, handler)
@@ -536,6 +544,7 @@ func TestOfflinePackOperatorCancelOfRunningBuildWaitsForTheWorker(t *testing.T) 
 }
 
 func TestOfflinePacksExposesLiveTranscodeProgressAndSpeed(t *testing.T) {
+	t.Parallel()
 	handler, st, _, svc := newOfflinePackHandlerWith(t, nil)
 	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
 	media, err := st.Media(t.Context(), "media-alpha", filter)
@@ -619,6 +628,7 @@ func TestOfflinePacksExposesLiveTranscodeProgressAndSpeed(t *testing.T) {
 // process stopped before the worker returned is failed at startup, while a
 // build whose job is still queued is left alone.
 func TestOfflinePackReconcileFailsBuildsWithoutALiveJob(t *testing.T) {
+	t.Parallel()
 	handler, st, _, svc := newOfflinePackHandlerWith(t, nil)
 	openManagerAdminSession(t, st)
 	created := queueOfflinePackBuildForTest(t, handler)
@@ -655,6 +665,7 @@ func TestOfflinePackReconcileFailsBuildsWithoutALiveJob(t *testing.T) {
 // not join that dying job. The retry is refused, the row stays failed, and a
 // later retry queues a job that seals the pack.
 func TestOfflinePackRetryWhileFailedJobIsFinishing(t *testing.T) {
+	t.Parallel()
 	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
 	file, err := st.PrimaryMediaFile(t.Context(), "media-alpha", store.LibraryFilter{AllLibraries: true, Revealed: true})
 	if err != nil {
@@ -707,6 +718,7 @@ func TestOfflinePackRetryWhileFailedJobIsFinishing(t *testing.T) {
 // joining a parts-aware build whose manifest it would reject (ADR-0157
 // Amendment A), and keeps the legacy key unchanged.
 func TestOfflinePackDedupeKeySeparatesManifestParts(t *testing.T) {
+	t.Parallel()
 	scope := auth.Scope{ProfileID: "profile-default", DeviceID: "device-1"}
 	legacy := offlinePackQueueDedupeKey(scope, "media", "media-alpha", "low", nil, false)
 	if want := "profile-default\x1fmedia\x1fmedia-alpha\x1fdevice-1\x1flow\x1f"; legacy != want {
@@ -718,6 +730,7 @@ func TestOfflinePackDedupeKeySeparatesManifestParts(t *testing.T) {
 }
 
 func TestOfflinePackWrapRecipientKeySeparatesHybridCapability(t *testing.T) {
+	t.Parallel()
 	legacy := wrapRecipientKey(offlinepack.BuildPackRequest{})
 	if legacy != "" {
 		t.Fatalf("legacy wrap key = %q, want empty compatibility suffix", legacy)

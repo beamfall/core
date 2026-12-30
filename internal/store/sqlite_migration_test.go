@@ -13,12 +13,14 @@ import (
 )
 
 func TestEmbeddedMigrationOrdinalsAreUnique(t *testing.T) {
+	t.Parallel()
 	if _, _, err := loadEmbeddedMigrations(); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestCachedMigrationSetScansOnce(t *testing.T) {
+	t.Parallel()
 	migrations := &countingMigrationFS{MapFS: fstest.MapFS{
 		"migrations/0001_first.sql": {Data: []byte("CREATE TABLE item (id INTEGER PRIMARY KEY);")},
 	}}
@@ -69,6 +71,7 @@ func (fsys *countingMigrationFS) ReadDir(dir string) ([]fs.DirEntry, error) {
 }
 
 func TestMigrateRejectsDuplicateOrdinals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	backupDir := filepath.Join(t.TempDir(), "backups")
@@ -93,6 +96,7 @@ func TestMigrateRejectsDuplicateOrdinals(t *testing.T) {
 }
 
 func TestMigrateRejectsMalformedFilename(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -116,6 +120,7 @@ func TestMigrateRejectsMalformedFilename(t *testing.T) {
 }
 
 func TestMigrateUserVersionDoesNotRegressForOutOfOrderMigration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	backupDir := filepath.Join(t.TempDir(), "backups")
@@ -172,6 +177,7 @@ func TestMigrateUserVersionDoesNotRegressForOutOfOrderMigration(t *testing.T) {
 }
 
 func TestMigrateUserVersionUnchangedForInOrderMigrations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	backupDir := filepath.Join(t.TempDir(), "backups")
@@ -205,6 +211,7 @@ func TestMigrateUserVersionUnchangedForInOrderMigrations(t *testing.T) {
 }
 
 func TestMigrateReportsRecordedMigrationMissingFromFilesystem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	backupDir := filepath.Join(t.TempDir(), "backups")

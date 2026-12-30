@@ -90,6 +90,7 @@ func makeTestSurfaceBundle(id, sensitivity string) plugin.Bundle {
 }
 
 func TestPluginSurfacesGraphGuardsAndCallerStamping(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.EnrollDevice(t.Context(),
 		store.Device{ID: "device-app-viewer", Name: "App Viewer", Role: store.DeviceRoleViewer, DistributionClass: store.DeviceDistributionAppStore, SecretHash: store.HashDeviceSecret("app-v-secret")},

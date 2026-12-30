@@ -12,6 +12,7 @@ import (
 // Profile's certification ceiling hides is neither trashed as a loser nor
 // accepted as the survivor, even when the request filter itself is stale.
 func TestMergeApplyHonorsBoundProfileScope(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	root := t.TempDir()

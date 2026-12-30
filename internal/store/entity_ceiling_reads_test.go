@@ -14,6 +14,7 @@ import (
 // still name one with a visible Media (Alpha). Unrestricted, Locked and
 // granted reads keep it.
 func TestEntityReadsHideCeilingHiddenEntities(t *testing.T) {
+	t.Parallel()
 	st, _, media := libraryEntitiesCeilingFixture(t)
 	ctx := context.Background()
 	if err := st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{
@@ -89,6 +90,7 @@ func TestEntityReadsHideCeilingHiddenEntities(t *testing.T) {
 // libraryEntities list does: with the plugin's reach kinds wired, every
 // Entity is found by Entity() under the ceiling iff the list names it.
 func TestEntityLookupMatchesLibraryEntitiesUnderCeiling(t *testing.T) {
+	t.Parallel()
 	st, lib, _ := deepCeilingFixture(t)
 	ctx := context.Background()
 	reach := map[string][]string{"row": {"crate"}, "crate": {"box"}, "box": {"lid"}}

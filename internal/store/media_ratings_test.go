@@ -9,6 +9,7 @@ import (
 // certification and its series a TV display rating, each with a 0-10 score,
 // and the card annotation reads them back.
 func TestDemoSeedCarriesRatings(t *testing.T) {
+	t.Parallel()
 	st, err := Open(context.Background(), t.TempDir(), Options{SeedProfile: SeedProfileDemo})
 	if err != nil {
 		t.Fatalf("Open returned error: %v", err)
@@ -39,6 +40,7 @@ func TestDemoSeedCarriesRatings(t *testing.T) {
 }
 
 func TestMediaRatingFromPrecedenceAndRange(t *testing.T) {
+	t.Parallel()
 	cert, score, _ := MediaRatingFrom([]MediaField{
 		{Name: "certification", Type: EntityFieldText, Text: "R"},
 		{Name: "community-rating", Type: EntityFieldNumber, Number: 11},
@@ -60,6 +62,7 @@ func TestMediaRatingFromPrecedenceAndRange(t *testing.T) {
 // score, and a score whose stored vote count is zero, are no score; a score
 // stored without any vote count is kept.
 func TestMediaRatingFromDropsZeroAndVotelessScores(t *testing.T) {
+	t.Parallel()
 	score := func(fields ...MediaField) *float64 {
 		_, got, _ := MediaRatingFrom(fields)
 		return got
@@ -85,6 +88,7 @@ func TestMediaRatingFromDropsZeroAndVotelessScores(t *testing.T) {
 }
 
 func TestDemoSeedDesignatesOwnerProfile(t *testing.T) {
+	t.Parallel()
 	st, err := Open(context.Background(), t.TempDir(), Options{SeedProfile: SeedProfileDemo})
 	if err != nil {
 		t.Fatalf("Open demo: %v", err)

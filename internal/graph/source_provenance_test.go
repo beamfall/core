@@ -13,6 +13,7 @@ import (
 )
 
 func TestCrossLibrarySourceItemProvenance(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	const title = "Provenance Needle"

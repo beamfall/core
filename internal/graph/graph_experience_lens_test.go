@@ -103,6 +103,7 @@ func newLensMetadataHandler(t *testing.T) (*Handler, *store.Store, map[string]st
 }
 
 func TestPluginsAndLibrariesExposeModalityMetadata(t *testing.T) {
+	t.Parallel()
 	h, _, _ := newLensMetadataHandler(t)
 	reply := postHomeStudioJSON(t, h, `query {
 		plugins {
@@ -161,6 +162,7 @@ func TestPluginsAndLibrariesExposeModalityMetadata(t *testing.T) {
 }
 
 func TestSourceItemsAndSearchResultFilterByLibraryIDs(t *testing.T) {
+	t.Parallel()
 	h, _, libs := newLensMetadataHandler(t)
 
 	// Narrow sourceItems to video + stage libraries only.

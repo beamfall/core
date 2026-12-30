@@ -14,6 +14,7 @@ import (
 )
 
 func TestMediaFieldLocksReadAndSetManagerGated(t *testing.T) {
+	t.Parallel()
 	// feature:field-locks
 	st := storetest.Open(t)
 	ctx := context.Background()

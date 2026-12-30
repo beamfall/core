@@ -1305,3 +1305,48 @@ func TestCustomSegmentDetectorProposalsAndGates(t *testing.T) {
 		t.Fatalf("custom marker = %+v (ok=%v)", intro, ok)
 	}
 }
+
+func TestTitleSequencesUseAuthoredPosition(t *testing.T) {
+	for _, tc := range []struct {
+		title      string
+		start, end float64
+		want       string
+	}{
+		{"TITLE  Sequence", 45, 60, "intro"}, {"Main Titles", 22, 55, "intro"},
+		{"Title Sequence", 1720, 1781, "credits"}, {"End Titles", 1710, 1800, "credits"},
+		{"Outro", 1780, 1800, "credits"}, {"Outro", 0, 44, ""},
+		{"Title Sequence", 895, 905, ""}, {"Title Sequence", 0, 700, ""},
+		{"Title Sequence", 1680, 1804, ""}, {"The title sequence returns", 20, 31, ""},
+		{"Main Titles", 0, 0, ""}, {"Opening Credits", 3, 42, "intro"},
+	} {
+		if got := chapterSegment(ffmpeg.Chapter{Title: tc.title, StartSeconds: tc.start, EndSeconds: tc.end}, 1800); got != tc.want {
+			t.Errorf("%+v: got %q", tc, got)
+		}
+	}
+}
+
+func TestTitleSequenceCannotDisplaceExplicitCues(t *testing.T) {
+	st := storetest.Open(t)
+	media, path := seedVideo(t, st, "library-local", "titles", 1800)
+	enable(t, st, "library-local")
+	det := &fakeDetector{chaptersByPath: map[string][]ffmpeg.Chapter{path: {
+		{StartSeconds: 0, EndSeconds: 10, Title: "Title Sequence"},
+		{StartSeconds: 30, EndSeconds: 70, Title: "Opening Credits"},
+		{StartSeconds: 980, EndSeconds: 997, Title: "Title Sequence"},
+		{StartSeconds: 1710, EndSeconds: 1799, Title: "End Credits"},
+	}}}
+	svc := NewService(st, det)
+	for range 2 {
+		if err := svc.DetectForMedia(t.Context(), media.ID); err != nil {
+			t.Fatal(err)
+		}
+		m, ok := segmentOfKind(markersOf(t, st, media.ID), "credits")
+		if !ok || m.Method != MethodChapterImport || m.Confidence != chapterImportConfidence || m.StartSeconds != 1710 || m.EndSeconds == nil || *m.EndSeconds != 1799 {
+			t.Fatalf("expected explicit end credits, got %+v", m)
+		}
+		m, ok = segmentOfKind(markersOf(t, st, media.ID), "intro")
+		if !ok || m.StartSeconds != 30 || m.EndSeconds == nil || *m.EndSeconds != 70 {
+			t.Fatalf("expected explicit opening credits, got %+v", m)
+		}
+	}
+}

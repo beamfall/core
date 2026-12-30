@@ -14,6 +14,7 @@ const transferOwnerMutation = `{"query":"mutation T($profileID: String!){ transf
 // open Admin Session, transferProfileOwner moves the single owner flag to the
 // named adult Profile. feature:admin-session
 func TestTransferProfileOwnerMovesFlagUnderAdminSession(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -51,6 +52,7 @@ func TestTransferProfileOwnerMovesFlagUnderAdminSession(t *testing.T) {
 // TestTransferProfileOwnerRequiresAdminSession is the load-bearing gate: a
 // non-admin manager (and a plain viewer) is refused. feature:admin-session
 func TestTransferProfileOwnerRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	// NOTE: no openManagerAdminSession — the manager session is NOT admin.
@@ -70,6 +72,7 @@ func TestTransferProfileOwnerRequiresAdminSession(t *testing.T) {
 // with an open Admin Session, a managed Profile can never be made owner.
 // feature:admin-session
 func TestTransferProfileOwnerRejectsManagedTarget(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)

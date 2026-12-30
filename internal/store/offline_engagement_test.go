@@ -30,6 +30,7 @@ func mustProgress(t *testing.T, st *Store, profile ProfileID) PlaybackProgress {
 }
 
 func TestOfflineEngagementReplayIsIdempotentPerDeviceEvent(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	at := time.Now().Add(-time.Hour)
@@ -58,6 +59,7 @@ func TestOfflineEngagementReplayIsIdempotentPerDeviceEvent(t *testing.T) {
 }
 
 func TestOfflineEngagementReplayIsProfileScoped(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	at := time.Now().Add(-time.Hour)
@@ -77,6 +79,7 @@ func TestOfflineEngagementReplayIsProfileScoped(t *testing.T) {
 }
 
 func TestOfflineEngagementOlderPositionNeverOverwritesNewer(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now()
@@ -106,6 +109,7 @@ func TestOfflineEngagementOlderPositionNeverOverwritesNewer(t *testing.T) {
 }
 
 func TestOfflineEngagementCompletionIsStickyAndCountsOnce(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now()
@@ -141,6 +145,7 @@ func TestOfflineEngagementCompletionIsStickyAndCountsOnce(t *testing.T) {
 }
 
 func TestOfflineEngagementThresholdMarksWatched(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	out, err := st.ApplyOfflineEngagementEvent(context.Background(), offlineEvent("profile-default", "evt-1", 960, false, time.Now().Add(-time.Hour)))
 	if err != nil || !out.BecameWatched {
@@ -152,6 +157,7 @@ func TestOfflineEngagementThresholdMarksWatched(t *testing.T) {
 }
 
 func TestOfflineEngagementSurvivesProjectionRebuild(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now()
@@ -178,6 +184,7 @@ func TestOfflineEngagementSurvivesProjectionRebuild(t *testing.T) {
 }
 
 func TestOfflineEngagementRejectsInvalidEvents(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	at := time.Now().Add(-time.Hour)
@@ -201,6 +208,7 @@ func TestOfflineEngagementRejectsInvalidEvents(t *testing.T) {
 }
 
 func TestOfflineEngagementLedgerClearedWithProfileMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	ev := offlineEvent("profile-default", "evt-1", 300, false, time.Now().Add(-time.Hour))
@@ -223,6 +231,7 @@ func TestOfflineEngagementLedgerClearedWithProfileMedia(t *testing.T) {
 // it, so an older offline event changes neither its position nor its
 // duration (Codex review of CORE-3182).
 func TestOfflineEngagementStaleEventKeepsUntimedNewerState(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
@@ -279,6 +288,7 @@ func TestOfflineEngagementChannelGrazeDoesNotHideNewerPlay(t *testing.T) {
 // An import moves updated_at_ms without moving the position, so it must not
 // make an offline play that is newer than the position look stale.
 func TestOfflineEngagementImportDoesNotHideNewerPlay(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
@@ -305,6 +315,7 @@ func TestOfflineEngagementImportDoesNotHideNewerPlay(t *testing.T) {
 // A position only an import or merge has dated is undated: a later import
 // timestamp must not make an offline play look stale and lose it for good.
 func TestOfflineEngagementImportOnlyRowTakesOfflinePlay(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	later := time.Now().Add(2 * time.Hour).UnixMilli()
@@ -324,6 +335,7 @@ func TestOfflineEngagementImportOnlyRowTakesOfflinePlay(t *testing.T) {
 // An older offline completion over newer untimed state still completes, but
 // never moves the stored event time backward.
 func TestOfflineEngagementOldCompletionKeepsEventTime(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
@@ -345,6 +357,7 @@ func TestOfflineEngagementOldCompletionKeepsEventTime(t *testing.T) {
 }
 
 func TestOfflineEngagementFarFutureClockIsClamped(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	ev := offlineEvent("profile-default", "evt-2300", 400, false, time.Date(2300, 1, 1, 0, 0, 0, 0, time.UTC))
@@ -360,6 +373,7 @@ func TestOfflineEngagementFarFutureClockIsClamped(t *testing.T) {
 // A replay that races a Media purge can leave a ledger row behind; the orphan
 // sweep must find it even when nothing else references the Media.
 func TestOfflineEngagementOrphanLedgerIsSwept(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if _, err := st.eventsW.ExecContext(ctx, `

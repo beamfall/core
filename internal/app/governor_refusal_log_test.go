@@ -18,6 +18,7 @@ import (
 // first refusal is logged with its reason, holders and waiting order; refusals
 // within the interval are held back and counted; another job logs on its own.
 func TestRefusalLogIsRateLimitedPerJob(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	now := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
 	explain := func(kind string) governor.Refusal {
@@ -58,6 +59,7 @@ func TestRefusalLogIsRateLimitedPerJob(t *testing.T) {
 // refused admission returns ErrYielded with Refused set, so the runner tells
 // it apart from a mid-run yield, and logs the refusal.
 func TestRefusedAdmissionMarksResultRefused(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	g := governor.NewWithOptions(governor.Options{BackgroundCPUBudget: 1})
 	ctx := context.Background()

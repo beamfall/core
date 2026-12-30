@@ -14,6 +14,7 @@ import (
 // "fields" sort over its keys in order; an undeclared sort, a sort whose key
 // is no longer a Sortable text field, or the bare store sort is refused.
 func TestLibraryItemsMediaSortNeedsADeclaredSort(t *testing.T) {
+	t.Parallel()
 	bundle := plugin.Bundle{
 		MediaFields: []plugin.FieldSpec{
 			{Name: "brand", Type: "text", Sortable: true},

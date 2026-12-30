@@ -8,6 +8,7 @@ import (
 )
 
 func TestPlayedFilterVars(t *testing.T) {
+	t.Parallel()
 	after := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	got, err := playedFilterVars(request{Variables: map[string]any{
 		"playedAfter":  after.Format(time.RFC3339),

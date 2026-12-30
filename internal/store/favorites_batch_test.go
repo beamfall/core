@@ -39,6 +39,7 @@ func (c *favoriteCountingConn) QueryContext(ctx context.Context, query string, a
 }
 
 func TestMediaFavoritedSetBatchesUniqueIDs(t *testing.T) {
+	t.Parallel()
 	favoriteCountingDriverOnce.Do(func() {
 		sql.Register(favoriteCountingDriverName, &favoriteCountingDriver{inner: &sqlite.Driver{}})
 	})

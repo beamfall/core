@@ -15,6 +15,7 @@ import (
 // candidate is approved only when every declared permission has an approved
 // grant, and every high-risk grant is bound to the candidate's exact manifest.
 func TestCandidatePermissionsApprovedRequiresGrantAndCurrentBinding(t *testing.T) {
+	t.Parallel()
 	const pluginID = "candidate"
 	current := strings.Repeat("c", 64)
 	stale := strings.Repeat("d", 64)

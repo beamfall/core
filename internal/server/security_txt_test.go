@@ -10,6 +10,7 @@ import (
 )
 
 func TestSecurityTxtServesRFC9116Contact(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, securityTxtPath, nil)
 	rec := httptest.NewRecorder()
@@ -52,6 +53,7 @@ func TestSecurityTxtServesRFC9116Contact(t *testing.T) {
 }
 
 func TestSecurityTxtExpiresCountsFromBuildDate(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	body := securityTxt("2026-12-01T10:00:00Z", now)
 	if want := "Expires: 2027-11-30T10:00:00Z\n"; !strings.Contains(body, want) {
@@ -67,6 +69,7 @@ func TestSecurityTxtExpiresCountsFromBuildDate(t *testing.T) {
 // contacts and the human-readable policy in lockstep: each contact must appear
 // in SECURITY.md.
 func TestSecurityTxtContactsMatchSecurityPolicy(t *testing.T) {
+	t.Parallel()
 	policy, err := os.ReadFile("../../SECURITY.md")
 	if err != nil {
 		t.Fatalf("read SECURITY.md: %v", err)

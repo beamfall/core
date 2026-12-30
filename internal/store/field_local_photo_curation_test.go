@@ -13,6 +13,7 @@ import (
 // later identification do not change or clear them, and the lock listing
 // reports each as a local lock.
 func TestPhotoSidecarCurationSurvivesLaterScrapes(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{

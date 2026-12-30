@@ -12,6 +12,7 @@ import (
 // TestSetLibraryBackingAdminGateAndRoundTrip proves the ENC-1 Library backing
 // axes are operator-only graph state and round-trip through LibraryInfo.
 func TestSetLibraryBackingAdminGateAndRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -58,6 +59,7 @@ func TestSetLibraryBackingAdminGateAndRoundTrip(t *testing.T) {
 // ENC-2 provisioned Library from being flagged non-encrypted while key state
 // still exists.
 func TestSetLibraryBackingValidationCoversRequiredBooleansAndProvisionedEncrypted(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	handler.SetLibEncrypt(libencrypt.NewManagerWithParams(newMemSecretStore(), libencrypt.TestArgon2Params))

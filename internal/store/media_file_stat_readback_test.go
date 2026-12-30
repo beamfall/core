@@ -9,6 +9,7 @@ import (
 // TestMediaFileReadersReturnStoredSizeAndMTime: the upserts persist size_bytes
 // and mtime_ms, so both readers must hand them back instead of zero (CORE-0555).
 func TestMediaFileReadersReturnStoredSizeAndMTime(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}

@@ -190,6 +190,7 @@ func reportPlaybackVars(t *testing.T, h *Handler, vars map[string]any, authFn fu
 }
 
 func TestPlayerAttributionFullFlowIdempotencyAndConsent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, h, pb, tokens, clock, player, displaySess, alice, authAlice, bob, authBob, authDisplay := setupPlayerAttributionHarness(t)
 	obs := &fakeWatchedObserver{}
@@ -309,6 +310,7 @@ func TestPlayerAttributionFullFlowIdempotencyAndConsent(t *testing.T) {
 }
 
 func TestPlayerAttributionOldGenerationDeletedOriginatorWalkUpAndAmbient(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, h, pb, _, clock, player, displaySess, alice, authAlice, bob, authBob, authDisplay := setupPlayerAttributionHarness(t)
 

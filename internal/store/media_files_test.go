@@ -11,6 +11,7 @@ import (
 // re-tag or remux) keep the Media, its watch state, a locked title and the
 // Version slot, while the old bytes go missing (CORE-0369).
 func TestImportMediaFileEditedInPlaceKeepsMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -68,6 +69,7 @@ func TestImportMediaFileEditedInPlaceKeepsMedia(t *testing.T) {
 // TestImportMediaFileMoveKeepsMediaByFingerprint: the same bytes at a new path
 // keep their Media, as before CORE-0369.
 func TestImportMediaFileMoveKeepsMediaByFingerprint(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -88,6 +90,7 @@ func TestImportMediaFileMoveKeepsMediaByFingerprint(t *testing.T) {
 // at another path, new bytes at the old path are a new Media, whichever of the
 // two files a scan reaches first, and no two files share one Media.
 func TestImportMediaFileCopyThenEditMintsNewMedia(t *testing.T) {
+	t.Parallel()
 	for _, copyFirst := range []bool{true, false} {
 		name := "edited path first"
 		if copyFirst {
@@ -143,6 +146,7 @@ func TestImportMediaFileCopyThenEditMintsNewMedia(t *testing.T) {
 // TestImportMediaFilePartsEditedInPlaceKeepsMedia: a Part group whose files are
 // all remuxed in place keeps its Media, as a single file does (CORE-0369).
 func TestImportMediaFilePartsEditedInPlaceKeepsMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -177,6 +181,7 @@ func TestImportMediaFilePartsEditedInPlaceKeepsMedia(t *testing.T) {
 // of the Media's own live file is that file edited in place: it takes the
 // file's slot and nothing is demoted to a kept Version (CORE-0369).
 func TestMergeKeepAsVersionEditedInPlaceTakesSlot(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "Night Harbor (2004).mkv")
@@ -201,6 +206,7 @@ func TestMergeKeepAsVersionEditedInPlaceTakesSlot(t *testing.T) {
 // placeholder is not prior bytes, so a file imported at its tee path never
 // takes over the in-flight provisional Media (CORE-0369).
 func TestImportMediaFileAtProvisionalTeePathMintsNewMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	tee := filepath.Join(t.TempDir(), "episode.partial")
@@ -254,6 +260,7 @@ func TestEncryptedLibraryEditedInPlaceUnchanged(t *testing.T) {
 // media_file_copy joined to a live media_file row, returning FromCopy=true and
 // zero Identity while respecting the library filter (CORE-4297).
 func TestMediaFileFingerprintFallsBackToRecordedCopy(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	root := t.TempDir()
@@ -335,6 +342,7 @@ func TestMediaFileFingerprintFallsBackToRecordedCopy(t *testing.T) {
 // replacement, promotion via promoteMediaFileCopiesTx, and cleanup when stale
 // or missing copies are deleted (CORE-4299).
 func TestMediaFileCopySidecarsAndPromotion(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	root := t.TempDir()
@@ -493,6 +501,7 @@ func TestMediaFileCopySidecarsAndPromotion(t *testing.T) {
 // byte-identical copy of an existing Part group at another folder records the
 // new paths in media_file_copy without flipping media_file.path (CORE-4298).
 func TestImportMediaFilePartsCopyKeepsStoredPath(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -592,6 +601,7 @@ func TestImportMediaFilePartsCopyKeepsStoredPath(t *testing.T) {
 // with a fingerprint already live on disk at another path records the new path
 // in media_file_copy without flipping media_file.path or its slot (CORE-4298).
 func TestAddMediaFileVersionCopyKeepsStoredPath(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}

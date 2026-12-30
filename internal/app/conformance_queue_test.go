@@ -15,7 +15,8 @@ import (
 )
 
 func TestConformanceQueueAddAfterPairing(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	cfg.AllowConformanceSeed = true
 	cfg.SeedProfile = string(store.SeedProfileConformance)
 	a, err := New(t.Context(), cfg, discardLogger(), nil)

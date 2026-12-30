@@ -84,6 +84,7 @@ func visibleAndRestricted(t *testing.T, st *Store, filter LibraryFilter) ([]Libr
 // entityFilterJoins, narrows the candidate set before the LIMIT is ever
 // applied, so all three targets return regardless of their title position.
 func TestFuzzySearchEntitiesFiltersInsideScanBeforeLimit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	if err := st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{{Kind: "widget", FullTextSearchable: true}}); err != nil {
@@ -167,6 +168,7 @@ func TestFuzzySearchEntitiesFiltersInsideScanBeforeLimit(t *testing.T) {
 // scan would have produced: the filtered survivors appear in the same
 // relative order they hold in the unfiltered ranked scan.
 func TestFuzzySearchEntitiesFilterPreservesRankOrder(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)
@@ -259,6 +261,7 @@ func TestFuzzySearchEntitiesFilterPreservesRankOrder(t *testing.T) {
 // unrevealed filter whether or not a kind filter is also applied — filtering
 // narrows the visible set further, it never widens it back open.
 func TestFuzzySearchEntitiesFilterHonoursRevealForBothScans(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)
@@ -311,6 +314,7 @@ func TestFuzzySearchEntitiesFilterHonoursRevealForBothScans(t *testing.T) {
 // unregistered/non-Filterable field errors rather than silently falling back
 // to an unfiltered scan.
 func TestFuzzySearchEntitiesFilterRejectsUnregisteredField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st) // color: Filterable; summary: Searchable, not Filterable
@@ -334,6 +338,7 @@ func TestFuzzySearchEntitiesFilterRejectsUnregisteredField(t *testing.T) {
 // Exact title and indexed entity-field matches must remain reachable after the
 // alphabetical fuzzy window fills. The title lookup must still honor Reveal.
 func TestIndexedSearchBeyondFuzzyWindow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	statements := []string{
@@ -422,6 +427,7 @@ func TestSearchEntitiesUsesUnsealedCatalogAndReveal(t *testing.T) {
 }
 
 func TestSearchSkipsFuzzyFullScanWhenFTSSatisfiesLimit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	registerWidgetIndexes(t, st)

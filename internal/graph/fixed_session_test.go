@@ -14,6 +14,7 @@ import (
 const fixedSessionMessage = "fixed session cannot switch profiles"
 
 func TestSwitchProfileRefusesFixedSession(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	other, err := st.CreateProfile(t.Context(), "Other", store.ProfileAdult, store.LibraryFilter{Revealed: true, AllLibraries: true})

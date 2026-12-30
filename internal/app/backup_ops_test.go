@@ -10,6 +10,7 @@ import (
 // The History "Key" column compares each set's fingerprint with the data
 // directory's wrap key: empty before one is provisioned, then its fingerprint.
 func TestBackupOpsCurrentKeyFingerprint(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	ops := backupOps{dataDir: dataDir}
 	if fp, err := ops.CurrentKeyFingerprint(); err != nil || fp != "" {

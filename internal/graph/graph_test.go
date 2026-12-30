@@ -35,6 +35,7 @@ import (
 )
 
 func TestServerInfoQuery(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { serverInfo { name version } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -57,6 +58,7 @@ func TestServerInfoQuery(t *testing.T) {
 }
 
 func TestServeHTTPSelectsNamedOperationBeforeAuth(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{
 		"operationName":"Public",
@@ -89,6 +91,7 @@ func TestServeHTTPSelectsNamedOperationBeforeAuth(t *testing.T) {
 }
 
 func TestServeHTTPRejectsMultiOperationWithoutOperationName(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query Public { serverInfo { name } } query Private { currentSession { id } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -109,6 +112,7 @@ func TestServeHTTPRejectsMultiOperationWithoutOperationName(t *testing.T) {
 }
 
 func TestServeHTTPIgnoresUnselectedUnknownField(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{
 		"operationName":"Public",
@@ -132,6 +136,7 @@ func TestServeHTTPIgnoresUnselectedUnknownField(t *testing.T) {
 }
 
 func TestServeHTTPSelectedOperationPreservesFragmentParsing(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{
 		"operationName":"Public",
@@ -155,6 +160,7 @@ func TestServeHTTPSelectedOperationPreservesFragmentParsing(t *testing.T) {
 }
 
 func TestServeHTTPRejectsUnknownOperationName(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{
 		"operationName":"Missing",
@@ -175,6 +181,7 @@ func TestServeHTTPRejectsUnknownOperationName(t *testing.T) {
 }
 
 func TestNavigationManifestQuery(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { navigationManifest { profileID } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -198,6 +205,7 @@ func TestNavigationManifestQuery(t *testing.T) {
 }
 
 func TestNavigationManifestQueryRequiresSession(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { navigationManifest { profileID } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -211,6 +219,7 @@ func TestNavigationManifestQueryRequiresSession(t *testing.T) {
 }
 
 func TestNavigationManifestQueryUsesSessionScope(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { navigationManifest { libraries { id } } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -234,6 +243,7 @@ func TestNavigationManifestQueryUsesSessionScope(t *testing.T) {
 }
 
 func TestCurrentSessionQuery(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { currentSession { id deviceRole profileID profile revealed } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -260,6 +270,7 @@ func TestCurrentSessionQuery(t *testing.T) {
 }
 
 func TestSourceItemsQueryReturnsVisibleMedia(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query SourceItems($kind: String!) { sourceItems(kind: $kind) { id kind title summary } }","variables":{"kind":"recently-added"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -287,6 +298,7 @@ func TestSourceItemsQueryReturnsVisibleMedia(t *testing.T) {
 }
 
 func TestSourceItemsAllItemsQuerySearchesArchiveText(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	ctx := context.Background()
 	library, err := handler.store.CreateLibrary(ctx, "Archive Search", false, "podcasts", "profile-default")
@@ -346,6 +358,7 @@ func TestSourceItemsAllItemsQuerySearchesArchiveText(t *testing.T) {
 }
 
 func TestPodcastBundleDeclaresArchiveSearchSource(t *testing.T) {
+	t.Parallel()
 	for _, layout := range podcasts.Bundle().Layouts {
 		for _, section := range layout.Sections {
 			if section.ID == "archive-search" {
@@ -360,6 +373,7 @@ func TestPodcastBundleDeclaresArchiveSearchSource(t *testing.T) {
 }
 
 func TestSourceItemsQueryAllowsRestrictedMediaOnlyWhenRevealed(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { sourceItems { id kind title } }","variables":{"kind":"recently-added"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -387,6 +401,7 @@ func TestSourceItemsQueryAllowsRestrictedMediaOnlyWhenRevealed(t *testing.T) {
 }
 
 func TestSourceItemsQueryUnknownSourceReturnsEmptyList(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { sourceItems { id kind title } }","variables":{"kind":"unknown-source"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -410,6 +425,7 @@ func TestSourceItemsQueryUnknownSourceReturnsEmptyList(t *testing.T) {
 }
 
 func TestJobsQueryReturnsManagerVisibleProgress(t *testing.T) {
+	t.Parallel()
 	// feature:job-management
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -484,6 +500,7 @@ func TestJobsQueryReturnsManagerVisibleProgress(t *testing.T) {
 }
 
 func TestJobsQueryRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { jobs { id status } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -505,6 +522,7 @@ func TestJobsQueryRequiresAdminSession(t *testing.T) {
 }
 
 func TestJobQueryReturnsOneJobByID(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -535,6 +553,7 @@ func TestJobQueryReturnsOneJobByID(t *testing.T) {
 }
 
 func TestUnsupportedQueryReturnsGraphError(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { unsupported }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -565,6 +584,7 @@ func TestUnsupportedQueryReturnsGraphError(t *testing.T) {
 // response that masks the client/server contract drift. The depth-1 dispatcher
 // only guards top-level fields; nested-shape drift is H23-B (deferred).
 func TestUnknownTopLevelFieldRejectsWholeBatch(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	// currentSession is valid; phantomField is not. The whole batch must error.
 	body := []byte(`{"query":"query { currentSession { id } phantomField { id } }"}`)
@@ -593,6 +613,7 @@ func TestUnknownTopLevelFieldRejectsWholeBatch(t *testing.T) {
 // data, with the failed field present as null and a {message, path} entry in
 // errors[] — one flaky/forbidden read no longer blanks an entire screen.
 func TestMultiReadBatchReturnsPartialSuccess(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	// profiles + currentSession succeed; media errors (no id variable supplied →
 	// "id is required" client error). All three are read fields.
@@ -640,6 +661,7 @@ func TestMultiReadBatchReturnsPartialSuccess(t *testing.T) {
 // stays all-or-nothing — it aborts the whole batch (no partial data), because a
 // half-applied mutation batch is worse than none.
 func TestMutationErrorAbortsBatch(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	// profiles (read) would succeed, but setFavorite (mutation) errors with no
 	// mediaID. The whole batch must abort: errors-only, no data.
@@ -745,6 +767,7 @@ func equalStringSlices(a, b []string) bool {
 }
 
 func TestJobsQueryRedactsRestrictedLibraryErrorsUntilRevealed(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -832,6 +855,7 @@ func TestJobsQueryRedactsRestrictedLibraryErrorsUntilRevealed(t *testing.T) {
 // Reveal skips jobNeedsRedaction, so the Library grant is the only thing
 // keeping a revealed admin from seeing an ungranted Library's title and root.
 func TestJobTargetOmitsLibrariesOutsideTheSessionGrant(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	job := store.Job{
@@ -864,6 +888,7 @@ func TestJobTargetOmitsLibrariesOutsideTheSessionGrant(t *testing.T) {
 }
 
 func TestScanLibraryMutationRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"mutation { scanLibrary(libraryID: \"library-local\", root: \"/media\") { id } }","variables":{"libraryID":"library-local","root":"/media"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -884,6 +909,7 @@ func TestScanLibraryMutationRequiresAdminSession(t *testing.T) {
 }
 
 func TestScanLibraryMutationEnqueuesScanJob(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -918,6 +944,7 @@ func TestScanLibraryMutationEnqueuesScanJob(t *testing.T) {
 // TestScanLibraryMutationBackfillFlagEnqueuesBackfillJob asserts the optional
 // backfill argument reaches the durable scan job payload.
 func TestScanLibraryMutationBackfillFlagEnqueuesBackfillJob(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -957,6 +984,7 @@ func TestScanLibraryMutationBackfillFlagEnqueuesBackfillJob(t *testing.T) {
 }
 
 func TestScanLibraryMutationRejectsRootOutsideLibraryRoots(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -984,6 +1012,7 @@ func TestScanLibraryMutationRejectsRootOutsideLibraryRoots(t *testing.T) {
 }
 
 func TestBackupMutationRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"mutation Backup($dest: String!) { backup(dest: $dest) { manifest } }","variables":{"dest":"/tmp/beamfall-backup"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -1004,6 +1033,7 @@ func TestBackupMutationRequiresAdminSession(t *testing.T) {
 }
 
 func TestBackupMutationWritesBackupAndReturnsManifest(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -1042,6 +1072,7 @@ func TestBackupMutationWritesBackupAndReturnsManifest(t *testing.T) {
 }
 
 func TestVerifyBackupMutationVerifiesFreshSet(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -1080,6 +1111,7 @@ func TestVerifyBackupMutationVerifiesFreshSet(t *testing.T) {
 }
 
 func TestVerifyBackupMutationRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"mutation VerifyBackup($manifest: String!) { verifyBackup(manifest: $manifest) { ok } }","variables":{"manifest":"/tmp/beamfall-backup/manifest.json"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -1100,6 +1132,7 @@ func TestVerifyBackupMutationRequiresAdminSession(t *testing.T) {
 }
 
 func TestBackupHistoryQueryListsSets(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -1140,6 +1173,7 @@ func TestBackupHistoryQueryListsSets(t *testing.T) {
 }
 
 func TestBackupHistoryQueryRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { backupHistory(dest: \"/tmp/beamfall-backup\") { directory } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -1160,6 +1194,7 @@ func TestBackupHistoryQueryRequiresAdminSession(t *testing.T) {
 }
 
 func TestRunJobMutationRunsOneBackgroundJob(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -1193,6 +1228,7 @@ func TestRunJobMutationRunsOneBackgroundJob(t *testing.T) {
 }
 
 func TestScanLibraryMutationNotifiesWatcher(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -1224,6 +1260,7 @@ func TestScanLibraryMutationNotifiesWatcher(t *testing.T) {
 }
 
 func TestScanLibraryMutationRejectsUnknownLibrary(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -1276,6 +1313,7 @@ func (r *recordingJobRunner) RunOne(ctx context.Context, classes []store.JobClas
 }
 
 func TestReportPlaybackRecordsResumeAndContinueWatching(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	report := []byte(`{"query":"mutation ReportPlayback($mediaID: String!, $positionSeconds: Int!, $durationSeconds: Int, $finished: Boolean) { reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds, finished: $finished) { mediaID positionSeconds watched } }","variables":{"mediaID":"media-alpha","positionSeconds":45,"durationSeconds":120,"finished":false}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(report))
@@ -1327,6 +1365,7 @@ func TestReportPlaybackRecordsResumeAndContinueWatching(t *testing.T) {
 }
 
 func TestReportPlaybackKeepsResumeBeforeFinalPart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
@@ -1404,6 +1443,7 @@ func TestReportPlaybackKeepsResumeBeforeFinalPart(t *testing.T) {
 // last-applied event-time for that Media must not rewind the stored position —
 // exercising the fix end-to-end through the mutation clients actually call.
 func TestReportPlaybackEventTimeGuardsAgainstStaleReplay(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	mutation := `mutation Report($mediaID: String!, $positionSeconds: Int!, $durationSeconds: Int, $eventTimeMS: Int) { reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds, eventTimeMS: $eventTimeMS) { positionSeconds } }`
 
@@ -1448,6 +1488,7 @@ func TestReportPlaybackEventTimeGuardsAgainstStaleReplay(t *testing.T) {
 }
 
 func TestReportPlaybackFinishedClearsContinueWatching(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	report := []byte(`{"query":"mutation { reportPlayback(mediaID: \"media-alpha\", positionSeconds: 118, durationSeconds: 120) { watched } }","variables":{"mediaID":"media-alpha","positionSeconds":118,"durationSeconds":120}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(report))
@@ -1489,6 +1530,7 @@ func TestReportPlaybackFinishedClearsContinueWatching(t *testing.T) {
 }
 
 func TestReportPlaybackRejectsHiddenMedia(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	report := []byte(`{"query":"mutation { reportPlayback(mediaID: \"media-archive\", positionSeconds: 30) { watched } }","variables":{"mediaID":"media-archive","positionSeconds":30}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(report))
@@ -1508,6 +1550,7 @@ func TestReportPlaybackRejectsHiddenMedia(t *testing.T) {
 }
 
 func TestQueueMutationsAreSessionProfileOwnedAndRevealFiltered(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -1567,6 +1610,7 @@ func TestQueueMutationsAreSessionProfileOwnedAndRevealFiltered(t *testing.T) {
 }
 
 func TestQueueAddRejectsHiddenMedia(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"mutation { queueAdd(mediaID: \"media-archive\") { id } }","variables":{"mediaID":"media-archive"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -1586,6 +1630,7 @@ func TestQueueAddRejectsHiddenMedia(t *testing.T) {
 }
 
 func TestFavoriteMutationAndMediaQueryAreProfileOwnedAndRevealFiltered(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -1628,6 +1673,7 @@ func TestFavoriteMutationAndMediaQueryAreProfileOwnedAndRevealFiltered(t *testin
 }
 
 func TestSetFavoriteRejectsHiddenMediaWithoutDeletingExistingFavorite(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	mark := []byte(`{"query":"mutation { setFavorite(mediaID: \"media-archive\", favorite: true) { id favorited } }","variables":{"mediaID":"media-archive","favorite":true}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(mark))
@@ -1670,6 +1716,7 @@ func TestSetFavoriteRejectsHiddenMediaWithoutDeletingExistingFavorite(t *testing
 }
 
 func TestSearchQueryFiltersReveal(t *testing.T) {
+	t.Parallel()
 	// feature:search-keyword
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query Search($query: String!) { search(query: $query) { id title } }","variables":{"query":"archive"}}`)
@@ -1703,6 +1750,7 @@ func TestSearchQueryFiltersReveal(t *testing.T) {
 }
 
 func TestSearchEntitiesQueryFiltersReveal(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	// The widget kind must opt into FullTextSearchable for its instances to
 	// surface in entity search (the KIND-level seam).
@@ -1754,6 +1802,7 @@ func TestSearchEntitiesQueryFiltersReveal(t *testing.T) {
 }
 
 func TestSearchResultKeywordRanksAcrossMediaAndEntities(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{
@@ -1808,6 +1857,7 @@ func TestSearchResultKeywordRanksAcrossMediaAndEntities(t *testing.T) {
 }
 
 func TestTrashRestoreLifecycle(t *testing.T) {
+	t.Parallel()
 	// feature:trash-review
 	handler := newTestHandler(t)
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
@@ -1893,6 +1943,7 @@ func TestTrashRestoreLifecycle(t *testing.T) {
 }
 
 func TestTrashAuditsOnlyConfirmedMoves(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	body := `{"query":"mutation($mediaID:String!){ trashMedia(mediaID:$mediaID){ id } }","variables":{"mediaID":"media-alpha"}}`
@@ -1923,6 +1974,7 @@ func TestTrashAuditsOnlyConfirmedMoves(t *testing.T) {
 }
 
 func TestRevealLifecycleAndThrottling(t *testing.T) {
+	// Not parallel: the lockout runs on the wall clock.
 	handler := newTestHandler(t)
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -1995,6 +2047,7 @@ func TestRevealLifecycleAndThrottling(t *testing.T) {
 }
 
 func TestManagedProfileHasNoRevealPath(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"mutation Reveal($pin: String!) { reveal(pin: $pin) { revealed } }","variables":{"pin":"1234"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -2016,6 +2069,7 @@ func TestManagedProfileHasNoRevealPath(t *testing.T) {
 }
 
 func TestProfilesQueryListsPickerEntriesHidingDisabled(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
@@ -2092,6 +2146,7 @@ func TestProfilesQueryListsPickerEntriesHidingDisabled(t *testing.T) {
 }
 
 func TestSwitchProfileRebindsSessionAndRelocks(t *testing.T) {
+	t.Parallel()
 	// feature:profile-switch
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -2153,6 +2208,7 @@ func TestSwitchProfileRebindsSessionAndRelocks(t *testing.T) {
 }
 
 func TestCreateLibraryGrantsToCreatorProfile(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -2193,6 +2249,7 @@ func TestCreateLibraryGrantsToCreatorProfile(t *testing.T) {
 // plugin declares, records it, and echoes it on the wire; a scope the plugin
 // does not declare is rejected.
 func TestCreateLibraryRecordsAndValidatesFamilyScope(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:          "starlog",
@@ -2256,6 +2313,7 @@ func TestCreateLibraryRecordsAndValidatesFamilyScope(t *testing.T) {
 }
 
 func TestCreateLibraryHonorsPluginRestrictedDefault(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:              "adult",
@@ -2291,6 +2349,7 @@ func TestCreateLibraryHonorsPluginRestrictedDefault(t *testing.T) {
 }
 
 func TestCreateRestrictedLibraryRequiresReveal(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	// Admin Session passes the Console gate; Reveal is the separate requirement
@@ -2314,6 +2373,7 @@ func TestCreateRestrictedLibraryRequiresReveal(t *testing.T) {
 }
 
 func TestDeleteLibraryIsAdminGatedAndHidesLibraryFromManifest(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -2372,6 +2432,7 @@ func TestDeleteLibraryIsAdminGatedAndHidesLibraryFromManifest(t *testing.T) {
 }
 
 func TestSetLibraryPreviewClipsMutationIsAdminGatedAuditedAndEchoesState(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	body := []byte(`{"query":"mutation SetLibraryPreviewClips($libraryID: String!, $enabled: Boolean!) { setLibraryPreviewClips(libraryID: $libraryID, enabled: $enabled) { id previewClips } }","variables":{"libraryID":"library-local","enabled":false}}`)
@@ -2448,6 +2509,7 @@ func TestSetLibraryPreviewClipsMutationIsAdminGatedAuditedAndEchoesState(t *test
 }
 
 func TestLibraryRootsMutationIsAdminGatedAuditedAndEchoesState(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
@@ -2493,6 +2555,7 @@ func TestLibraryRootsMutationIsAdminGatedAuditedAndEchoesState(t *testing.T) {
 }
 
 func TestScanLibraryOmittedRootUsesPersistedRoots(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	rootA := t.TempDir()
 	rootB := t.TempDir()
@@ -2525,6 +2588,7 @@ func TestScanLibraryOmittedRootUsesPersistedRoots(t *testing.T) {
 }
 
 func TestSchedulesQueryAndUpdateMutation(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	now := time.Now().UTC().Add(-2 * time.Hour)
 	if err := st.CreateSchedule(context.Background(), store.Schedule{
@@ -2586,6 +2650,7 @@ func TestSchedulesQueryAndUpdateMutation(t *testing.T) {
 }
 
 func TestUpdateScheduleRejectsMissingDailyFields(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.CreateSchedule(context.Background(), store.Schedule{
 		ID: "database-backup", JobKind: "database-backup",
@@ -2607,6 +2672,7 @@ func TestUpdateScheduleRejectsMissingDailyFields(t *testing.T) {
 }
 
 func TestCreateProfileManagedNeverGetsRestrictedLibraries(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -2654,6 +2720,7 @@ func TestCreateProfileManagedNeverGetsRestrictedLibraries(t *testing.T) {
 }
 
 func TestCreateProfileAcceptsPlaybackPolicyFields(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -2691,6 +2758,7 @@ func TestCreateProfileAcceptsPlaybackPolicyFields(t *testing.T) {
 }
 
 func TestUpdateProfilePartialWriteEchoesStoredProfile(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -2739,6 +2807,7 @@ func TestUpdateProfilePartialWriteEchoesStoredProfile(t *testing.T) {
 }
 
 func TestUpdateProfileRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := `{"query":"mutation UpdateProfile($profileID: String!, $name: String, $kind: String, $disabled: Boolean, $maxConcurrentStreams: Int, $remoteMaxBitrate: Int, $transcodeAllowed: Boolean, $entryPIN: String, $audioLanguages: [String!], $subtitleLanguages: [String!], $subtitleMode: String, $preferSDH: Boolean) { updateProfile(profileID: $profileID, name: $name, kind: $kind, disabled: $disabled, maxConcurrentStreams: $maxConcurrentStreams, remoteMaxBitrate: $remoteMaxBitrate, transcodeAllowed: $transcodeAllowed, entryPIN: $entryPIN, audioLanguages: $audioLanguages, subtitleLanguages: $subtitleLanguages, subtitleMode: $subtitleMode, preferSDH: $preferSDH) { id } }","variables":{"profileID":"profile-default","disabled":true}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -2758,6 +2827,7 @@ func TestUpdateProfileRequiresAdminSession(t *testing.T) {
 }
 
 func TestUpdateProfileManagedKindEmitsInvalidation(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -2784,6 +2854,7 @@ func TestUpdateProfileManagedKindEmitsInvalidation(t *testing.T) {
 }
 
 func TestUpdateProfileRejectsBadInput(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -2811,6 +2882,7 @@ func TestUpdateProfileRejectsBadInput(t *testing.T) {
 }
 
 func TestPluginsQueryListsActivatedBundles(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:          "demo",
@@ -2889,6 +2961,7 @@ func TestPluginsQueryListsActivatedBundles(t *testing.T) {
 }
 
 func TestEntityQueries(t *testing.T) {
+	t.Parallel()
 	// feature:entity-manager
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -2959,6 +3032,7 @@ func TestEntityQueries(t *testing.T) {
 // decorate entity(id), and the bundle's MediaField labels decorate
 // mediaFields(mediaID) — resolved through the item's plugin-bound Library.
 func TestEntityDisplayStringsTravelTheWire(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:          "starlog",
@@ -3065,6 +3139,7 @@ func TestEntityDisplayStringsTravelTheWire(t *testing.T) {
 }
 
 func TestSensitivePluginFieldsWithheldAfterReveal(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:          "privacy",
@@ -3178,6 +3253,7 @@ func TestSensitivePluginFieldsWithheldAfterReveal(t *testing.T) {
 }
 
 func TestMediaFieldsQuery(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -3325,6 +3401,7 @@ func newIdentifyTestHandler(t *testing.T, adjust ...func(*plugin.Bundle)) (*Hand
 }
 
 func TestIdentifyMutationsRequireManagerRole(t *testing.T) {
+	t.Parallel()
 	handler, _ := newIdentifyTestHandler(t)
 	for _, body := range []string{
 		`{"query":"query IdentifySearch($pluginID: String!, $scraperID: String!, $query: String!) { identifySearch(pluginID: $pluginID, scraperID: $scraperID, query: $query) { id title } }","variables":{"pluginID":"demo","scraperID":"lookup","query":"blue harvest"}}`,
@@ -3347,6 +3424,7 @@ func TestIdentifyMutationsRequireManagerRole(t *testing.T) {
 }
 
 func TestIdentifySearchReturnsCandidates(t *testing.T) {
+	t.Parallel()
 	handler, _ := newIdentifyTestHandler(t)
 	body := `{"query":"query IdentifySearch($pluginID: String!, $scraperID: String!, $query: String!) { identifySearch(pluginID: $pluginID, scraperID: $scraperID, query: $query) { id title summary year artwork } }","variables":{"pluginID":"demo","scraperID":"lookup","query":"blue harvest"}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -3381,6 +3459,7 @@ func TestIdentifySearchReturnsCandidates(t *testing.T) {
 }
 
 func TestIdentifyApplyUpdatesVisibleMedia(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	body := `{"query":"mutation IdentifyApply($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!) { identifyApply(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID) { id title summary year } }","variables":{"mediaID":"media-alpha","pluginID":"demo","scraperID":"lookup","candidateID":"42"}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -3414,6 +3493,7 @@ func TestIdentifyApplyUpdatesVisibleMedia(t *testing.T) {
 }
 
 func TestIdentifyApplyRejectsHiddenMedia(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	// session-manager is unrevealed; media-archive lives in the restricted
 	// library, so the metadata write must be refused (Reveal contract).
@@ -3446,6 +3526,7 @@ func TestIdentifyApplyRejectsHiddenMedia(t *testing.T) {
 // pins the resulting match so it survives rescans, and clears the
 // item's Unmatched-queue row.
 func TestFixMatchReidentifiesAndPins(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	// A Media in the visible library with a backing file (the pin's key) plus a
@@ -3502,6 +3583,7 @@ func TestFixMatchReidentifiesAndPins(t *testing.T) {
 // removes the Unmatched-queue entry for the target Media without requiring the
 // identify service (WEB-5G / ADR-0003 §4 — store-only path).
 func TestDismissUnmatchedClearsQueueRow(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
@@ -3545,6 +3627,7 @@ func TestDismissUnmatchedClearsQueueRow(t *testing.T) {
 // TestDismissUnmatchedRequiresManagerRole confirms the viewer role is rejected
 // (the mutation is manager-gated via the store-only dispatch block).
 func TestDismissUnmatchedRequiresManagerRole(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
@@ -3585,6 +3668,7 @@ func TestDismissUnmatchedRequiresManagerRole(t *testing.T) {
 // mutation attaches a scheme/value pair to a visible Media item (WEB-5G /
 // ADR-0003 §4 — manual external-ID assignment, store-only path).
 func TestAddMediaExternalIDAttachesIdentifier(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
@@ -3641,6 +3725,7 @@ func TestAddMediaExternalIDAttachesIdentifier(t *testing.T) {
 // works when no identify service is wired (it is a store-only read, unlike
 // identifySearch/fixMatch which require the service).
 func TestUnmatchedQueueDoesNotRequireIdentifyService(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t) // no SetIdentify
 	body := `{"query":"query { unmatchedQueue { mediaID title } }"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -3663,6 +3748,7 @@ func TestUnmatchedQueueDoesNotRequireIdentifyService(t *testing.T) {
 }
 
 func TestIdentifyMutationsUnavailableWithoutService(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t) // no SetIdentify
 	body := `{"query":"query { identifySearch(pluginID: \"demo\", scraperID: \"lookup\", query: \"x\") { id } }","variables":{"pluginID":"demo","scraperID":"lookup","query":"x"}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -3682,6 +3768,7 @@ func TestIdentifyMutationsUnavailableWithoutService(t *testing.T) {
 }
 
 func TestClientPrefsRoundTripForSessionProfile(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	post := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -3740,6 +3827,7 @@ func TestClientPrefsRoundTripForSessionProfile(t *testing.T) {
 }
 
 func TestSetClientPrefRejectsUnnamespacedKey(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := `{"query":"mutation SetClientPref($key: String!, $value: String!) { setClientPref(key: $key, value: $value) { key } }","variables":{"key":"theme","value":"dark"}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -3752,6 +3840,7 @@ func TestSetClientPrefRejectsUnnamespacedKey(t *testing.T) {
 }
 
 func TestMediaForEntityListsRelatedItems(t *testing.T) {
+	t.Parallel()
 	// feature:entity-detail
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -3804,6 +3893,7 @@ func TestMediaForEntityListsRelatedItems(t *testing.T) {
 }
 
 func TestSubscriptionMutationsRequireManagerRole(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	for _, query := range []string{
 		`mutation { addSubscription(libraryID: "library-local", feedURL: "https://feeds.example.com/a", root: "/media") { id } }`,
@@ -3828,6 +3918,7 @@ func TestSubscriptionMutationsRequireManagerRole(t *testing.T) {
 }
 
 func TestSubscriptionLifecycleOverGraph(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -3932,6 +4023,7 @@ func (f *fakeSubscriptionSecrets) SetSecret(ref, value string) error {
 // keyed by a ref, the catalog row holds ONLY the ref (never the secret), and
 // the SubscriptionInfo echo never returns the secret — only a hasAuth boolean.
 func TestPrivateFeedSecretGoesToSecureStoreNotDB(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	secrets := &fakeSubscriptionSecrets{}
@@ -4016,6 +4108,7 @@ func TestPrivateFeedSecretGoesToSecureStoreNotDB(t *testing.T) {
 // is never persisted plaintext when no secure store is wired: the mutation
 // rejects the inbound header rather than dropping it into the DB.
 func TestAddPrivateFeedRejectedWithoutSecureStore(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t) // no SetSubscriptionSecrets
 	resp := postGraphJSON(t, handler, authorizeManager,
 		`mutation Add($libraryID: String!, $feedURL: String!, $root: String!, $authHeader: String) {
@@ -4049,6 +4142,7 @@ func dumpSubscriptionRow(t *testing.T, st *store.Store, id string) []string {
 }
 
 func TestFollowMutationAllowsAdultViewerAndRejectsManagedProfile(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	var added SubscriptionInfo
 	execGraph(t, handler, authorizeManager,
@@ -4087,6 +4181,7 @@ func TestFollowMutationAllowsAdultViewerAndRejectsManagedProfile(t *testing.T) {
 }
 
 func TestSetFollowNewEntryRouteRequiresFollowAndReadsBack(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	var added SubscriptionInfo
 	execGraph(t, handler, authorizeManager,
@@ -4137,6 +4232,7 @@ func TestSetFollowNewEntryRouteRequiresFollowAndReadsBack(t *testing.T) {
 }
 
 func TestSetFollowHidesRestrictedSubscriptionsAndLeaksNoSecrets(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	hiddenSub, err := st.AddSubscription(ctx, store.Subscription{
@@ -4189,6 +4285,7 @@ func TestSetFollowHidesRestrictedSubscriptionsAndLeaksNoSecrets(t *testing.T) {
 }
 
 func TestSetSubscriptionRetentionIsManagerGatedAndAudited(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	var added SubscriptionInfo
 	execGraph(t, handler, authorizeManager,
@@ -4221,6 +4318,7 @@ func TestSetSubscriptionRetentionIsManagerGatedAndAudited(t *testing.T) {
 }
 
 func TestAssociateSubscriptionEntryIsManagerGatedRevealFilteredAndAudited(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 18, 14, 30, 0, 0, time.UTC)
@@ -4295,6 +4393,7 @@ func TestAssociateSubscriptionEntryIsManagerGatedRevealFilteredAndAudited(t *tes
 }
 
 func TestAddSubscriptionRejectsUnknownLibrary(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	payload, err := json.Marshal(map[string]any{
 		"query":     `mutation Add($libraryID: String!, $feedURL: String!, $root: String!) { addSubscription(libraryID: $libraryID, feedURL: $feedURL, root: $root) { id } }`,
@@ -4317,6 +4416,7 @@ func TestAddSubscriptionRejectsUnknownLibrary(t *testing.T) {
 }
 
 func TestAddSubscriptionDefaultsRootToShowFolderUnderFirstLibraryRoot(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{"/media/Library Root"}); err != nil {
 		t.Fatal(err)
@@ -4333,6 +4433,7 @@ func TestAddSubscriptionDefaultsRootToShowFolderUnderFirstLibraryRoot(t *testing
 }
 
 func TestAddSubscriptionRequiresRootWhenLibraryHasNoPersistedRoots(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := postGraphJSON(t, handler, authorizeManager,
 		`mutation Add($libraryID: String!, $feedURL: String!) { addSubscription(libraryID: $libraryID, feedURL: $feedURL) { id } }`,
@@ -4343,6 +4444,7 @@ func TestAddSubscriptionRequiresRootWhenLibraryHasNoPersistedRoots(t *testing.T)
 }
 
 func TestSearchFeedsAllowsAdultViewerAndDedupesProviders(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	handler.SetFeedSearcher(feedSearchFunc(func(ctx context.Context, query string) ([]FeedSearchResult, error) {
 		if query != "daily" {
@@ -4363,6 +4465,7 @@ func TestSearchFeedsAllowsAdultViewerAndDedupesProviders(t *testing.T) {
 }
 
 func TestSourceItemsEntityMediaRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -4407,6 +4510,7 @@ func TestSourceItemsEntityMediaRoundTrip(t *testing.T) {
 }
 
 func TestSourceItemsEntityMediaRequiresEntityID(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { sourceItems { id } }","variables":{"kind":"entity-media"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -4527,6 +4631,7 @@ func (f *fakeArtworkImporter) ImportArtwork(_ context.Context, mediaID store.Med
 }
 
 func TestArtworkCandidatesQueryIsManagerGatedRevealFilteredAndTokenized(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.UpsertArtworkCandidate(ctx, "media-alpha", artwork.SlotPoster, "https://img.example.test/a.jpg", "demo", "lookup"); err != nil {
@@ -4596,6 +4701,7 @@ func TestArtworkCandidatesQueryIsManagerGatedRevealFilteredAndTokenized(t *testi
 }
 
 func TestPinArtworkCandidateFetchesImportsMarksAndAudits(t *testing.T) {
+	t.Parallel()
 	// feature:artwork-picker
 	st := storetest.Open(t)
 	ctx := context.Background()
@@ -4668,6 +4774,7 @@ func TestPinArtworkCandidateFetchesImportsMarksAndAudits(t *testing.T) {
 // before CORE-2937 kept no bytes, so pinning it again asks for a fresh upload
 // instead of fetching the synthetic upload URL.
 func TestPinUploadedArtworkCandidateWithoutKeptBytesFailsClearly(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	sourceURL := artwork.UploadedSourceURL([]byte("pre-fix upload"))
@@ -4694,6 +4801,7 @@ func TestPinUploadedArtworkCandidateWithoutKeptBytesFailsClearly(t *testing.T) {
 // original stays until the Media's artwork is purged), and uploading the
 // applied candidate's bytes again restores an original that is missing.
 func TestUploadedArtworkKeepRollsBackAndRepairs(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -4746,6 +4854,7 @@ func TestUploadedArtworkKeepRollsBackAndRepairs(t *testing.T) {
 }
 
 func TestPinArtworkCandidateHidesRestrictedCandidateLikeUnknown(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	rawURL := "https://img.example.test/hidden.jpg"
@@ -4768,6 +4877,7 @@ func TestPinArtworkCandidateHidesRestrictedCandidateLikeUnknown(t *testing.T) {
 }
 
 func TestSourceItemsReportArtworkPresenceHonestly(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	// media-alpha has a stored poster; media-archive does not.
@@ -4822,6 +4932,7 @@ func TestSourceItemsReportArtworkPresenceHonestly(t *testing.T) {
 }
 
 func TestSourceItemsCarryPosterDominantColor(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandlerWithStore(storetest.Open(t))
 	// Both items have a poster; only media-alpha's holds a decodable colour.
 	handler.SetArtwork(fakeArtworkLocator{
@@ -4866,6 +4977,7 @@ func TestSourceItemsCarryPosterDominantColor(t *testing.T) {
 }
 
 func TestSourceItemOmitsDominantColorWithoutPoster(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	// A colour with no poster cannot come from the artwork store; the wire
 	// shape still never carries one without a poster.
@@ -4886,6 +4998,7 @@ func TestSourceItemOmitsDominantColorWithoutPoster(t *testing.T) {
 }
 
 func TestEntityItemCarriesPosterDominantColor(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	h.SetArtwork(fakeArtworkLocator{
 		entities: map[store.EntityID]map[string]bool{"entity-maker": {artwork.SlotPoster: true}},
@@ -4901,6 +5014,7 @@ func TestEntityItemCarriesPosterDominantColor(t *testing.T) {
 }
 
 func TestEntityItemsCarryEntityArtwork(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -4963,6 +5077,7 @@ func TestEntityItemsCarryEntityArtwork(t *testing.T) {
 // query sourceItems with the filter object, get only the matching items —
 // reveal filtering still applies on top.
 func TestSourceItemsQueryAppliesFieldFilters(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -5026,6 +5141,7 @@ func TestSourceItemsQueryAppliesFieldFilters(t *testing.T) {
 // numbers, booleans, date strings, and gte/lte objects survive the request
 // variables map and still narrow sourceItems.
 func TestSourceItemsQueryAppliesTypedFieldFilters(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -5096,6 +5212,7 @@ func TestSourceItemsQueryAppliesTypedFieldFilters(t *testing.T) {
 // list — hidden and missing entities are indistinguishable — while a partial
 // filter object is a malformed echo and errors.
 func TestSourceItemsQueryAppliesEntityFilter(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -5158,6 +5275,7 @@ func TestSourceItemsQueryAppliesEntityFilter(t *testing.T) {
 }
 
 func TestMarkerLifecycle(t *testing.T) {
+	t.Parallel()
 	// feature:markers-skip
 	handler := newTestHandler(t)
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
@@ -5320,6 +5438,7 @@ func TestMarkerLifecycle(t *testing.T) {
 }
 
 func TestDeleteMarkerRearmsAssetSweep(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	sweeps := 0
 	handler.SetAssetSweep(func(context.Context) { sweeps++ })
@@ -5373,6 +5492,7 @@ func TestDeleteMarkerRearmsAssetSweep(t *testing.T) {
 }
 
 func TestMarkersQueryHidesRestrictedMediaUntilRevealed(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	if _, err := st.CreateMarker(context.Background(), store.Marker{
@@ -5442,6 +5562,7 @@ func certTestHandler(t *testing.T, st *store.Store) *Handler {
 }
 
 func TestSetCertificationCeilingMutationEndToEnd(t *testing.T) {
+	t.Parallel()
 	// feature:enforced-filters
 	st := storetest.Open(t)
 	handler := certTestHandler(t, st)
@@ -5545,6 +5666,7 @@ func TestSetCertificationCeilingMutationEndToEnd(t *testing.T) {
 }
 
 func TestSetProfileLibrariesMutationEndToEnd(t *testing.T) {
+	t.Parallel()
 	// feature:profile-library-access
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -5596,6 +5718,7 @@ func TestSetProfileLibrariesMutationEndToEnd(t *testing.T) {
 // second — while continue-watching stays empty (ADR-0028 §5's separate
 // shelves: a finished child belongs to neither, the frontier to next-up only).
 func TestNextUpAdvancesAfterFinishingOrderedChild(t *testing.T) {
+	t.Parallel()
 	// feature:queue-next-up
 	st := storetest.Open(t)
 	ctx := context.Background()
@@ -5712,6 +5835,7 @@ func TestNextUpAdvancesAfterFinishingOrderedChild(t *testing.T) {
 }
 
 func TestIdentifySearchMediaIDGating(t *testing.T) {
+	t.Parallel()
 	handler, _ := newIdentifyTestHandler(t)
 	run := func(t *testing.T, variables string) []struct{ Message string } {
 		t.Helper()
@@ -5783,6 +5907,7 @@ func execGraph(t *testing.T, handler *Handler, authorize func(*http.Request), qu
 }
 
 func TestAPITokenLifecycleAndBearerAuth(t *testing.T) {
+	t.Parallel()
 	// feature:api-keys
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -5909,6 +6034,7 @@ func TestAPITokenLifecycleAndBearerAuth(t *testing.T) {
 // Media-targeted relations, in declaration order, labeled with the kind's
 // display name and archetype, and nothing for a plugin-less item.
 func TestMediaReadCarriesCredits(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:          "tunes",
@@ -6037,6 +6163,7 @@ func (s trendingSearcher) TrendingFeeds(ctx context.Context, region, language st
 }
 
 func TestTrendingFeedsValidatesLocaleDedupesAndGatesRole(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	var gotRegion, gotLang string
 	trenderCalls := 0
@@ -6079,6 +6206,7 @@ func TestTrendingFeedsValidatesLocaleDedupesAndGatesRole(t *testing.T) {
 }
 
 func TestTrendingFeedsEmptyWithoutTrender(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	handler.SetFeedSearcher(feedSearchFunc(func(context.Context, string) ([]FeedSearchResult, error) { return nil, nil }))
 	var results []FeedTrendingResult
@@ -6092,6 +6220,7 @@ func TestTrendingFeedsEmptyWithoutTrender(t *testing.T) {
 // keeps the applied upload's original: the keep completes a decision that
 // already committed under a live scope (CORE-3763).
 func TestUploadedArtworkKeepsOriginalWhenScopeRevokedAfterCommit(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -6138,6 +6267,7 @@ func TestUploadedArtworkKeepsOriginalWhenScopeRevokedAfterCommit(t *testing.T) {
 // A repeat upload from a revoked scope must not recreate the kept original:
 // that file write re-resolves the write scope, not the read filter.
 func TestUploadedArtworkRevokedRetryKeepsNoOriginal(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -6168,6 +6298,7 @@ func TestUploadedArtworkRevokedRetryKeepsNoOriginal(t *testing.T) {
 }
 
 func TestSourceItemsEntityMediaQueryFiltersByTranscriptNotTitle(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	ctx := context.Background()
 	library, err := handler.store.CreateLibrary(ctx, "Show Archive", false, "podcasts", "profile-default")
@@ -6214,6 +6345,7 @@ func TestSourceItemsEntityMediaQueryFiltersByTranscriptNotTitle(t *testing.T) {
 }
 
 func TestExecuteParallelReadOnlyQueryPreservesOrderAndAbort(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	viewerScope := auth.Scope{
 		SessionID:    "session-default",

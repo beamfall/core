@@ -8,6 +8,7 @@ import (
 // TestBrowseLookupsReadTheSmallTableFirst keeps two reads that run while a
 // person browses or searches from walking every Media or every relation.
 func TestBrowseLookupsReadTheSmallTableFirst(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	for _, lookup := range []struct{ name, query, avoid string }{
 		{"sort titles of a Library", librarySortTitlesSQL, "SCAN m"},

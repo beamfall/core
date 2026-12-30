@@ -42,6 +42,7 @@ func (plainParser) Parse(string, scanpkg.ParseProbe) (scanpkg.ParsedMedia, bool)
 }
 
 func TestNewPictureComposersOnlyWhenAParserComposes(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if newPictureComposers(st, map[string]scanpkg.FilenameParser{"plain": plainParser{}}) != nil {
 		t.Fatal("composers built with no composing parser")
@@ -56,6 +57,7 @@ func TestNewPictureComposersOnlyWhenAParserComposes(t *testing.T) {
 }
 
 func TestPictureComposersResolveThroughLibraryBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	var gotPath string
@@ -92,6 +94,7 @@ func TestPictureComposersResolveThroughLibraryBinding(t *testing.T) {
 }
 
 func TestPictureComposersSweepEnqueuesMissingRenditions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	var gotPath string
@@ -174,6 +177,7 @@ func TestPictureComposersSweepEnqueuesMissingRenditions(t *testing.T) {
 // render, so none fails and is retried on every run, while graphics pictures
 // it can compose still queue.
 func TestPictureComposersSweepSkipsUnsupportedRecipe(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	dir := t.TempDir()
@@ -248,6 +252,7 @@ func TestPictureComposersSweepSkipsUnsupportedRecipe(t *testing.T) {
 }
 
 func TestComposedSweepScheduleSeededOnlyWithBudgetAndComposer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name     string
@@ -280,6 +285,7 @@ func TestComposedSweepScheduleSeededOnlyWithBudgetAndComposer(t *testing.T) {
 // queues nothing, rather than queueing a render that can only fail or falling
 // back to the ladder.
 func TestPlaybackCacheControllerRefusesUnsupportedComposedRecipe(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	dir := t.TempDir()

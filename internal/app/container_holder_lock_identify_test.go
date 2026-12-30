@@ -12,6 +12,7 @@ import (
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // holderLockFixture serves the scraper-holder documents and imports one Media
@@ -28,7 +29,7 @@ func holderLockFixture(t *testing.T, docs map[string]string) (*store.Store, stor
 	}))
 	t.Cleanup(server.Close)
 	ctx := t.Context()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +66,7 @@ func holderOf(t *testing.T, service *identify.Service, media store.MediaID) stor
 // nothing, since the lock keeps the scraper's link out, so the container map
 // must not retitle the holder the scraper never linked.
 func TestIdentifyLockedHolderKeepsCuratedTitle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, library, media, endpoint := holderLockFixture(t, map[string]string{
 		"/item/1": `{"title":"Origin","release_date":"1999-03-31","group":{"id":77,"name":"Scraped Name"}}`,
@@ -106,6 +108,7 @@ func (failingIdentification) ApplyMediaIdentification(context.Context, store.Med
 // fails, or the request is rejected, the scraper's earlier holder link stays:
 // neither a stale link removal nor a move to the new candidate's holder runs.
 func TestFixMatchOrdinalFailureKeepsHolderLink(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, library, media, endpoint := holderLockFixture(t, map[string]string{
 		"/item/1": `{"title":"Origin","release_date":"1999-03-31","group":{"id":77,"name":"Synthetic Set"}}`,
@@ -151,6 +154,7 @@ func TestFixMatchOrdinalFailureKeepsHolderLink(t *testing.T) {
 // the store's "no date" and NaN binds as NULL; each is dropped as absent
 // instead. The epoch is a real date and is kept (CORE-3180).
 func TestFixMatchUnstorableEntityValuesAreAbsent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, first, score string }{
 		{"zero time", `"0001-01-01"`, `"7.5"`},
 		{"NaN", `"2000-01-01"`, `"NaN"`},
@@ -194,6 +198,7 @@ func TestFixMatchUnstorableEntityValuesAreAbsent(t *testing.T) {
 // TestFixMatchKeepsEpochEntityDate pins CORE-3180: a scraped 1970-01-01 is a
 // real date, so Fix Match stores it on the replacement Entity.
 func TestFixMatchKeepsEpochEntityDate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, library, media, endpoint := holderLockFixture(t, map[string]string{
 		"/item/1": `{"title":"Origin","release_date":"1999-03-31","group":{"id":77,"name":"Original Set","first":"2000-01-01"}}`,

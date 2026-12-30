@@ -14,6 +14,7 @@ import (
 // previously opened by a newer binary: the migration count is the binary's
 // declared schema ceiling, so a DB version above it must be refused.
 func TestDowngradeSmokeRefusesCatalogNewerThanBinary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 
@@ -40,6 +41,7 @@ func TestDowngradeSmokeRefusesCatalogNewerThanBinary(t *testing.T) {
 // events.db: the binary must refuse to open an events database whose
 // user_version exceeds the embedded migration count.
 func TestDowngradeSmokeRefusesEventsNewerThanBinary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 

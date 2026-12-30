@@ -48,6 +48,7 @@ func postGraphStatus(t *testing.T, handler http.Handler, body string, authorize 
 // "invalid session" every other credential failure keeps.
 // feature:access-schedules
 func TestAccessScheduleEndedIsDistinctGraphDenial(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	const query = `{"query":"query { profileSessions { sessionID } }"}`
@@ -94,6 +95,7 @@ func TestAccessScheduleEndedIsDistinctGraphDenial(t *testing.T) {
 // resolutions (the request gate and the after-mutation re-resolution) use, and
 // that the GraphQL reason is the value REST transports carry in their header.
 func TestScopeRefusalMapsOnlyTheScheduleRefusal(t *testing.T) {
+	t.Parallel()
 	if ErrorReasonAccessScheduleEnded != auth.DenialReasonAccessScheduleEnded {
 		t.Fatalf("graph reason %q != auth denial reason %q", ErrorReasonAccessScheduleEnded, auth.DenialReasonAccessScheduleEnded)
 	}
@@ -116,6 +118,7 @@ func TestScopeRefusalMapsOnlyTheScheduleRefusal(t *testing.T) {
 // surface refuses scoped keys whatever the schedule; the reason is for session
 // credentials only.
 func TestScopedKeyKeepsGenericRefusalOutsideSchedule(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	_, key, err := st.CreateScopedAPIKey(t.Context(), "schedule-probe", []store.APIScope{store.ScopeReadCatalog}, "profile-managed", time.Now().UTC())
@@ -137,6 +140,7 @@ func TestScopedKeyKeepsGenericRefusalOutsideSchedule(t *testing.T) {
 // schedule, the re-resolution refusal answers 403 with the reason, as the
 // request gate does.
 func TestAccessScheduleEndedAfterMutationKeepsForbiddenStatus(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	closeManagedSchedule(t, st)
@@ -154,6 +158,7 @@ func TestAccessScheduleEndedAfterMutationKeepsForbiddenStatus(t *testing.T) {
 // keeps the whole operation behind the schedule.
 // feature:access-schedules
 func TestExtensionRequestAllowedAfterScheduleEnded(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	closeManagedSchedule(t, st)

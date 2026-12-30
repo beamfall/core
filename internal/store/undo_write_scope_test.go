@@ -140,6 +140,7 @@ func undoScopeUndoneAt(t *testing.T, st *Store, batchID string) int64 {
 // write transaction. A target the caller can no longer see refuses without a
 // commit, and the journal stays pending for an authorized retry.
 func TestUndoWriteScopeRefusesHiddenTargetsAndKeepsJournalPending(t *testing.T) {
+	t.Parallel()
 	for _, family := range undoScopeFamilies {
 		for _, change := range undoScopeChanges {
 			if family == "entity merge" && (change == "Media grant revoked" || change == "ceiling tightened") {
@@ -185,6 +186,7 @@ func TestUndoWriteScopeRefusesHiddenTargetsAndKeepsJournalPending(t *testing.T) 
 // TestUndoWriteScopeSkipsMissingTargets: only a purged target is skipped; the
 // undo still settles its journal.
 func TestUndoWriteScopeSkipsMissingTargets(t *testing.T) {
+	t.Parallel()
 	for _, family := range undoScopeFamilies {
 		t.Run(family, func(t *testing.T) {
 			ctx := t.Context()
@@ -213,6 +215,7 @@ func TestUndoWriteScopeSkipsMissingTargets(t *testing.T) {
 // pending batch race, and exactly one claims and replays it. The loser gets
 // the already-undone refusal and reverts nothing.
 func TestUndoBatchConcurrentUndoReplaysOnce(t *testing.T) {
+	t.Parallel()
 	for _, family := range []string{"bulk edit", "entity merge", "version merge"} {
 		t.Run(family, func(t *testing.T) {
 			ctx := t.Context()
@@ -266,6 +269,7 @@ func TestUndoBatchConcurrentUndoReplaysOnce(t *testing.T) {
 // judge the same instant, so the queue repoints and the catalog restore land
 // together rather than leaving the repoints to a best-effort revert (CORE-3767).
 func TestUndoVersionMergeUsesOneInstantForDeadlineAndCommit(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newUndoScopeFixture(t, "")
 	insertRawQueueRow(t, f.st, f.profile, 0, f.drop)

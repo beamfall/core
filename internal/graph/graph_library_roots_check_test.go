@@ -18,6 +18,7 @@ import (
 // CORE-1598: a Library folder the server cannot use is refused with a plain
 // message naming the path, and the refusal creates or changes nothing.
 func TestLibraryMutationsRefuseMissingRootAndCreateNothing(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -81,6 +82,7 @@ func TestLibraryMutationsRefuseMissingRootAndCreateNothing(t *testing.T) {
 // CORE-1606: a Library whose saved folders have all gone missing can still be
 // repaired by removing them; only a folder the update adds is checked.
 func TestSetLibraryRootsKeepsSavedMissingRootsAndChecksAddedOnes(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -143,6 +145,7 @@ func setLibraryRootsBody(libraryID string, roots ...string) string {
 // contain or sit inside another library's folder, matching PathPicker's
 // eligibility rule.
 func TestLibraryMutationsRefuseOverlappingRootAndKeepState(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)

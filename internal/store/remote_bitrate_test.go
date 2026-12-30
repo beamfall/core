@@ -13,6 +13,7 @@ import (
 // server-wide and per-Profile remote bitrate caps default to 0 (no cap),
 // persist, read back, clear with 0 and refuse out-of-range values.
 func TestRemoteMaxBitrateRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(0, 0).UTC()

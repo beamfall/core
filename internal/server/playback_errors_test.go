@@ -15,6 +15,7 @@ import (
 )
 
 func TestPlaybackRoutesMapClientErrors(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	for _, path := range []string{"/api/playback-info", "/api/preview-info"} {
 		req := newJSONRequest(http.MethodPost, path, strings.NewReader(`{}`))

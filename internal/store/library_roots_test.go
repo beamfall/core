@@ -7,6 +7,7 @@ import (
 )
 
 func TestLibraryRootsReplaceSetNormalizesAndSorts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -42,6 +43,7 @@ func TestLibraryRootsReplaceSetNormalizesAndSorts(t *testing.T) {
 }
 
 func TestAllLibraryRootsIncludesEveryLibrary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -77,6 +79,7 @@ func TestAllLibraryRootsIncludesEveryLibrary(t *testing.T) {
 // row and round-trips through both the focused read and the Libraries load;
 // CreateLibrary without a scope leaves it unset.
 func TestCreateLibraryRecordsFamilyScope(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -126,6 +129,7 @@ func TestCreateLibraryRecordsFamilyScope(t *testing.T) {
 }
 
 func TestCreateLibrarySeedsScanSchedule(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -149,8 +153,9 @@ func TestCreateLibrarySeedsScanSchedule(t *testing.T) {
 }
 
 func TestCreateUngrantedLibraryOnlyBeforeFirstProfile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{})
+	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatalf("Open returned error: %v", err)
 	}
@@ -169,6 +174,7 @@ func TestCreateUngrantedLibraryOnlyBeforeFirstProfile(t *testing.T) {
 }
 
 func TestBootstrapOwnerGrantsUngrantedLibrary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, t.TempDir(), Options{})
 	if err != nil {
@@ -193,6 +199,7 @@ func TestBootstrapOwnerGrantsUngrantedLibrary(t *testing.T) {
 // TestCreateLibraryWithRootsEchoesAIIndexingDefault asserts the returned
 // Library directly, so a change to only the column default still fails here.
 func TestCreateLibraryWithRootsEchoesAIIndexingDefault(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {

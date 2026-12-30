@@ -23,6 +23,7 @@ import (
 // headings, then unlisted values with none — each section newest first, and
 // every card dated from its Media.
 func TestEntityQuerySplitsRuledKindByField(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:           "tunes",

@@ -21,6 +21,7 @@ func widgetEntity(id EntityID, library LibraryID) Entity {
 }
 
 func TestUpsertEntityRoundTripsAllFieldTypes(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	released := time.Date(2020, 3, 14, 15, 9, 26, 0, time.UTC)
 	entity := widgetEntity("entity-one", "library-local")
@@ -83,6 +84,7 @@ func TestUpsertEntityRoundTripsAllFieldTypes(t *testing.T) {
 // EnsureEntity creates a missing Entity and leaves an existing one, its title
 // and its fields as they are.
 func TestEnsureEntityKeepsExistingFields(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	created := widgetEntity("entity-new", "library-local")
@@ -116,6 +118,7 @@ func TestEnsureEntityKeepsExistingFields(t *testing.T) {
 // ensures racing a field-carrying upsert of the same Entity never erase its
 // fields, whichever lands first.
 func TestEnsureEntityRacingUpsertKeepsFields(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for i := range 50 {
@@ -145,6 +148,7 @@ func TestEnsureEntityRacingUpsertKeepsFields(t *testing.T) {
 }
 
 func TestUpsertEntityValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	cases := []Entity{
 		{LibraryID: "library-local", Kind: "widget", Title: "x"},
@@ -167,6 +171,7 @@ func TestUpsertEntityValidation(t *testing.T) {
 }
 
 func TestEntityRevealFiltering(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	if err := st.UpsertEntity(context.Background(), widgetEntity("entity-hidden", "library-archive")); err != nil {
 		t.Fatal(err)
@@ -202,6 +207,7 @@ func TestEntityRevealFiltering(t *testing.T) {
 }
 
 func TestEntitiesByKindOrdersByTitle(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	beta := widgetEntity("entity-beta", "library-local")
 	beta.Title = "Beta"
@@ -228,6 +234,7 @@ func TestEntitiesByKindOrdersByTitle(t *testing.T) {
 }
 
 func TestEntityMediaRelations(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	if err := st.UpsertEntity(context.Background(), widgetEntity("entity-a", "library-local")); err != nil {
 		t.Fatal(err)
@@ -285,6 +292,7 @@ func TestEntityMediaRelations(t *testing.T) {
 }
 
 func TestEntityRelationRevealFiltering(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	// One entity in the open Library, one in the restricted one; both relate
 	// to Media on the other side of the reveal boundary.
@@ -347,6 +355,7 @@ func TestEntityRelationRevealFiltering(t *testing.T) {
 }
 
 func TestEntityRelationRowsFiltersBeforePagination(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, entity := range []Entity{
@@ -402,6 +411,7 @@ func TestEntityRelationRowsFiltersBeforePagination(t *testing.T) {
 }
 
 func TestMediaRelationsFiltersCertificationBeforePagination(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	libraryID, ids := seedCertifiedLibrary(t, st, "relations", false, "high", "low", "mid")
@@ -445,6 +455,7 @@ func TestMediaRelationsFiltersCertificationBeforePagination(t *testing.T) {
 }
 
 func TestEntityToEntityRelations(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	parent := widgetEntity("entity-parent", "library-local")
 	parent.Kind = "bundle"
@@ -487,6 +498,7 @@ func TestEntityToEntityRelations(t *testing.T) {
 }
 
 func TestMediaForEntityOmitsTrashedMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	if err := st.UpsertEntity(context.Background(), widgetEntity("entity-a", "library-local")); err != nil {
 		t.Fatal(err)
@@ -519,6 +531,7 @@ func TestMediaForEntityOmitsTrashedMedia(t *testing.T) {
 }
 
 func TestEntityItemsSourceRevealFiltered(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	visible := Entity{ID: "entity-visible", LibraryID: "library-local", Kind: "widget", Title: "Visible Widget"}
@@ -555,6 +568,7 @@ func TestEntityItemsSourceRevealFiltered(t *testing.T) {
 }
 
 func TestEntityItemsSourceBrowseRules(t *testing.T) {
+	t.Parallel()
 	st, lib, _ := relatedFixture(t)
 	ctx := context.Background()
 	other, err := st.CreateLibrary(ctx, "Other", false, "other", "profile-default")
@@ -643,6 +657,7 @@ func TestEntityItemsSourceBrowseRules(t *testing.T) {
 // grid: a credit attribute filter keeps an author, an "author, narrator" and a
 // credit without a role, and drops a narrator and a "co-author" (CORE-3014).
 func TestEntityItemsSourceBrowseRuleAttributeValue(t *testing.T) {
+	t.Parallel()
 	st, lib, _ := relatedFixture(t)
 	ctx := context.Background()
 	book, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
@@ -676,6 +691,7 @@ func TestEntityItemsSourceBrowseRuleAttributeValue(t *testing.T) {
 }
 
 func TestRelatedEntitiesTraversal(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	parent := Entity{ID: "entity-parent", LibraryID: "library-local", Kind: "widget", Title: "Parent"}
@@ -718,6 +734,7 @@ func TestRelatedEntitiesTraversal(t *testing.T) {
 }
 
 func TestEntitiesByKindPages(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, title := range []string{"Alpha", "Beta", "Gamma"} {
@@ -753,6 +770,7 @@ func TestEntitiesByKindPages(t *testing.T) {
 // exceed SQLite's 32766 bind-variable cap; this guards that the batched path
 // stays correct across the batch boundary.
 func TestLoadEntityFieldsChunksLargeIDSet(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const count = 600
@@ -808,6 +826,7 @@ func TestLoadEntityFieldsChunksLargeIDSet(t *testing.T) {
 }
 
 func TestSourceItemsEntityMediaPagingAndReveal(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.UpsertEntity(ctx, widgetEntity("entity-a", "library-local")); err != nil {
@@ -888,6 +907,7 @@ func TestSourceItemsEntityMediaPagingAndReveal(t *testing.T) {
 }
 
 func TestSourceItemsEntityMediaHiddenEntityErrors(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.UpsertEntity(ctx, widgetEntity("entity-hidden", "library-archive")); err != nil {
@@ -927,6 +947,7 @@ func insertPluginLibrary(t *testing.T, st *Store, id LibraryID, pluginID string)
 // binds at most one plugin — two plugins both declaring "studio" never
 // produce ambiguous rows, and Library-scoped reads never mix them.
 func TestEntityKindNamesAreLibraryScoped(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	insertPluginLibrary(t, st, "library-films", "filmtv")
@@ -970,6 +991,7 @@ func TestEntityKindNamesAreLibraryScoped(t *testing.T) {
 }
 
 func TestUpsertEntityRelationOneCardinalityReplaces(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []EntityID{"entity-a", "entity-b"} {
@@ -1040,6 +1062,7 @@ func TestUpsertEntityRelationOneCardinalityReplaces(t *testing.T) {
 // CORE-1654: replacing a Media's relations drops its previous rows for each
 // relation name rewritten, many-cardinality included, and keeps the others.
 func TestReplaceMediaRelationsRewritesNamedKindsOnly(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []EntityID{"entity-a", "entity-b", "entity-c"} {
@@ -1095,6 +1118,7 @@ func TestReplaceMediaRelationsRewritesNamedKindsOnly(t *testing.T) {
 // scraper's row survives even when the new rows leave it out, a new row never
 // takes a scraper's row over, and an operator lock still blocks.
 func TestReplaceUnwrittenMediaRelationsKeepsWrittenRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []EntityID{"entity-a", "entity-b", "entity-c", "entity-d"} {
@@ -1148,6 +1172,7 @@ func TestReplaceUnwrittenMediaRelationsKeepsWrittenRows(t *testing.T) {
 // and the Media's other relation names stay; an operator re-linking a
 // writer's row takes it over.
 func TestRemoveWrittenMediaRelationsRemovesOnlyOwnedRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const scraper, other = "scraper:demo/item", "scraper:demo/other"
@@ -1223,6 +1248,7 @@ func TestRemoveWrittenMediaRelationsRemovesOnlyOwnedRows(t *testing.T) {
 // from another source or under an unnamed relation is rejected before
 // anything is deleted, and a named relation with no rows is cleared.
 func TestReplaceEntityRelationsRewritesNamedRelationsOnly(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []EntityID{"entity-a", "entity-b", "entity-c", "entity-d"} {
@@ -1290,6 +1316,7 @@ func TestReplaceEntityRelationsRewritesNamedRelationsOnly(t *testing.T) {
 }
 
 func TestMediaForEntityOrdersBySortOrderThenTitle(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.UpsertEntity(ctx, widgetEntity("entity-a", "library-local")); err != nil {
@@ -1356,6 +1383,7 @@ func TestMediaForEntityOrdersBySortOrderThenTitle(t *testing.T) {
 }
 
 func TestPurgeOrphanEntities(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	// The widget kind opts into OrphanPolicy:"gc" so its orphans are collectible.
@@ -1435,6 +1463,7 @@ func TestPurgeOrphanEntities(t *testing.T) {
 // (own-Media only) for a leaf. Domain-neutral on purpose: the kind is the test's
 // "bundle", the parent edge a plugin-named relation.
 func TestDepthAwareMediaCount(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const lib = LibraryID("library-local")
@@ -1524,6 +1553,7 @@ func TestDepthAwareMediaCount(t *testing.T) {
 // missing one (the Reveal contract). A child in the restricted Library carries
 // Media that must be invisible to an unrevealed caller.
 func TestDepthAwareMediaCountRespectsReveal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const parentRel = "parent-bundle"
@@ -1591,6 +1621,7 @@ func TestDepthAwareMediaCountRespectsReveal(t *testing.T) {
 // with more readers than the pool allows, a nested library read inside the
 // relation cursor waits forever for a connection (CORE-1143).
 func TestEntitiesForMediaConcurrentReadsDoNotExhaustThePool(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for i := range 4 {
@@ -1629,6 +1660,7 @@ func TestEntitiesForMediaConcurrentReadsDoNotExhaustThePool(t *testing.T) {
 // did not write again; kept links, preserved relations, operator, local and
 // locked rows and other Media stay.
 func TestPruneWrittenMediaRelationsKeepsNonScraperAndKeptRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	gadget := widgetEntity("entity-gadget", "library-local")
@@ -1689,6 +1721,7 @@ func TestPruneWrittenMediaRelationsKeepsNonScraperAndKeptRows(t *testing.T) {
 }
 
 func TestSourceItemsEntityMediaQuerySearchesTitleNotesAndTranscript(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if _, err := st.catalogW.ExecContext(ctx, `UPDATE library SET plugin_id = 'fixture' WHERE id = 'library-local'`); err != nil {
@@ -1765,6 +1798,7 @@ func TestSourceItemsEntityMediaQuerySearchesTitleNotesAndTranscript(t *testing.T
 // CORE-3168: an automated replace or a derived one-cardinality write leaves
 // the rows a local sidecar owns (LocalRelationWriter) in place.
 func TestAutomatedRelationWritesKeepLocalSidecarRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []EntityID{"entity-local", "entity-auto"} {
@@ -1806,6 +1840,7 @@ func TestAutomatedRelationWritesKeepLocalSidecarRows(t *testing.T) {
 
 // CORE-3180: 1970-01-01 is a real date, not the store's "no value".
 func TestEntityDateFieldHoldsTheEpoch(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	epoch := time.Unix(0, 0).UTC()
 	entity := widgetEntity("entity-epoch", "library-local")

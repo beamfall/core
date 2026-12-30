@@ -47,6 +47,7 @@ func recordSuccess(t *testing.T, st *Store, action, key string, at time.Time) {
 // TestAuthBackoffDelayGrowsWithConsecutiveFailures pins ADR-0012 §3: the lockout
 // delay must grow with each consecutive failure (not a flat window).
 func TestAuthBackoffDelayGrowsWithConsecutiveFailures(t *testing.T) {
+	t.Parallel()
 	st := openBackoffStore(t)
 	ctx := context.Background()
 	policy := AuthBackoff{Window: 10 * time.Minute, FreeAttempts: 1, BaseDelay: time.Second, MaxDelay: time.Hour}
@@ -85,6 +86,7 @@ func TestAuthBackoffDelayGrowsWithConsecutiveFailures(t *testing.T) {
 // TestAuthBackoffResetsAfterSuccess pins the reset half of ADR-0012 §3: a
 // successful attempt clears the growing delay for that lane.
 func TestAuthBackoffResetsAfterSuccess(t *testing.T) {
+	t.Parallel()
 	st := openBackoffStore(t)
 	ctx := context.Background()
 	policy := AuthBackoff{Window: 10 * time.Minute, FreeAttempts: 1, BaseDelay: time.Second, MaxDelay: time.Hour}
@@ -119,6 +121,7 @@ func TestAuthBackoffResetsAfterSuccess(t *testing.T) {
 // TestAuthBackoffWindowAgesOutFailures confirms failures older than the window
 // do not count toward the consecutive-failure delay.
 func TestAuthBackoffWindowAgesOutFailures(t *testing.T) {
+	t.Parallel()
 	st := openBackoffStore(t)
 	ctx := context.Background()
 	policy := AuthBackoff{Window: 10 * time.Minute, FreeAttempts: 1, BaseDelay: time.Second, MaxDelay: time.Hour}
@@ -140,6 +143,7 @@ func TestAuthBackoffWindowAgesOutFailures(t *testing.T) {
 
 // TestAuthBackoffDelayCapped confirms the growing delay never exceeds MaxDelay.
 func TestAuthBackoffDelayCapped(t *testing.T) {
+	t.Parallel()
 	st := openBackoffStore(t)
 	ctx := context.Background()
 	policy := AuthBackoff{Window: time.Hour, FreeAttempts: 1, BaseDelay: time.Second, MaxDelay: 8 * time.Second}
@@ -165,6 +169,7 @@ func TestAuthBackoffDelayCapped(t *testing.T) {
 // on every lane at once, records nothing once any lane is locked, and a later
 // success at the same instant reopens the lanes.
 func TestReserveAuthAttemptCountsEveryLaneOrNone(t *testing.T) {
+	t.Parallel()
 	st := openBackoffStore(t)
 	ctx := context.Background()
 	policy := AuthBackoff{Window: 10 * time.Minute, FreeAttempts: 2, BaseDelay: time.Second, MaxDelay: time.Hour}
@@ -196,6 +201,7 @@ func TestReserveAuthAttemptCountsEveryLaneOrNone(t *testing.T) {
 }
 
 func TestIntegrationSettlementPreservesLaterFailuresAtSameMillisecond(t *testing.T) {
+	t.Parallel()
 	st := openBackoffStore(t)
 	ctx := t.Context()
 	policy := AuthBackoff{Window: 10 * time.Minute, FreeAttempts: 3, BaseDelay: time.Second, MaxDelay: time.Hour}
@@ -231,6 +237,7 @@ func TestIntegrationSettlementPreservesLaterFailuresAtSameMillisecond(t *testing
 }
 
 func TestIntegrationAttemptsSurviveCatalogUpgradeWithoutReplay(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dataDir := t.TempDir()
 	dbDir := filepath.Join(dataDir, "db")
@@ -323,6 +330,7 @@ func TestIntegrationAttemptsSurviveCatalogUpgradeWithoutReplay(t *testing.T) {
 // per MaxDelay and not a fresh set of free attempts every Window. Three days
 // takes the run past authFailureScanLimit stored failures.
 func TestAuthBackoffHoldsTheCapUnderSustainedGuessing(t *testing.T) {
+	t.Parallel()
 	st := openBackoffStore(t)
 	ctx := context.Background()
 	policy := AuthBackoff{Window: 5 * time.Minute, FreeAttempts: 5, BaseDelay: 2 * time.Second, MaxDelay: 5 * time.Minute}
@@ -355,6 +363,7 @@ func TestAuthBackoffHoldsTheCapUnderSustainedGuessing(t *testing.T) {
 // TestAuthBackoffIdleLaneResets: a lane left alone for Window after its lockout
 // ended starts again with its free attempts.
 func TestAuthBackoffIdleLaneResets(t *testing.T) {
+	t.Parallel()
 	st := openBackoffStore(t)
 	ctx := context.Background()
 	policy := AuthBackoff{Window: 5 * time.Minute, FreeAttempts: 5, BaseDelay: 2 * time.Second, MaxDelay: 5 * time.Minute}
@@ -395,6 +404,7 @@ func TestAuthBackoffIdleLaneResets(t *testing.T) {
 // TestAuthBackoffSlowFailuresStayFreshRuns: failures that each arrive after the
 // lane has been idle for Window never add up.
 func TestAuthBackoffSlowFailuresStayFreshRuns(t *testing.T) {
+	t.Parallel()
 	st := openBackoffStore(t)
 	ctx := context.Background()
 	policy := AuthBackoff{Window: 10 * time.Minute, FreeAttempts: 5, BaseDelay: 2 * time.Second, MaxDelay: 10 * time.Minute}

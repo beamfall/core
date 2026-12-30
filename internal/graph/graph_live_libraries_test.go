@@ -183,6 +183,7 @@ func (f *liveLibrariesFixture) titles(t *testing.T, scope auth.Scope) []string {
 // visible Live Source is listed. Hidden and ungranted Libraries are never
 // even probed against the tune path.
 func TestLiveLibrariesListsOnlyUsableLibraries(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	f := newLiveLibrariesFixture(t)
 	want := []string{"Adult", "Community", "Live"}
@@ -212,6 +213,7 @@ func TestLiveLibrariesListsOnlyUsableLibraries(t *testing.T) {
 // the tune path. Each scope is derived from the Profile's stored grants, the
 // way a session of that Profile resolves it.
 func TestLiveLibrariesNeverListsAnotherProfilesLibrary(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	f := newLiveLibrariesFixture(t)
 	other, err := f.st.CreateProfile(t.Context(), "Other", store.ProfileAdult, store.LibraryFilter{})
@@ -257,6 +259,7 @@ func TestLiveLibrariesNeverListsAnotherProfilesLibrary(t *testing.T) {
 // Source the session's ceiling hides, and keeps one whose sources are only
 // locked, since the surface shows a locked source.
 func TestLiveLibrariesHonoursCertification(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	f := newLiveLibrariesFixture(t)
 	hidden := f.scope()
@@ -276,6 +279,7 @@ func TestLiveLibrariesHonoursCertification(t *testing.T) {
 // acquisition-adjacent sensitivity: an adult-sensitive or third-party live
 // bundle never reaches a store client.
 func TestLiveLibrariesStoreScopeAdmitsOnlyPolicyProviders(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	f := newLiveLibrariesFixture(t)
 	storeScope := f.scope()
@@ -291,6 +295,7 @@ func TestLiveLibrariesStoreScopeAdmitsOnlyPolicyProviders(t *testing.T) {
 // TestLiveLibrariesFailsClosed covers suppression, an unwired tune path and a
 // tune-path error: each lists nothing rather than guessing.
 func TestLiveLibrariesFailsClosed(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	t.Run("suppressed plugin", func(t *testing.T) {
 		f := newLiveLibrariesFixture(t)
@@ -319,6 +324,7 @@ func TestLiveLibrariesFailsClosed(t *testing.T) {
 // HTTP: a viewer gets ID and title only, with no plugin, provider or locator
 // text anywhere in the body, and an unauthenticated request is refused.
 func TestLiveLibrariesGraphIsSessionOnlyAndProviderNeutral(t *testing.T) {
+	t.Parallel()
 	// feature:live-source-seam
 	f := newLiveLibrariesFixture(t)
 	const query = `{"query":"{ liveLibraries { id title } }"}`

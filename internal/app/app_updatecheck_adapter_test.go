@@ -13,6 +13,7 @@ import (
 // package stays free of an updatecheck dependency — which means nothing but
 // this test stops the two sides from drifting apart silently.
 func TestUpdateCheckAdapterStateTokens(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		state updatecheck.State
 		want  string
@@ -34,6 +35,7 @@ func TestUpdateCheckAdapterStateTokens(t *testing.T) {
 // returns on a refused or unreachable manifest crosses the seam as the
 // unavailable token, which is distinct from the up-to-date token.
 func TestUpdateCheckAdapterUnavailableIsNotUpToDate(t *testing.T) {
+	t.Parallel()
 	var zero updatecheck.Status
 	if got := zero.State.String(); got != graph.UpdateStateUnavailable {
 		t.Fatalf("zero Status state token = %q, want %q", got, graph.UpdateStateUnavailable)

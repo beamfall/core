@@ -141,6 +141,7 @@ func artworkMultipartRequestWithFields(
 }
 
 func TestCreateMediaArtworkUploadPinsAndRendersPoster(t *testing.T) {
+	t.Parallel()
 	srv, st, artworkService, _ := newArtworkUploadServer(t)
 	recordID := queueArtworkUploadRecord(t, st)
 	req := artworkMultipartRequest(t, recordID, jpegArtwork(t), "poster.jpg")
@@ -264,6 +265,7 @@ func (failingFinalArtworkAuditRecorder) RecordAudit(
 }
 
 func TestCreateMediaArtworkUploadAuditFailurePreventsMutation(t *testing.T) {
+	t.Parallel()
 	srv, st, _, graphHandler := newArtworkUploadServer(t)
 	graphHandler.SetAuditRecorder(failingArtworkAuditRecorder{})
 	recordID := queueArtworkUploadRecord(t, st)
@@ -300,6 +302,7 @@ func TestCreateMediaArtworkUploadAuditFailurePreventsMutation(t *testing.T) {
 }
 
 func TestCreateMediaArtworkUploadFinalAuditFailurePreservesCommittedResponse(t *testing.T) {
+	t.Parallel()
 	srv, st, _, graphHandler := newArtworkUploadServer(t)
 	graphHandler.SetAuditRecorder(failingFinalArtworkAuditRecorder{})
 	recordID := queueArtworkUploadRecord(t, st)
@@ -336,6 +339,7 @@ func TestCreateMediaArtworkUploadFinalAuditFailurePreservesCommittedResponse(t *
 }
 
 func TestCreateMediaArtworkUploadRejectsInvalidPayloads(t *testing.T) {
+	t.Parallel()
 	srv, _, _, _ := newArtworkUploadServer(t)
 	tests := []struct {
 		name string
@@ -363,6 +367,7 @@ func TestCreateMediaArtworkUploadRejectsInvalidPayloads(t *testing.T) {
 }
 
 func TestCreateMediaArtworkUploadRequiresManager(t *testing.T) {
+	t.Parallel()
 	srv, st, _, _ := newArtworkUploadServer(t)
 	ctx := context.Background()
 

@@ -11,6 +11,7 @@ import (
 // mutation will consume). A fresh scanned match defaults unpinned; pinning and
 // unpinning round-trip; an unknown fingerprint reports not-found.
 func TestMatchPinSetAndRead(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const fingerprint = "sha256:matchpin"

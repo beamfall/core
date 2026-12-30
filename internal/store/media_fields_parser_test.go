@@ -32,6 +32,7 @@ func parserMarker(t *testing.T, st *Store, id MediaID, name string) int {
 
 // TestRefreshParserMediaFieldsReplacesAndRemovesOnlyParserFields (CORE-2554).
 func TestRefreshParserMediaFieldsReplacesAndRemovesOnlyParserFields(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const id MediaID = "media-alpha"
@@ -101,6 +102,7 @@ func TestRefreshParserMediaFieldsReplacesAndRemovesOnlyParserFields(t *testing.T
 // a parse without the probe leaves probe-dependent and pre-marker fields; an
 // authoritative parse settles both (CORE-2554).
 func TestRefreshParserMediaFieldsHoldsProbeAndLegacyFieldsUntilAuthoritative(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const id MediaID = "media-alpha"
@@ -171,6 +173,7 @@ func TestRefreshParserMediaFieldsHoldsProbeAndLegacyFieldsUntilAuthoritative(t *
 // TestRefreshParserMediaFieldsClaimsLegacyFieldOnAuthoritativeParse: a
 // pre-marker class is replaced only by a probed parse that emits it (CORE-2554).
 func TestRefreshParserMediaFieldsClaimsLegacyFieldOnAuthoritativeParse(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const id MediaID = "media-alpha"
@@ -203,6 +206,7 @@ func TestRefreshParserMediaFieldsClaimsLegacyFieldOnAuthoritativeParse(t *testin
 // pre-marker movie class goes when a probed parse no longer emits a class,
 // so a rescan takes an extra out of the movies (CORE-2554).
 func TestRefreshParserMediaFieldsRemovesLegacyClassOnAuthoritativeParse(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const id MediaID = "media-alpha"
@@ -235,6 +239,7 @@ func TestRefreshParserMediaFieldsRemovesLegacyClassOnAuthoritativeParse(t *testi
 // probed parse says otherwise; an unprobed parse cannot add it back, whether
 // the probed parse removed it or never had it (CORE-2554).
 func TestRefreshParserMediaFieldsKeepsProbeDecidedAbsence(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const id MediaID = "media-alpha"
@@ -314,6 +319,7 @@ func TestRefreshParserMediaFieldsKeepsProbeDecidedAbsence(t *testing.T) {
 // writer puts under a probe-decided absence is not the parser's, so an
 // authoritative parse emitting the field leaves it alone (CORE-2554).
 func TestRefreshParserMediaFieldsYieldsAbsenceToApprovedValue(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const id MediaID = "media-alpha"
@@ -388,6 +394,7 @@ func TestRefreshParserMediaFieldsYieldsAbsenceToApprovedValue(t *testing.T) {
 // CORE-1150: a removed tag can only retract a value written by the scanner's
 // hydration pass. Parser values share its source tier but have separate ownership.
 func TestReplaceProbedMediaFieldsOnlyRetractsScanTags(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const id MediaID = "media-alpha"
@@ -418,6 +425,7 @@ func TestReplaceProbedMediaFieldsOnlyRetractsScanTags(t *testing.T) {
 }
 
 func TestTagRefreshPreservesCopyYearAndLockedMarker(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	lib, err := st.CreateLibrary(ctx, "Recordings", false, "audio", "profile-default")
@@ -488,6 +496,7 @@ func TestEncryptedTagRefreshReopensMarkerAfterRename(t *testing.T) {
 }
 
 func TestTagRefreshUnlockBetweenImportAndCompletion(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	lib, err := st.CreateLibrary(ctx, "Recordings", false, "audio", "profile-default")

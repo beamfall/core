@@ -15,6 +15,7 @@ import (
 // TestRevealPinSetTracksTheSessionProfilesRevealPIN covers CORE-2462: clients
 // read revealPinSet to hide a Restrictions PIN prompt that cannot succeed.
 func TestRevealPinSetTracksTheSessionProfilesRevealPIN(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)

@@ -7,6 +7,7 @@ import (
 )
 
 func TestSameDirectoryComparesIdentityNotSpelling(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	real := filepath.Join(base, "shows")
 	if err := os.Mkdir(real, 0o750); err != nil {

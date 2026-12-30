@@ -15,6 +15,7 @@ func appendActivity(t *testing.T, st *Store, entry ActivityEntry) {
 }
 
 func TestActivityLogIsAppendOnly(t *testing.T) {
+	t.Parallel()
 	// feature:activity-log
 	st := openSeeded(t)
 	appendActivity(t, st, ActivityEntry{
@@ -43,6 +44,7 @@ func TestActivityLogIsAppendOnly(t *testing.T) {
 }
 
 func TestActivityAppendValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	if err := st.AppendActivity(context.Background(), ActivityEntry{OccurredAt: time.Now()}); err == nil {
 		t.Fatal("append without action succeeded")
@@ -53,6 +55,7 @@ func TestActivityAppendValidation(t *testing.T) {
 }
 
 func TestActivityOperationIDIsIdempotent(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	entry := ActivityEntry{
 		OperationID: "op-idempotent",
@@ -72,6 +75,7 @@ func TestActivityOperationIDIsIdempotent(t *testing.T) {
 }
 
 func TestActivityEntriesPreserveCredentialAttribution(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	appendActivity(t, st, ActivityEntry{
 		OccurredAt: time.Unix(100, 0).UTC(),
@@ -105,6 +109,7 @@ func TestActivityEntriesPreserveCredentialAttribution(t *testing.T) {
 }
 
 func TestSessionControlEventWithActivityRollsBackTogether(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if _, err := st.eventsW.ExecContext(ctx, `
@@ -155,6 +160,7 @@ func TestSessionControlEventWithActivityRollsBackTogether(t *testing.T) {
 }
 
 func TestActivityEntriesRevealFiltered(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	base := time.Unix(1000, 0).UTC()
 	appendActivity(t, st, ActivityEntry{
@@ -209,6 +215,7 @@ func TestActivityEntriesRevealFiltered(t *testing.T) {
 }
 
 func TestActivityEntriesAllowedLibrariesFilter(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	appendActivity(t, st, ActivityEntry{
 		OccurredAt: time.Unix(1, 0).UTC(),
@@ -229,6 +236,7 @@ func TestActivityEntriesAllowedLibrariesFilter(t *testing.T) {
 }
 
 func TestActivityEntriesUnknownLibraryHidden(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	appendActivity(t, st, ActivityEntry{
 		OccurredAt: time.Unix(1, 0).UTC(),
@@ -245,6 +253,7 @@ func TestActivityEntriesUnknownLibraryHidden(t *testing.T) {
 }
 
 func TestActivityEntriesPagingAndSelfScope(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	base := time.Unix(2000, 0).UTC()
 	for i := range 5 {

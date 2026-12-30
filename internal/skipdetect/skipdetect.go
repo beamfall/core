@@ -207,6 +207,8 @@ type SegmentDetector interface {
 type Service struct {
 	store          *store.Store
 	detector       Detector
+	spectralCache  *signatureCache[uint32]
+	loudnessCache  *signatureCache[float64]
 	extraDetectors []SegmentDetector
 	now            func() time.Time
 }
@@ -293,7 +295,7 @@ func (s *Service) detectForMedia(ctx context.Context, id store.MediaID) (bool, e
 	}
 
 	var errs []error
-	chapterKinds, err := s.importChapters(ctx, id, file.Path)
+	chapterKinds, err := s.importChapters(ctx, media, file.Path)
 	if err != nil {
 		errs = append(errs, &stageError{"chapters", fmt.Errorf("chapter import: %w", err)})
 	}
@@ -356,22 +358,33 @@ func (s *Service) runExtraDetectors(ctx context.Context, media store.Media, path
 // unrecognised chapters are ignored. Deterministic and cheap — the only method
 // that helps standalone films. It returns the kinds the chapters name, which the
 // fingerprint search then leaves alone.
-func (s *Service) importChapters(ctx context.Context, id store.MediaID, path string) (map[string]bool, error) {
+func (s *Service) importChapters(ctx context.Context, media store.Media, path string) (map[string]bool, error) {
+	id := media.ID
 	chapters, err := s.detector.Chapters(ctx, path)
 	if err != nil {
 		return nil, err
 	}
-	written := map[string]bool{}
-	var errs []error
-	if err := s.dropStaleChapterSegments(ctx, id, chapters); err != nil {
-		errs = append(errs, err)
-	}
+	// Specific chapter cues take precedence over position-based aliases,
+	// even when the more precise cue appears later in the file.
+	chosen := make(map[string]ffmpeg.Chapter)
 	for _, chapter := range chapters {
-		kind := kindFromChapterTitle(chapter.Title)
-		if kind == "" || written[kind] {
+		kind := chapterSegment(chapter, media.DurationSeconds)
+		if kind == "" || !(chapter.EndSeconds > chapter.StartSeconds) {
 			continue
 		}
-		if chapter.EndSeconds <= chapter.StartSeconds {
+		prev, exists := chosen[kind]
+		if !exists || (kindFromChapterTitle(prev.Title) == "" && kindFromChapterTitle(chapter.Title) != "") {
+			chosen[kind] = chapter
+		}
+	}
+	written := map[string]bool{}
+	var errs []error
+	if err := s.dropStaleChapterSegments(ctx, id, chosen); err != nil {
+		errs = append(errs, err)
+	}
+	for _, kind := range []string{"intro", "credits", "recap"} {
+		chapter, ok := chosen[kind]
+		if !ok {
 			continue
 		}
 		written[kind] = true
@@ -387,13 +400,7 @@ func (s *Service) importChapters(ctx context.Context, id store.MediaID, path str
 // dropStaleChapterSegments removes the segments an earlier read of the chapters
 // imported when they no longer name one of those kinds, so a chapter once taken for
 // an intro or credits stops being offered as skippable.
-func (s *Service) dropStaleChapterSegments(ctx context.Context, id store.MediaID, chapters []ffmpeg.Chapter) error {
-	named := map[string]bool{}
-	for _, chapter := range chapters {
-		if chapter.EndSeconds > chapter.StartSeconds {
-			named[kindFromChapterTitle(chapter.Title)] = true
-		}
-	}
+func (s *Service) dropStaleChapterSegments(ctx context.Context, id store.MediaID, chosen map[string]ffmpeg.Chapter) error {
 	existing, err := s.store.MarkersForMedia(ctx, id, serverFilter)
 	if err != nil {
 		return err
@@ -401,7 +408,7 @@ func (s *Service) dropStaleChapterSegments(ctx context.Context, id store.MediaID
 	var errs []error
 	for _, m := range existing {
 		// Navigation chapters share the method and carry no kind.
-		if m.SegmentKind != "" && m.Method == MethodChapterImport && m.Provenance == store.ProvenanceDetected && !named[m.SegmentKind] {
+		if _, ok := chosen[m.SegmentKind]; !ok && m.SegmentKind != "" && m.Method == MethodChapterImport && m.Provenance == store.ProvenanceDetected {
 			errs = append(errs, s.store.DropDetectedSegment(ctx, id, m.SegmentKind, MethodChapterImport))
 		}
 	}
@@ -422,7 +429,7 @@ func (s *Service) dropStaleChapterSegments(ctx context.Context, id store.MediaID
 // chapters name (chapterKinds) keeps the chapter's segment: the container states
 // it, while a fingerprint is a guess, and each kind holds one detected row.
 func (s *Service) fingerprintSiblings(ctx context.Context, media store.Media, path string, chapterKinds map[string]bool) error {
-	result, err := s.analyzeFingerprints(ctx, media, path)
+	result, err := s.analyzeFingerprints(ctx, media, path, !chapterKinds["intro"])
 	if err != nil {
 		return err
 	}
@@ -436,9 +443,10 @@ func (s *Service) fingerprintSiblings(ctx context.Context, media store.Media, pa
 type fingerprintResult struct {
 	intro, credits, recap          segment
 	hasIntro, hasCredits, hasRecap bool
+	keepIntro                      bool
 }
 
-func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, path string) (fingerprintResult, error) {
+func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, path string, allowLateIntro bool) (fingerprintResult, error) {
 	var result fingerprintResult
 	siblings, err := s.store.OrderedSiblingMedia(ctx, media.ID)
 	if err != nil {
@@ -460,10 +468,13 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 	}
 	bestIntro, bestCredits, err := bestSiblingRuns(ctx, s.store, media, path, siblings, limits, siblingSignatures[uint32]{
 		head: func(src string) ([]uint32, error) {
-			return spectral.SpectralFingerprint(ctx, src, fingerprintHeadWindows)
+			return s.spectralHead(ctx, spectral, src, fingerprintHeadWindows)
 		},
 		tail: func(src string, durationSeconds int) ([]uint32, error) {
-			return spectral.SpectralFingerprintTail(ctx, src, fingerprintTailWindows, durationSeconds)
+			key := signatureKey{windows: fingerprintTailWindows, tail: true, duration: durationSeconds}
+			return s.spectralCache.read(ctx, src, key, func() ([]uint32, error) {
+				return spectral.SpectralFingerprintTail(ctx, src, fingerprintTailWindows, durationSeconds)
+			})
 		},
 		leading:  spectralSharedRun,
 		trailing: spectralSharedRun,
@@ -478,6 +489,15 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 	}
 
 	result.intro, result.hasIntro = bestIntro.segment(0)
+	if allowLateIntro && !result.hasIntro && len(siblings) >= 2 && media.DurationSeconds >= 2*extendedHeadSeconds {
+		result.intro, result.hasIntro, err = s.lateOpening(ctx, spectral, path, siblings, limits.intro)
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
+		// The extended comparison is optional. Its failure must not
+		// discard a prior opening or invalidate the completed tail search.
+		result.keepIntro = err != nil
+	}
 	result.credits, result.hasCredits = bestCredits.segment(creditsOffset(media.DurationSeconds))
 	prior, err := s.store.PriorOrderedSiblingMedia(ctx, media.ID)
 	if err != nil {
@@ -514,11 +534,81 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 	if err != nil {
 		return result, err
 	}
+	if result.keepIntro {
+		for _, m := range existing {
+			if m.SegmentKind == "intro" && m.EndSeconds != nil && overlaps(recap, segment{start: m.StartSeconds, end: *m.EndSeconds}) {
+				return result, nil
+			}
+		}
+	}
 	if hasNonReverseRecap(existing) {
 		return result, nil
 	}
 	result.recap, result.hasRecap = recap, true
 	return result, nil
+}
+
+// A cold open can push the theme beyond the initial three minutes. Only
+// expand on a miss, using the same cached prefix across sibling comparisons.
+const extendedHeadSeconds = 420
+
+func (s *Service) lateOpening(ctx context.Context, spectral spectralFingerprinter, path string, siblings []store.MediaID, limits runLimits) (segment, bool, error) {
+	self, err := s.spectralHead(ctx, spectral, path, extendedHeadSeconds)
+	if err != nil {
+		return segment{}, false, err
+	}
+	limits.requireEnd = true
+	const maxPeers = 4
+	var candidates []sharedRun
+	var readErr error
+	seen := map[string]bool{path: true}
+	// OrderedSiblingMedia already gives distinct, stably sorted IDs.
+	for _, id := range siblings {
+		if len(seen)-1 >= maxPeers {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return segment{}, false, err
+		}
+		file, err := s.store.PrimaryMediaFile(ctx, id, serverFilter)
+		if errors.Is(err, store.ErrNoPrimaryMediaFile) {
+			continue
+		}
+		if err != nil {
+			readErr = err
+			continue
+		}
+		if file.Path == "" || seen[file.Path] {
+			continue
+		}
+		seen[file.Path] = true
+		peer, err := s.spectralHead(ctx, spectral, file.Path, extendedHeadSeconds)
+		if err != nil {
+			readErr = err
+			continue
+		}
+		run := spectralSharedRun(self, peer, limits)
+		end := run.startWindow + run.windows
+		if !run.trusted() || !run.plausible(limits) || end <= fingerprintHeadWindows {
+			continue
+		}
+		for _, prior := range candidates {
+			// Allow a window of encoder drift. Use the intersection so
+			// neither comparison can extend a skip into adjacent dialogue.
+			start := max(prior.startWindow, run.startWindow)
+			priorEnd := prior.startWindow + prior.windows
+			if start-min(prior.startWindow, run.startWindow) > 1 || max(end, priorEnd)-min(end, priorEnd) > 1 {
+				continue
+			}
+			stop := min(end, priorEnd)
+			if stop-start >= minSharedWindows {
+				return segment{float64(start), float64(stop), min(prior.confidence(), run.confidence())}, true, ctx.Err()
+			}
+		}
+		candidates = append(candidates, run)
+	}
+	// A failed comparison is not evidence that a prior opening disappeared.
+	return segment{}, false, errors.Join(ctx.Err(), readErr)
 }
 
 // siblingSignatures reads one signature type for the sibling intro and credits
@@ -588,7 +678,11 @@ func bestSiblingRuns[T any](ctx context.Context, st *store.Store, media store.Me
 // pre-COREREV-12 MethodFingerprint credits computed from file heads. Manual
 // rows and suppression locks are preserved by the store reconciliation seams.
 func (s *Service) reconcileFingerprints(ctx context.Context, id store.MediaID, result fingerprintResult) error {
-	if err := s.store.ReplaceDetectedMarkers(ctx, id, MethodFingerprint, nil, serverFilter, s.now()); err != nil {
+	if result.keepIntro {
+		if err := s.store.DropDetectedSegment(ctx, id, "credits", MethodFingerprint); err != nil {
+			return err
+		}
+	} else if err := s.store.ReplaceDetectedMarkers(ctx, id, MethodFingerprint, nil, serverFilter, s.now()); err != nil {
 		return err
 	}
 	if err := s.store.ReplaceDetectedMarkers(ctx, id, MethodReverseFingerprint, nil, serverFilter, s.now()); err != nil {
@@ -637,11 +731,11 @@ type openingSignature struct {
 }
 
 func (s *Service) openingSignatures(ctx context.Context, spectral spectralFingerprinter, path string) (openingSignature, error) {
-	loudness, err := s.detector.AudioFingerprint(ctx, path, reverseFingerprintHeadWindows)
+	loudness, err := s.loudness(ctx, path, reverseFingerprintHeadWindows)
 	if err != nil {
 		return openingSignature{}, err
 	}
-	frames, err := spectral.SpectralFingerprint(ctx, path, reverseFingerprintHeadWindows)
+	frames, err := s.spectralHead(ctx, spectral, path, reverseFingerprintHeadWindows)
 	if err != nil {
 		return openingSignature{}, err
 	}
@@ -665,7 +759,7 @@ func (s *Service) reverseFingerprint(ctx context.Context, spectral spectralFinge
 			continue
 		}
 		windowCount := int(math.Ceil(float64(sibling.DurationSeconds) / ffmpeg.FingerprintWindowSeconds))
-		full, err := s.detector.AudioFingerprint(ctx, file.Path, windowCount)
+		full, err := s.loudness(ctx, file.Path, windowCount)
 		if err != nil {
 			continue
 		}
@@ -1041,6 +1135,8 @@ type runLimits struct {
 	// window 0 or EOF, so without this one shared segment could be claimed by
 	// both searches, or an intro and credits from different siblings overlap.
 	closing bool
+	// A late opening must end before the aligned capture ends on either side.
+	requireEnd bool
 }
 
 // plausible reports whether run can be a real intro or credits segment. A run
@@ -1208,7 +1304,7 @@ func spectralSharedRun(self, sibling []uint32, limits runLimits) sharedRun {
 				}
 				continue
 			}
-			if run := w - runStart; run >= minSharedWindows && fresh >= minSharedWindows {
+			if run := w - runStart; run >= minSharedWindows && fresh >= minSharedWindows && (!limits.requireEnd || w < last) {
 				runs = append(runs, sharedRun{
 					startWindow: runStart,
 					windows:     run,
@@ -1361,6 +1457,28 @@ func floorDiv(a, b int) int {
 
 func ceilDiv(a, b int) int {
 	return -floorDiv(-a, b)
+}
+
+// Explicit title sequences occur at both ends. Require a complete label
+// and a bounded interval on the appropriate side of the timeline. A
+// sentence mentioning titles is not an instruction to skip the content.
+func chapterSegment(chapter ffmpeg.Chapter, duration int) string {
+	if kind := kindFromChapterTitle(chapter.Title); kind != "" {
+		return kind
+	}
+	start, end := chapter.StartSeconds, chapter.EndSeconds
+	runtime := float64(duration)
+	if !(start >= 0 && end > start && end <= runtime+1) {
+		return ""
+	}
+	label := strings.Join(strings.Fields(strings.ToLower(chapter.Title)), " ")
+	if end <= runtime/2 && end-start <= maxIntroWindows && (label == "title sequence" || label == "main titles") {
+		return "intro"
+	}
+	if start >= runtime/2 && end-start <= fingerprintTailWindows && (label == "end titles" || label == "closing titles" || label == "outro" || label == "title sequence") {
+		return "credits"
+	}
+	return ""
 }
 
 // kindFromChapterTitle maps a chapter title to a skip-segment kind by a

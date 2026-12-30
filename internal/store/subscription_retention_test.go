@@ -9,6 +9,7 @@ import (
 )
 
 func TestSubscriptionRetentionKeepLastNCountsDistinctMediaAndRestoresTrash(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -63,6 +64,7 @@ func TestSubscriptionRetentionKeepLastNCountsDistinctMediaAndRestoresTrash(t *te
 }
 
 func TestSubscriptionRetentionDeleteAfterPlayedUsesAllFollowers(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -112,6 +114,7 @@ func TestSubscriptionRetentionDeleteAfterPlayedUsesAllFollowers(t *testing.T) {
 }
 
 func TestSubscriptionRetentionSkipsTrashedLibrary(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	keep := 1
@@ -132,6 +135,7 @@ func TestSubscriptionRetentionSkipsTrashedLibrary(t *testing.T) {
 }
 
 func TestSubscriptionRetentionWaitsForFollowersOfEveryLinkedSubscription(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -193,6 +197,7 @@ func TestSubscriptionRetentionWaitsForFollowersOfEveryLinkedSubscription(t *test
 }
 
 func TestSubscriptionRetentionRecordsOneActorlessActivityPerMove(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	keep := 1
 	sub, media := subscriptionRetentionFixture(t, st, RetentionKeepLastN, &keep, 3)
@@ -221,6 +226,7 @@ func TestSubscriptionRetentionRecordsOneActorlessActivityPerMove(t *testing.T) {
 }
 
 func TestSubscriptionRetentionRecoversActivityAfterRestart(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := migratedDataDir(t)
 	opts := Options{SeedDevelopmentData: true}
@@ -277,6 +283,7 @@ func TestSubscriptionRetentionRecoversActivityAfterRestart(t *testing.T) {
 }
 
 func TestSubscriptionRetentionProtectsPendingStars(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []RetentionKind{RetentionKeepLastN, RetentionDeleteAfterPlayed} {
 		t.Run(string(kind), func(t *testing.T) {
 			st := openSeeded(t)
@@ -333,6 +340,7 @@ func TestSubscriptionRetentionProtectsPendingStars(t *testing.T) {
 }
 
 func TestSubscriptionRetentionStaleReplayPreservesPendingStar(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	keep := 1
@@ -470,6 +478,7 @@ func TestSubscriptionRetentionRechecksFollowersAfterTakingEventsWriter(t *testin
 }
 
 func TestSubscriptionRetentionBreaksSamePollTiesByFeedOrder(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	keep := 2
 	sub, media := subscriptionRetentionPollFixture(t, st, &keep, []*int{intPtr(3), intPtr(0), intPtr(2), intPtr(1)})
@@ -478,6 +487,7 @@ func TestSubscriptionRetentionBreaksSamePollTiesByFeedOrder(t *testing.T) {
 }
 
 func TestSubscriptionRetentionKeepsMixedLegacyTiesAtTheCutoff(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	keep := 1
 	sub, media := subscriptionRetentionPollFixture(t, st, &keep, []*int{intPtr(0), intPtr(1), nil})
@@ -494,6 +504,7 @@ func TestSubscriptionRetentionKeepsMixedLegacyTiesAtTheCutoff(t *testing.T) {
 }
 
 func TestSubscriptionRetentionKeepsLegacyTiesAtTheCutoff(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	keep := 2
 	sub, media := subscriptionRetentionPollFixture(t, st, &keep, []*int{nil, nil, nil})
@@ -519,6 +530,7 @@ func TestSubscriptionRetentionKeepsLegacyTiesAtTheCutoff(t *testing.T) {
 }
 
 func TestSubscriptionRetentionKeepAllSubscriptionProtectsSharedMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	keep := 1
@@ -634,6 +646,7 @@ func sweepSubscriptionRetention(t *testing.T, st *Store, want int) {
 }
 
 func TestSubscriptionStaleReplayPreservesPendingPlayedAndProgress(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	keep := 1

@@ -20,6 +20,7 @@ import (
 )
 
 func TestOpenSeedsDevelopmentData(t *testing.T) {
+	t.Parallel()
 	store, err := Open(context.Background(), migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatalf("Open returned error: %v", err)
@@ -39,6 +40,7 @@ func TestOpenSeedsDevelopmentData(t *testing.T) {
 }
 
 func TestOpenSeedsDemoProfile(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	st, err := Open(context.Background(), dataDir, Options{SeedProfile: SeedProfileDemo})
 	if err != nil {
@@ -162,6 +164,7 @@ func assertSeedArtworkDimensions(t *testing.T, dataDir string, mediaID MediaID, 
 }
 
 func TestOpenPersistsEnrollmentAcrossReopen(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	first, err := Open(context.Background(), dataDir, Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -197,6 +200,7 @@ func TestOpenPersistsEnrollmentAcrossReopen(t *testing.T) {
 }
 
 func TestOpenPersistsRevocationAcrossReopen(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	first, err := Open(context.Background(), dataDir, Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -224,6 +228,7 @@ func TestOpenPersistsRevocationAcrossReopen(t *testing.T) {
 }
 
 func TestOpenPersistsPairingCodeAcrossReopen(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	first, err := Open(context.Background(), dataDir, Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -257,6 +262,7 @@ func TestOpenPersistsPairingCodeAcrossReopen(t *testing.T) {
 }
 
 func TestOpenPersistsPairingCodeConsumptionAcrossReopen(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	first, err := Open(context.Background(), dataDir, Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -288,6 +294,7 @@ func TestOpenPersistsPairingCodeConsumptionAcrossReopen(t *testing.T) {
 }
 
 func TestOpenPersistsMediaFileAcrossReopen(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	mediaPath := filepath.Join(t.TempDir(), "media.bin")
 	if err := os.WriteFile(mediaPath, []byte("beamfall bytes"), 0o600); err != nil {
@@ -319,6 +326,7 @@ func TestOpenPersistsMediaFileAcrossReopen(t *testing.T) {
 }
 
 func TestOpenRefusesNewerCatalogSchema(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	store, err := Open(context.Background(), dataDir, Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -339,6 +347,7 @@ func TestOpenRefusesNewerCatalogSchema(t *testing.T) {
 }
 
 func TestOpenRefusesNewerEventsSchema(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	store, err := Open(context.Background(), dataDir, Options{})
 	if err != nil {
@@ -359,6 +368,7 @@ func TestOpenRefusesNewerEventsSchema(t *testing.T) {
 }
 
 func TestOpenCreatesJobTablesAndEventsVersion(t *testing.T) {
+	t.Parallel()
 	store, err := Open(context.Background(), t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -380,6 +390,7 @@ func TestOpenCreatesJobTablesAndEventsVersion(t *testing.T) {
 }
 
 func TestOpenCreatesTwoDatabaseFiles(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	store, err := Open(context.Background(), dataDir, Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -424,6 +435,7 @@ func TestOpenAllowsNetworkDataDirWithExplicitOverride(t *testing.T) {
 }
 
 func TestMigrateCreatesPreMigrationBackup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -475,6 +487,7 @@ func TestMigrateCreatesPreMigrationBackup(t *testing.T) {
 }
 
 func TestMigrateRejectsHistoricalMigrationChecksumDrift(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -510,6 +523,7 @@ func TestMigrateRejectsHistoricalMigrationChecksumDrift(t *testing.T) {
 // schema and data — not the new schema. Restoring it (here: re-opening the
 // snapshot file) yields exactly the pre-migration state.
 func TestMigratePreMigrationBackupRestoresPriorSchema(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -592,6 +606,7 @@ func TestMigratePreMigrationBackupRestoresPriorSchema(t *testing.T) {
 }
 
 func TestMigrateRepairsLegacyMediaFileStreamHDR10Plus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -636,6 +651,7 @@ func TestMigrateRepairsLegacyMediaFileStreamHDR10Plus(t *testing.T) {
 }
 
 func TestMigrateRepairsLegacyMediaFileStreamLevel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -680,6 +696,7 @@ func TestMigrateRepairsLegacyMediaFileStreamLevel(t *testing.T) {
 }
 
 func TestMigrateEncryptedLibraryAddsMediaFileStreamDispositions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "encrypted_library.db")
 	db, err := openSQLite(dbPath)
@@ -750,6 +767,7 @@ func TestMigrateEncryptedLibraryAddsMediaFileStreamDispositions(t *testing.T) {
 // captures the "applied migrations" summary line, and a quiet (io.Discard) logger
 // silences it — the regression the conformance test hit.
 func TestOpenRoutesMigrationLogsToInjectedLogger(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	injected := slog.New(slog.NewTextHandler(&buf, nil))
 	st, err := Open(context.Background(), t.TempDir(), Options{Logger: injected})
@@ -776,6 +794,7 @@ func TestOpenRoutesMigrationLogsToInjectedLogger(t *testing.T) {
 }
 
 func TestMigrateRollsBackAllPendingMigrationsOnFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -830,6 +849,7 @@ func TestMigrateRollsBackAllPendingMigrationsOnFailure(t *testing.T) {
 // return an error naming the migration, the offending child table, and the
 // referenced parent. A clean graph returns nil.
 func TestCheckForeignKeysDetectsOrphan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "catalog.db")
 	// foreign_keys OFF mirrors the rebuild path: the orphan lands silently and
@@ -879,6 +899,7 @@ func TestCheckForeignKeysDetectsOrphan(t *testing.T) {
 }
 
 func TestTimestampMigrationConvertsSecondsToMillis(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -940,6 +961,7 @@ func TestTimestampMigrationConvertsSecondsToMillis(t *testing.T) {
 }
 
 func TestFeedGUIDSchemeMigrationRewritesLegacyRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -1051,6 +1073,7 @@ func replaceFilesystemDetector(detector func(string) (dataDirFilesystem, error))
 }
 
 func TestOpenRefusesNewerSchema(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, err := Open(context.Background(), dir, Options{})
 	if err != nil {
@@ -1084,6 +1107,7 @@ func TestOpenRefusesNewerSchema(t *testing.T) {
 }
 
 func TestPendingMigrationsBackupBeforeApplying(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	backupDir := preMigrationSnapshotDir(dir)
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
@@ -1165,6 +1189,7 @@ func TestPendingMigrationsBackupBeforeApplying(t *testing.T) {
 }
 
 func TestSearchMediaMatchesPrefixesAndFiltersReveal(t *testing.T) {
+	t.Parallel()
 	st, err := Open(context.Background(), migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1223,6 +1248,7 @@ func TestSearchMediaMatchesPrefixesAndFiltersReveal(t *testing.T) {
 }
 
 func TestSearchMediaFoldsDiacriticsTyposAndTextFields(t *testing.T) {
+	t.Parallel()
 	st, err := Open(context.Background(), migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1266,6 +1292,7 @@ func TestSearchMediaFoldsDiacriticsTyposAndTextFields(t *testing.T) {
 }
 
 func TestTrashPurgeRemovesOnlyExpiredRows(t *testing.T) {
+	t.Parallel()
 	st, err := Open(context.Background(), migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1312,8 +1339,9 @@ func TestTrashPurgeRemovesOnlyExpiredRows(t *testing.T) {
 }
 
 func TestTrashPurgeSweepTrashDisabledRequiresConfirmation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := migratedDataDir(t)
 	now := time.Now().UTC()
 	cutoff := now.Add(-TrashRetention)
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -1362,6 +1390,7 @@ func TestTrashPurgeSweepTrashDisabledRequiresConfirmation(t *testing.T) {
 // A purge whose catalog rows committed still reports the purged Media when the
 // activity append after it fails, so their artwork can go too (CORE-1281).
 func TestPurgeTrashedBeforeFailsAfterActivityAppendFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -1391,6 +1420,7 @@ func TestPurgeTrashedBeforeFailsAfterActivityAppendFailure(t *testing.T) {
 }
 
 func TestPurgeTrashedBeforeKeepsMediaWhenTheFenceCannotBeWritten(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -1423,6 +1453,7 @@ func TestPurgeTrashedBeforeKeepsMediaWhenTheFenceCannotBeWritten(t *testing.T) {
 // an error). Well-formed typed values — text/number/flag/date equality and
 // gte/lte ranges — compose without error.
 func TestMediaFieldFilterSQLMalformedValues(t *testing.T) {
+	t.Parallel()
 	good := []struct {
 		name    string
 		filters map[string]any
@@ -1463,6 +1494,7 @@ func TestMediaFieldFilterSQLMalformedValues(t *testing.T) {
 // after the old fixed 2026-06-12 date still lands every row inside the 90-day
 // next-up window.
 func TestDemoSeedProgressStaysInsideNextUpWindow(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC).AddDate(0, 0, 400)
 	seed := demoSeed(t.TempDir(), now)
 	if len(seed.progress) == 0 {

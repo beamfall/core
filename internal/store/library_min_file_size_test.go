@@ -8,6 +8,7 @@ import (
 // CORE-0619: the minimum file size defaults to 0 (no minimum) and round-trips
 // through SetLibraryMinFileSize, the Libraries load and LibraryMinFileSize.
 func TestLibraryMinFileSizeRoundTrips(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {

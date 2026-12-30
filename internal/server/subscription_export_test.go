@@ -176,6 +176,7 @@ func assertSubscriptionOutlines(t *testing.T, body []byte, public map[string]str
 }
 
 func TestSubscriptionExportExcludesOwnHostIPLiterals(t *testing.T) {
+	t.Parallel()
 	const otherURL = "http://[2001:db8::3]/other.xml"
 	srv := newTestServer(t)
 	baseURL, err := url.Parse("https://[2001:db8:0:0:0:0:0:1]:8443")
@@ -243,6 +244,7 @@ func (s subscriptionTestSecrets) SetSecret(ref, value string) error {
 }
 
 func TestSubscriptionExportRespectsRuntimeSeal(t *testing.T) {
+	t.Parallel()
 	const libraryID = "library-local"
 	const feedURL = "https://feeds.example.test/sealable.xml"
 	srv, st := newTestServerWithStore(t)
@@ -276,6 +278,7 @@ func TestSubscriptionExportRespectsRuntimeSeal(t *testing.T) {
 }
 
 func TestSubscriptionExportExcludesLibraryRestoredAfterEnumeration(t *testing.T) {
+	t.Parallel()
 	const visibleURL = "https://feeds.example.test/visible.xml"
 	const restoredURL = "https://feeds.example.test/restored.xml"
 	const restoredTitle = "Sealed Library feed"
@@ -338,6 +341,7 @@ func (s subscriptionLimitStore) Subscriptions(_ context.Context, id store.Librar
 }
 
 func TestSubscriptionExportOutlineLimit(t *testing.T) {
+	t.Parallel()
 	const limit = 10_000
 	srv, st := newTestServerWithStore(t)
 	ctx := t.Context()
@@ -374,6 +378,7 @@ func TestSubscriptionExportOutlineLimit(t *testing.T) {
 }
 
 func TestSubscriptionExportByteLimit(t *testing.T) {
+	t.Parallel()
 	const limit = 64 << 20
 	const smallURL = "https://feeds.example.test/small.xml"
 	const largeURL = "https://feeds.example.test/large.xml"
@@ -479,6 +484,7 @@ func importSubscriptionOPML(t *testing.T, body []byte) map[string]string {
 }
 
 func TestSubscriptionExportRequiresManager(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	for _, tc := range []struct {
 		name      string

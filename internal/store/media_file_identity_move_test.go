@@ -11,6 +11,7 @@ import (
 // the other takes the row over. It is another file, so the row must not keep the
 // edited file's inode; a later scan would read a rename as a copy.
 func TestImportForgetsIdentityWhenARowChangesPath(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	root := t.TempDir()

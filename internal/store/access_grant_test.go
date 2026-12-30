@@ -16,6 +16,7 @@ var (
 // request with verdict=granted atomically creates an AccessGrant, and the
 // granted media ID appears in GrantedMediaIDsForProfile.
 func TestAccessGrantViaResolve(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 
 	req, err := st.CreateAccessRequest(ctx, AccessRequestInput{
@@ -54,6 +55,7 @@ func TestAccessGrantViaResolve(t *testing.T) {
 // TestAccessGrantDenied covers the deny path: resolving with verdict=denied
 // must NOT create a grant row.
 func TestAccessGrantDenied(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 
 	req, err := st.CreateAccessRequest(ctx, AccessRequestInput{
@@ -80,6 +82,7 @@ func TestAccessGrantDenied(t *testing.T) {
 
 // TestAccessGrantAccessGrantsForProfile covers the full AccessGrant list read.
 func TestAccessGrantAccessGrantsForProfile(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 
 	req, err := st.CreateAccessRequest(ctx, AccessRequestInput{
@@ -119,6 +122,7 @@ func TestAccessGrantAccessGrantsForProfile(t *testing.T) {
 // TestAccessGrantRevoke covers the revocation path: after revoke, the media
 // ID no longer appears in GrantedMediaIDsForProfile.
 func TestAccessGrantRevoke(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 
 	req, err := st.CreateAccessRequest(ctx, AccessRequestInput{
@@ -149,6 +153,7 @@ func TestAccessGrantRevoke(t *testing.T) {
 // TestAccessGrantRevokeIdempotent verifies that revoking a non-existent grant
 // is a no-op (does not error).
 func TestAccessGrantRevokeIdempotent(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 	if err := st.RevokeAccessGrant(ctx, grantProfile, grantMedia); err != nil {
 		t.Fatalf("RevokeAccessGrant on absent grant: %v", err)
@@ -158,6 +163,7 @@ func TestAccessGrantRevokeIdempotent(t *testing.T) {
 // TestAccessGrantReGrantRefreshes verifies that a second grant (after
 // revoke+new-request) refreshes the existing row rather than erroring.
 func TestAccessGrantReGrantRefreshes(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 
 	// First grant.
@@ -202,6 +208,7 @@ func TestAccessGrantReGrantRefreshes(t *testing.T) {
 // does NOT create a grant (the managed Profile stays locked; the affordance
 // is withdrawn by the client reading verdict=suppressed).
 func TestAccessGrantSuppressed(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 
 	req, err := st.CreateAccessRequest(ctx, AccessRequestInput{
@@ -234,6 +241,7 @@ func TestAccessGrantSuppressed(t *testing.T) {
 // — an empty profile-ID query returns nil grants without affecting other
 // profiles.
 func TestAccessGrantPerTitleBoundary(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 
 	// Validation: empty profileID must error.

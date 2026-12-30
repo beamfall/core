@@ -10,6 +10,7 @@ import (
 )
 
 func TestBrowseServerFoldersOverGraphQL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
@@ -45,6 +46,7 @@ func TestBrowseServerFoldersOverGraphQL(t *testing.T) {
 }
 
 func TestBrowseServerFoldersRequiresManagerRoleAndAdminSession(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := graphPost(t, handler, authorizeViewer,
 		`{"query":"query{ browseServerFolders{ name } }"}`)

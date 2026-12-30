@@ -14,6 +14,7 @@ import (
 )
 
 func TestApplyLabelMapsPromotesTagsQueuesEntitiesAndRecordsFailures(t *testing.T) {
+	t.Parallel()
 	st := enrichOpenSeed(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}
@@ -79,6 +80,7 @@ func TestApplyLabelMapsPromotesTagsQueuesEntitiesAndRecordsFailures(t *testing.T
 }
 
 func TestApplyLabelMapsRunRevertTombstonesAutoAcceptedTags(t *testing.T) {
+	t.Parallel()
 	st := enrichOpenSeed(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}
@@ -147,6 +149,7 @@ func (r *stubLabelRunner) Run(_ context.Context, _ integrationhost.LocalInferenc
 }
 
 func TestLabelMapHandlerExecutesAndEnforcesGates(t *testing.T) {
+	t.Parallel()
 	st := enrichOpenSeed(t)
 	ctx := t.Context()
 	bundle := plugintest.Compatible(plugin.Bundle{

@@ -6,6 +6,7 @@ import (
 )
 
 func TestGovernorKindStatesReplaceRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := openSeeded(t)
 	ctx := t.Context()
 	if got, err := s.GovernorKindStates(ctx); err != nil || len(got) != 0 {

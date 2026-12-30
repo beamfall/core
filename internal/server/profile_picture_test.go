@@ -63,6 +63,7 @@ func wideSplitPNG(t *testing.T) []byte {
 }
 
 func TestProfilePictureUploadNormalizesStoresAndServes(t *testing.T) {
+	t.Parallel()
 	srv, _ := newArtworkUploadTestServer(t)
 	req := profilePictureUploadRequest(t, "profile-default", wideSplitPNG(t), "image/png")
 	authorizeViewer(req) // a Profile may set its own picture
@@ -112,6 +113,7 @@ func TestProfilePictureUploadNormalizesStoresAndServes(t *testing.T) {
 }
 
 func TestProfilePictureETagChangesAfterAnotherHandshake(t *testing.T) {
+	t.Parallel()
 	srv, st := newArtworkUploadTestServer(t)
 	const id = "profile-default"
 	picture := []byte{0xff, 0xd8, 0xff, 0xd9}
@@ -152,6 +154,7 @@ func TestProfilePictureETagChangesAfterAnotherHandshake(t *testing.T) {
 }
 
 func TestProfilePictureCacheFollowsCompatBinding(t *testing.T) {
+	t.Parallel()
 	srv, st := newArtworkUploadTestServer(t)
 	const id = "profile-default"
 	picture := []byte{0xff, 0xd8, 0xff, 0xd9}
@@ -230,6 +233,7 @@ func assertNear(t *testing.T, name string, got color.Color, want color.RGBA) {
 }
 
 func TestProfilePictureWriteAuthorization(t *testing.T) {
+	t.Parallel()
 	srv, _ := newArtworkUploadTestServer(t)
 	picture := pngArtwork(t, 16, 16)
 
@@ -277,6 +281,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // An unknown session is refused before any of the upload is read, so an
 // unauthenticated caller cannot make the server spool a 16 MiB body.
 func TestProfilePictureUploadAuthenticatesBeforeReadingBody(t *testing.T) {
+	t.Parallel()
 	srv, _ := newArtworkUploadTestServer(t)
 	req := profilePictureUploadRequest(t, "profile-default", pngArtwork(t, 16, 16), "image/png")
 	body := &countingReader{r: req.Body}
@@ -294,6 +299,7 @@ func TestProfilePictureUploadAuthenticatesBeforeReadingBody(t *testing.T) {
 // A scoped developer key is refused on the picture endpoint whatever its
 // grants: it is private UI surface, not part of the keyed API.
 func TestProfilePictureReadRefusesScopedKeys(t *testing.T) {
+	t.Parallel()
 	srv, st := newArtworkUploadTestServer(t)
 	upload := profilePictureUploadRequest(t, "profile-managed", pngArtwork(t, 16, 16), "image/png")
 	authorizeManager(upload)
@@ -320,6 +326,7 @@ func TestProfilePictureReadRefusesScopedKeys(t *testing.T) {
 }
 
 func TestProfilePictureRejectsUnsupportedImages(t *testing.T) {
+	t.Parallel()
 	srv, _ := newArtworkUploadTestServer(t)
 	for name, body := range map[string][]byte{
 		"gif":  gifArtwork(t),
@@ -339,6 +346,7 @@ func TestProfilePictureRejectsUnsupportedImages(t *testing.T) {
 }
 
 func TestProfilePictureDeleteClearsIt(t *testing.T) {
+	t.Parallel()
 	srv, _ := newArtworkUploadTestServer(t)
 	upload := profilePictureUploadRequest(t, "profile-default", pngArtwork(t, 16, 16), "image/png")
 	authorizeViewer(upload)
@@ -392,6 +400,7 @@ func withEXIFOrientation(jpg []byte, o uint16, order binary.ByteOrder) []byte {
 }
 
 func TestNormalizeProfilePictureAppliesEXIFOrientation(t *testing.T) {
+	t.Parallel()
 	// A square whose top half is red and bottom half blue. Orientation 6
 	// (rotate 90 clockwise) puts red on the right.
 	img := image.NewRGBA(image.Rect(0, 0, 64, 64))

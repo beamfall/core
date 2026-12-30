@@ -6,6 +6,7 @@ import (
 )
 
 func TestSubtitleTrackFingerprintStableUnderRenameAndRemux(t *testing.T) {
+	t.Parallel()
 	original := []byte("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello.\n")
 
 	fingerprint := func(t *testing.T, trackBytes []byte) string {

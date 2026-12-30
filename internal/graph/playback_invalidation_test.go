@@ -17,6 +17,7 @@ import (
 )
 
 func TestReportPlaybackInvalidatesEngagementWithThrottleAndProfileScope(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	clock := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
@@ -126,6 +127,7 @@ func TestReportPlaybackInvalidatesEngagementWithThrottleAndProfileScope(t *testi
 }
 
 func TestPausedHeartbeatsDoNotBypassCooldown(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	clock := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
@@ -179,6 +181,7 @@ func TestPausedHeartbeatsDoNotBypassCooldown(t *testing.T) {
 }
 
 func TestCooldownDeferredChangeSchedulesFlush(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	clock := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
@@ -241,6 +244,7 @@ func TestCooldownDeferredChangeSchedulesFlush(t *testing.T) {
 }
 
 func TestFailedOutboxAppendPreservesDirtyForEndPlayback(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	clock := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
@@ -356,6 +360,7 @@ func (c *cancelAfterCommitContext) Err() error {
 }
 
 func TestCanceledPostCommitReadMarksDirtyForEndPlayback(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	clock := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
@@ -415,6 +420,7 @@ func TestCanceledPostCommitReadMarksDirtyForEndPlayback(t *testing.T) {
 }
 
 func TestPausedHeartbeatDurationCorrectionSchedulesInvalidation(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	clock := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
@@ -483,6 +489,7 @@ func TestPausedHeartbeatDurationCorrectionSchedulesInvalidation(t *testing.T) {
 // between its prior read and its own stage must see a sequence gap, so it
 // keeps the dirty state even when its readback matches its stale prior.
 func TestPlaybackSeqDetectsInterleavedStage(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandlerWithStore(storetest.Open(t))
 	before := handler.playbackSeq("profile-default")
 	handler.stagePlaybackDirty("profile-default") // the other session's pause

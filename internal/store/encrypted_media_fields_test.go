@@ -117,6 +117,7 @@ func TestEncryptedMediaFieldTypedTombstoneAndSeal(t *testing.T) {
 }
 
 func TestEncryptedMediaFieldMigrationBackfillAndFTSTriggers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "encrypted.db")
 	db, err := openSQLite(dbPath)

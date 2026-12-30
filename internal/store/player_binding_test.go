@@ -8,6 +8,7 @@ import (
 )
 
 func TestPlayerProfileKindFixityAndPolicies(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 
@@ -78,6 +79,7 @@ func TestPlayerProfileKindFixityAndPolicies(t *testing.T) {
 }
 
 func TestDevicePlayerBindingLifecycleAndRenewal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -211,6 +213,7 @@ func TestDevicePlayerBindingLifecycleAndRenewal(t *testing.T) {
 }
 
 func TestDeletePlayerProfileRevokesBoundDevices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC()

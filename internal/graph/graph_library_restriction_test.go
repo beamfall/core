@@ -21,6 +21,7 @@ import (
 // single toggle must address exactly those two Profiles — proving the fan-out
 // reaches Profiles other than the acting one (profile-default).
 func TestSetLibraryRestrictionEmitsInvalidation(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	// session-revealed is an adult, revealed session; stamping the admin window
@@ -78,6 +79,7 @@ func TestSetLibraryRestrictionEmitsInvalidation(t *testing.T) {
 // restriction flag moves the reveal boundary, so an admin session that is NOT
 // revealed is refused. session-manager is admin-eligible but unrevealed.
 func TestSetLibraryRestrictionRequiresReveal(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)

@@ -15,6 +15,7 @@ import (
 // undone, and once a later scan gives the tombstone a live file again the
 // guard lets it go.
 func TestRegroupTombstoneRefusesRestoreAndUndo(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	lib, err := st.CreateLibrary(ctx, "Audio Parts", false, "", "profile-default")

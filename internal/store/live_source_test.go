@@ -94,6 +94,7 @@ func liveTrashActivity(t *testing.T, st *Store, id MediaID) []ActivityEntry {
 }
 
 func TestReplaceLiveLineupStoresFilelessLiveMedia(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	result := ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -135,6 +136,7 @@ func TestReplaceLiveLineupStoresFilelessLiveMedia(t *testing.T) {
 }
 
 func TestReplaceLiveLineupTrashesAndRevivesSources(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -187,6 +189,7 @@ func TestReplaceLiveLineupTrashesAndRevivesSources(t *testing.T) {
 }
 
 func TestRestoredDepartedLiveSourceIsTunable(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
@@ -201,6 +204,7 @@ func TestRestoredDepartedLiveSourceIsTunable(t *testing.T) {
 }
 
 func TestDepartedLiveSourceGoesWithThePurge(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
@@ -216,6 +220,7 @@ func TestDepartedLiveSourceGoesWithThePurge(t *testing.T) {
 }
 
 func TestReplaceLiveLineupKeepsUserTrashedSourcesTrashed(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -244,6 +249,7 @@ func TestReplaceLiveLineupKeepsUserTrashedSourcesTrashed(t *testing.T) {
 }
 
 func TestReplaceLiveLineupWithTrashDisabledLeavesDeparturesInPlace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := OpenOwner(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, TrashDisabled: true})
 	if err != nil {
@@ -272,6 +278,7 @@ func TestReplaceLiveLineupWithTrashDisabledLeavesDeparturesInPlace(t *testing.T)
 }
 
 func TestReplaceLiveLineupRefusesInvalidInputAtomically(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -304,6 +311,7 @@ func TestReplaceLiveLineupRefusesInvalidInputAtomically(t *testing.T) {
 }
 
 func TestLiveLibraryAndEncryptionAreExclusive(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
@@ -323,6 +331,7 @@ func TestLiveLibraryAndEncryptionAreExclusive(t *testing.T) {
 }
 
 func TestLiveReadsApplyLibraryFilter(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestHiddenLibrary, liveTestLineup(), liveTestSlots())
@@ -401,6 +410,7 @@ func TestLiveReadsApplyLibraryFilter(t *testing.T) {
 }
 
 func TestScheduleSlotsBoundsTheRange(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -421,6 +431,7 @@ func TestScheduleSlotsBoundsTheRange(t *testing.T) {
 }
 
 func TestLiveSourcesPageUsesStableKeysetAndGeneration(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -460,6 +471,7 @@ func TestLiveSourcesPageUsesStableKeysetAndGeneration(t *testing.T) {
 }
 
 func TestLivePageIndexesReplaceTheBroaderGuideIndex(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	rows, err := st.catalogR.QueryContext(t.Context(), `
 		SELECT name FROM sqlite_master
@@ -490,6 +502,7 @@ func TestLivePageIndexesReplaceTheBroaderGuideIndex(t *testing.T) {
 }
 
 func TestScheduleSlotsPageScopesSourcesAndHonorsCancellation(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -527,6 +540,7 @@ func TestScheduleSlotsPageScopesSourcesAndHonorsCancellation(t *testing.T) {
 }
 
 func TestLiveNowNext(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -544,6 +558,7 @@ func TestLiveNowNext(t *testing.T) {
 }
 
 func TestPruneScheduleSlotsDropsSlotsBehindTheWindow(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -565,6 +580,7 @@ func TestPruneScheduleSlotsDropsSlotsBehindTheWindow(t *testing.T) {
 }
 
 func TestLivePageKeysetsDoNotSkipTiedRows(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -624,6 +640,7 @@ func TestLivePageKeysetsDoNotSkipTiedRows(t *testing.T) {
 }
 
 func TestLiveSchemaKeepsDomainAgnosticNames(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	rows, err := st.catalogR.QueryContext(context.Background(), `
 		SELECT m.name || '.' || p.name FROM sqlite_master m, pragma_table_info(m.name) p
@@ -651,6 +668,7 @@ func TestLiveSchemaKeepsDomainAgnosticNames(t *testing.T) {
 }
 
 func TestLiveSlotsWithheldAboveTheCeiling(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -722,6 +740,7 @@ func TestLiveSlotsWithheldAboveTheCeiling(t *testing.T) {
 }
 
 func TestMediaIsLive(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
@@ -736,6 +755,7 @@ func TestMediaIsLive(t *testing.T) {
 }
 
 func TestLiveSourceTuningCarriesTheProviderLimit(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
@@ -761,6 +781,7 @@ func TestLiveSourceTuningCarriesTheProviderLimit(t *testing.T) {
 }
 
 func TestLivePlayIsExcludedFromResumeAndContinueWatching(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)

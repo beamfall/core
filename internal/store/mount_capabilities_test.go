@@ -9,6 +9,7 @@ import (
 )
 
 func TestMountCapabilityProbeLocalFixture(t *testing.T) {
+	t.Parallel()
 	mount := t.TempDir()
 	dataDir := t.TempDir()
 	first, err := Open(context.Background(), dataDir, Options{})
@@ -53,6 +54,7 @@ func TestMountCapabilityProbeLocalFixture(t *testing.T) {
 }
 
 func TestMountCapabilityProbeCachesPerMountAndReprobesExplicitly(t *testing.T) {
+	t.Parallel()
 	mount := t.TempDir()
 	probe := newMountCapabilityProbe(filepath.Join(t.TempDir(), "mount-capabilities.json"))
 	calls := 0
@@ -96,6 +98,7 @@ func TestMountCapabilityProbeCachesPerMountAndReprobesExplicitly(t *testing.T) {
 }
 
 func TestMountCapabilityProbeDetectsUnstableIdentityAcrossRestart(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	mount := filepath.Join(parent, "mount")
 	if err := os.Mkdir(mount, 0o700); err != nil {
@@ -122,6 +125,7 @@ func TestMountCapabilityProbeDetectsUnstableIdentityAcrossRestart(t *testing.T) 
 }
 
 func TestMountCapabilityProbePreservesUnknownRemoteResults(t *testing.T) {
+	t.Parallel()
 	mount := t.TempDir()
 	probe := newMountCapabilityProbe(filepath.Join(t.TempDir(), "mount-capabilities.json"))
 	probe.run = func(string) (MountCapabilities, error) {
@@ -148,6 +152,7 @@ func TestMountCapabilityProbePreservesUnknownRemoteResults(t *testing.T) {
 }
 
 func TestStoreMountCapabilitiesRejectsFiles(t *testing.T) {
+	t.Parallel()
 	st, err := Open(context.Background(), migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatal(err)

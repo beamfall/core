@@ -13,6 +13,7 @@ import (
 // browse order, and a seek opens the page at the bucket it names, the bucket
 // holding it, or the next one in browse order.
 func TestLibraryBrowseSortsAndBucketsByDateField(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ctx := context.Background()
 	tx, err := st.catalogW.BeginTx(ctx, nil)
@@ -109,6 +110,7 @@ func TestLibraryBrowseSortsAndBucketsByDateField(t *testing.T) {
 }
 
 func TestLibraryBrowseDateKeysValidate(t *testing.T) {
+	t.Parallel()
 	for key, ok := range map[string]bool{"2019": true, "2019-06": true, "2019-06-12": true, "2019-13": false, "2019-6": false, "19": false, "2019-06-32": false, "": false} {
 		if ValidLibraryBrowseDateKey(key) != ok {
 			t.Errorf("ValidLibraryBrowseDateKey(%q) != %v", key, ok)

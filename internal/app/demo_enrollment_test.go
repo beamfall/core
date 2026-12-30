@@ -17,6 +17,7 @@ import (
 )
 
 func TestReviewDemoEnrollmentOverHTTP(t *testing.T) {
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	// feature:store-review-demo-enrollment
 	const reviewKey = "review-demo-key-123456"
 	cfg := config.Default()
@@ -49,6 +50,7 @@ func TestReviewDemoEnrollmentOverHTTP(t *testing.T) {
 }
 
 func TestReviewDemoEnrollmentAcceptanceResumeCardsPlayableOverHTTP(t *testing.T) {
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	const reviewKey = "review-demo-key-123456"
 	cfg := config.Default()
 	cfg.Addr = "127.0.0.1:0"
@@ -69,6 +71,7 @@ func TestReviewDemoEnrollmentAcceptanceResumeCardsPlayableOverHTTP(t *testing.T)
 }
 
 func TestReviewDemoEnrollmentDisabledByDefaultOverHTTP(t *testing.T) {
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	cfg := config.Default()
 	cfg.Addr = "127.0.0.1:0"
 	cfg.DataDir = t.TempDir()
@@ -91,6 +94,7 @@ func TestReviewDemoEnrollmentDisabledByDefaultOverHTTP(t *testing.T) {
 }
 
 func TestReviewDemoEnrollmentSecretFileMustBe0600(t *testing.T) {
+	t.Parallel()
 	cfg := config.Default()
 	cfg.DataDir = t.TempDir()
 	cfg.StreamTokenKey = demoEnrollmentTestStreamTokenKey()

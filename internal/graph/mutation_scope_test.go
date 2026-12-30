@@ -43,6 +43,7 @@ func profileQueueIDs(t *testing.T, st *store.Store, profileID store.ProfileID) [
 }
 
 func TestAuditCrossProfileRevealBatch(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	profileB := createAdultProfileWithPINs(t, st, "Second", "2468", "9753")
@@ -74,6 +75,7 @@ func TestAuditCrossProfileRevealBatch(t *testing.T) {
 }
 
 func TestMutationBatchUsesSwitchedProfileLibraryAndRevealScope(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 
@@ -99,6 +101,7 @@ func TestMutationBatchUsesSwitchedProfileLibraryAndRevealScope(t *testing.T) {
 }
 
 func TestMutationBatchRevealThenRevealGatedFieldUsesNewReveal(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 
@@ -112,6 +115,7 @@ func TestMutationBatchRevealThenRevealGatedFieldUsesNewReveal(t *testing.T) {
 }
 
 func TestMutationBatchLaterAdminFieldLosesClearedAdminSession(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -131,6 +135,7 @@ func TestMutationBatchLaterAdminFieldLosesClearedAdminSession(t *testing.T) {
 }
 
 func TestMutationBatchStopsWhenSessionNoLongerResolves(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)

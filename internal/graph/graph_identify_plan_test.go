@@ -33,6 +33,7 @@ const (
 // an inexhaustive decision set with nothing written, and replays one
 // operation for a repeated requestID (CORE-0707).
 func TestFixMatchPlanIsStaleSafeExhaustiveAndIdempotent(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	service := identify.NewService(&rematchTestEngine{}, handler.plugins, st)
 	service.SetAutoStores(st, st)
@@ -140,6 +141,7 @@ func TestFixMatchPlanIsStaleSafeExhaustiveAndIdempotent(t *testing.T) {
 }
 
 func TestFixMatchPlanRequiresManagerAndVisibleMedia(t *testing.T) {
+	t.Parallel()
 	handler, _ := newIdentifyTestHandler(t)
 	for _, tc := range []struct {
 		authorize func(*http.Request)
@@ -212,6 +214,7 @@ func assertNoPlanWrites(t *testing.T, st *store.Store, mediaID store.MediaID, be
 }
 
 func TestFixMatchPlanRelationAndArtworkTargetsKeepAndClear(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t, func(bundle *plugin.Bundle) {
 		bundle.EntityKinds = []plugin.EntityKind{
 			{Name: "album", Archetype: "container", Relations: []plugin.RelationSpec{
@@ -402,6 +405,7 @@ func TestFixMatchPlanRelationAndArtworkTargetsKeepAndClear(t *testing.T) {
 }
 
 func TestFixMatchPlanBounds256DecisionsAnd1024Changes(t *testing.T) {
+	t.Parallel()
 	const totalPluginFields = 1025
 	handler, st := newIdentifyTestHandler(t, func(bundle *plugin.Bundle) {
 		bundle.MediaFields = make([]plugin.FieldSpec, totalPluginFields)
@@ -550,6 +554,7 @@ func fields1024WithTitle(title string, pluginFields map[string]any) map[string]a
 }
 
 func TestFixMatchPlanLegacyAndOldNewMatrix(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t, func(bundle *plugin.Bundle) {
 		bundle.Scrapers = append(bundle.Scrapers, plugin.ScraperSpec{
 			ID: "alt", DisplayName: plugin.L("Alt"), Kind: "http-json", Endpoint: "https://demo.example.test",

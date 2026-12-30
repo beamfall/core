@@ -32,6 +32,7 @@ func (sdkFixtureProvider) Resolve(context.Context, string) (sdk.LiveOrigin, erro
 }
 
 func TestLiveGuideRefreshThroughProviderHook(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	live := testBundle("live-plugin")

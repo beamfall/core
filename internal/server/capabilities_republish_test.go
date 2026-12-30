@@ -12,6 +12,7 @@ import (
 // re-published after boot (an operator flip, CAPSTATE-REFRESH-ON-FLIP-1) is what
 // /health advertises next, and that publishing while /health is read is race-free.
 func TestSetCapabilitiesRepublishesHealthWhileServing(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := newTestServerWithMetrics(t)
 	srv.SetCapabilities([]string{"conversion", "rename"})
 

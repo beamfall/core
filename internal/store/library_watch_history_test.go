@@ -16,6 +16,7 @@ func storedEvents(t *testing.T, st *Store, profile ProfileID) (n int) {
 }
 
 func TestLibraryWatchHistoryDefaultsOnAndPersists(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	read := func() map[LibraryID]bool {
@@ -49,6 +50,7 @@ func TestLibraryWatchHistoryDefaultsOnAndPersists(t *testing.T) {
 }
 
 func TestWatchHistoryOffSkipsOnlinePlays(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -113,6 +115,7 @@ func TestWatchHistoryOffSkipsOnlinePlays(t *testing.T) {
 }
 
 func TestWatchHistoryOffSkipsOfflineReplay(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.SetLibraryWatchHistory(ctx, "library-local", false); err != nil {
@@ -139,6 +142,7 @@ func TestWatchHistoryOffSkipsOfflineReplay(t *testing.T) {
 }
 
 func TestWatchHistoryOffSkipsPlayerAttribution(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestGraphResolvesLegacyFamilyArchiveAlias(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{

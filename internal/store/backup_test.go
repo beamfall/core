@@ -17,6 +17,7 @@ import (
 )
 
 func TestBackupCreatesPairedDatabaseSnapshotsAndManifest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backupDir := t.TempDir()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
@@ -116,6 +117,7 @@ func TestBackupCreatesPairedDatabaseSnapshotsAndManifest(t *testing.T) {
 // filesystem mutation; a dest inside an allowed root is accepted. (CAUDIT-1,
 // hard invariants 5 & 6.)
 func TestBackupWithOptionsRejectsPathOutsideAllowedRoots(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	allowedDir := t.TempDir()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, AllowedRoots: []string{allowedDir}})
@@ -152,6 +154,7 @@ func TestBackupWithOptionsRejectsPathOutsideAllowedRoots(t *testing.T) {
 }
 
 func TestBackupWithOptionsRejectsSymlinkEscapeAndRootAllowlist(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	allowedDir := t.TempDir()
 	outsideDir := t.TempDir()
@@ -174,6 +177,7 @@ func TestBackupWithOptionsRejectsSymlinkEscapeAndRootAllowlist(t *testing.T) {
 }
 
 func TestConfinedBackupPathRejectsSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
@@ -185,6 +189,7 @@ func TestConfinedBackupPathRejectsSymlinkEscape(t *testing.T) {
 }
 
 func TestConfinedBackupPathRejectsReplacedRoot(t *testing.T) {
+	t.Parallel()
 	container := t.TempDir()
 	root := filepath.Join(container, "root")
 	moved := filepath.Join(container, "moved")
@@ -207,6 +212,7 @@ func TestConfinedBackupPathRejectsReplacedRoot(t *testing.T) {
 }
 
 func TestBackupWithOptionsRejectsBeforeMkdirAll(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, AllowedRoots: []string{t.TempDir()}})
 	if err != nil {
@@ -441,6 +447,7 @@ func TestRestoreBackupReconstructsEncryptedLibraryCiphertextAndSchemaMetadata(t 
 }
 
 func TestRestoreBackupDrillSeededStoreRowParity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backupDir := t.TempDir()
 	source, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
@@ -478,7 +485,8 @@ func TestRestoreBackupDrillSeededStoreRowParity(t *testing.T) {
 }
 
 func TestBackupQuarantinedEncryptedLibraryFailsClosed(t *testing.T) {
-	dataDir := t.TempDir()
+	t.Parallel()
+	dataDir := migratedDataDir(t)
 	workingDir := filepath.Join(dataDir, "db", "encrypted-library-working", "library-crash")
 	if err := os.MkdirAll(workingDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -505,6 +513,7 @@ func TestBackupQuarantinedEncryptedLibraryFailsClosed(t *testing.T) {
 }
 
 func TestBackupAfterCloseReturnsErrClosed(t *testing.T) {
+	t.Parallel()
 	backupDir := t.TempDir()
 	st, err := Open(context.Background(), migratedDataDir(t), Options{AllowedRoots: []string{backupDir}})
 	if err != nil {
@@ -519,6 +528,7 @@ func TestBackupAfterCloseReturnsErrClosed(t *testing.T) {
 }
 
 func TestVerifyBackupSetRejectsMissingRequiredDatabases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backupDir := t.TempDir()
 	st, err := Open(ctx, migratedDataDir(t), Options{AllowedRoots: []string{backupDir}})
@@ -549,6 +559,7 @@ func TestVerifyBackupSetRejectsMissingRequiredDatabases(t *testing.T) {
 }
 
 func TestVerifyBackupSetRejectsSnapshotSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backupDir := t.TempDir()
 	st, err := Open(ctx, migratedDataDir(t), Options{AllowedRoots: []string{backupDir}})
@@ -601,6 +612,7 @@ func TestVerifyBackupSetRejectsSnapshotSymlinkEscape(t *testing.T) {
 }
 
 func TestPruneBackupsDoesNotCountPartialDirectories(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backupDir := t.TempDir()
 	st, err := Open(ctx, migratedDataDir(t), Options{AllowedRoots: []string{backupDir}})
@@ -632,6 +644,7 @@ func TestPruneBackupsDoesNotCountPartialDirectories(t *testing.T) {
 // restored bytes against the manifest's SHA-256 and fails closed on a mismatch,
 // and that a failed restore leaves no stale db/ tree behind.
 func TestRestoreBackupRejectsCorruptedSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backupDir := t.TempDir()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
@@ -666,6 +679,7 @@ func TestRestoreBackupRejectsCorruptedSnapshot(t *testing.T) {
 // integrity check: a snapshot truncated to a valid-but-wrong length is
 // rejected even before the hash mismatch.
 func TestRestoreBackupRejectsTruncatedSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backupDir := t.TempDir()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
@@ -687,6 +701,7 @@ func TestRestoreBackupRejectsTruncatedSnapshot(t *testing.T) {
 }
 
 func TestRestoreBackupRejectsNewerManifestInstructions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backupDir := t.TempDir()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
@@ -720,8 +735,9 @@ func TestRestoreBackupRejectsNewerManifestInstructions(t *testing.T) {
 }
 
 func TestBackupV2RestoresOperationalPayloadAndExcludesRegenerableState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	backupDir := t.TempDir()
 	files := map[string]string{
 		"secrets/server.key":                 "secret-key",
@@ -835,8 +851,9 @@ func TestBackupV2RestoresOperationalPayloadAndExcludesRegenerableState(t *testin
 }
 
 func TestRestoreV1IsDatabaseOnlyWithNamedWarnings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	backupDir := t.TempDir()
 	writeBackupTestFile(t, dataDir, "secrets/server.key", "not-in-v1")
 	st, err := Open(ctx, dataDir, Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
@@ -885,8 +902,9 @@ func TestRestoreV1IsDatabaseOnlyWithNamedWarnings(t *testing.T) {
 }
 
 func TestRestoreIdentityPreconditionMatchingDivergentAndOverride(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	backupDir := t.TempDir()
 	writeBackupTestFile(t, dataDir, "secrets/server.key", "backup-secret")
 	writeBackupTestFile(t, dataDir, "tls/server.pem", "backup-tls")
@@ -972,6 +990,7 @@ func TestRestoreIdentityPreconditionMatchingDivergentAndOverride(t *testing.T) {
 }
 
 func TestLibraryRootReconciliationWarningsNeverBlockRestore(t *testing.T) {
+	t.Parallel()
 	recorded := []BackupLibraryRoot{
 		{LibraryID: "a", Path: "/media/a", VolumeID: "va"},
 		{LibraryID: "b", Path: "/media/b", VolumeID: "vb"},
@@ -1024,8 +1043,9 @@ func TestLibraryRootReconciliationWarningsNeverBlockRestore(t *testing.T) {
 }
 
 func TestRestoreReconcilesCatalogMediaReferencesWithoutBlocking(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	backupDir := t.TempDir()
 	mediaRoot := t.TempDir()
 	st, err := Open(ctx, dataDir, Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
@@ -1098,6 +1118,7 @@ func TestRestoreReconcilesCatalogMediaReferencesWithoutBlocking(t *testing.T) {
 }
 
 func TestBackupDefaultRecordsPersistedLibraryRootsAndVolumeIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backupDir := t.TempDir()
 	mediaRoot := t.TempDir()
@@ -1142,8 +1163,9 @@ func restoreWarningsContain(warnings []RestoreWarning, code string) bool {
 }
 
 func TestRestoreRejectsOperationalTamperAndTraversalBeforeMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	backupDir := t.TempDir()
 	writeBackupTestFile(t, dataDir, "config/server.json", `{"safe":true}`)
 	st, err := Open(ctx, dataDir, Options{AllowedRoots: []string{backupDir}})
@@ -1194,6 +1216,7 @@ func TestRestoreRejectsOperationalTamperAndTraversalBeforeMutation(t *testing.T)
 }
 
 func TestPublishStagedRestoreRollsBackDatabaseOnLaterFailure(t *testing.T) {
+	t.Parallel()
 	stageDir := t.TempDir()
 	dataDir := t.TempDir()
 	writeBackupTestFile(t, stageDir, "db/new", "restored-db")
@@ -1221,6 +1244,7 @@ func TestPublishStagedRestoreRollsBackDatabaseOnLaterFailure(t *testing.T) {
 }
 
 func TestInterruptedRestorePublishRecoversEveryRenameBoundary(t *testing.T) {
+	t.Parallel()
 	boundaries := []string{
 		"old:db",
 		"new:db",
@@ -1279,6 +1303,7 @@ func TestInterruptedRestorePublishRecoversEveryRenameBoundary(t *testing.T) {
 }
 
 func TestInterruptedRestorePublishBeforeJournalRecoversOldState(t *testing.T) {
+	t.Parallel()
 	stageDir := t.TempDir()
 	dataDir := t.TempDir()
 	manifest := backupSetManifest{
@@ -1340,6 +1365,7 @@ func TestInterruptedRestorePublishBeforeJournalRecoversOldState(t *testing.T) {
 }
 
 func TestOwnerRecoversInterruptedRestorePublishBeforeSQLiteOpen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	live, err := Open(ctx, dataDir, Options{})
@@ -1397,6 +1423,7 @@ func TestOwnerRecoversInterruptedRestorePublishBeforeSQLiteOpen(t *testing.T) {
 }
 
 func TestInterruptedRestorePublishRecoversIdentityDeletionBoundary(t *testing.T) {
+	t.Parallel()
 	stageDir := t.TempDir()
 	dataDir := t.TempDir()
 	writeBackupTestFile(t, stageDir, "db/generation", "restored-db")
@@ -1559,6 +1586,7 @@ func assertNoPlaintextEncryptedBackupFiles(t *testing.T, root string) {
 // Operators copy <dataDir>/backups off-host, so a migration must never stage a
 // plaintext SQLite copy there (CORE-0595).
 func TestPreMigrationSnapshotsStayOutOfBackupStaging(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	st, err := Open(ctx, dataDir, Options{})
@@ -1608,6 +1636,7 @@ func TestPreMigrationSnapshotsStayOutOfBackupStaging(t *testing.T) {
 // rollback material: the restore hint still finds them and retention still
 // ages them out alongside snapshots in the new location.
 func TestPreMigrationLegacySnapshotsStayReadableAndRetained(t *testing.T) {
+	t.Parallel()
 	dataDir := migratedDataDir(t)
 	writeSession := func(dir, id string, day int) string {
 		t.Helper()
@@ -1662,6 +1691,7 @@ func TestPreMigrationLegacySnapshotsStayReadableAndRetained(t *testing.T) {
 // snapshot already in backups/pre-migration instead of writing a second
 // plaintext copy.
 func TestPreMigrationResumeReusesLegacySessionSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	dbDir := filepath.Join(dataDir, "db")

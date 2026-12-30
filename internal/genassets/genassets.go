@@ -765,8 +765,12 @@ func tileHeightFromSheet(sheet io.Reader) (int, error) {
 	return cfg.Height / SheetRows, nil
 }
 
-// previewClipTimeout bounds a single preview clip encode so one pathological
-// file cannot hold the background CPU slot indefinitely.
+type idleBoundClipGenerator interface {
+	SampleClipWithIdleTimeout(ctx context.Context, src string, offsets []float64, segmentSeconds float64, width, maxFPS int, dst string, idle time.Duration) error
+}
+
+// previewClipTimeout bounds inactivity for local FFmpeg encodes. Generators
+// without progress reporting retain the same absolute limit.
 var previewClipTimeout = 2 * time.Minute
 
 // GeneratePreviewClip produces the silent sampled preview clip for one Media
@@ -791,14 +795,16 @@ func (s *Service) GeneratePreviewClip(ctx context.Context, id store.MediaID) err
 	if regularFileExists(dst) {
 		return nil
 	}
-	if previewClipTimeout > 0 {
+	src, target, encrypted := s.encryptedPlane(media, file)
+	encoder, reportsProgress := s.gen.(idleBoundClipGenerator)
+	if (encrypted || !reportsProgress) && previewClipTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, previewClipTimeout)
 		defer cancel()
 	}
 	offsets, segmentSeconds := previewOffsets(media.DurationSeconds)
 	contract := fmt.Sprintf("preview:v1:width=%d:fps=%d:segments=%d", previewWidth, previewMaxFPS, previewSegments)
-	if src, target, encrypted := s.encryptedPlane(media, file); encrypted {
+	if encrypted {
 		clip, err := s.encGen.SampleClip(ctx, src, offsets, segmentSeconds, previewWidth, previewMaxFPS)
 		if err != nil {
 			return err
@@ -806,6 +812,9 @@ func (s *Service) GeneratePreviewClip(ctx context.Context, id store.MediaID) err
 		return s.publishData(target, string(id), file.ContentFingerprint, contract, PreviewClipName, clip)
 	}
 	return s.publishGeneratedFile(string(id), file.ContentFingerprint, contract, PreviewClipName, func(path string) error {
+		if reportsProgress {
+			return encoder.SampleClipWithIdleTimeout(ctx, file.Path, offsets, segmentSeconds, previewWidth, previewMaxFPS, path, previewClipTimeout)
+		}
 		return s.gen.SampleClip(ctx, file.Path, offsets, segmentSeconds, previewWidth, previewMaxFPS, path)
 	})
 }

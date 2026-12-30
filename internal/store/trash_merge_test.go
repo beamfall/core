@@ -10,6 +10,7 @@ import (
 // lists its batch and survivor; an undo clears it; an ordinary trash has none
 // (CORE-2916).
 func TestTrashedMediaListExplainsAVersionMerge(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -53,6 +54,7 @@ func TestTrashedMediaListExplainsAVersionMerge(t *testing.T) {
 // merge left behind removes only that row; the moved files stay on the
 // survivor (CORE-2916).
 func TestPurgeOfAMergedMediaKeepsTheSurvivorFiles(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	keep, drop, _, _ := splitTitle(t, st)
@@ -85,6 +87,7 @@ func TestPurgeOfAMergedMediaKeepsTheSurvivorFiles(t *testing.T) {
 // TestMergeSplitVersionsLogsTheScanAsActor: the merge's activity entry reads
 // as the scan's, while a merge a session made does not (CORE-2916).
 func TestMergeSplitVersionsLogsTheScanAsActor(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -126,6 +129,7 @@ func TestMergeSplitVersionsLogsTheScanAsActor(t *testing.T) {
 // the same OSHash and size form one set; a missing copy, a different size or
 // an empty hash does not (CORE-2916).
 func TestDuplicateCopiesListsLikelyIdenticalVersions(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -194,6 +198,7 @@ func rateMedia(t *testing.T, st *Store, id MediaID, value string) {
 // ceiling hides the survivor still sees the folded Media as a merge, with the
 // survivor redacted (CORE-2916).
 func TestMergeSurvivorAboveTheCeilingIsNotNamed(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	keep, drop, _, _ := splitTitle(t, st)
@@ -226,6 +231,7 @@ func TestMergeSurvivorAboveTheCeilingIsNotNamed(t *testing.T) {
 // TestDuplicateCopiesHonourTheCertificationCeiling: a Media above the
 // caller's ceiling is left out of the duplicate copies report (CORE-2916).
 func TestDuplicateCopiesHonourTheCertificationCeiling(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	keep, drop, _, _ := splitTitle(t, st)
@@ -296,6 +302,7 @@ func TestDuplicateCopiesCoverAnUnsealedEncryptedLibrary(t *testing.T) {
 // makes the server refuse the whole undo, so trash redacts the merge batch
 // like a hidden survivor and offers no Undo (CORE-2932).
 func TestMergeWithHiddenFoldedItemIsNotUndoable(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	keep, drop, _, _ := splitTitle(t, st)

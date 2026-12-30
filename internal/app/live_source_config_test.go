@@ -39,6 +39,7 @@ func readLiveSourceDocument(t *testing.T, secrets secretFiles, pluginID string, 
 }
 
 func TestLiveSourceConfigStoreWritesProviderDocument(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "secrets")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)

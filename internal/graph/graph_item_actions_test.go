@@ -68,6 +68,7 @@ func engagementInvalidations(t *testing.T, st *store.Store, profile string) int 
 }
 
 func TestSetWatchedMarksAndUnmarksForTheCallingProfile(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	observer := &recordingWatchedObserver{}
@@ -105,6 +106,7 @@ func TestSetWatchedMarksAndUnmarksForTheCallingProfile(t *testing.T) {
 }
 
 func TestSetWatchedEntityMarksItsMediaWithoutScrobbling(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	handler := newTestHandlerWithStore(st)
@@ -132,6 +134,7 @@ func TestSetWatchedEntityMarksItsMediaWithoutScrobbling(t *testing.T) {
 // An Entity mark walks down only along a parent relation a plugin declares:
 // with none declared, a parent covers its own Media alone.
 func TestSetWatchedEntityFollowsDeclaredParentRelations(t *testing.T) {
+	t.Parallel()
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:           "tree-test",
 		Version:      "0.0.1",
@@ -203,6 +206,7 @@ func TestSetWatchedEntityFollowsDeclaredParentRelations(t *testing.T) {
 // (CORE-3056). Before, the mark walked only same-Kind children and reached
 // nothing, so the card's remaining count never moved.
 func TestSetWatchedEntityFollowsDeclaredContainerNesting(t *testing.T) {
+	t.Parallel()
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:           "nest-test",
 		Version:      "0.0.1",
@@ -289,6 +293,7 @@ func TestSetWatchedEntityFollowsDeclaredContainerNesting(t *testing.T) {
 }
 
 func TestSetWatchlistedAddsAndRemoves(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	state, errs := itemActionCall(t, handler, authorizeViewer, "mutation", "setWatchlisted", map[string]any{"mediaID": "media-alpha", "watchlisted": true})
@@ -313,6 +318,7 @@ func TestSetWatchlistedAddsAndRemoves(t *testing.T) {
 }
 
 func TestSetItemFavoriteMediaAndEntity(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -356,6 +362,7 @@ func TestSetItemFavoriteMediaAndEntity(t *testing.T) {
 }
 
 func TestSetRatingSetsClearsAndValidates(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	state, errs := itemActionCall(t, handler, authorizeViewer, "mutation", "setRating", map[string]any{"mediaID": "media-alpha", "rating": 8})
@@ -377,6 +384,7 @@ func TestSetRatingSetsClearsAndValidates(t *testing.T) {
 }
 
 func TestSetContinueWatchingHiddenRemovesAndRestoresKeepingProgress(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -422,6 +430,7 @@ func TestSetContinueWatchingHiddenRemovesAndRestoresKeepingProgress(t *testing.T
 }
 
 func TestItemActionsRefuseHiddenAndMalformedTargets(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	hidden := map[string]any{"mediaID": "media-archive", "watched": true, "watchlisted": true, "rating": 5, "hidden": true, "favorite": true}

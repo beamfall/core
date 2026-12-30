@@ -13,6 +13,7 @@ import (
 )
 
 func TestApplyDetectionRunManualSuppressionAndAtomicRollback(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
@@ -101,6 +102,7 @@ func TestApplyDetectionRunManualSuppressionAndAtomicRollback(t *testing.T) {
 }
 
 func TestApplyDetectionRunMarkerConflictRollsBack(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	prior := detectionRunFixture("run-conflict-prior", "media-alpha", detectionIdentityFixture("conflict-prior"))
@@ -142,6 +144,7 @@ func TestApplyDetectionRunMarkerConflictRollsBack(t *testing.T) {
 }
 
 func TestDetectionModelRevokeUndoAndResetIsolation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)

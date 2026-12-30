@@ -14,6 +14,7 @@ import (
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // scraperHolderBundle declares a container kind with a single-holder relation
@@ -61,6 +62,7 @@ func scraperHolderBundle(endpoint, groupPath string) singleBundle {
 // against another group moves it. The fallback sort order is the stored year
 // after field precedence, so a manual year outranks the scraper's.
 func TestIdentifyLinksScraperDeclaredHolder(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	docs := map[string]string{
 		"/item/2": `{"title":"Afterword","release_date":"2003-05-15","group":{"id":77,"name":"Synthetic Set","poster_path":"/set.jpg","backdrop_path":"/set-backdrop.jpg"}}`,
@@ -81,7 +83,7 @@ func TestIdentifyLinksScraperDeclaredHolder(t *testing.T) {
 		_, _ = w.Write([]byte(doc))
 	}))
 	defer server.Close()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,12 +260,13 @@ func (o *holderOrdinals) ParsedMediaOrdinal(context.Context, store.MediaID, stri
 // though a fallback map onto the same relation resolves nothing. Both maps
 // resolving nothing once the ordinal is known removes it.
 func TestIdentifyKeepsHolderLinkWhenMapSkipped(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"title":"Origin","release_date":"1999-03-31","parts":[{"part":"1","group":{"id":77,"name":"Synthetic Set"}}]}`))
 	}))
 	defer server.Close()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,6 +347,7 @@ func (r *renameBeforeWrite) UpsertEntityKeepTitle(ctx context.Context, entity st
 // keeps its title even while trashed (restore brings back the old title, not
 // the id) and when an operator renames it while the link is being written.
 func TestIdentifyHolderLinkNeverWritesTitle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	docs := map[string]string{
 		"/item/1": `{"title":"Origin","release_date":"1999-03-31","group":{"id":77,"name":"Synthetic Set"}}`,
@@ -354,7 +358,7 @@ func TestIdentifyHolderLinkNeverWritesTitle(t *testing.T) {
 		_, _ = w.Write([]byte(docs[r.URL.Path]))
 	}))
 	defer server.Close()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,6 +31,7 @@ import (
 // grabber — exactly the wiring app.go produces in conformance mode — without
 // the cost of a full app.New / HTTP listener.
 func TestConformanceArtworkServesVendoredBytesDeterministically(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, err := store.Open(context.Background(), dir, store.Options{
 		SeedProfile: store.SeedProfileConformance,

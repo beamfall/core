@@ -25,6 +25,7 @@ func postPlayerSpecResolve(t *testing.T, srv *Server, body string) *httptest.Res
 // §4.3: a controller re-resolves the item's spec against its own declared
 // capabilities, and an item it cannot see reads as the stream-shape preset.
 func TestPlayerSpecResolveFiltersByTheControllersCapabilities(t *testing.T) {
+	t.Parallel()
 	srv, mediaID := newStrictTestHDRMedia(t)
 	for _, tc := range []struct {
 		name, body string
@@ -48,6 +49,7 @@ func TestPlayerSpecResolveFiltersByTheControllersCapabilities(t *testing.T) {
 }
 
 func TestPlayerSpecResolveRejectsUnknownFields(t *testing.T) {
+	t.Parallel()
 	srv, mediaID := newStrictTestHDRMedia(t)
 	rec := postPlayerSpecResolve(t, srv, `{"mediaID":"`+string(mediaID)+`","capabilityProfile":{}}`)
 	if rec.Code != http.StatusBadRequest {
@@ -56,6 +58,7 @@ func TestPlayerSpecResolveRejectsUnknownFields(t *testing.T) {
 }
 
 func TestPlaybackInfoCarriesAPlayerSpec(t *testing.T) {
+	t.Parallel()
 	srv, mediaID := newStrictTestHDRMedia(t)
 	rec := postPlaybackInfoRaw(t, srv, `{"mediaID":"`+string(mediaID)+`","capabilityProfile":{"containers":["mp4"],"directCodecs":["hevc"]},"renderingCapabilities":["playerspec-control-skip-back"]}`)
 	if rec.Code != http.StatusOK {
@@ -73,6 +76,7 @@ func TestPlaybackInfoCarriesAPlayerSpec(t *testing.T) {
 }
 
 func TestPlayerSpecResolveRequiresAMediaID(t *testing.T) {
+	t.Parallel()
 	srv, _ := newStrictTestHDRMedia(t)
 	for _, body := range []string{`{}`, `null`, `{"mediaID":"  "}`} {
 		if rec := postPlayerSpecResolve(t, srv, body); rec.Code != http.StatusBadRequest {

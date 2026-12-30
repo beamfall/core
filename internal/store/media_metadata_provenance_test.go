@@ -9,6 +9,7 @@ import (
 )
 
 func TestMediaMetadataProvenanceUpsertAndCascade(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -61,6 +62,7 @@ func TestMediaMetadataProvenanceUpsertAndCascade(t *testing.T) {
 }
 
 func TestApplyMediaIdentificationRollsBackAfterMetadataWrite(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dataDir := migratedDataDir(t)
 	st, err := Open(ctx, dataDir, Options{SeedDevelopmentData: true})

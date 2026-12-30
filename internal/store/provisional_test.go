@@ -19,6 +19,7 @@ import (
 // archived, the flag round-trips, and a Media with no file reports archived
 // (false) rather than erroring.
 func TestMediaFileProvisional(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 
@@ -90,6 +91,7 @@ func sourceItemIDSet(items []SourceItem) map[MediaID]bool {
 // archived / streamed-provisional / not-downloaded bands, and reveal-filters
 // restricted Media out of every band for an unrevealed scope.
 func TestAvailabilitySourcePredicate(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -153,6 +155,7 @@ func TestAvailabilitySourcePredicate(t *testing.T) {
 }
 
 func TestProvisionalPromotionPreservesQueueResumeAndAvailability(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}, Revealed: true}
@@ -199,6 +202,7 @@ func TestProvisionalPromotionPreservesQueueResumeAndAvailability(t *testing.T) {
 }
 
 func TestPromotionCompensationIsExactAndRestoresProvisionalGeneration(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	teePath := "/tmp/compensated.partial"
@@ -240,6 +244,7 @@ func TestPromotionCompensationIsExactAndRestoresProvisionalGeneration(t *testing
 }
 
 func TestDuplicatePromotionChecksArchiveOwnershipAfterCancellation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		owned       bool
@@ -342,6 +347,7 @@ func (r cancelAfterQueryRows) Close() error {
 }
 
 func TestRegistrationCompensationIsExact(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	previousPath := "/tmp/registration-previous.partial"
@@ -393,6 +399,7 @@ func TestRegistrationCompensationIsExact(t *testing.T) {
 }
 
 func TestStreamedProvisionalRetentionRoutesThroughTrash(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 29, 12, 0, 0, 0, time.UTC)
@@ -464,6 +471,7 @@ func seedFilelessEntryMedia(t *testing.T, st *Store, guid string, bound bool) Me
 }
 
 func TestRegisterProvisionalAttachesToFilelessCataloguedMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	guid := "sub-1\x00entry-1"
@@ -515,6 +523,7 @@ func TestRegisterProvisionalAttachesToFilelessCataloguedMedia(t *testing.T) {
 // same bytes again replaces that row (CORE-3044). The kept file came from an
 // earlier proxy promotion or from the poller's import.
 func TestMissingDownloadStreamsAndPromotesAgain(t *testing.T) {
+	t.Parallel()
 	for _, imported := range []bool{false, true} {
 		t.Run(fmt.Sprintf("imported=%v", imported), func(t *testing.T) {
 			st := openSeeded(t)
@@ -564,6 +573,7 @@ func TestMissingDownloadStreamsAndPromotesAgain(t *testing.T) {
 }
 
 func TestRegisterProvisionalRefusesFilelessMediaWithoutMatchingGUID(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	guid := "sub-1\x00entry-2"
@@ -579,6 +589,7 @@ func TestRegisterProvisionalRefusesFilelessMediaWithoutMatchingGUID(t *testing.T
 }
 
 func TestRegisterProvisionalCompensationRemovesUnboundAttachedRow(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	guid := "sub-1\x00entry-3"
@@ -604,6 +615,7 @@ func TestRegisterProvisionalCompensationRemovesUnboundAttachedRow(t *testing.T) 
 // entry's Media: the provisional range cache neither hides the entry from
 // the scan nor keeps the downloaded file from its slot (CORE-3039).
 func TestDownloadAfterRangePlayBindsToEntryMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	guid := "sub-1\x00entry-ranged"
@@ -640,6 +652,7 @@ func TestDownloadAfterRangePlayBindsToEntryMedia(t *testing.T) {
 }
 
 func TestIdenticalEnclosureUnderTwoGUIDsMarksBothEntriesDownloaded(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	sub, err := st.AddSubscription(ctx, Subscription{LibraryID: "library-local", FeedURL: "https://feeds.example.test/twice.xml", Root: t.TempDir()}, time.Unix(100, 0))

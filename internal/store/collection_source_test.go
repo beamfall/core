@@ -10,6 +10,7 @@ import (
 // (CORE-1684): a manual Collection's visible members in their stored order,
 // paged over visible items, and re-read in the new order after a reorder.
 func TestCollectionSourceItemsFollowCuratedOrder(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
@@ -69,6 +70,7 @@ func TestCollectionSourceItemsFollowCuratedOrder(t *testing.T) {
 // outside the allow-list, a trashed Collection, an unknown ID, and a member the
 // session may not see all stay out without an error that would leak existence.
 func TestCollectionSourceItemsHideWhatTheSessionCannotSee(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)

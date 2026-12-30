@@ -128,3 +128,38 @@ func TestSweepSkipsMissingPrimary(t *testing.T) {
 		t.Fatalf("missing file: ran %t, marked %t, error %v", ran, marked, err)
 	}
 }
+
+func TestSweepSkipsIneligibleRowsWithoutSpendingAnalysisBudget(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.CreateUngrantedLibraryWithRoots(ctx, "Disabled", false, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"first", "second", "third", "fourth", "fifth"} {
+		seedVideo(t, st, lib.ID, name, 300)
+	}
+	job, err := NewSweepJob(time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.EnqueueJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	job, err = st.ClaimNextJob(ctx, "worker", nil, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := SweepHandler(NewService(st, &fakeDetector{}))(ctx, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cp sweepCheckpoint
+	if err := json.Unmarshal(result.Checkpoint, &cp); err != nil || cp.Skipped != 5 || cp.Detected != 5 || cp.Failed != 0 {
+		t.Fatalf("unexpected checkpoint %s: %v", result.Checkpoint, err)
+	}
+}

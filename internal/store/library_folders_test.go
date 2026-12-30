@@ -77,6 +77,7 @@ func itemIDs(items []SourceItem) []MediaID {
 }
 
 func TestLibraryFolderWalksRootsSubfoldersAndMedia(t *testing.T) {
+	t.Parallel()
 	st, rootA, rootB, ids := folderFixture(t)
 
 	top := mustLibraryFolder(t, st, LibraryFolderQuery{})
@@ -123,6 +124,7 @@ func TestLibraryFolderWalksRootsSubfoldersAndMedia(t *testing.T) {
 }
 
 func TestLibraryFolderStaysInsideTheLibraryRoots(t *testing.T) {
+	t.Parallel()
 	st, rootA, _, _ := folderFixture(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-demo-open"}}
@@ -144,6 +146,7 @@ func TestLibraryFolderStaysInsideTheLibraryRoots(t *testing.T) {
 }
 
 func TestLibraryFolderHidesWhatTheBrowseHides(t *testing.T) {
+	t.Parallel()
 	st, rootA, _, ids := folderFixture(t)
 	if _, err := st.catalogW.ExecContext(context.Background(), `UPDATE media SET trashed_at_ms = 1 WHERE id = ?`, ids[1]); err != nil {
 		t.Fatal(err)
@@ -159,6 +162,7 @@ func TestLibraryFolderHidesWhatTheBrowseHides(t *testing.T) {
 }
 
 func TestLibraryFolderOpensASingleRootAndPages(t *testing.T) {
+	t.Parallel()
 	st, rootA, _, ids := folderFixture(t)
 	ctx := context.Background()
 	if err := st.SetLibraryRoots(ctx, "library-demo-open", []string{rootA}); err != nil {
@@ -185,6 +189,7 @@ func TestLibraryFolderOpensASingleRootAndPages(t *testing.T) {
 // stored ordinals list by sequence then index, ahead of Media carrying none,
 // which keep file-name order.
 func TestLibraryFolderSortsByOrdinalThenFileName(t *testing.T) {
+	t.Parallel()
 	st, rootA, _, ids := folderFixture(t)
 	ctx := context.Background()
 	if err := st.SetLibraryRoots(ctx, "library-demo-open", []string{rootA}); err != nil {

@@ -71,6 +71,7 @@ func (*compatRefusalWriteOutageStore) CompatDecisionInvalidations(
 }
 
 func TestRefusalFileSurvivesRestartDuringTotalStoreWriteOutage(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	primary := newCompatRefusalWriteOutageStore()
 	journalDir := filepath.Join(t.TempDir(), "compat-refusals")
@@ -128,6 +129,7 @@ func TestRefusalFileSurvivesRestartDuringTotalStoreWriteOutage(t *testing.T) {
 }
 
 func TestRefusalFileFailureRemainsFailClosed(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	primary := newCompatRefusalWriteOutageStore()
 	journalDir := filepath.Join(t.TempDir(), "compat-refusals")

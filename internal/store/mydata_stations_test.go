@@ -11,6 +11,7 @@ import (
 // reveal-filtered by its owning Library, and HARD-DELETED (not disowned) by the
 // full-footprint delete.
 func TestSavedStationsParticipateInMyData(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := openSeeded(t)
 	ctx := context.Background()

@@ -30,6 +30,7 @@ func renewTVSession(t *testing.T, st *store.Store, newID store.SessionID) func(*
 // A device that spent its free entry-PIN guesses must stay throttled after it
 // renews into a new session (ADR-0012 §3, CORE-2108).
 func TestProfileEntryThrottleSurvivesSessionRenewal(t *testing.T) {
+	// Not parallel: the lockout runs on the wall clock.
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -57,6 +58,7 @@ func TestProfileEntryThrottleSurvivesSessionRenewal(t *testing.T) {
 
 // The Reveal PIN lane must likewise stay throttled across a session renewal.
 func TestRevealThrottleSurvivesSessionRenewal(t *testing.T) {
+	// Not parallel: the lockout runs on the wall clock.
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	revealBody := func(pin string) string {

@@ -80,6 +80,7 @@ func mediaTrashed(t *testing.T, st *Store, id MediaID) bool {
 // Media whose Parts play disc-then-track, whose resume point is mapped onto the
 // combined timeline, and whose source is trashed but not restorable on its own.
 func TestCombineMediaOrdersPartsAndMapsResume(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -126,6 +127,7 @@ func TestCombineMediaOrdersPartsAndMapsResume(t *testing.T) {
 // TestCombineMediaUndoRestoresSource: undoing a combine returns each Part to
 // its own Media and untrashes the source.
 func TestCombineMediaUndoRestoresSource(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -151,6 +153,7 @@ func TestCombineMediaUndoRestoresSource(t *testing.T) {
 // TestSplitMediaRestoresCombinedSource: splitting the second disc's Part back
 // out restores the original source Media and its resume point.
 func TestSplitMediaRestoresCombinedSource(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -192,6 +195,7 @@ func TestSplitMediaRestoresCombinedSource(t *testing.T) {
 // on the combined Media inside the returned source's Parts maps back to the
 // source; a position in another Part leaves the source's own resume point.
 func TestSplitMediaMapsCombinedResumeBackToReturnedSource(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		position int
@@ -235,6 +239,7 @@ func TestSplitMediaMapsCombinedResumeBackToReturnedSource(t *testing.T) {
 // TestReorderPartsChangesPlaybackOrderAndUndoes: reorder pins the new order,
 // and undo puts the old order back.
 func TestReorderPartsChangesPlaybackOrderAndUndoes(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -264,6 +269,7 @@ func TestReorderPartsChangesPlaybackOrderAndUndoes(t *testing.T) {
 // point needs only the runtimes before it, so the last source maps onto the
 // combined timeline even when its own runtime is not yet measured.
 func TestCombineMediaMapsLastSourceResumeWithUnknownRuntime(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -342,6 +348,7 @@ func TestCombineMediaKeepsUnplayedPartsUnwatched(t *testing.T) {
 // runtime there is no resume point to carry, but an unplayed disc two still
 // keeps the combined Media from reading watched.
 func TestCombineMediaWithUnknownRuntimeIsNotWatched(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	disc1, disc2, _, _ := partEditFixture(t, st)

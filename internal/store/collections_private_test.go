@@ -13,6 +13,7 @@ import (
 // Every other viewer, including a filter with no viewer, gets the same answer
 // as an unknown Collection.
 func TestPrivateCollectionHiddenFromOtherProfiles(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
@@ -111,6 +112,7 @@ func TestPrivateCollectionHiddenFromOtherProfiles(t *testing.T) {
 // removing that member clears it, and a cover the viewer cannot see reads as
 // empty.
 func TestPrivateCollectionCover(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)

@@ -504,6 +504,7 @@ func rangedTableNames(fn *ast.FuncDecl) []string {
 // lists exactly the names its function's ranged tables hold, so a name added
 // to one of those tables cannot go unlisted.
 func TestDynamicArgumentReadsMatchTheirTables(t *testing.T) {
+	t.Parallel()
 	a := analyzeResolverReads(t)
 	for name, want := range dynamicArgumentReads {
 		fns := a.methods[name]
@@ -531,6 +532,7 @@ var variableHandoffs = map[string]bool{"prepareOperation": true, "newVars": true
 // that passes the Variables map on, or takes an accessor as a value, hides its
 // reads; read the variables directly instead.
 func TestResolverVariablesDoNotEscapeAnalysis(t *testing.T) {
+	t.Parallel()
 	a := analyzeResolverReads(t)
 	for fn, sites := range a.escapes {
 		if variableHandoffs[fn.Name.Name] {
@@ -547,6 +549,7 @@ func TestResolverVariablesDoNotEscapeAnalysis(t *testing.T) {
 // every argument each field's resolvers read, with a matching kind, and no
 // argument they never read (CORE-2107).
 func TestFieldArgumentRegistryCoversResolverReads(t *testing.T) {
+	t.Parallel()
 	for field := range fieldHandlerRegistry {
 		if _, ok := fieldArgumentRegistry[field]; !ok {
 			t.Errorf("fieldArgumentRegistry has no entry for dispatched field %q", field)

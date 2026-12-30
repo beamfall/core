@@ -14,6 +14,7 @@ func retentionSets(now time.Time, agesDays ...int) []string {
 }
 
 func TestBackupSetsToPruneBoundaries(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
 	cases := []struct {
 		name string
@@ -38,6 +39,7 @@ func TestBackupSetsToPruneBoundaries(t *testing.T) {
 }
 
 func TestBackupSetsToPruneKeepsNewestSevenRegardlessOfAge(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
 	var ages []int
 	for i := range 10 {
@@ -57,6 +59,7 @@ func TestBackupSetsToPruneKeepsNewestSevenRegardlessOfAge(t *testing.T) {
 }
 
 func TestBackupSetsToPruneIgnoresForeignNames(t *testing.T) {
+	t.Parallel()
 	if got := backupSetsToPrune([]string{"notes", "beamfall-bogus"}, time.Now()); len(got) != 0 {
 		t.Fatalf("foreign names selected: %v", got)
 	}
@@ -66,6 +69,7 @@ func TestBackupSetsToPruneIgnoresForeignNames(t *testing.T) {
 // job. Weekly buckets are fixed calendar weeks, so once a set is kept as its
 // week's survivor it stays kept as time passes.
 func TestBackupRetentionKeepsWeeklyHistoryUnderDailyBackups(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 1, 1, 3, 0, 0, 0, time.UTC)
 	var sets []string
 	for day := 0; day < 120; day++ {

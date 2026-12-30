@@ -6,6 +6,7 @@ import (
 )
 
 func TestNotificationPreferencesDefaultToCurrentDelivery(t *testing.T) {
+	t.Parallel()
 	st := openDemoSeeded(t)
 	ctx := t.Context()
 	prefs, err := st.NotificationPreferences(ctx, "profile-demo-default")
@@ -29,6 +30,7 @@ func TestNotificationPreferencesDefaultToCurrentDelivery(t *testing.T) {
 }
 
 func TestNotificationPreferencesGateInboxAndPush(t *testing.T) {
+	t.Parallel()
 	st := openDemoSeeded(t)
 	ctx := t.Context()
 	const adult, other = ProfileID("profile-demo-default"), ProfileID("profile-demo-managed")

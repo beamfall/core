@@ -20,6 +20,7 @@ func assertPrivateFileProtection(t testing.TB, path string) {
 }
 
 func TestPublishPrivateFileRefusesCrossDirectoryMove(t *testing.T) {
+	t.Parallel()
 	sourceDir := t.TempDir()
 	destinationDir := t.TempDir()
 	source := filepath.Join(sourceDir, "source")

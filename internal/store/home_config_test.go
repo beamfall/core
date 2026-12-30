@@ -8,6 +8,7 @@ import (
 )
 
 func TestHomeConfigCRUDAndValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -107,6 +108,7 @@ func TestHomeConfigCRUDAndValidation(t *testing.T) {
 }
 
 func TestEvaluateSmartRulesCrossLibraryAndExtendedOperators(t *testing.T) {
+	t.Parallel()
 	st, ids := smartFixture(t)
 	ctx := context.Background()
 

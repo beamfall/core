@@ -87,6 +87,7 @@ func seedIndexedRecallPlane(t *testing.T, ctx context.Context, db indexedRecallE
 }
 
 func TestIndexedMediaTitlesRankByBM25BeforeWindowCut(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 

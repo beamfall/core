@@ -45,6 +45,7 @@ func queueTestRecord(t *testing.T, st *store.Store, handle string) string {
 // journey at the wire boundary: a hand-entered title/year becomes a real Media
 // with no external ID, and the record leaves the review inbox.
 func TestCreateMediaFromUnmatchedResolvesRecord(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/home-movie.mkv")
@@ -83,6 +84,7 @@ func TestCreateMediaFromUnmatchedResolvesRecord(t *testing.T) {
 // guard: a Library the session cannot see is indistinguishable from one that
 // does not exist, and no Media is created.
 func TestCreateMediaFromUnmatchedRejectsUnauthorizedLibrary(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/restricted.mkv")
@@ -102,6 +104,7 @@ func TestCreateMediaFromUnmatchedRejectsUnauthorizedLibrary(t *testing.T) {
 // TestCreateMediaFromUnmatchedRejectsUnknownRecord keeps a create from
 // inventing a Media for a record the caller cannot see.
 func TestCreateMediaFromUnmatchedRejectsUnknownRecord(t *testing.T) {
+	t.Parallel()
 	handler, _ := newIdentifyTestHandler(t)
 	_, err := handler.createMediaFromUnmatched(context.Background(), managerScope(), request{
 		Variables: map[string]any{
@@ -118,6 +121,7 @@ func TestCreateMediaFromUnmatchedRejectsUnknownRecord(t *testing.T) {
 // provenance comes back with the actor, and resetting one leaves its siblings
 // suppressed.
 func TestSuppressUnmatchedScopesAreIndependentOverTheWire(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/one.mkv")
@@ -177,6 +181,7 @@ func TestSuppressUnmatchedScopesAreIndependentOverTheWire(t *testing.T) {
 // scope is never inferred from a generic "Ignore", and that each scope names the
 // identity it actually needs.
 func TestSuppressUnmatchedRequiresAnExplicitScope(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/one.mkv")
@@ -200,6 +205,7 @@ func TestSuppressUnmatchedRequiresAnExplicitScope(t *testing.T) {
 // mutations through real GraphQL mutation documents, so the dispatch wiring and
 // the manager role gate are covered alongside the resolver behaviour.
 func TestUnmatchedRecordMutationsOverGraphQL(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	recordID := queueTestRecord(t, st, "/media/wire.mkv")
 
@@ -246,6 +252,7 @@ func runManagerMutation(t *testing.T, handler *Handler, body string) map[string]
 // browse resolver and negotiate a real direct-play decision, not merely leave a
 // media_file row behind.
 func TestCreateMediaFromUnmatchedBrowsesAndPlays(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/home-movie.mkv")
@@ -300,6 +307,7 @@ func TestCreateMediaFromUnmatchedBrowsesAndPlays(t *testing.T) {
 // a fetched candidate (ImportArtwork + MarkArtworkCandidateApplied), and the
 // synthetic "upload:" candidate row never leaks its marker as a real fetch.
 func TestPreparedUploadedArtworkAppliesAndAudits(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/home-movie.mkv")
@@ -427,6 +435,7 @@ func (i *uploadedArtworkTestImporter) ImportArtwork(
 }
 
 func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	scope := artworkManagerScope(t, handler)
@@ -515,6 +524,7 @@ func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *test
 }
 
 func TestPreparedUploadedArtworkFailureLeavesNoPartialState(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/failed-artwork.mkv")
@@ -591,6 +601,7 @@ func TestPreparedUploadedArtworkFailureLeavesNoPartialState(t *testing.T) {
 }
 
 func TestPreparedUploadedArtworkFailureRestoresLatestSerializedState(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/serialized-artwork.mkv")
@@ -672,6 +683,7 @@ func TestPreparedUploadedArtworkFailureRestoresLatestSerializedState(t *testing.
 // internal/server's HTTP handler can classify them as 400/503 without
 // depending on this package's unexported clientError type).
 func TestPrepareUploadedArtworkRejectsBadInputFailClosed(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/home-movie.mkv")

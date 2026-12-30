@@ -44,6 +44,7 @@ func topLevel(t *testing.T, field string) NestedSchemaField {
 // execute() actually serves. The init() completeness guard already panics on a
 // missing resultTypes entry at package load; this pins the end-to-end coverage.
 func TestNestedSchemaCoversEveryDispatchedField(t *testing.T) {
+	t.Parallel()
 	schema := NestedSchema()
 	got := map[string]int{}
 	for _, e := range schema {
@@ -69,6 +70,7 @@ func TestNestedSchemaCoversEveryDispatchedField(t *testing.T) {
 // every children slice is sorted by name — the property the golden gate depends
 // on (an unstable order would flap CI).
 func TestNestedSchemaDeterministic(t *testing.T) {
+	t.Parallel()
 	a, b := NestedSchema(), NestedSchema()
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("NestedSchema() is not deterministic across calls")
@@ -122,6 +124,7 @@ func cmpStr(a, b string) int {
 }
 
 func TestNestedSchemaSourceItemsArguments(t *testing.T) {
+	t.Parallel()
 	si := topLevel(t, "sourceitems")
 	wantNames := []string{
 		"creditRole", "entityFilter", "entityID", "entityKind", "excludeEditionGroupOf", "fieldFilters", "filters",
@@ -154,6 +157,7 @@ func TestNestedSchemaSourceItemsArguments(t *testing.T) {
 }
 
 func TestNestedSchemaLivePageContracts(t *testing.T) {
+	t.Parallel()
 	lineup := topLevel(t, "livesourcepage")
 	if got, want := argumentNames(lineup.Arguments), []string{"at", "cursor", "ifVersion", "libraryID", "limit"}; !slices.Equal(got, want) {
 		t.Fatalf("liveSourcePage arguments = %v, want %v", got, want)
@@ -174,6 +178,7 @@ func TestNestedSchemaLivePageContracts(t *testing.T) {
 // projection to an argument-free list of ID and title only (CORE-4128): no
 // plugin, provider, locator or setup field may join it.
 func TestNestedSchemaLiveLibrariesIsProviderNeutral(t *testing.T) {
+	t.Parallel()
 	field := topLevel(t, "livelibraries")
 	if len(field.Arguments) != 0 {
 		t.Fatalf("liveLibraries arguments = %v, want none", argumentNames(field.Arguments))
@@ -209,6 +214,7 @@ func TestNestedSchemaLiveLibrariesIsProviderNeutral(t *testing.T) {
 // field must be added
 // the same way, alongside the golden.
 func TestNestedSchemaSourceItemShape(t *testing.T) {
+	t.Parallel()
 	si := topLevel(t, "sourceitems")
 	if si.Kind != "object" {
 		t.Fatalf("sourceItems kind = %q, want object", si.Kind)
@@ -236,6 +242,7 @@ func TestNestedSchemaSourceItemShape(t *testing.T) {
 }
 
 func TestNestedSchemaSourceItemOptionalFields(t *testing.T) {
+	t.Parallel()
 	si := topLevel(t, "sourceitems")
 	want := map[string]bool{
 		"artwork":            true,
@@ -286,6 +293,7 @@ func TestNestedSchemaSourceItemOptionalFields(t *testing.T) {
 // EntityInfo, so entitiesForMedia must expose EntityInfo's fields plus its own
 // attributes and relation fields (CORE-3131) — not a nested "entityInfo" object.
 func TestNestedSchemaFlattensEmbedded(t *testing.T) {
+	t.Parallel()
 	e := topLevel(t, "entitiesformedia")
 	want := []string{"archetype", "attributes", "fields", "id", "kind", "kindDisplayName", "operatorLocked", "relation", "sortOrder", "title", "undeclared"}
 	if got := childNames(e.Children); !slices.Equal(got, want) {
@@ -296,6 +304,7 @@ func TestNestedSchemaFlattensEmbedded(t *testing.T) {
 // TestNestedSchemaScalarClassification pins the JSON-serialization-aware rules:
 // time.Time is scalar, while named map types retain their dynamic value shape.
 func TestNestedSchemaScalarClassification(t *testing.T) {
+	t.Parallel()
 	m := topLevel(t, "navigationmanifest")
 	for _, c := range m.Children {
 		if c.Name == "generatedAt" && c.Kind != "scalar" {
@@ -333,6 +342,7 @@ func nestedArgument(t *testing.T, arguments []NestedArgument, name string) Neste
 }
 
 func TestNestedSchemaHasCorrectedRecursiveMetadata(t *testing.T) {
+	t.Parallel()
 	schema := topLevel(t, "sourceitems")
 	if artworkSlots := nestedChild(t, schema.Children, "artworkSlots"); artworkSlots.Kind != "map" || artworkSlots.Elem == nil || artworkSlots.Elem.Kind != "scalar" {
 		t.Fatalf("artworkSlots = %+v, want map with scalar value", artworkSlots)
@@ -367,6 +377,7 @@ func TestNestedSchemaHasCorrectedRecursiveMetadata(t *testing.T) {
 // CORE-3367: libraryItems publishes its open "field:<name>" sort beside the
 // closed enum, and libraryEntities, which refuses that form, does not.
 func TestLibraryItemsPublishesFieldSort(t *testing.T) {
+	t.Parallel()
 	sort := nestedArgument(t, topLevel(t, "libraryitems").Arguments, "sort")
 	if !slices.Equal(sort.Prefixes, []string{"field:"}) || !slices.Contains(sort.Enum, "title") {
 		t.Fatalf("libraryItems sort = %+v, want title in enum and field: prefix", sort)
@@ -389,6 +400,7 @@ func TestLibraryItemsPublishesFieldSort(t *testing.T) {
 // history guard is wire contract, so reportPlayback and deleteMyEngagement
 // publish their arguments, guard fields included, in the nested schema.
 func TestNestedSchemaPublishesTheHistoryGuardArguments(t *testing.T) {
+	t.Parallel()
 	want := map[string][]string{
 		"reportplayback":     {"eventID", "eventTimeMS", "expectedHistoryToken", "mediaID", "positionSeconds"},
 		"deletemyengagement": {"expectedHistoryToken", "pin", "scope"},
@@ -414,6 +426,7 @@ func TestNestedSchemaPublishesTheHistoryGuardArguments(t *testing.T) {
 // fieldArgumentRegistry entry declares, so a consumer never needs an
 // unrecorded-argument workaround for one (CORE-4478).
 func TestNestedSchemaOfflinePackMutationArguments(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{
 		"createofflinepack", "issueofflinepackdownloadgrant", "retryofflinepack",
 		"revokeofflinepack", "syncofflinepackprogress",
@@ -432,6 +445,7 @@ func TestNestedSchemaOfflinePackMutationArguments(t *testing.T) {
 // covers what PluginInfo.MarshalJSON writes, including the libraryDefaults
 // object it emits only for a restricted default.
 func TestNestedSchemaPluginsListsEveryMarshaledKey(t *testing.T) {
+	t.Parallel()
 	info := PluginInfo{ID: "p", Presentation: &PluginPresentationInfo{}}
 	info.libraryDefaults.Restricted = true
 	raw, err := json.Marshal(info)
@@ -464,6 +478,7 @@ func TestNestedSchemaPluginsListsEveryMarshaledKey(t *testing.T) {
 // shadowing follows encoding/json so SearchResultItem does not emit duplicate
 // mediaClass or year entries from its embedded SourceItem.
 func TestNestedSchemaSearchResultItemsNoDuplicateFields(t *testing.T) {
+	t.Parallel()
 	sr := topLevel(t, "searchresult")
 	items := nestedChild(t, sr.Children, "items")
 	seen := map[string]int{}
@@ -489,6 +504,7 @@ func TestNestedSchemaSearchResultItemsNoDuplicateFields(t *testing.T) {
 // saveDefaultHomeTemplate, and previewHomeShelf publish recursive SmartRuleGroup
 // input metadata in NestedSchema().
 func TestNestedSchemaHomeConfigRecursiveInputMetadata(t *testing.T) {
+	t.Parallel()
 	assertRecursiveRules := func(field string, source NestedArgument) {
 		t.Helper()
 		rules := nestedArgument(t, source.Fields, "rules")
@@ -521,6 +537,7 @@ func TestNestedSchemaHomeConfigRecursiveInputMetadata(t *testing.T) {
 }
 
 func TestFieldArgumentRegistryNodeInvariants(t *testing.T) {
+	t.Parallel()
 	var check func(field string, args []NestedArgument, ancestors []NestedArgument, checkOrder bool)
 	check = func(field string, args []NestedArgument, ancestors []NestedArgument, checkOrder bool) {
 		if checkOrder && !slices.IsSortedFunc(args, func(a, b NestedArgument) int { return strings.Compare(a.Name, b.Name) }) {

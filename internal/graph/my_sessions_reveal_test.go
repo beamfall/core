@@ -9,6 +9,7 @@ import (
 )
 
 func TestMySessionsOmitsRestrictedTokenRowsAfterRelock(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	now := time.Now().UTC()
 	if err := st.RecordStreamToken(t.Context(), "session-revealed", "profile-default", "device-tv", "media", "media-archive", true, now.Add(time.Hour)); err != nil {

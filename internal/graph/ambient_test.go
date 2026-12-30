@@ -20,6 +20,7 @@ import (
 // other rail uses, so an unrevealed ambient session never sees restricted
 // Media, and a revealed one does.
 func TestAmbientQueueAssemblesFromSourceRevealScoped(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	query := []byte(`{"query":"query AmbientQueue($kind: String!) { ambientQueue(kind: $kind) { id kind title } }","variables":{"kind":"recently-added"}}`)
 
@@ -72,6 +73,7 @@ func TestAmbientQueueAssemblesFromSourceRevealScoped(t *testing.T) {
 // reflected in the second assembly. A persisted queue object would replay its
 // stored membership and miss the new item; a live re-evaluation cannot.
 func TestAmbientQueueIsNotPersisted(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -114,6 +116,7 @@ func TestAmbientQueueIsNotPersisted(t *testing.T) {
 // the same report without the flag DOES record (the control half proves the
 // flag is what suppresses the write, not a broken write path).
 func TestAmbientPlaybackIsEngagementSilent(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 

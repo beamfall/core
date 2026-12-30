@@ -117,6 +117,7 @@ func (f *relatedFixture) related(name string, limit int) []string {
 }
 
 func TestRelatedMediaRanksBySharedCredits(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	f.addMedia("self", "all-three", "both-genres", "one-genre", "genre-and-person", "person-only", "two-people", "unrelated")
 	f.credit("genre-a", "genre", 0, "self", "all-three", "both-genres", "one-genre", "genre-and-person")
@@ -138,6 +139,7 @@ func TestRelatedMediaRanksBySharedCredits(t *testing.T) {
 // Review finding P3-6: people come from the deduplicated credits in server
 // order, so a second-billed person in another department still counts.
 func TestRelatedMediaCountsSecondBilledPerson(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	f.addMedia("self", "with-b", "plain")
 	f.credit("genre-a", "genre", 0, "self", "with-b", "plain")
@@ -153,6 +155,7 @@ func TestRelatedMediaCountsSecondBilledPerson(t *testing.T) {
 }
 
 func TestRelatedMediaWithoutCategoryCreditsIsEmpty(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	f.addMedia("self", "shares-person")
 	f.credit("lead", "person", 0, "self", "shares-person")
@@ -164,6 +167,7 @@ func TestRelatedMediaWithoutCategoryCreditsIsEmpty(t *testing.T) {
 // Review finding P2-1: a Media the Profile muted ("Not interested", through
 // an Entity it is credited to) stays out of the discovery row.
 func TestRelatedMediaLeavesOutMutedMedia(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	f.addMedia("self", "kept", "muted")
 	f.credit("genre-a", "genre", 0, "self", "kept", "muted")
@@ -179,6 +183,7 @@ func TestRelatedMediaLeavesOutMutedMedia(t *testing.T) {
 
 // Review finding P2-4: the read is bounded on the server.
 func TestRelatedMediaHonoursLimit(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	names := []string{"self"}
 	for i := range 30 {
@@ -199,6 +204,7 @@ func TestRelatedMediaHonoursLimit(t *testing.T) {
 }
 
 func TestRelatedMediaHiddenOrUnknownMedia(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, true)
 	f.addMedia("private")
 	f.credit("genre-a", "genre", 0, "private")
@@ -212,6 +218,7 @@ func TestRelatedMediaHiddenOrUnknownMedia(t *testing.T) {
 }
 
 func TestEditionRailsExcludeGroup(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	f.addMedia("parent", "edition", "sibling", "other-parent", "other-edition")
 	f.credit("category", "genre", 0, "parent", "edition", "sibling", "other-parent", "other-edition")
@@ -247,6 +254,7 @@ func TestEditionRailsExcludeGroup(t *testing.T) {
 }
 
 func TestRelatedMediaHiddenParentHasStableRepresentative(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	f.addMedia("self", "edition", "sibling")
 	visibleLibrary := f.library
@@ -279,6 +287,7 @@ func TestRelatedMediaHiddenParentHasStableRepresentative(t *testing.T) {
 }
 
 func TestEntityMediaEditionExclusionHiddenOrUnknown(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	f.credit("person", "person", 0)
 	var err error
@@ -304,6 +313,7 @@ func TestEntityMediaEditionExclusionHiddenOrUnknown(t *testing.T) {
 // A container's Source and page list its edition children as MediaForEntity
 // does, for play-next; a person page folds the group to its parent (CORE-2475).
 func TestEntityMediaSourcePreservesEditionChildren(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	f.addMedia("parent", "edition")
 	ctx := context.Background()
@@ -339,6 +349,7 @@ func TestEntityMediaSourcePreservesEditionChildren(t *testing.T) {
 // CORE-2506: a Media that shares only one credit is filler, so a library that
 // shares one broad genre with the item yields no Related titles at all.
 func TestRelatedMediaLeavesOutOneCreditFiller(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	f.addMedia("self", "abigail", "anora", "air")
 	f.credit("drama", "genre", 0, "self", "abigail", "anora", "air")
@@ -351,6 +362,7 @@ func TestRelatedMediaLeavesOutOneCreditFiller(t *testing.T) {
 // CORE-2506: Extras never appear, whether the scan set the Extra bit or only an
 // extra-of relation marks them.
 func TestRelatedMediaLeavesOutExtras(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	f.addMedia("self", "feature", "linked-trailer")
 	f.addFile("flagged-trailer", store.ImportMediaFile{Title: "flagged-trailer", Extra: true, ExtraFromPath: true})
@@ -369,6 +381,7 @@ func TestRelatedMediaLeavesOutExtras(t *testing.T) {
 // different folders) are listed once, as the first-ranked; a copy of the item
 // itself is not listed, and a same-titled Media of another year still is.
 func TestRelatedMediaListsOneMediaPerTitle(t *testing.T) {
+	t.Parallel()
 	f := newRelatedFixture(t, false)
 	f.addFile("self", store.ImportMediaFile{Title: "A Beautiful Mind", Year: 2001})
 	f.addFile("self-copy", store.ImportMediaFile{Title: "a beautiful mind ", Year: 2001})

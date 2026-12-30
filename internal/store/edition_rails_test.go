@@ -250,6 +250,7 @@ func TestEntityMediaEditionVisibility(t *testing.T) {
 }
 
 func TestEntityMediaEditionLibraryVisibility(t *testing.T) {
+	t.Parallel()
 	f := newEditionRailFixture(t, false)
 	ctx := context.Background()
 	parent := f.ids["Z parent"]
@@ -277,6 +278,7 @@ func TestEntityMediaEditionLibraryVisibility(t *testing.T) {
 }
 
 func TestEntityMediaEditionChainsAndCycles(t *testing.T) {
+	t.Parallel()
 	f := newEditionRailFixture(t, false)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}

@@ -7,6 +7,7 @@ import (
 )
 
 func TestLibraryBrowseInitial(t *testing.T) {
+	t.Parallel()
 	for title, want := range map[string]string{
 		"apple":   "A",
 		"Banana":  "B",
@@ -24,6 +25,7 @@ func TestLibraryBrowseInitial(t *testing.T) {
 }
 
 func TestLibraryBrowseLettersKeepFirstOffsetAndCountPerInitial(t *testing.T) {
+	t.Parallel()
 	var candidates []libraryBrowseCandidate
 	for _, title := range []string{"2 later", "alpha", "Apex", "bravo", "zulu", "~after z"} {
 		candidates = append(candidates, libraryBrowseCandidate{item: SourceItem{Title: title}})
@@ -40,6 +42,7 @@ func TestLibraryBrowseLettersKeepFirstOffsetAndCountPerInitial(t *testing.T) {
 // The letters a browse reports point at the first item of each initial in the
 // same filtered, sorted set a client pages through, and count its items.
 func TestLibraryBrowseLettersMatchTheTitleOrder(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	check := func(name string, result LibraryBrowseResult) {
 		t.Helper()
@@ -96,6 +99,7 @@ func TestLibraryBrowseLettersMatchTheTitleOrder(t *testing.T) {
 // item has one and fall back to the title otherwise, so a rail jump lands on
 // the order the grid shows.
 func TestLibraryBrowseSortsAndLettersBySortTitle(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	before := mustLibraryBrowse(t, st, LibraryBrowseQuery{Limit: 200})
 	if len(before.Items) < 3 || len(before.Items) != before.Total {

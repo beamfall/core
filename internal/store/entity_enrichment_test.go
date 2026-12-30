@@ -12,6 +12,7 @@ import (
 // is older than the retry cutoff. Records are per enrichment, trashed entities
 // are skipped and the rows go with their entity.
 func TestEntitiesDueForEnrichment(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	server := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -95,6 +96,7 @@ func TestEntitiesDueForEnrichment(t *testing.T) {
 // unmatched one for the retry cutoff, so a rescan before either is due makes
 // no provider request.
 func TestEntitiesDueForKeyedEnrichment(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	lib, err := st.CreateLibrary(ctx, "Shelf", false, "shelf", "profile-default")

@@ -85,6 +85,7 @@ func fileSum(t *testing.T, path string) [32]byte {
 // writes are refused, and no migration runs against the damaged file, even
 // one that is pending (CORE-0483). Without the option Open still refuses.
 func TestDegradedBootLatchesStartupCorruptionWithoutMigrating(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	st, err := Open(ctx, dataDir, Options{})

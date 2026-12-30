@@ -24,6 +24,7 @@ func (f failingMediaV1Store) Media(context.Context, store.MediaID, store.Library
 // answers 404 only for an unknown or hidden Media and 500 for a store failure,
 // so a failed read never tells the caller the Media is gone.
 func TestV1MediaDetailSeparatesNotFoundFromStoreFailure(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	key := mintKey(t, st, "detail", "profile-managed", store.ScopeReadCatalog)
 	if rec := v1Get(t, srv, "/v1/media/media-missing", key); rec.Code != http.StatusNotFound {
@@ -49,6 +50,7 @@ func (f failingSessionV1Store) Session(context.Context, store.SessionID) (store.
 // session lookup answers 404 only for an unknown session and 500 for a store
 // failure.
 func TestV1PlaybackControlSeparatesUnknownSessionFromStoreFailure(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	key := mintKey(t, st, "control", "profile-managed", store.ScopePlaybackControl)
 	body := `{"sessionID":"session-missing","command":"pause"}`
@@ -76,6 +78,7 @@ func (g *gateRecordingV1Store) Media(ctx context.Context, id store.MediaID, filt
 // flag, resolve Media with the playback gate so a locked ceiling hides an
 // over-ceiling item (CORE-4554).
 func TestV1MediaDetailUsesThePlaybackGate(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	key := mintKey(t, st, "detail", "profile-managed", store.ScopeReadCatalog)
 	rec := &gateRecordingV1Store{Store: st}

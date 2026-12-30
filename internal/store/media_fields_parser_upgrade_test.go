@@ -334,6 +334,7 @@ func assertNonParserValuesKept(t *testing.T, p legacyParserUpgradePlane, fields 
 // holding only an older scan-tier value is probed once on the fast path, so
 // its next parse is authoritative and settles it (CORE-2554).
 func TestMediaFileBackfillReportsLegacyScanValues(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const id MediaID = "media-alpha"

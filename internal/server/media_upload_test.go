@@ -87,6 +87,7 @@ func serveMediaUpload(t *testing.T, srv *Server, req *http.Request, want int, ou
 }
 
 func TestMediaUploadRoutesStageProposeAndCommit(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	root := t.TempDir()
 	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{root}); err != nil {
@@ -181,6 +182,7 @@ func TestMediaUploadRoutesStageProposeAndCommit(t *testing.T) {
 }
 
 func TestMediaUploadRoutesRequireAdminSession(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	create, _ := json.Marshal(map[string]any{"libraryID": "library-local", "fileName": "clip.mkv", "size": 1})
 
@@ -195,6 +197,7 @@ func TestMediaUploadRoutesRequireAdminSession(t *testing.T) {
 }
 
 func TestMediaUploadChunkOutlivesServerReadTimeout(t *testing.T) {
+	// Not parallel: it has a short network deadline.
 	srv, st := newTestServerWithStore(t)
 	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{t.TempDir()}); err != nil {
 		t.Fatal(err)
@@ -237,6 +240,7 @@ func TestMediaUploadChunkOutlivesServerReadTimeout(t *testing.T) {
 }
 
 func TestMediaUploadPlanRoute(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	root := t.TempDir()
 	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{root}); err != nil {
@@ -270,6 +274,7 @@ func TestMediaUploadPlanRoute(t *testing.T) {
 }
 
 func TestFolderArtworkUploadAndServeRoutes(t *testing.T) {
+	t.Parallel()
 	srv, st := newArtworkUploadTestServer(t)
 	root := t.TempDir()
 	sub := filepath.Join(root, "Sci-Fi")

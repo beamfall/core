@@ -12,6 +12,7 @@ import (
 )
 
 func TestConsolePrewarmConfigAdminAuthAndRoundTrip(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	srv.prewarmEnvMode = "metadata"
 

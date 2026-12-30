@@ -59,6 +59,7 @@ func filmSpec(t *testing.T, beamfall *App, profileID store.ProfileID) playerspec
 // keeps its digest, and the refreshed user layer carries the change, so a pack
 // picks it up with no media download.
 func TestProfileOverrideShapesOnlyItsSpecAndProfile(t *testing.T) {
+	t.Parallel()
 	beamfall, mediaID := playerSpecItem(t)
 	ctx := t.Context()
 	podcastBefore := playerSpecFromPlaybackInfo(t, beamfall, mediaID)
@@ -145,6 +146,7 @@ func (f originatorPlayerSpecStore) PlayerSpecOverrides(_ context.Context, id sto
 // player display the user layer is the originator Profile's, and a walk-up
 // play with no originator gets none.
 func TestPlayerDisplayUsesTheOriginatorsOverrides(t *testing.T) {
+	t.Parallel()
 	media := store.Media{ID: "media-film", Class: store.MediaClassVideo}
 	display := auth.Scope{ProfileID: "profile-player", PlayerProfileID: "profile-player", SessionID: "session-display"}
 
@@ -182,6 +184,7 @@ func TestPlayerDisplayUsesTheOriginatorsOverrides(t *testing.T) {
 // the video-stage row a legacy skip interval migrates into shapes a film and
 // leaves the podcast's audio spec alone.
 func TestMigratedSkipIntervalReachesVideoSpecs(t *testing.T) {
+	t.Parallel()
 	beamfall, mediaID := playerSpecItem(t)
 	if err := beamfall.store.SetPlayerSpecOverride(t.Context(), store.PlayerSpecOverride{
 		ProfileID: "profile-default", SpecID: store.PlayerSpecVideoStageSpecID,

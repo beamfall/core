@@ -13,6 +13,7 @@ import (
 // retrying a scan cancelled mid-run starts at the cursor and progress it had
 // reached, not at 0, so the Console does not show it starting over.
 func TestRetryOfCancelledJobResumesFromItsCheckpointAndProgress(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Now().UTC()

@@ -10,6 +10,7 @@ import (
 // store table: QueueUnmatched writes/replaces a row, IsUnmatched reads it,
 // UnmatchedItems lists it under a Library filter, and ClearUnmatched removes it.
 func TestUnmatchedQueueRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -104,6 +105,7 @@ func TestUnmatchedQueueRoundTrip(t *testing.T) {
 }
 
 func TestUnmatchedItemsFiltersBeforePagination(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	queuedAt := time.Unix(1_700_000_000, 0).UTC()

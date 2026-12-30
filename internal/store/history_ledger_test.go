@@ -33,6 +33,7 @@ func historyLedgerRows(t *testing.T, st *Store, owner ProfileOwnerID) int {
 // with no Device: the ledger is keyed by the session, so two such sessions
 // never share entries, and a report with neither key is refused.
 func TestHistoryLedgerKeysDeviceLessReportsBySession(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	owner, token := historyOwner(t, st, "profile-default")
 	if err := historySessionReport(t, st, owner, "", "session-a", "event-1", token); err != nil {
@@ -96,6 +97,7 @@ func TestHistoryLedgerIsBoundedByCountAndAge(t *testing.T) {
 // a legacy report with no event ID writes nothing, and a guarded report must
 // name the Profile's own owner.
 func TestHistoryUnguardedReportCannotBypassATombstone(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	owner, token := historyOwner(t, st, "profile-default")
@@ -120,6 +122,7 @@ func TestHistoryUnguardedReportCannotBypassATombstone(t *testing.T) {
 // catalog row is gone: the owner lookup finds a retired Profile ID, and a
 // legacy report is refused instead of recreating the deleted history.
 func TestHistoryLegacyReportAfterProfileDeletionCompletes(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	p, err := st.CreateProfile(ctx, "Gone", ProfileAdult, LibraryFilter{AllLibraries: true})
@@ -140,6 +143,7 @@ func TestHistoryLegacyReportAfterProfileDeletionCompletes(t *testing.T) {
 // TestHistoryImportedPlaysRefuseATombstonedOwner pins C5 on the import path:
 // an imported play for an owner whose token is tombstoned writes nothing.
 func TestHistoryImportedPlaysRefuseATombstonedOwner(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	owner, _ := historyOwner(t, st, "profile-default")
@@ -185,6 +189,7 @@ func TestHistoryLedgerAnswersTheOldestEntryAsADuplicateAtTheCap(t *testing.T) {
 // ledger horizon: a guarded report must carry eventTimeMS, and a replay whose
 // event time is older than the stored position's never regresses it.
 func TestHistoryGuardedReportIsOrderedByEventTime(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	owner, token := historyOwner(t, st, "profile-default")
 	report := func(eventID string, eventTime int64, position int) error {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestNotificationPreferencesAreTheCallersOwn(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	const matrix = `{ notificationPreferences { kind inbox push } }`

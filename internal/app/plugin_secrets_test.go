@@ -22,6 +22,7 @@ const (
 )
 
 func TestPluginSecretsScopeRefsToThePlugin(t *testing.T) {
+	t.Parallel()
 	files := secretFiles{dir: t.TempDir()}
 	secrets := pluginSecrets{pluginID: "podcasts", source: newFeedDirectoryCredentials(withBundledCredentials(files, ""))}
 	if err := secrets.SetSecret("podcast-index-key", testIndexKey); err != nil {
@@ -51,6 +52,7 @@ type readOnlySecrets struct{}
 func (readOnlySecrets) Secret(string) (string, error) { return "", fs.ErrNotExist }
 
 func TestPluginSecretsRefuseWritesToAReadOnlySource(t *testing.T) {
+	t.Parallel()
 	err := pluginSecrets{pluginID: "podcasts", source: readOnlySecrets{}}.SetSecret("podcast-index-key", testIndexKey)
 	if err == nil || strings.Contains(err.Error(), testIndexKey) {
 		t.Fatalf("err = %v, want a read-only refusal without the value", err)
@@ -71,6 +73,7 @@ func writeRawSecret(t *testing.T, files secretFiles, ref, value string, mode os.
 }
 
 func TestMigratePluginCredentialRefsMovesRawSecretsToPluginScope(t *testing.T) {
+	t.Parallel()
 	files := secretFiles{dir: t.TempDir()}
 	keyScoped := plugin.ScopedCredentialRef("podcasts", "podcast-index-key")
 	secretScoped := plugin.ScopedCredentialRef("podcasts", "podcast-index-secret")
@@ -106,6 +109,7 @@ func TestMigratePluginCredentialRefsMovesRawSecretsToPluginScope(t *testing.T) {
 }
 
 func TestMigratePluginCredentialRefsLeavesAnUnreadableSecret(t *testing.T) {
+	t.Parallel()
 	files := secretFiles{dir: t.TempDir()}
 	writeRawSecret(t, files, "podcast-index-key", testIndexKey, 0o644)
 	var logs bytes.Buffer
@@ -124,6 +128,7 @@ func TestMigratePluginCredentialRefsLeavesAnUnreadableSecret(t *testing.T) {
 // The feed searcher hook gets a writable source scoped to its plugin, so
 // setFeedDirectoryCredential saves where a podcasts setup field reads.
 func TestActiveFeedSearcherSecretsAreWritableAndScoped(t *testing.T) {
+	t.Parallel()
 	bundle := testBundle("podcasts")
 	bundle.Scrapers = []plugin.ScraperSpec{{ID: "directory", DisplayName: plugin.L("Directory"), Kind: "exif"}}
 	registry, err := plugin.NewRegistry([]plugin.Bundle{bundle})

@@ -15,6 +15,7 @@ import (
 // but a watch party plays it for everyone, so host and join must refuse it
 // (CORE-4554). feature:watch-party
 func TestWatchPartyRefusesOverCeilingTitleInLockedMode(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	h.SetConductor(conductor.NewRegistryWithClock(func() time.Time { return time.Unix(1_700_000_000, 0).UTC() }))
@@ -64,6 +65,7 @@ func TestWatchPartyRefusesOverCeilingTitleInLockedMode(t *testing.T) {
 // Lyrics and transcript text, and share links, are content: a locked ceiling
 // refuses them for an over-ceiling item just as it refuses playback (CORE-4554).
 func TestLyricsAndShareLinksRefuseOverCeilingItemInLockedMode(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	fx := seedStationRelatedFixture(t, st)

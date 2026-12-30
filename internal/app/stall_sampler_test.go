@@ -45,6 +45,7 @@ func (fakeStallPlayback) EncodeState(sessionID store.SessionID, _ store.MediaID)
 }
 
 func TestStallSamplerRecordsTick(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	rec := stalldiag.NewRecorder(stallRecorderConfig(config.StallDiagnosisConfig{Enabled: true, Interval: 15 * time.Second, Retention: time.Hour, UploadMbps: 20}))
 	sessions := &fakeStallSessions{active: []store.ActiveSession{
@@ -97,6 +98,7 @@ func TestStallSamplerRecordsTick(t *testing.T) {
 }
 
 func TestStallSamplerMarksFailedServerRead(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	rec := stalldiag.NewRecorder(stalldiag.DefaultConfig())
 	s := &stallSampler{recorder: rec, sessions: &fakeStallSessions{err: errors.New("disk")}, now: func() time.Time { return at }}
@@ -108,6 +110,7 @@ func TestStallSamplerMarksFailedServerRead(t *testing.T) {
 }
 
 func TestStallSamplerOffRecordsNothing(t *testing.T) {
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	rec := stalldiag.NewRecorder(stallRecorderConfig(config.StallDiagnosisConfig{Enabled: false, Interval: 15 * time.Second, Retention: time.Hour}))
 	s := &stallSampler{recorder: rec, sessions: &fakeStallSessions{}, now: time.Now}
 	done := make(chan struct{})

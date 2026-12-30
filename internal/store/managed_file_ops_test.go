@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,7 +40,7 @@ func importManagedFile(t *testing.T, st *store.Store, libraryID store.LibraryID,
 }
 
 // convertLeaseSeq disambiguates job IDs when one test claims several leases.
-var convertLeaseSeq int
+var convertLeaseSeq atomic.Int64
 
 // claimConvertLease enqueues and claims a convert-kind job so a direct store
 // test holds a REAL live lease: ConvertManagedFile is fenced on the job lease
@@ -49,8 +50,7 @@ func claimConvertLease(t *testing.T, st *store.Store) store.ConvertOwnerLease {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now().UTC()
-	convertLeaseSeq++
-	id := store.JobID(fmt.Sprintf("%s-convert-lease-%d", t.Name(), convertLeaseSeq))
+	id := store.JobID(fmt.Sprintf("%s-convert-lease-%d", t.Name(), convertLeaseSeq.Add(1)))
 	if _, err := st.EnqueueJob(ctx, store.Job{ID: id, Kind: "convert-managed-file", Priority: 1 << 20, CreatedAt: now}); err != nil {
 		t.Fatalf("claimConvertLease enqueue: %v", err)
 	}
@@ -65,6 +65,7 @@ func claimConvertLease(t *testing.T, st *store.Store) store.ConvertOwnerLease {
 }
 
 func TestManagedFolderFileOpsCreateMoveDeleteRestore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -128,6 +129,7 @@ func TestManagedFolderFileOpsCreateMoveDeleteRestore(t *testing.T) {
 }
 
 func TestSweepManagedFileTrashPurgesOnlyExpiredEntries(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -188,6 +190,7 @@ func TestSweepManagedFileTrashPurgesOnlyExpiredEntries(t *testing.T) {
 }
 
 func TestSweepManagedFileTrashTrashDisabledRequiresConfirmation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true, TrashDisabled: true})
 	if err != nil {
@@ -205,6 +208,7 @@ func TestSweepManagedFileTrashTrashDisabledRequiresConfirmation(t *testing.T) {
 }
 
 func TestBatchRenameManagedPathsAppliesAndUndoRestores(t *testing.T) {
+	t.Parallel()
 	// Single-item batch renames use this same apply/UndoBatch path. Direct
 	// RenameManagedPath and MoveManagedPath do not create undo batches.
 	ctx := context.Background()
@@ -278,6 +282,7 @@ func assertManagedFileContent(t *testing.T, path, want string) {
 }
 
 func TestBatchRenameManagedPathsCollisionRollsBack(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -323,6 +328,7 @@ func TestBatchRenameManagedPathsCollisionRollsBack(t *testing.T) {
 // filter in managedMediaPaths touches only the rows that match the target path
 // or its sub-tree prefix, not unrelated rows in the same library.
 func TestManagedMediaPathsSQLFilterIsolation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -412,6 +418,7 @@ func TestManagedMediaPathsSQLFilterIsolation(t *testing.T) {
 // catalog-only (no bytes on disk); percent and underscore names pin the LIKE
 // wildcard escaping.
 func TestAuditManagedFolderCaseIsolation(t *testing.T) {
+	t.Parallel()
 	for _, folder := range []string{"Photos", "Pct%Dir", "Under_Dir"} {
 		for _, op := range []string{"rename", "move", "delete"} {
 			t.Run(folder+"/"+op, func(t *testing.T) {
@@ -547,6 +554,7 @@ func TestAuditManagedFolderCaseIsolation(t *testing.T) {
 // old spelling, and a delete, restore or rename of the folder under its new
 // spelling must still reach them instead of stranding them at dead paths.
 func TestManagedFolderOpsFollowExternalCaseRename(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"delete", "rename"} {
 		t.Run(op, func(t *testing.T) {
 			ctx := context.Background()
@@ -622,6 +630,7 @@ func TestManagedFolderOpsFollowExternalCaseRename(t *testing.T) {
 // saved spelling a rename or move moved the file and left its row at the old
 // path, and delete/restore touched no row (CORE-4439).
 func TestManagedOpsFollowSymlinkedRootSpelling(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"rename", "move", "delete"} {
 		t.Run(op, func(t *testing.T) {
 			ctx := context.Background()
@@ -703,6 +712,7 @@ func TestManagedOpsFollowSymlinkedRootSpelling(t *testing.T) {
 }
 
 func TestManagedPathOpsRejectTraversalAndRootEscape(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -732,6 +742,7 @@ func TestManagedPathOpsRejectTraversalAndRootEscape(t *testing.T) {
 // itself fails, the whole trash entry (manifest included) is discarded and the
 // source file is left untouched at its original path.
 func TestDeleteManagedPathRenameFailureLeavesNoTrashResidue(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("running as root: directory permissions do not deny renames")
 	}
@@ -785,6 +796,7 @@ func TestDeleteManagedPathRenameFailureLeavesNoTrashResidue(t *testing.T) {
 // reverse ordering's window — a trashed entry with no manifest — is invisible to
 // both, i.e. an unrecoverable orphan.)
 func TestDeleteManagedPathDanglingManifestIsRecoverable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -854,6 +866,7 @@ func (c *swappingConverter) ConvertFile(_ context.Context, _, dst, _ string) (st
 // refusal is a clean rollback: nothing is admitted into the Library root and the
 // original is still in place, untrashed.
 func TestConvertManagedFileRefusesSwappedStagingArtifact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -901,6 +914,7 @@ func TestConvertManagedFileRefusesSwappedStagingArtifact(t *testing.T) {
 // the retention window closed. Following it turns the most destructive step in
 // the managed-file path into an attacker-triggered early delete of live media.
 func TestSweepManagedFileTrashRefusesSymlinkedManifest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -970,6 +984,7 @@ func TestSweepManagedFileTrashRefusesSymlinkedManifest(t *testing.T) {
 // manifest names the path a restore moves the entry back to, so following a
 // substituted one would let a planted record redirect the restore.
 func TestRestoreManagedPathRefusesSymlinkedManifest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -1068,6 +1083,7 @@ func assertRestoreRefusedKeepsOutside(t *testing.T, st *store.Store, trash store
 // CORE-4770: a planted manifest whose trashPath names a file outside the trash
 // entry must not move that file into the Library.
 func TestRestoreManagedPathRefusesForgedTrashPath(t *testing.T) {
+	t.Parallel()
 	st, trash, original, outside := restoreTrashFixture(t)
 	writeForgedTrashManifest(t, trash, trash.TrashID, outside)
 	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
@@ -1075,6 +1091,7 @@ func TestRestoreManagedPathRefusesForgedTrashPath(t *testing.T) {
 
 // CORE-4770: a manifest is only valid in the entry directory it names.
 func TestRestoreManagedPathRefusesMismatchedTrashID(t *testing.T) {
+	t.Parallel()
 	st, trash, original, outside := restoreTrashFixture(t)
 	writeForgedTrashManifest(t, trash, "someotherentry", trash.TrashPath)
 	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
@@ -1082,6 +1099,7 @@ func TestRestoreManagedPathRefusesMismatchedTrashID(t *testing.T) {
 
 // CORE-4770: an entry replaced by a symlink must not be followed into the Library.
 func TestRestoreManagedPathRefusesSymlinkedEntry(t *testing.T) {
+	t.Parallel()
 	st, trash, original, outside := restoreTrashFixture(t)
 	if err := os.Remove(trash.TrashPath); err != nil {
 		t.Fatal(err)
@@ -1095,6 +1113,7 @@ func TestRestoreManagedPathRefusesSymlinkedEntry(t *testing.T) {
 // CORE-4770: a trashPath that only matches after cleaning (<dir>/link/../entry)
 // resolves through link, so it must be refused rather than moved.
 func TestRestoreManagedPathRefusesUncleanTrashPath(t *testing.T) {
+	t.Parallel()
 	st, trash, original, _ := restoreTrashFixture(t)
 	entryDir := filepath.Dir(trash.TrashPath)
 	outsideDir := t.TempDir()
@@ -1115,6 +1134,7 @@ func TestRestoreManagedPathRefusesUncleanTrashPath(t *testing.T) {
 // CORE-4770: an entry directory replaced by a symlink to an outside directory
 // holding a self-consistent manifest must not be read or restored from.
 func TestRestoreManagedPathRefusesSymlinkedEntryDir(t *testing.T) {
+	t.Parallel()
 	st, trash, original, _ := restoreTrashFixture(t)
 	entryDir := filepath.Dir(trash.TrashPath)
 	outsideDir := t.TempDir()
@@ -1139,6 +1159,7 @@ func TestRestoreManagedPathRefusesSymlinkedEntryDir(t *testing.T) {
 // CORE-4770: "." joins to the trash root itself; restoring it must be refused
 // and must leave every other entry in place.
 func TestRestoreManagedPathRefusesDotTrashID(t *testing.T) {
+	t.Parallel()
 	st, trash, _, _ := restoreTrashFixture(t)
 	trashRoot := filepath.Dir(filepath.Dir(trash.TrashPath))
 	planted := filepath.Join(filepath.Dir(filepath.Dir(trashRoot)), "planted.mkv")
@@ -1161,6 +1182,7 @@ func TestRestoreManagedPathRefusesDotTrashID(t *testing.T) {
 // CORE-4770: delete must refuse a trash directory reached through a symlink,
 // since restore and the sweep would refuse the entry it created there.
 func TestDeleteManagedPathRefusesSymlinkedTrashDir(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	base := t.TempDir()
@@ -1195,6 +1217,7 @@ func TestDeleteManagedPathRefusesSymlinkedTrashDir(t *testing.T) {
 // CORE-4770: an unsafe trash directory in one Library root must not block
 // restoring a real entry from another root.
 func TestRestoreManagedPathSkipsUnsafeTrashInOtherRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	base := t.TempDir()
@@ -1232,6 +1255,7 @@ func TestRestoreManagedPathSkipsUnsafeTrashInOtherRoot(t *testing.T) {
 // entry, so expired trash still goes after its Library folder moves (its
 // manifest names the old path) or when its entry is one restore would refuse.
 func TestSweepManagedFileTrashPurgesUnrestorableExpiredEntries(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	base := t.TempDir()
@@ -1289,6 +1313,7 @@ func TestSweepManagedFileTrashPurgesUnrestorableExpiredEntries(t *testing.T) {
 // open for its identity does not cost restore a file the server can move but
 // not read (CORE-4770).
 func TestRestoreManagedPathRestoresUnreadableFile(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("running as root: file permissions do not deny reads")
 	}
@@ -1321,6 +1346,7 @@ func TestRestoreManagedPathRestoresUnreadableFile(t *testing.T) {
 // CORE-4770: a malformed manifest in one Library root is refused like a forged
 // one, so it does not block restoring the real entry from another root.
 func TestRestoreManagedPathSkipsMalformedManifestInOtherRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	base := t.TempDir()
@@ -1360,6 +1386,7 @@ func TestRestoreManagedPathSkipsMalformedManifestInOtherRoot(t *testing.T) {
 // CORE-4770: files a share client leaves in a trash entry directory do not
 // keep it, manifest-less, where the sweep would never reclaim it.
 func TestRestoreManagedPathRemovesClientLeftovers(t *testing.T) {
+	t.Parallel()
 	st, trash, original, _ := restoreTrashFixture(t)
 	entryDir := filepath.Dir(trash.TrashPath)
 	if err := os.WriteFile(filepath.Join(entryDir, ".DS_Store"), []byte("finder"), 0o600); err != nil {

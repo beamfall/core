@@ -139,6 +139,7 @@ func assertOneBackfillScan(t *testing.T, jobs []store.Job, libraryID store.Libra
 // file stay as they are, a backfill scan is queued so the moved track
 // hydrates, and the Library is done: a second start probes nothing.
 func TestReclassifyAttachedPictureAudio(t *testing.T) {
+	t.Parallel()
 	st, prober := newFakeReclassStore(), newFakeReclassProber()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -169,6 +170,7 @@ func TestReclassifyAttachedPictureAudio(t *testing.T) {
 // a row and then failed stays pending, and the next start, which finds no
 // candidate left, still queues the hydration scan before recording done.
 func TestReclassifyAttachedPictureAudioResumesAfterInterruption(t *testing.T) {
+	t.Parallel()
 	st, prober := newFakeReclassStore(), newFakeReclassProber()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	st.candidates["lib-music"] = []store.ReclassifyCandidate{{MediaID: "m-cover", Path: "/music/cover.mp3"}, {MediaID: "m-cover-2", Path: "/music/cover2.mp3"}}
@@ -222,6 +224,7 @@ func (f *failAfterReclassStore) ReclassifyVideoMediaAsAudio(ctx context.Context,
 // Library, a Library with no root to scan, a cancelled context and an Attached
 // node all leave the repair to a later start.
 func TestReclassifyAttachedPictureAudioLeavesLibrariesUnmarked(t *testing.T) {
+	t.Parallel()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	sealed, prober := newFakeReclassStore(), newFakeReclassProber()

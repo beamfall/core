@@ -41,6 +41,7 @@ func (liveDocumentFetcherStub) FetchDocumentLimited(context.Context, string, map
 }
 
 func TestSecretLiveSourceProviderFactoryKeepsConfigOpaqueAndLibraryBound(t *testing.T) {
+	t.Parallel()
 	const raw = `{"playlist":"https://viewer:secret@example.test/list"}` //nolint:gosec // G101: synthetic credential URL fixture for opaque config test
 	libraryID := store.LibraryID("library-live")
 	ref := liveSourceSecretRef("live-plugin", libraryID)
@@ -71,6 +72,7 @@ func TestSecretLiveSourceProviderFactoryKeepsConfigOpaqueAndLibraryBound(t *test
 }
 
 func TestSecretLiveSourceProviderFactoryRedactsBuilderFailure(t *testing.T) {
+	t.Parallel()
 	const secret = "do-not-leak-this-endpoint"
 	libraryID := store.LibraryID("library-live")
 	factories := secretLiveSourceProviderFactories(map[string]LiveSourceProviderBuilder{
@@ -85,6 +87,7 @@ func TestSecretLiveSourceProviderFactoryRedactsBuilderFailure(t *testing.T) {
 }
 
 func TestMergeLiveSourceProviderFactoriesRejectsAmbiguousOwner(t *testing.T) {
+	t.Parallel()
 	factory := func(store.LibraryID) (plugin.LiveSourceProvider, error) { return sdkFixtureProvider{}, nil }
 	if _, err := mergeLiveSourceProviderFactories(map[string]LiveSourceProviderFactory{"live": factory}, map[string]LiveSourceProviderFactory{"live": factory}); err == nil {
 		t.Fatal("duplicate live provider factory accepted")
@@ -92,6 +95,7 @@ func TestMergeLiveSourceProviderFactoriesRejectsAmbiguousOwner(t *testing.T) {
 }
 
 func TestSecretLiveSourceProviderFactoryBoundsConfigBeforeBuilder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	libraryID := store.LibraryID("library-live")
 	ref := liveSourceSecretRef("live-plugin", libraryID)
@@ -114,6 +118,7 @@ func TestSecretLiveSourceProviderFactoryBoundsConfigBeforeBuilder(t *testing.T) 
 }
 
 func TestSecretLimitedRejectsSymlinkAndOverPermissiveConfig(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	files := secretFiles{dir: dir}
 	target := filepath.Join(dir, "target")

@@ -9,6 +9,7 @@ import (
 )
 
 func TestCheckCertifiedForeignDBSchemaAllowsRecordedVersions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name    string
@@ -29,6 +30,7 @@ func TestCheckCertifiedForeignDBSchemaAllowsRecordedVersions(t *testing.T) {
 }
 
 func TestCheckCertifiedForeignDBSchemaFailsClosedOnUncertifiedVersion(t *testing.T) {
+	t.Parallel()
 	path := foreignimporttest.WriteVersionedSQLiteFixture(t, t.TempDir(), "plex.db", 999)
 	err := CheckCertifiedForeignDBSchema(context.Background(), ForeignDBPlex, path)
 	if err == nil {

@@ -31,6 +31,7 @@ import (
 // no network dial ever leaves the process, and no Premium/Beamfall-Account
 // concept is threaded through any call.
 func TestRetrievalAfterLapseSurvivesNoEntitlementNoAccountNoCloud(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(context.Background(), cfg, nil, nil)

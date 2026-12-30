@@ -6,6 +6,7 @@ import (
 )
 
 func TestRelayCarrierBackoffDelayUsesFullJitter(t *testing.T) {
+	t.Parallel()
 	base := 10 * time.Second
 	samples := []int64{
 		0,
@@ -29,6 +30,7 @@ func TestRelayCarrierBackoffDelayUsesFullJitter(t *testing.T) {
 }
 
 func TestRelayCarrierHealthyRedialAndInvalidHelloDelays(t *testing.T) {
+	t.Parallel()
 	for _, sample := range []int64{0, int64(relayCarrierHealthyRedialMax / 2), int64(relayCarrierHealthyRedialMax)} {
 		d := relayCarrierHealthyRedialDelay(func(int64) int64 { return sample })
 		if d < 0 || d > relayCarrierHealthyRedialMax {

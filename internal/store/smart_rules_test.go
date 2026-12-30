@@ -93,6 +93,7 @@ func smartFixture(t *testing.T) (*Store, map[string]MediaID) {
 }
 
 func TestSmartRulesMatchAllAndAny(t *testing.T) {
+	t.Parallel()
 	st, _ := smartFixture(t)
 	all := mustSmartCollection(t, st, "library-local",
 		`{"kind":"rules","match":"all","rules":[{"field":"entity:genre","op":"is","value":"rock"},{"field":"year","op":"gte","value":1990}]}`, "")
@@ -107,6 +108,7 @@ func TestSmartRulesMatchAllAndAny(t *testing.T) {
 }
 
 func TestSmartRulesTextPluginAndNegatedOperators(t *testing.T) {
+	t.Parallel()
 	st, _ := smartFixture(t)
 	cases := []struct {
 		name  string
@@ -135,6 +137,7 @@ func TestSmartRulesTextPluginAndNegatedOperators(t *testing.T) {
 // TestSmartRulesRefreshOnPlayAndRating proves the list follows the reading
 // Profile's play history and ratings without any refresh step.
 func TestSmartRulesRefreshOnPlayAndRating(t *testing.T) {
+	t.Parallel()
 	st, ids := smartFixture(t)
 	ctx := context.Background()
 	played := mustSmartCollection(t, st, "library-local",
@@ -182,6 +185,7 @@ func TestSmartRulesRefreshOnPlayAndRating(t *testing.T) {
 }
 
 func TestSmartRulesRefreshOnLibraryChange(t *testing.T) {
+	t.Parallel()
 	st, _ := smartFixture(t)
 	id := mustSmartCollection(t, st, "library-local", `{"kind":"rules","rules":[{"field":"entity:genre","op":"is","value":"Ambient"}]}`, "")
 	if got := smartItems(t, st, smartLocal, "profile-default", id, 50, 0); !slices.Equal(got, []string{"Dawn Chorus"}) {
@@ -194,6 +198,7 @@ func TestSmartRulesRefreshOnLibraryChange(t *testing.T) {
 }
 
 func TestSmartRulesSortAndLimitAcrossPages(t *testing.T) {
+	t.Parallel()
 	st, _ := smartFixture(t)
 	id := mustSmartCollection(t, st, "library-local",
 		`{"kind":"rules","rules":[{"field":"year","op":"gt","value":0}],"limit":3}`, `{"by":"duration","dir":"desc"}`)
@@ -225,6 +230,7 @@ func TestSmartRulesSortAndLimitAcrossPages(t *testing.T) {
 // Profile sees after Hide watched drops finished Media, for an ordered and a
 // random sort.
 func TestSmartRulesLimitCountsSurvivors(t *testing.T) {
+	t.Parallel()
 	st, ids := smartFixture(t)
 	ctx := context.Background()
 	if err := st.SetClientPref(ctx, "profile-default", ProfileHideWatchedPrefKey, "on", time.Now()); err != nil {
@@ -250,6 +256,7 @@ func TestSmartRulesLimitCountsSurvivors(t *testing.T) {
 // TestSmartRulesRecentDatesEndNow proves "in the last N days" stops at now:
 // a future date is outside it and inside its complement.
 func TestSmartRulesRecentDatesEndNow(t *testing.T) {
+	t.Parallel()
 	st, ids := smartFixture(t)
 	ctx := context.Background()
 	for title, offset := range map[string]time.Duration{"Blue Line": -48 * time.Hour, "Cold Front": 48 * time.Hour} {
@@ -268,6 +275,7 @@ func TestSmartRulesRecentDatesEndNow(t *testing.T) {
 }
 
 func TestSmartRulesRespectLibraryVisibility(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	id := mustSmartCollection(t, st, "library-archive", `{"kind":"rules","rules":[]}`, "")
 	archive := LibraryFilter{AllowedIDs: []LibraryID{"library-archive"}}
@@ -285,6 +293,7 @@ func TestSmartRulesRespectLibraryVisibility(t *testing.T) {
 }
 
 func TestSmartRulesValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	bad := []struct{ source, sort string }{
@@ -315,6 +324,7 @@ func TestSmartRulesValidation(t *testing.T) {
 
 // Text rules ignore case in every script, not only ASCII.
 func TestSmartRulesFoldNonASCIICase(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	seedSmartTracks(t, st, []smartTrack{
 		{title: "Étoile Filante", duration: 200, year: 1979, genre: "Électro"},
@@ -374,6 +384,7 @@ func TestSmartRulesFoldNonASCIICase(t *testing.T) {
 // TestSmartRulesNoneOfLastPlayedKeepsUnplayed: "none of" is the complement of
 // "any of", so an item nobody played stays in "none of: played recently".
 func TestSmartRulesNoneOfLastPlayedKeepsUnplayed(t *testing.T) {
+	t.Parallel()
 	st, ids := smartFixture(t)
 	ctx := t.Context()
 	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{ProfileID: "profile-default", MediaID: ids["Arrival"], DurationSeconds: 100}, true, ResumePolicy{Class: MediaClassAudio}); err != nil {

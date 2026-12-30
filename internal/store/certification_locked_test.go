@@ -32,6 +32,7 @@ func lockedSet(items []SourceItem) map[MediaID]bool {
 // browse surface, with no leakage. This is the pre-ACCESS-1 behavior and must
 // be byte-identical when FilterVisibility is unset/"hide".
 func TestEnforcedFilterHideModeKeepsContentAbsent(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	libraryID, ids := seedCertifiedLibrary(t, st, "filmtv", false, "low", "mid", "high", "")
@@ -54,6 +55,7 @@ func TestEnforcedFilterHideModeKeepsContentAbsent(t *testing.T) {
 // locked mode keeps above-ceiling/unrated Media visible on browse + search,
 // flagged Locked=true; in-ceiling items stay visible and unflagged.
 func TestEnforcedFilterLockedModeRendersVisibleButFlagged(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	libraryID, ids := seedCertifiedLibrary(t, st, "filmtv", false, "low", "mid", "high", "")
@@ -114,6 +116,7 @@ func TestEnforcedFilterLockedModeRendersVisibleButFlagged(t *testing.T) {
 // the same fail-closed result as hide mode. This is the byte-gate enforcement,
 // independent of any client field.
 func TestEnforcedFilterLockedModePlaybackDeniedServerSide(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	_, ids := seedCertifiedLibrary(t, st, "filmtv", false, "low", "high", "")
@@ -149,6 +152,7 @@ func TestEnforcedFilterLockedModePlaybackDeniedServerSide(t *testing.T) {
 // affordance — regardless of hide vs locked certification mode. Reveal and
 // Locked are orthogonal boundaries.
 func TestEnforcedFilterRevealNeverLocked(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	// Restricted Library bound to filmtv, with an above-ceiling item.
@@ -190,6 +194,7 @@ func TestEnforcedFilterRevealNeverLocked(t *testing.T) {
 // above-ceiling Media visible under a locked-mode ceiling, like browse, and
 // flags them Locked so clients never count them as playable (CORE-2441).
 func TestMediaForEntityFlagsLockedModeMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	libraryID, ids := seedCertifiedLibrary(t, st, "filmtv", false, "low", "high")
@@ -228,6 +233,7 @@ func TestMediaForEntityFlagsLockedModeMedia(t *testing.T) {
 // over a large Entity) under SQLite's parameter limit: IDs past the first
 // batch are still checked and flagged.
 func TestAnnotateLockedBatchesLargeReads(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	_, ids := seedCertifiedLibrary(t, st, "filmtv", false, "low", "high")
@@ -249,6 +255,7 @@ func TestAnnotateLockedBatchesLargeReads(t *testing.T) {
 // keeps above-ceiling Media visible under a locked ceiling, and LockedMediaIDs
 // flags exactly those, skipping granted items and playback-gate filters.
 func TestLockedMediaIDsFlagsLockedModeRelations(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	libraryID, ids := seedCertifiedLibrary(t, st, "filmtv", false, "low", "mid", "high", "")

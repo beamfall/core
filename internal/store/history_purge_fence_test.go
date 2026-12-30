@@ -39,6 +39,7 @@ func fenceRows(t *testing.T, st *Store) int {
 // After the same bytes are imported again it must not be recorded against the
 // new Media (CORE-3628 path 1).
 func TestPurgeFenceRefusesAReportObservedBeforeThePurge(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	owner, before := historyOwner(t, st, "profile-default")
 	if err := historyReport(t, st, "profile-default", owner, "device-phone", "ev-online", before, 100); err != nil {
@@ -98,6 +99,7 @@ func guardedReportFor(st *Store, media MediaID, owner ProfileOwnerID, eventID, t
 // The fence is per Media: a purge costs no other Media's held reports, and it
 // never refuses a report that is observed as it arrives.
 func TestPurgeFenceLeavesOtherMediaAndUnguardedReportsAlone(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	owner, token := historyOwner(t, st, "profile-default")
@@ -122,6 +124,7 @@ func TestPurgeFenceLeavesOtherMediaAndUnguardedReportsAlone(t *testing.T) {
 // An owner whose first token is issued after the purge recorded everything
 // under it after the purge, so the fence does not refuse it.
 func TestPurgeFenceAdmitsATokenIssuedAfterThePurge(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	// profile-default holds a token, so the purge has something to fence.
 	historyOwner(t, st, "profile-default")
@@ -152,6 +155,7 @@ func TestPurgeFenceAdmitsATokenIssuedAfterThePurge(t *testing.T) {
 // issued earlier sort after the fence, and the refusal's replacement token
 // must still clear it.
 func TestPurgeFenceHoldsWhenTheServerClockStepsBack(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	base := time.Now().UTC()
 	st.now = func() time.Time { return base }
@@ -177,6 +181,7 @@ func TestPurgeFenceHoldsWhenTheServerClockStepsBack(t *testing.T) {
 // token admit their first report for the purged Media instead of being
 // refused and replaced (CORE-3628).
 func TestHistoryTokensIssuedBehindAFenceClearIt(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	base := time.Now().UTC()
@@ -228,6 +233,7 @@ func TestHistoryTokensIssuedBehindAFenceClearIt(t *testing.T) {
 // then folded into the all-Media fence, so the table stays bounded and a
 // report a folded fence ignored stays ignored (CORE-3838).
 func TestPurgeFenceRowsAreBounded(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	base := time.Now().UTC()
@@ -290,6 +296,7 @@ func TestPurgeFenceRowsAreBounded(t *testing.T) {
 // or a report observed before the deletion would be admitted (CORE-3628
 // path 2). Tombstones survive, and the restore drill still passes.
 func TestRestoreIssuesFreshHistoryTokens(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st := seedBackupStore(t, dest)
@@ -348,6 +355,7 @@ func TestRestoreIssuesFreshHistoryTokens(t *testing.T) {
 
 // Two restores of one backup must not serve the same token either.
 func TestRestoredHistoryTokensDifferPerRestore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st := seedBackupStore(t, dest)

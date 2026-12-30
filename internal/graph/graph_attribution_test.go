@@ -69,6 +69,7 @@ func readMediaAttribution(t *testing.T, handler *Handler, id string) *MetadataAt
 // read carries the attribution the active bundle declares for the scraper that
 // supplied the item's metadata, as plugin data.
 func TestMediaMetadataAttributionFromActiveScraper(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := attributionHandler(t, st, attributionBundle("credit",
 		attributionScraper("lookup", "Source A (Items)", sourceAttribution),
@@ -94,6 +95,7 @@ func TestMediaMetadataAttributionFromActiveScraper(t *testing.T) {
 }
 
 func TestMediaMetadataAttributionAbsentWhenPluginInactiveOrUndeclared(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := attributionHandler(t, st, attributionBundle("credit",
 		attributionScraper("lookup", "Source A (Items)", sourceAttribution),
@@ -118,6 +120,7 @@ func TestMediaMetadataAttributionAbsentWhenPluginInactiveOrUndeclared(t *testing
 }
 
 func TestMetadataCreditsDedupesIdenticalAttribution(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := attributionHandler(t, st,
 		attributionBundle("credit",
@@ -157,6 +160,7 @@ func TestMetadataCreditsDedupesIdenticalAttribution(t *testing.T) {
 }
 
 func TestPluginScraperInfoCarriesAttribution(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	bundle := attributionBundle("credit",
 		attributionScraper("lookup", "Source A (Items)", sourceAttribution),

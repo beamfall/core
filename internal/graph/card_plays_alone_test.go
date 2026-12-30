@@ -18,6 +18,7 @@ import (
 // search card and their media(id) read; Media in a Library whose plugin does
 // not declare them, and in a plugin-less Library, omit them.
 func TestPlaysAloneFollowsThePluginDeclaration(t *testing.T) {
+	t.Parallel()
 	bundleFor := func(id plugin.ID, engagement plugin.Engagement) plugin.Bundle {
 		return plugin.Bundle{
 			ID:          id,
@@ -126,6 +127,7 @@ func flagsOf(t *testing.T, read string, card cardFlags) flags {
 // TestSemanticSourceItemsCarryPlaysAlone pins CORE-3147 on the one card path
 // that skips card enrichment: an all-items Source read in semantic mode.
 func TestSemanticSourceItemsCarryPlaysAlone(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID: "alonekit", Version: "0.1.0", DisplayName: plugin.L("alonekit"), MediaLabel: plugin.L("Item"),

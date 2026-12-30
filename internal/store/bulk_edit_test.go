@@ -28,6 +28,7 @@ func fieldByName(t *testing.T, st *Store, id MediaID) map[string]MediaField {
 }
 
 func TestBulkEditPreviewIsPureAndScoped(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -76,6 +77,7 @@ func TestBulkEditPreviewIsPureAndScoped(t *testing.T) {
 }
 
 func TestBulkEditApplyAndUndoRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC)
@@ -135,6 +137,7 @@ func TestBulkEditApplyAndUndoRoundTrip(t *testing.T) {
 // gives back the lock state from before it, so a metadata refresh can update a
 // field again, and a field that was already locked stays locked.
 func TestUndoBulkEditRestoresFieldLocks(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -185,6 +188,7 @@ func TestUndoBulkEditRestoresFieldLocks(t *testing.T) {
 }
 
 func TestBulkEditApplyValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -354,6 +358,7 @@ func TestBulkEditRejectsLegacySharedRowOfEncryptedLibrary(t *testing.T) {
 }
 
 func TestUndoBatchUnknownBatch(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	if _, err := st.UndoBatch(context.Background(), "batch-nope", LibraryFilter{Revealed: true, AllLibraries: true}, time.Now().UTC()); err == nil ||
 		!strings.Contains(err.Error(), "batch not found") {

@@ -6,6 +6,7 @@ import (
 )
 
 func TestCopyPeakFactRoundTripAndRejectsInvalid(t *testing.T) {
+	t.Parallel()
 	s := openSeeded(t)
 	ctx := t.Context()
 	if _, ok, err := s.CopyPeakFactFor(ctx, "fp", 1); err != nil || ok {

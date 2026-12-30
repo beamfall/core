@@ -95,6 +95,7 @@ func newOfflinePackHandlerWith(t *testing.T, wrap func(*store.Store) offlinepack
 // revokeOfflinePack mutations and the offlinePacks query end-to-end through the
 // GraphQL surface (ADR-0098 area 6).
 func TestCreateAndRevokeOfflinePackMutation(t *testing.T) {
+	t.Parallel()
 	handler, _ := newOfflinePackHandler(t)
 
 	createBody := `{"query":"mutation { createOfflinePack { id targetKind state itemCount manifestToken } }","variables":{"targetKind":"media","targetRef":"media-alpha"}}`
@@ -150,6 +151,7 @@ func TestCreateAndRevokeOfflinePackMutation(t *testing.T) {
 
 // TestDeleteMyPackTokensMutation clears the caller's pack-token ledger rows.
 func TestDeleteMyPackTokensMutation(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 
 	// Seed a pack token ledger row for the viewer's profile.
@@ -173,6 +175,7 @@ func TestDeleteMyPackTokensMutation(t *testing.T) {
 }
 
 func TestSyncOfflinePackProgressMutation(t *testing.T) {
+	t.Parallel()
 	handler, _ := newOfflinePackHandler(t)
 
 	createBody := `{"query":"mutation { createOfflinePack { id targetKind state itemCount } }","variables":{"targetKind":"media","targetRef":"media-alpha"}}`
@@ -210,6 +213,7 @@ func TestSyncOfflinePackProgressMutation(t *testing.T) {
 // path: the mutation returns a building pack at once, a repeat request returns
 // the same pack ID without a second job, and the worker seals it under that ID.
 func TestCreateOfflinePackWithQualityQueuesBackgroundBuild(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	createBody := `{"query":"mutation { createOfflinePack { id targetKind state } }","variables":{"targetKind":"media","targetRef":"media-alpha","quality":"medium"}}`
 	create := func() (id, state string) {
@@ -262,6 +266,7 @@ func TestCreateOfflinePackWithQualityQueuesBackgroundBuild(t *testing.T) {
 }
 
 func TestCreateOfflinePackBuildsPerSelectedVersion(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	ids := map[string]bool{}
 	for _, version := range []string{"Director's Cut", "Theatrical", "Theatrical"} {
@@ -297,6 +302,7 @@ func TestCreateOfflinePackBuildsPerSelectedVersion(t *testing.T) {
 }
 
 func TestSelectedVersionsKeyIsCanonical(t *testing.T) {
+	t.Parallel()
 	a := selectedVersionsKey(map[store.MediaID]string{"m1": "A", "m2": "B"})
 	b := selectedVersionsKey(map[store.MediaID]string{"m2": "B", "m1": "A"})
 	if a != b || a == selectedVersionsKey(map[store.MediaID]string{"m1": "A,m2=B"}) || selectedVersionsKey(nil) != "" {
@@ -305,6 +311,7 @@ func TestSelectedVersionsKeyIsCanonical(t *testing.T) {
 }
 
 func TestCreateOfflinePackRejectsUnknownQuality(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	body := `{"query":"mutation { createOfflinePack { id } }","variables":{"targetKind":"media","targetRef":"media-alpha","quality":"ultra"}}`
 	_, errs := post(t, handler, body, authorizeViewer)
@@ -350,6 +357,7 @@ func makeOfflinePackFixtureLargeVideo(t *testing.T, st *store.Store) {
 // Original-quality request for a video item over 4 GiB is refused with an
 // INVALID error naming the limit, before any job is queued.
 func TestCreateOfflinePackRefusesOriginalOverTheItemBound(t *testing.T) {
+	t.Parallel()
 	for _, variables := range []string{
 		`{"targetKind":"media","targetRef":"media-alpha","quality":"original"}`,
 		`{"targetKind":"media","targetRef":"media-alpha"}`,
@@ -374,6 +382,7 @@ func TestCreateOfflinePackRefusesOriginalOverTheItemBound(t *testing.T) {
 // TestCreateOfflinePackQueuesTranscodedQualityOverTheItemBound: the limit is
 // on sealed bytes only, so a transcoded quality is still queued.
 func TestCreateOfflinePackQueuesTranscodedQualityOverTheItemBound(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	makeOfflinePackFixtureLargeVideo(t, st)
 	body := `{"query":"mutation { createOfflinePack { id state } }","variables":{"targetKind":"media","targetRef":"media-alpha","quality":"medium"}}`
@@ -399,6 +408,7 @@ func (rejectingOfflinePackAttester) VerifyDeviceKey(context.Context, string, []b
 // one-tap download whose inline build fails names the closed failure code
 // instead of the bare "did not produce a pack", and the job record keeps it.
 func TestCreateOfflinePackSyncBuildFailureNamesItsReason(t *testing.T) {
+	t.Parallel()
 	handler, st, _, svc := newOfflinePackHandlerWith(t, nil)
 	svc.SetDeviceKeyAttestationVerifier(rejectingOfflinePackAttester{})
 	body := `{"query":"mutation { createOfflinePack { id } }","variables":{"targetKind":"media","targetRef":"media-alpha"}}`

@@ -13,6 +13,7 @@ import (
 // cannot read); and a confirmed replace installs exactly the generated window in
 // order.
 func TestQueueReplaceWithStationConfirmationAndHiddenPreservation(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := openSeeded(t)
 	ctx := context.Background()
@@ -68,6 +69,7 @@ func TestQueueReplaceWithStationConfirmationAndHiddenPreservation(t *testing.T) 
 // a stale window can never inject an item the caller cannot itself see, and
 // duplicate ids collapse.
 func TestQueueReplaceWithStationDropsInvisibleAndDedupes(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := openSeeded(t)
 	ctx := context.Background()

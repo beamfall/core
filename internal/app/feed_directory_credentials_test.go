@@ -14,6 +14,7 @@ const testPIPairs = "podcast-index-key=bundled-key,podcast-index-secret=bundled-
 // release-injected pair resolves neither half, so the searcher sends no
 // Podcast Index request (CORE-3005).
 func TestFeedDirectoryCredentialsSourceBuildResolvesNoPair(t *testing.T) {
+	t.Parallel()
 	creds := newFeedDirectoryCredentials(withBundledCredentials(secretFiles{dir: t.TempDir()}, ""))
 	for _, ref := range []string{"podcast-index-key", "podcast-index-secret"} {
 		if got, err := creds.Secret(ref); !errors.Is(err, fs.ErrNotExist) || got != "" {
@@ -27,6 +28,7 @@ func TestFeedDirectoryCredentialsSourceBuildResolvesNoPair(t *testing.T) {
 // BundledCredentials never resolves; only the operator's secure store counts,
 // so an operator key is never signed with a bundled secret.
 func TestFeedDirectoryCredentialsIgnoreBundledPair(t *testing.T) {
+	t.Parallel()
 	files := secretFiles{dir: t.TempDir()}
 	creds := newFeedDirectoryCredentials(withBundledCredentials(files, testPIPairs))
 	assertNoPair(t, creds)
@@ -58,6 +60,7 @@ func TestFeedDirectoryCredentialsIgnoreBundledPair(t *testing.T) {
 // its refs scoped to its plugin (CORE-4277). A pair bundled under the scoped
 // refs never resolves either (CORE-4266); the operator's scoped files do.
 func TestFeedDirectoryCredentialsIgnoreBundledScopedPair(t *testing.T) {
+	t.Parallel()
 	files := secretFiles{dir: t.TempDir()}
 	key := plugin.ScopedCredentialRef("podcasts", "podcast-index-key")
 	secret := plugin.ScopedCredentialRef("podcasts", "podcast-index-secret")

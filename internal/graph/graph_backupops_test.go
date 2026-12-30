@@ -59,6 +59,7 @@ func decodeBackupStatus(t *testing.T, raw json.RawMessage, errs []string) Backup
 // seeded failure fixtures, the update gate defaults to soft, and the drill
 // reports its outcome without echoing the key.
 func TestBackupOpsFieldsBannersGateAndDrill(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	const (
@@ -233,6 +234,7 @@ func TestManualBackupAndVerifyClearUpdateGate(t *testing.T) {
 // BKUP-14 key-to-archive mapping: a set sealed to the current wrap key is
 // current, one sealed to an earlier key is archived, unknown stays blank.
 func TestBackupKeyState(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ set, current, want string }{
 		{"fp-a", "fp-a", "current"},
 		{"fp-z", "fp-a", "archived"},

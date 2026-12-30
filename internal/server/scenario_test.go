@@ -13,6 +13,7 @@ import (
 )
 
 func TestProductScenarioRevealControlsRestrictedNavigationAndPlayback(t *testing.T) {
+	t.Parallel()
 	// scenario:restricted-reveal-playback
 	scenario := productScenario{
 		name: "restricted Library stays unavailable until reveal",

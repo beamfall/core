@@ -27,6 +27,7 @@ func tokenAuthorizer(t *testing.T, st *store.Store, access store.APITokenAccess)
 // readable by every token tier, lists every registered field exactly once, and
 // reports the tiers the dispatcher would actually admit.
 func TestAgentCatalogListsEveryFieldWithTiers(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	allowAgentAccess(t, handler)
@@ -86,6 +87,7 @@ func TestAgentCatalogListsEveryFieldWithTiers(t *testing.T) {
 // TestLogLineHasAttrIgnoresQuotedText: text inside a quoted value is never an
 // attribute, and a quoted attribute value is unquoted before comparing.
 func TestLogLineHasAttrIgnoresQuotedText(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		line, key, value string
 		want             bool
@@ -116,6 +118,7 @@ func TestLogLineHasAttrIgnoresQuotedText(t *testing.T) {
 // TestServerLogsFilters (CORE-2097): contains, level and requestId each narrow
 // the kept lines, and together they must all match.
 func TestServerLogsFilters(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ring := logtail.NewRing(20)
@@ -163,6 +166,7 @@ func TestServerLogsFilters(t *testing.T) {
 // bundle with a goroutine dump, a cli token is refused, and an unknown profile
 // fails naming the allowed set.
 func TestDiagnosticsBundle(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	allowAgentAccess(t, handler)
@@ -203,6 +207,7 @@ func TestDiagnosticsBundle(t *testing.T) {
 // Profile, so createLibrary grants the new Library to the owner's Profile
 // instead of failing with "profile ID is required".
 func TestAgentTokenCreateLibraryGrantsOwner(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	allowAgentAccess(t, handler)

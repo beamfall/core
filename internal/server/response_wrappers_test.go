@@ -59,6 +59,7 @@ func prefixedWriter(w http.ResponseWriter) *baseURLResponseWriter {
 }
 
 func TestBaseURLWriterDelegatesOptionalInterfaces(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	w := prefixedWriter(rec)
 	if w.Unwrap() != rec {
@@ -93,6 +94,7 @@ func TestBaseURLWriterDelegatesOptionalInterfaces(t *testing.T) {
 }
 
 func TestTrackedHijackerCommitsOnlyOnSuccessfulHijack(t *testing.T) {
+	t.Parallel()
 	inner := newHijackPushWriter(t)
 	inner.hijackErr = errors.New("hijack refused")
 	tracked, wrapped := trackResponseWriter(inner)
@@ -121,6 +123,7 @@ func TestTrackedHijackerCommitsOnlyOnSuccessfulHijack(t *testing.T) {
 }
 
 func TestEventOutboxReadErrorUnwrapsCause(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("outbox offline")
 	err := error(&eventOutboxReadError{err: cause})
 	if !errors.Is(err, cause) {
@@ -132,6 +135,7 @@ func TestEventOutboxReadErrorUnwrapsCause(t *testing.T) {
 }
 
 func TestKnownProxiesStringRoundTrips(t *testing.T) {
+	t.Parallel()
 	proxies, err := ParseKnownProxies("10.0.0.0/8, 192.168.1.1/32", true)
 	if err != nil {
 		t.Fatalf("ParseKnownProxies: %v", err)
@@ -147,6 +151,7 @@ func TestKnownProxiesStringRoundTrips(t *testing.T) {
 }
 
 func TestBadTestFaultMessageIsClientSafe(t *testing.T) {
+	t.Parallel()
 	var msg clientMessage
 	if !errors.As(errBadTestFault, &msg) || errBadTestFault.Error() != "method and absolute path are required" {
 		t.Fatalf("errBadTestFault = %q, want the client message", errBadTestFault)
@@ -154,6 +159,7 @@ func TestBadTestFaultMessageIsClientSafe(t *testing.T) {
 }
 
 func TestRequestFromRelayReadsOnlyTheProcessMarker(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest(http.MethodGet, "/api/manifest", nil)
 	req.Header.Set("X-Beamfall-Relayed", "true")
 	if RequestFromRelay(req) {
@@ -166,6 +172,7 @@ func TestRequestFromRelayReadsOnlyTheProcessMarker(t *testing.T) {
 }
 
 func TestPackStreamRoutesDispatchAndDegrade(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	paths := map[string]string{
 		"manifest": "/api/pack/manifest/token-1",
@@ -198,6 +205,7 @@ func TestPackStreamRoutesDispatchAndDegrade(t *testing.T) {
 }
 
 func TestBeamOfferRouteMapsFailures(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	offer := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
 		req := newJSONRequest(http.MethodPost, "/api/beam/offers", bytes.NewReader([]byte(body)))
@@ -256,6 +264,7 @@ func (w *readerFromWriter) ReadFrom(src io.Reader) (int64, error) {
 // reachable (http.ServeContent's sendfile path for direct play) while still
 // tracking the committed status.
 func TestWriterChainForwardsReaderFrom(t *testing.T) {
+	t.Parallel()
 	inner := &readerFromWriter{ResponseRecorder: httptest.NewRecorder()}
 	tracked, w := trackResponseWriter(inner)
 	chain := prefixedWriter(w)

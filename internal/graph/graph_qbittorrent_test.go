@@ -30,6 +30,7 @@ func (f fakeQBittorrentProvider) Status(ctx context.Context) []QBittorrentStatus
 }
 
 func TestQBittorrentIngestAdminGated(t *testing.T) {
+	t.Parallel()
 	// feature:qbittorrent-ingest
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)

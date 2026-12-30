@@ -14,6 +14,7 @@ import (
 )
 
 func TestPathPickerGraphAppStoreSuppressesDownloadRoleAndTerms(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	handler := newTestHandlerWithStore(st)
@@ -46,6 +47,7 @@ func TestPathPickerGraphAppStoreSuppressesDownloadRoleAndTerms(t *testing.T) {
 }
 
 func TestPathPickerGraphUsesSessionDistributionClass(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.EnrollDevice(t.Context(),
 		store.Device{ID: "device-app-manager", Name: "App Manager", Role: store.DeviceRoleManager, DistributionClass: store.DeviceDistributionAppStore, SecretHash: store.HashDeviceSecret("app-secret")},
@@ -99,6 +101,7 @@ func TestPathPickerGraphUsesSessionDistributionClass(t *testing.T) {
 }
 
 func TestAddPathPickerRootGraphAudits(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	handler := newTestHandlerWithStore(st)
@@ -137,6 +140,7 @@ func TestAddPathPickerRootGraphAudits(t *testing.T) {
 }
 
 func TestPathPickerGraphRejectsBlocklistedBrowse(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	handler := newTestHandlerWithStore(st)
@@ -163,6 +167,7 @@ func TestPathPickerGraphRejectsBlocklistedBrowse(t *testing.T) {
 }
 
 func TestPathPickerGraphTypedAndBrowsedRootMatch(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "child"), 0o750); err != nil {
 		t.Fatal(err)

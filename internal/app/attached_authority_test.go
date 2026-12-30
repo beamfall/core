@@ -16,6 +16,7 @@ import (
 // is covered as a unit in internal/streamtoken; here we assert the composition
 // wiring (cfg.Role → store.Options.Role → guardAuthority) holds end-to-end.
 func TestAttachedAppRefusesAuthorityFaces(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	cfg.Role = serverrole.Attached
 	beamfall, err := New(context.Background(), cfg, nil, nil)
@@ -45,6 +46,7 @@ func TestAttachedAppRefusesAuthorityFaces(t *testing.T) {
 // TestMainAppAuthorsFreely confirms the default (no --attached) app still
 // authors catalog rows — the single-server operator story is unchanged.
 func TestMainAppAuthorsFreely(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true // implies an attachable main world
 	beamfall, err := New(context.Background(), cfg, nil, nil)

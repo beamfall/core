@@ -108,6 +108,7 @@ func TestEventStreamDeliversPlayerSessionControlToControllersWithD6Redaction(t *
 }
 
 func TestEventStreamKeepaliveTouchesPlayerDisplayPresenceAndLastSeen(t *testing.T) {
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	ctx := context.Background()
 	srv, st := newTestServerWithStore(t)
 	srv.eventStreams.keepalive = 40 * time.Millisecond
@@ -337,6 +338,7 @@ func serveStreamForWithAuth(
 }
 
 func TestServeStreamForWithAuthWaitsForFlushBeforeCallback(t *testing.T) {
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	t.Run("does not run callback when handler exits before flush", func(t *testing.T) {
 		callbackCalled := false
 		err := runStreamForWithAuth(

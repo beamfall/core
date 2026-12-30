@@ -106,7 +106,7 @@ func (c failingBackupIngestCipher) EncryptMediaObject(libraryID LibraryID, src i
 
 func TestBackupIngestRoutesEncryptedCustodialUpload(t *testing.T) {
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	st, err := Open(ctx, dataDir, Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
 	if err != nil {
 		t.Fatal(err)
@@ -415,6 +415,7 @@ func TestBackupIngestDurabilityPrecedesCatalogCommit(t *testing.T) {
 }
 
 func TestBackupIngestScratchSweepUsesLiteralDataDirectory(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	st := &Store{dataDir: filepath.Join(parent, "data-[x]")}
 	neighbor := &Store{dataDir: filepath.Join(parent, "data-x")}
@@ -441,7 +442,7 @@ func TestBackupIngestScratchSweepUsesLiteralDataDirectory(t *testing.T) {
 
 func TestBackupIngestOwnerSweepsOrphanedPlainScratch(t *testing.T) {
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	cipher := wrappingEncryptedLibraryDBCipher{}
 	st, err := Open(ctx, dataDir, Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
 	if err != nil {

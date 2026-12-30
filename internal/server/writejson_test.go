@@ -11,6 +11,7 @@ import (
 // an encode failure must yield a clean 500 with no half-written
 // JSON body, never a plaintext trailer appended after WriteHeader.
 func TestWriteJSONEncodeFailureProducesCleanError(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	writeJSON(rec, 200, math.Inf(1)) // +Inf is unmarshalable → encode failure
 
@@ -24,6 +25,7 @@ func TestWriteJSONEncodeFailureProducesCleanError(t *testing.T) {
 }
 
 func TestWriteJSONSuccessWritesStatusAndBody(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	writeJSON(rec, 201, map[string]string{"ok": "yes"})
 

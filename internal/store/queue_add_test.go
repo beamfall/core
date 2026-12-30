@@ -98,6 +98,7 @@ func queueAddFixture(ctx context.Context, st *Store, profileID ProfileID, mediaI
 }
 
 func TestQueueAddResponseMatchesQueueReadAfterMute(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const profile = "profile-default"
@@ -139,6 +140,7 @@ func TestQueueAddResponseMatchesQueueReadAfterMute(t *testing.T) {
 }
 
 func TestQueueAddCommitsMutedTargetsWithoutReturningThem(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const profile = "profile-default"
@@ -261,6 +263,7 @@ func TestQueueAddSkipsEncryptedReaderOutsideCurrentProfileGrants(t *testing.T) {
 }
 
 func TestQueueAddRefusesInvalidatedRevealSession(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		invalidate func(context.Context, *Store) error
@@ -300,6 +303,7 @@ func TestQueueAddRefusesInvalidatedRevealSession(t *testing.T) {
 }
 
 func TestQueueAddWithoutSessionCannotUseReveal(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	const profile = "profile-default"
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-archive"}, Revealed: true}
@@ -311,6 +315,7 @@ func TestQueueAddWithoutSessionCannotUseReveal(t *testing.T) {
 }
 
 func TestQueueAddRefusesAfterRelock(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const profile = "profile-default"
@@ -337,6 +342,7 @@ func TestQueueAddRefusesAfterRelock(t *testing.T) {
 }
 
 func TestQueueAddRechecksManagedDeadlineBeforeWrite(t *testing.T) {
+	t.Parallel()
 	for _, extension := range []bool{false, true} {
 		name := "schedule"
 		if extension {
@@ -386,6 +392,7 @@ func TestQueueAddRechecksManagedDeadlineBeforeWrite(t *testing.T) {
 }
 
 func TestQueueAddKeepsSessionReadersUnblocked(t *testing.T) {
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	st := openSeeded(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -432,6 +439,7 @@ func TestQueueAddKeepsSessionReadersUnblocked(t *testing.T) {
 }
 
 func TestQueueAddChecksCurrentCertification(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const profile = "profile-default"

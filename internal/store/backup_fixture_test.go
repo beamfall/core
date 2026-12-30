@@ -1463,6 +1463,7 @@ func fixtureSchemaFingerprint(catalog, events, encrypted int) string {
 }
 
 func TestNarrowAdditiveFixtureMigrationKeepsChecksumDiff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name, seed, migration, want string
@@ -1522,6 +1523,7 @@ func TestNarrowAdditiveFixtureMigrationKeepsChecksumDiff(t *testing.T) {
 }
 
 func TestNarrowAdditiveFixtureMigrationChecksDerivedRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name, backfill, want string

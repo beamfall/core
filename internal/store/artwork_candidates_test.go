@@ -16,6 +16,7 @@ func stagedPublication(stage func() (func() error, error)) func(context.Context,
 }
 
 func TestWithPlaintextMediaArtworkChecksAndHoldsProtectionLock(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	published := false
 	err := st.WithPlaintextMediaArtwork(t.Context(), "media-alpha", "library-local", func() error {
@@ -43,6 +44,7 @@ func TestWithPlaintextMediaArtworkChecksAndHoldsProtectionLock(t *testing.T) {
 }
 
 func TestArtworkCandidatesUpsertIsIdempotentAndAdditive(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -77,6 +79,7 @@ func TestArtworkCandidatesUpsertIsIdempotentAndAdditive(t *testing.T) {
 }
 
 func TestMarkArtworkCandidateAppliedIsExclusivePerMediaSlot(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	a := ArtworkCandidateID("media-alpha", "poster", "https://images.example.test/a.jpg")
@@ -125,6 +128,7 @@ func TestMarkArtworkCandidateAppliedIsExclusivePerMediaSlot(t *testing.T) {
 }
 
 func TestApplyArtworkCandidateRetryConverges(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	sourceURL := "beamfall-upload://sha256/content-digest"
@@ -185,6 +189,7 @@ func TestApplyArtworkCandidateRetryConverges(t *testing.T) {
 }
 
 func TestApplyArtworkCandidateReapplyRecordsEachRealTransition(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const (
@@ -240,6 +245,7 @@ func TestApplyArtworkCandidateReapplyRecordsEachRealTransition(t *testing.T) {
 }
 
 func TestApplyArtworkCandidateImportFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	injected := errors.New("injected import failure")
@@ -292,6 +298,7 @@ func TestApplyArtworkCandidateImportFailureRollsBack(t *testing.T) {
 // CORE-3748 audit outbox: an activity-log failure after the pin commits never
 // undoes the pin, and the outbox row records the audit once it can publish.
 func TestApplyArtworkCandidateAuditFailureKeepsCommittedPinInOutbox(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	priorURL := "https://images.example.test/prior.jpg"
@@ -377,6 +384,7 @@ func TestApplyArtworkCandidateAuditFailureKeepsCommittedPinInOutbox(t *testing.T
 // image after "revert to provider" cleared the lock: the apply is a no-op on
 // files but the slot is a manual pick again.
 func TestApplyArtworkCandidateRelocksAfterRevert(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	apply := ArtworkCandidateApply{
@@ -474,6 +482,7 @@ func TestApplyArtworkCandidateCloseDuringImportRollsBack(t *testing.T) {
 }
 
 func TestArtworkCandidatesAreRevealFiltered(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.UpsertArtworkCandidate(ctx, "media-archive", "poster", "https://images.example.test/hidden.jpg", "demo", "lookup"); err != nil {
@@ -505,6 +514,7 @@ func TestArtworkCandidatesAreRevealFiltered(t *testing.T) {
 }
 
 func TestPurgeTrashedBeforeDeletesArtworkCandidates(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}
@@ -537,6 +547,7 @@ func TestPurgeTrashedBeforeDeletesArtworkCandidates(t *testing.T) {
 // CORE-3748: a pick reserved before unlocked normalization refuses when the
 // slot was decided by someone else before it publishes, and stages nothing.
 func TestApplyArtworkCandidateRefusesSlotChangedDuringNormalization(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(t *testing.T, st *Store){
 		"another pick applied": func(t *testing.T, st *Store) {
 			other := "https://images.example.test/other.jpg"
@@ -608,6 +619,7 @@ func TestApplyArtworkCandidateRefusesSlotChangedDuringNormalization(t *testing.T
 }
 
 func TestWithMediaArtworkSourceAcceptsMediaFileCopy(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(100, 0).UTC()

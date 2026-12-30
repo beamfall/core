@@ -77,6 +77,7 @@ func versionsFromSlots(slots map[string]bool) map[string]string {
 }
 
 func TestSourceItemsBatchUsesArtworkBatchLocator(t *testing.T) {
+	t.Parallel()
 	const (
 		mediaCount  = 40
 		entityCount = 10
@@ -165,6 +166,7 @@ func TestSourceItemsBatchUsesArtworkBatchLocator(t *testing.T) {
 }
 
 func TestArtworkServiceWarmDominantColorAvoidsDiskReads(t *testing.T) {
+	t.Parallel()
 	const cardCount = 50
 
 	st := storetest.Open(t)

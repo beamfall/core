@@ -58,7 +58,7 @@ func spokenBundle() plugin.Bundle {
 func playerSpecItem(t *testing.T, hooks ...Hooks) (*App, store.MediaID) {
 	t.Helper()
 	ctx := t.Context()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(ctx, cfg, nil, []plugin.Bundle{spokenBundle()}, hooks...)
 	if err != nil {
@@ -125,6 +125,7 @@ func playerSpecFromPlaybackInfo(t *testing.T, beamfall *App, mediaID store.Media
 // with a plugin compiled in, its item resolves through POST
 // /api/playback-info to the plugin's own spec with a stable digest.
 func TestPlaybackInfoResolvesThePluginSpec(t *testing.T) {
+	t.Parallel()
 	beamfall, mediaID := playerSpecItem(t)
 	first := playerSpecFromPlaybackInfo(t, beamfall, mediaID)
 	if first.Ref.PluginID != "spoken" || first.Ref.SpecID != "listen" || first.Ref.PluginVersion == "" {
@@ -171,6 +172,7 @@ func TestPlaybackInfoRevokedPluginFallsBackToThePreset(t *testing.T) {
 // second criterion: a pack built with manifestPlayerSpec resolves through the
 // same source, so its manifest names the plugin's spec without a user layer.
 func TestOfflinePackManifestCarriesThePluginSpec(t *testing.T) {
+	t.Parallel()
 	beamfall, mediaID := playerSpecItem(t, Hooks{OfflinePackAttestationVerifier: acceptingAttestation{}})
 	want := playerSpecFromPlaybackInfo(t, beamfall, mediaID)
 
@@ -281,6 +283,7 @@ func (f fakePlayerSpecStore) ActiveGrantOriginatorForSession(context.Context, st
 // the container holding the Media by a "one" relation (credits do not count),
 // and a store failure leaves only the media class.
 func TestPlayerSpecSourceLayers(t *testing.T) {
+	t.Parallel()
 	builtin, err := plugin.NewBuiltinRegistry([]plugin.Bundle{spokenBundle()})
 	if err != nil {
 		t.Fatal(err)

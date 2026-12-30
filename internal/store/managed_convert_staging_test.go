@@ -37,6 +37,7 @@ func (c *recordingConverter) ConvertFile(_ context.Context, src, dst, _ string) 
 // is NOT inside the Library root, closing the write→admission TOCTOU. The
 // admitted file still lands inside the root after admission.
 func TestConvertManagedFileStagesEngineOutputOutsideLibraryRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()

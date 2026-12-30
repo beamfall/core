@@ -31,6 +31,7 @@ const previewFeedMutation = `mutation($feedURL: String!, $libraryID: String, $en
 }`
 
 func TestPreviewFeedGatesAndPassesThrough(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	previewer := &fakeFeedPreviewer{}
 	fx.handler.SetFeedPreviewer(previewer)

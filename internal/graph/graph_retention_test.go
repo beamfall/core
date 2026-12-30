@@ -14,6 +14,7 @@ import (
 // create / list / update / delete of retention rules (Admin-Session-gated) and
 // the manager-tier setRetentionCandidateHold (viewer-writable keep flag).
 func TestRetentionRuleCRUDAndHold(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -107,6 +108,7 @@ func TestRetentionRuleCRUDAndHold(t *testing.T) {
 // TestRetentionRuleAdminGated confirms createRetentionRule is Admin-Session-gated
 // (complements the bulk H7 TestConsoleFieldsRequireAdminSession test).
 func TestRetentionRuleAdminGated(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body, _ := json.Marshal(map[string]any{
 		"query": `mutation { createRetentionRule { id } }`,
@@ -145,6 +147,7 @@ func TestRetentionRuleAdminGated(t *testing.T) {
 // "hold with unknown rule succeeded, want refusal". Both guards were then
 // restored and the test passed.
 func TestRetentionCandidateHoldManagerOnlyAndObjectAuthorized(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -254,6 +257,7 @@ func postRetentionMutationErrors(t *testing.T, h *Handler, query string, vars ma
 // TestRetentionRuleCreateHonoursEnabled: enabled: false creates a rule that does
 // not run, and an omitted enabled keeps creating a running one.
 func TestRetentionRuleCreateHonoursEnabled(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)

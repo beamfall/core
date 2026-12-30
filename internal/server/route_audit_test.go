@@ -60,6 +60,7 @@ var v1AutomationMutationRoutes = []string{
 // routes (GCR-012-C) against v1AutomationMutationRoutes, so a credential or
 // method change that drops a route from the audit fails here.
 func TestV1AutomationMutationsAreAudited(t *testing.T) {
+	t.Parallel()
 	var audited []string
 	for _, contract := range v1RouteContracts {
 		if routeAudited(contract.Method, contract.Pattern) {
@@ -78,6 +79,7 @@ func TestV1AutomationMutationsAreAudited(t *testing.T) {
 // the management registry documents as admin or manager only, and to the
 // mounted route table.
 func TestAuditedRoutesCoverAdminRoutes(t *testing.T) {
+	t.Parallel()
 	for _, contract := range managementRouteContracts {
 		key := contract.Method + " " + contract.Pattern
 		adminOnly := strings.Contains(contract.Note, "(admin)") || strings.Contains(contract.Authorization, "manager")
@@ -108,6 +110,7 @@ func TestAuditedRoutesCoverAdminRoutes(t *testing.T) {
 // write none. The request carries an unusable credential so it passes the
 // access-policy layer and reaches the handler, which refuses it.
 func TestEveryAuditedRouteRecordsAttemptAndOutcome(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	captured := &capturedAuditRecords{}
 	srv.audit = captured
@@ -159,6 +162,7 @@ func TestEveryAuditedRouteRecordsAttemptAndOutcome(t *testing.T) {
 // key without the scope is refused under its own id, and an unknown key is
 // refused unauthenticated.
 func TestRouteAuditNamesTheResolvedActor(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	captured := &capturedAuditRecords{}
 	srv.audit = captured
@@ -209,6 +213,7 @@ func TestRouteAuditNamesTheResolvedActor(t *testing.T) {
 // when the attempt record cannot be written the route answers 503 and its
 // handler never runs.
 func TestRouteAuditFailureRefusesTheOperation(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	srv.audit = failingRouteAuditRecorder{}
 	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{t.TempDir()}); err != nil {

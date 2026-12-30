@@ -3,6 +3,7 @@ package store
 import "testing"
 
 func TestMediaOrientationOverrideAccumulatesAndClears(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	if got, err := st.MediaOrientationOverride(ctx, "media-alpha"); err != nil || got != 0 {

@@ -37,6 +37,7 @@ func waitingNames(view PartyView) []string {
 }
 
 func TestPartySessionRotationAdvanceAndPlayback(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	clock := time.UnixMilli(1_900_000_000_000)
@@ -128,6 +129,7 @@ func TestPartySessionRotationAdvanceAndPlayback(t *testing.T) {
 }
 
 func TestPartySkipAndBringBack(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	clock := time.UnixMilli(1_900_000_000_000)
@@ -226,6 +228,7 @@ func TestPartySkipAndBringBack(t *testing.T) {
 	}
 }
 func TestPartyGuestsJoinRequestAndEnd(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	view := startTestParty(t, st, false)
@@ -340,6 +343,7 @@ func TestPartyGuestsJoinRequestAndEnd(t *testing.T) {
 }
 
 func TestPartyAnchorAdvancesAtTempo(t *testing.T) {
+	t.Parallel()
 	session := PartySession{PlaybackState: "playing", PositionMS: 30_000, AnchorAtMS: 1_000, Tempo: 1.5}
 	if got := session.targetPositionMS(11_000); got != 45_000 {
 		t.Fatalf("target = %d, want 45000 (10s of wall time at 1.5x)", got)
@@ -375,6 +379,7 @@ func TestPartyAnchorAdvancesAtTempo(t *testing.T) {
 }
 
 func TestPartyGuestsFollowHostAccess(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	view := startTestParty(t, st, false)
@@ -404,6 +409,7 @@ func TestPartyGuestsFollowHostAccess(t *testing.T) {
 }
 
 func TestPartyScreenAdvanceAndDrop(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	view := startTestParty(t, st, false)
@@ -451,6 +457,7 @@ func TestPartyScreenAdvanceAndDrop(t *testing.T) {
 }
 
 func TestPartyScreenDisplay(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	view := startTestParty(t, st, false)
@@ -486,6 +493,7 @@ func TestPartyScreenDisplay(t *testing.T) {
 }
 
 func TestPartyRequestedKeyStartsTheTurn(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	view := startTestParty(t, st, true)
@@ -528,6 +536,7 @@ func TestPartyRequestedKeyStartsTheTurn(t *testing.T) {
 // guest search name what the wired plugin subtitle renders, and fall back to
 // the first linked Entity only where it renders nothing.
 func TestPartySubtitlesPreferThePluginTemplate(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	st.SetPartySubtitler(func(_ context.Context, ids []MediaID) map[MediaID]string {

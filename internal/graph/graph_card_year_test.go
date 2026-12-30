@@ -34,6 +34,7 @@ func setMediaYear(t *testing.T, st *store.Store, id store.MediaID, year int) {
 // TestCardsCarryYear covers CORE-2269: a card states its item's year, a card
 // whose item has none omits the key, and the restricted rules are untouched.
 func TestCardsCarryYear(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	// media-alpha (visible library) gets a year; media-archive (restricted
 	// library) has none.
@@ -106,6 +107,7 @@ func TestCardsCarryYear(t *testing.T) {
 // TestSemanticSourceItemsCarryYearAndClass covers the one card path that does
 // not run the per-card media read: sourceItems in semantic mode.
 func TestSemanticSourceItemsCarryYearAndClass(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	vec := []float32{1, 0, 0}
@@ -145,6 +147,7 @@ func TestSemanticSourceItemsCarryYearAndClass(t *testing.T) {
 // TestSourceItemYearLeavesRestrictedAndLockedAlone pins the wire mapping: the
 // year rides beside the privacy flags and changes none of them.
 func TestSourceItemYearLeavesRestrictedAndLockedAlone(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	item := store.SourceItem{ID: "media-alpha", Kind: "media", Restricted: true, Locked: true, Year: 2019}
 

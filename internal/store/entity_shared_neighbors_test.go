@@ -7,6 +7,7 @@ import (
 )
 
 func TestEntitiesSharingNeighbors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	upsert := func(id EntityID, kind, title string) {
@@ -67,6 +68,7 @@ func TestEntitiesSharingNeighbors(t *testing.T) {
 }
 
 func TestFollowedSubscriptionsOldestFirst(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)

@@ -15,6 +15,7 @@ import (
 // purpose: the schema cannot move past its last benchmarked shape without a
 // deliberate marker bump (and the `make bench` re-run that bump documents).
 func TestSchemaFreeze(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		fsys      fs.FS
@@ -48,6 +49,7 @@ func TestSchemaFreeze(t *testing.T) {
 }
 
 func TestFrozenSchemaRejectsDestructiveMigrations(t *testing.T) {
+	t.Parallel()
 	base := fstest.MapFS{
 		"internal/store/migrate/catalog/0001_initial.sql": {
 			Data: []byte("CREATE TABLE item (id TEXT PRIMARY KEY, title TEXT NOT NULL);"),

@@ -2,6 +2,7 @@ package skipdetect
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"testing"
 
@@ -732,4 +733,91 @@ func TestSpectralPredecessorPreservedAcrossSlice(t *testing.T) {
 	if !spectrallyConfirmed(self, origin, reverseMatch{selfStart: 1, selfEnd: 5, originStart: 10}) {
 		t.Fatal("lost predecessor rejected valid held-chord clip")
 	}
+}
+
+func TestLateOpeningNeedsTwoIndependentMatches(t *testing.T) {
+	for _, start := range []int{163, 286} {
+		theme := noise(52, 35)
+		a := spectralSibling{"late-a", 1800, join(noise(53, float64(start)), theme, noise(54, float64(1765-start)))}
+		b := spectralSibling{"late-b", 1800, join(noise(55, 240), theme, noise(56, 1525))}
+		c := spectralSibling{"late-c", 1800, join(noise(57, 210), jitter(58, theme), noise(59, 1555))}
+		other := spectralSibling{"unrelated", 1800, noise(60, 1800)}
+		wantNoSegment(t, detectSpectral(t, 0, a, b, other), "intro")
+		wantSegment(t, detectSpectral(t, 0, a, b, c), "intro", float64(start), float64(start+35))
+	}
+}
+
+func TestLateOpeningRejectsUncertainBoundaries(t *testing.T) {
+	theme := noise(73, 48)
+	a := spectralSibling{"main", 1800, join(noise(71, 286), theme, noise(72, 1466))}
+	b := spectralSibling{"second", 1800, join(noise(74, 220), theme, noise(75, 1532))}
+	c := spectralSibling{"shorter", 1800, join(noise(76, 265), theme[:30*spectralFramesPerWindow], noise(77, 1505))}
+	wantNoSegment(t, detectSpectral(t, 0, a, b, c), "intro")
+	c.frames = join(noise(78, 200), theme, noise(79, 1552))
+	a.frames = join(noise(80, 390), theme, noise(81, 1362))
+	wantNoSegment(t, detectSpectral(t, 0, a, b, c), "intro")
+}
+
+func TestMissingLateOpeningPeerPreservesCredits(t *testing.T) {
+	st := storetest.Open(t)
+	enable(t, st, "library-local")
+	a, pa := seedVideo(t, st, "library-local", "current", 1800)
+	b, pb := seedVideo(t, st, "library-local", "available", 1800)
+	c, pc := seedVideo(t, st, "library-local", "missing", 1800)
+	linkOrderedContainer(t, st, "library-local", "mixed", a.ID, b.ID, c.ID)
+	if err := st.MarkMediaFileMissing(t.Context(), "library-local", pc); err != nil {
+		t.Fatal(err)
+	}
+	tail := noise(90, 60)
+	det := &fakeDetector{framesByPath: map[string][]uint32{
+		pa: join(noise(91, 1740), tail),
+		pb: join(noise(92, 1740), tail),
+	}}
+	if err := NewService(st, det).DetectForMedia(t.Context(), a.ID); err != nil {
+		t.Fatal(err)
+	}
+	markers := markersOf(t, st, a.ID)
+	wantNoSegment(t, markers, "intro")
+	wantSegment(t, markers, "credits", 1740, 1800)
+}
+
+func TestLateOpeningRejectsCutoffInBothPeers(t *testing.T) {
+	theme := noise(101, 48)
+	a := spectralSibling{"main", 1800, join(noise(102, 286), theme, noise(103, 1466))}
+	b := spectralSibling{"second", 1800, join(noise(104, 390), theme, noise(105, 1362))}
+	c := spectralSibling{"third", 1800, join(noise(106, 390), theme, noise(107, 1362))}
+	wantNoSegment(t, detectSpectral(t, 0, a, b, c), "intro")
+}
+
+func TestLateOpeningDecodeErrorKeepsIntroAndSavesCredits(t *testing.T) {
+	st := storetest.Open(t)
+	enable(t, st, "library-local")
+	a, pa := seedVideo(t, st, "library-local", "current", 1800)
+	b, pb := seedVideo(t, st, "library-local", "available", 1800)
+	c, pc := seedVideo(t, st, "library-local", "broken", 1800)
+	linkOrderedContainer(t, st, "library-local", "decode-failure", a.ID, b.ID, c.ID)
+	if written, err := st.ReplaceDetectedSegment(t.Context(), a.ID, "intro", 220, 250, MethodFingerprint, 0.91, store.FlavorNone, fixedClock()()); err != nil || !written {
+		t.Fatalf("seed intro: %v %v", written, err)
+	}
+	tail := noise(110, 60)
+	failed := false
+	det := &fakeDetector{framesByPath: map[string][]uint32{
+		pa: join(noise(111, 1740), tail),
+		pb: join(noise(112, 1740), tail),
+	}, onFingerprint: func(path string) error {
+		if path == pc {
+			failed = true
+			return errors.New("unreadable test input")
+		}
+		return nil
+	}}
+	if err := NewService(st, det).DetectForMedia(t.Context(), a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !failed {
+		t.Fatal("unreadable sibling was not exercised")
+	}
+	markers := markersOf(t, st, a.ID)
+	wantSegment(t, markers, "intro", 220, 250)
+	wantSegment(t, markers, "credits", 1740, 1800)
 }

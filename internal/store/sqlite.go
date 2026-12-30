@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/beamfall/core/internal/serverrole"
@@ -1182,7 +1183,24 @@ func demoArtwork(dataDir string, mediaIDs []MediaID) []seedArtwork {
 	return out
 }
 
+// seedJPEGArtwork caches each converted seed image by embedded path. The input
+// is compiled in, so the result never changes, and converting the whole set
+// costs far more than the rest of a development seed.
+var seedJPEGArtwork sync.Map // embedded path -> []byte, read-only once stored
+
 func seedJPEGArtworkContent(path string) ([]byte, error) {
+	if cached, ok := seedJPEGArtwork.Load(path); ok {
+		return cached.([]byte), nil
+	}
+	content, err := convertSeedArtworkToJPEG(path)
+	if err != nil {
+		return nil, err
+	}
+	seedJPEGArtwork.Store(path, content)
+	return content, nil
+}
+
+func convertSeedArtworkToJPEG(path string) ([]byte, error) {
 	data, err := seedArtworkFiles.ReadFile(path)
 	if err != nil {
 		return nil, err

@@ -73,6 +73,7 @@ func codeBody(code string) string {
 }
 
 func TestDevicePairingRequestApprovedByAdminEnrolls(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := requestDevicePairingOverHTTP(t, srv, "Living Room TV")
 
@@ -130,6 +131,7 @@ func TestDevicePairingRequestApprovedByAdminEnrolls(t *testing.T) {
 }
 
 func TestDevicePairingRequestDenyAndRegenerate(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	denied := requestDevicePairingOverHTTP(t, srv, "Kitchen Tablet")
 	deny := devicePairingCall(t, srv, http.MethodPost, "/api/pairing-requests/deny", codeBody(denied.Code), authorizeManager)
@@ -157,6 +159,7 @@ func TestDevicePairingRequestDenyAndRegenerate(t *testing.T) {
 }
 
 func TestDevicePairingRequestExpiryAndValidation(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	now := time.Unix(0, 0).UTC()
 	srv.pairing = pairing.NewService(st, func() time.Time { return now })
@@ -173,6 +176,7 @@ func TestDevicePairingRequestExpiryAndValidation(t *testing.T) {
 }
 
 func TestDevicePairingRequestPollIsThrottled(t *testing.T) {
+	// Not parallel: the lockout runs on the wall clock.
 	srv := newTestServer(t)
 	var last *httptest.ResponseRecorder
 	for i := range 8 {
@@ -187,6 +191,7 @@ func TestDevicePairingRequestPollIsThrottled(t *testing.T) {
 }
 
 func TestDevicePairingRequestViewerSwitchRefusesWithInvalidCode(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	pending := requestDevicePairingOverHTTP(t, srv, "Den TV")
 	disabled := true
@@ -206,6 +211,7 @@ func TestDevicePairingRequestViewerSwitchRefusesWithInvalidCode(t *testing.T) {
 }
 
 func TestDevicePairingRequestShowsDeviceIdentityToAdmin(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	// lan is derived from the connection; a client-supplied value is ignored.
 	rec := devicePairingCall(t, srv, http.MethodPost, "/api/pairing-requests", `{"deviceName":"Office Mac","platform":"macos","requestedRole":"manager","lan":false}`, nil)
@@ -307,6 +313,7 @@ func wantBrowserEnrollment(t *testing.T, srv *Server, poll *httptest.ResponseRec
 // script that polls without the CSRF header still gets cookies, never the
 // credential in JSON.
 func TestDevicePairingBrowserBindingIsFixedAtRequest(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := browserRequestDevicePairing(t, srv)
 	wantDevicePairingStatus(t, devicePairingCall(t, srv, http.MethodPost, "/api/pairing-requests/approve", codeBody(req.Code), authorizeManager), http.StatusOK, "approve")
@@ -329,6 +336,7 @@ func TestDevicePairingBrowserBindingIsFixedAtRequest(t *testing.T) {
 // Page script can leave the CSRF header off, but not the headers the browser
 // adds itself: either one makes the request a browser's.
 func TestDevicePairingBrowserHeadersBindWithoutCSRF(t *testing.T) {
+	t.Parallel()
 	for name, mark := range map[string]func(*http.Request){
 		"Origin":         func(r *http.Request) { r.Header.Set("Origin", "http://"+r.Host) },
 		"Sec-Fetch-Site": func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-origin") },
@@ -347,6 +355,7 @@ func TestDevicePairingBrowserHeadersBindWithoutCSRF(t *testing.T) {
 // Request, regenerate and poll share one rule for a browser: no credential
 // flow over plain HTTP from off the LAN.
 func TestDevicePairingBrowserCallsRefusePublicPlainHTTP(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	enabled := true
 	if _, err := st.SetConsoleConfig(context.Background(), store.ConsoleConfigPatch{RemoteEnrollmentEnabled: &enabled}, time.Unix(0, 0).UTC()); err != nil {
@@ -392,6 +401,7 @@ func TestDevicePairingBrowserCallsRefusePublicPlainHTTP(t *testing.T) {
 }
 
 func TestDevicePairingRequestCancel(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	const cancelPath = "/api/pairing-requests/cancel"
 	req := requestDevicePairingOverHTTP(t, srv, "Living Room TV")
@@ -435,6 +445,7 @@ func TestDevicePairingRequestCancel(t *testing.T) {
 // The lifetime is also given as a duration on the server's clock, so a device
 // with a wrong clock does not expire the code early or late.
 func TestDevicePairingRequestReportsServerRelativeExpiry(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	now := time.Unix(0, 0).UTC()
 	srv.pairing = pairing.NewService(st, func() time.Time { return now })
@@ -467,6 +478,7 @@ func TestDevicePairingRequestReportsServerRelativeExpiry(t *testing.T) {
 // A device polling a secret the server no longer knows (after a restart, say)
 // must not lock its address out of typing a pairing code.
 func TestDevicePairingStalePollsDoNotThrottleCodeEnrollment(t *testing.T) {
+	// Not parallel: the lockout runs on the wall clock.
 	srv := newTestServer(t)
 	for range 8 {
 		devicePairingCall(t, srv, http.MethodPost, "/api/pairing-requests/poll", secretBody("stale-secret"), nil)
@@ -484,6 +496,7 @@ func (p fixedSPKIPin) ServerSPKIPin(context.Context) (string, error) { return st
 // declared proxy is not a LAN request, however private the address it arrived
 // from: the admin sees lan false and the enrollment carries no server key pin.
 func TestDevicePairingForwardedRequestIsNotLAN(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	srv.pairing.SetSPKIProvider(fixedSPKIPin("sha256-test-pin"))
 	forwarded := func(r *http.Request) {
@@ -558,6 +571,7 @@ func TestDevicePairingForwardedRequestIsNotLAN(t *testing.T) {
 // A cookie-authenticated approval needs the CSRF header: a cross-site form
 // post riding the admin's cookies must not approve a device.
 func TestDevicePairingCookieApproveNeedsTheCSRFHeader(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := requestDevicePairingOverHTTP(t, srv, "Living Room TV")
 	cookiesOnly := func(r *http.Request) {

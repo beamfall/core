@@ -51,6 +51,7 @@ func writeOutOfLibrarySource(t *testing.T, name, payload string) string {
 // EXISTING convert primitive (ConvertManagedFile/ResolveManagedMediaFile)
 // accepts it — the import-then-convert path (apple ADR-0003 §1).
 func TestImportManagedFileImportsThenConverts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	src := writeOutOfLibrarySource(t, "drag-in.mkv", "payload-bytes")
@@ -88,6 +89,7 @@ func TestImportManagedFileImportsThenConverts(t *testing.T) {
 // gate: a token the store never minted is refused with "unknown import token"
 // (ADR-0003 §1 "the server rejects any token it did not vend").
 func TestImportManagedFileRefusesForgedToken(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	_, err := st.ImportManagedFile(ctx, "session-import", "library-local", "forged-token-never-minted", root, "mkv", "h264", store.MediaClassVideo, filter)
@@ -100,6 +102,7 @@ func TestImportManagedFileRefusesForgedToken(t *testing.T) {
 // refused after InvalidateImportTokens (Admin Session end — no cross-session
 // replay).
 func TestImportManagedFileRefusesAfterInvalidate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	src := writeOutOfLibrarySource(t, "drag-in.mkv", "x")
@@ -117,6 +120,7 @@ func TestImportManagedFileRefusesAfterInvalidate(t *testing.T) {
 // TestImportManagedFileRefusesEscapeDestParent proves a `..`-escape destination
 // parent is refused (the dest never escapes the Library root).
 func TestImportManagedFileRefusesEscapeDestParent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	src := writeOutOfLibrarySource(t, "drag-in.mkv", "x")
@@ -134,6 +138,7 @@ func TestImportManagedFileRefusesEscapeDestParent(t *testing.T) {
 // TestImportManagedFileRefusesNonRegularSource proves a non-regular source (a
 // directory) is refused after the fstat regular-file check.
 func TestImportManagedFileRefusesNonRegularSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	dir := t.TempDir()
@@ -157,6 +162,7 @@ func TestImportManagedFileRefusesNonRegularSource(t *testing.T) {
 // enforces it; EvalSymlinks is used only to canonicalize INTERMEDIATE components
 // for containment. (This can be loosened to "follow unless it escapes" later.)
 func TestImportManagedFileRefusesSymlinkFinalComponent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	target := writeOutOfLibrarySource(t, "real.mkv", "payload")
@@ -188,6 +194,7 @@ func TestImportManagedFileRefusesSymlinkFinalComponent(t *testing.T) {
 // the destination library's root is refused (it is already managed; rename/move
 // instead).
 func TestImportManagedFileRefusesSourceInDestLibrary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	insrc := filepath.Join(root, "already.mkv")
@@ -208,6 +215,7 @@ func TestImportManagedFileRefusesSourceInDestLibrary(t *testing.T) {
 // name already exists, the import is refused and the pre-existing target's
 // contents are NOT touched.
 func TestImportManagedFileRefusesDestCollision(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	existing := filepath.Join(root, "drag-in.mkv")
@@ -230,6 +238,7 @@ func TestImportManagedFileRefusesDestCollision(t *testing.T) {
 // TestImportManagedFileCarriesClass proves class is carried through (an audio
 // import is cataloged as audio, not silently defaulted to video).
 func TestImportManagedFileCarriesClass(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	src := writeOutOfLibrarySource(t, "track.flac", "audio-bytes")

@@ -51,6 +51,7 @@ func eventsActionRevealedFilter() store.LibraryFilter {
 // content). This is the same boundary the wire test asserts, isolated to the
 // decision function.
 func TestEventsStreamPermitsGateByReveal(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	ctx := context.Background()
 	now := time.Unix(0, 0).UTC()
@@ -95,6 +96,7 @@ func TestEventsStreamPermitsGateByReveal(t *testing.T) {
 // all is treated exactly like a hidden one — denied (Media resolves to
 // not-found), never surfaced and never distinguished from a restricted id.
 func TestEventsStreamUnknownMediaDeniedNotErrored(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	ctx := context.Background()
 	now := time.Unix(0, 0).UTC()

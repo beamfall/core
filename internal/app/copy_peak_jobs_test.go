@@ -55,6 +55,7 @@ func copyPeakJob(t *testing.T, fp string) store.Job {
 }
 
 func TestCopyPeakScanWritesFactOnlyOnSuccess(t *testing.T) {
+	t.Parallel()
 	st := &fakeCopyPeakStore{files: []store.MediaFile{{MediaID: "m1", Path: "/m/a.mkv", ContentFingerprint: "fp1"}}}
 	probe := &fakeProber{peak: ffmpeg.CopyPeak{Algorithm: ffmpeg.CopyPeakAlgorithmVersion, PeakBitsPerSecond: 8_000_000, AverageBitsPerSecond: 3_000_000, Segments: 5, Duration: 20 * time.Second}}
 	h := copyPeakScanHandler(st, probe, time.Now)
@@ -82,6 +83,7 @@ func TestCopyPeakScanWritesFactOnlyOnSuccess(t *testing.T) {
 }
 
 func TestCopyPeakScanIgnoresReplacedSource(t *testing.T) {
+	t.Parallel()
 	st := &fakeCopyPeakStore{files: []store.MediaFile{{MediaID: "m1", Path: "/m/a.mkv", ContentFingerprint: "fp-new"}}}
 	probe := &fakeProber{}
 	if _, err := copyPeakScanHandler(st, probe, time.Now)(context.Background(), copyPeakJob(t, "fp-old")); err != nil {
@@ -93,6 +95,7 @@ func TestCopyPeakScanIgnoresReplacedSource(t *testing.T) {
 }
 
 func TestCopyPeakScanRejectsBadPayload(t *testing.T) {
+	t.Parallel()
 	h := copyPeakScanHandler(&fakeCopyPeakStore{}, &fakeProber{}, time.Now)
 	if _, err := h(context.Background(), store.Job{Payload: []byte(`{}`)}); err == nil {
 		t.Fatal("empty payload accepted")

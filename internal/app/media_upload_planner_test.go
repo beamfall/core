@@ -42,6 +42,7 @@ func mustAtoi(s string) int {
 }
 
 func TestMediaUploadPlannerProposesParsedAssignments(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -130,6 +131,7 @@ func TestMediaUploadPlannerProposesParsedAssignments(t *testing.T) {
 }
 
 func TestMediaUploadDestinationHelpers(t *testing.T) {
+	t.Parallel()
 	if got := mediaUploadFolderName(" a/b\\c. "); got != "a-b-c" {
 		t.Fatalf("folder name = %q", got)
 	}
@@ -145,6 +147,7 @@ func TestMediaUploadDestinationHelpers(t *testing.T) {
 }
 
 func TestMediaUploadPlannerMatchesSameTitleByYear(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	const libraryID = "library-local"
@@ -190,6 +193,7 @@ func TestMediaUploadPlannerMatchesSameTitleByYear(t *testing.T) {
 // A Library rooted at a filesystem or drive root holds every path under it,
 // and two folders beneath such a root share it as their common folder.
 func TestMediaUploadFilesystemRoot(t *testing.T) {
+	t.Parallel()
 	sep := string(filepath.Separator)
 	root := filepath.VolumeName(t.TempDir()) + sep
 	library := mediaUploadLibrary{root: root, roots: []string{root}}
@@ -203,6 +207,7 @@ func TestMediaUploadFilesystemRoot(t *testing.T) {
 }
 
 func TestSmartUploadDestinationPlannerMoviesTVAndFolders(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	const libraryID = "library-local"

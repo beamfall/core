@@ -11,8 +11,9 @@ import (
 // counts seek each owner's relations and the card details seek each source by
 // id, so neither reads every Media or Entity in the Library per page.
 func TestEntityCardQueriesSeekTheListedEntities(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{})
+	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

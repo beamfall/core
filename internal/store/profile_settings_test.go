@@ -8,6 +8,7 @@ import (
 )
 
 func TestProfilePlaybackPolicyDefaults(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	profile, err := store.Profile(context.Background(), "profile-default")
@@ -35,6 +36,7 @@ func TestProfilePlaybackPolicyDefaults(t *testing.T) {
 }
 
 func TestUpdateProfileSettingsPersistsAllFields(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	limit := 2
 	transcode := false
@@ -88,6 +90,7 @@ func TestUpdateProfileSettingsPersistsAllFields(t *testing.T) {
 }
 
 func TestUpdateProfileSettingsPartialWriteLeavesOthersUnchanged(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	audio := []string{"de"}
 	if _, err := store.UpdateProfileSettings(context.Background(), "profile-default", ProfileSettings{AudioLanguages: &audio}); err != nil {
@@ -112,6 +115,7 @@ func TestUpdateProfileSettingsPartialWriteLeavesOthersUnchanged(t *testing.T) {
 }
 
 func TestUpdateProfileSettingsZeroClearsStreamCap(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	limit := 3
 	if _, err := store.UpdateProfileSettings(context.Background(), "profile-default", ProfileSettings{MaxConcurrentStreams: &limit}); err != nil {
@@ -128,6 +132,7 @@ func TestUpdateProfileSettingsZeroClearsStreamCap(t *testing.T) {
 }
 
 func TestUpdateProfileSettingsValidation(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	negative := -1
 	badMode := SubtitleMode("loud")
@@ -150,6 +155,7 @@ func TestUpdateProfileSettingsValidation(t *testing.T) {
 }
 
 func TestUpdateProfileSettingsUnknownProfile(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	sdh := true
 	if _, err := store.UpdateProfileSettings(context.Background(), "profile-missing", ProfileSettings{PreferSDH: &sdh}); err == nil {
@@ -166,6 +172,7 @@ func disableProfile(t *testing.T, store *Store, id ProfileID) {
 }
 
 func TestEnrollDeviceRefusesDisabledProfile(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	disableProfile(t, store, "profile-default")
 
@@ -180,6 +187,7 @@ func TestEnrollDeviceRefusesDisabledProfile(t *testing.T) {
 }
 
 func TestCreatePairingCodeRefusesDisabledProfile(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	disableProfile(t, store, "profile-default")
 
@@ -195,6 +203,7 @@ func TestCreatePairingCodeRefusesDisabledProfile(t *testing.T) {
 }
 
 func TestRedeemPairingCodeRefusesProfileDisabledAfterMint(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	now := time.Now().UTC()
 	if err := store.CreatePairingCode(context.Background(), PairingCode{
@@ -217,6 +226,7 @@ func TestRedeemPairingCodeRefusesProfileDisabledAfterMint(t *testing.T) {
 }
 
 func TestDisableProfilePreservesEngagementHistory(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	if err := store.UpsertPlaybackProgress(context.Background(), PlaybackProgress{
 		ProfileID:       "profile-default",

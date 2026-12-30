@@ -92,6 +92,7 @@ func serveSubtitleCommand(t *testing.T, srv *Server, path, body string) *httptes
 // to the ServeMux's own 404 ("404 page not found"), so a 200 here is only
 // reachable through a registered route reaching the real handler.
 func TestSubtitleWriteRoutesAreReachableThroughTheMountedServer(t *testing.T) {
+	t.Parallel()
 	srv, st, mediaID := newSubtitleRouteServer(t)
 
 	pin := serveSubtitleCommand(t, srv, "/api/media/subtitle-pin",
@@ -131,6 +132,7 @@ func TestSubtitleWriteRoutesAreReachableThroughTheMountedServer(t *testing.T) {
 // The mounted routes keep their credential gate: an unauthenticated caller is
 // refused at the route, not served.
 func TestSubtitleWriteRoutesRefuseUnauthenticatedCallers(t *testing.T) {
+	t.Parallel()
 	srv, _, mediaID := newSubtitleRouteServer(t)
 	for _, path := range []string{"/api/media/subtitle-pin", "/api/media/subtitle-offset"} {
 		t.Run(path, func(t *testing.T) {

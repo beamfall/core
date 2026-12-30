@@ -10,6 +10,7 @@ import (
 )
 
 func TestSubtitleChoiceRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1000, 0).UTC()
@@ -54,6 +55,7 @@ func TestSubtitleChoiceRoundTrip(t *testing.T) {
 }
 
 func TestSubtitleChoiceIsPerProfile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1000, 0).UTC()
@@ -67,6 +69,7 @@ func TestSubtitleChoiceIsPerProfile(t *testing.T) {
 }
 
 func TestPutSubtitleChoiceRejectsUnknownProfileAndEmptyGroup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1000, 0).UTC()
@@ -82,6 +85,7 @@ func TestPutSubtitleChoiceRejectsUnknownProfileAndEmptyGroup(t *testing.T) {
 // propagates series-wide, and standalone content on the item itself (the
 // original ADR-0177 per-item scope).
 func TestMediaSubtitleGroupSeriesVersusStandalone(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 

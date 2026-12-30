@@ -8,6 +8,7 @@ import (
 )
 
 func TestOriginLibraryIsolation(t *testing.T) {
+	t.Parallel()
 	s := storetest.Open(t)
 	ctx := t.Context()
 	l, err := s.CreateLibrary(ctx, "Satellite fixture", false, "", "profile-default")
@@ -45,6 +46,7 @@ func TestOriginLibraryIsolation(t *testing.T) {
 }
 
 func TestOriginBoundLifecycle(t *testing.T) {
+	t.Parallel()
 	s := storetest.Open(t)
 	ctx := t.Context()
 	l, err := s.CreateLibrary(ctx, "Origin lifecycle", false, "", "profile-default")

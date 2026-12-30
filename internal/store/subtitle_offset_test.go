@@ -12,6 +12,7 @@ import (
 )
 
 func TestSubtitleOffsetRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1000, 0).UTC()
@@ -44,6 +45,7 @@ func TestSubtitleOffsetRoundTrip(t *testing.T) {
 }
 
 func TestSubtitleOffsetIsPerProfileAndPerTrack(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1000, 0).UTC()
@@ -62,6 +64,7 @@ func TestSubtitleOffsetIsPerProfileAndPerTrack(t *testing.T) {
 // survives a rename/remux (bytes unchanged) and stops matching only when a real
 // content/timing edit rewrites the bytes.
 func TestSubtitleOffsetKeySurvivesRenameAndInvalidatesOnEdit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1000, 0).UTC()
@@ -100,6 +103,7 @@ func TestSubtitleOffsetKeySurvivesRenameAndInvalidatesOnEdit(t *testing.T) {
 }
 
 func TestPutSubtitleOffsetValidates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1000, 0).UTC()
@@ -115,6 +119,7 @@ func TestPutSubtitleOffsetValidates(t *testing.T) {
 }
 
 func TestPruneSubtitleOffsetsReapsStaleRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	old := time.Unix(1000, 0).UTC()
@@ -144,6 +149,7 @@ func TestPruneSubtitleOffsetsReapsStaleRows(t *testing.T) {
 // still reachable. The viewer need not replay the track inside the retention
 // window to keep the correction.
 func TestPruneSubtitleOffsetsSparesReachableRowsRegardlessOfAge(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	written := time.Unix(1000, 0).UTC()
@@ -171,6 +177,7 @@ func TestPruneSubtitleOffsetsSparesReachableRowsRegardlessOfAge(t *testing.T) {
 
 // A lookup that MISSES creates nothing.
 func TestSubtitleOffsetLookupMissDoesNotCreateARow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(9000, 0).UTC()
@@ -191,6 +198,7 @@ func TestSubtitleOffsetLookupMissDoesNotCreateARow(t *testing.T) {
 // through an upsert, so the LAST write wins and the row never forks. Sequential
 // first: the later write supersedes the earlier one outright.
 func TestPutSubtitleOffsetLastWriteWins(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	first := time.Unix(1000, 0).UTC()
@@ -221,6 +229,7 @@ func TestPutSubtitleOffsetLastWriteWins(t *testing.T) {
 // the survivor must be one of the values actually written — never an error, a
 // torn value, or a duplicated row.
 func TestPutSubtitleOffsetConcurrentWritersLeaveOneWinner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1000, 0).UTC()
@@ -266,6 +275,7 @@ func TestPutSubtitleOffsetConcurrentWritersLeaveOneWinner(t *testing.T) {
 // in one of the two coherent states — cleared, or carrying the nudge — and must
 // never error.
 func TestPutSubtitleOffsetCentringRacesNudgeCoherently(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	now := time.Unix(1000, 0).UTC()
