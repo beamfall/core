@@ -3,7 +3,6 @@ package ffmpeg
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os/exec"
@@ -122,7 +121,7 @@ func (r *Runner) probeAttachments(ctx context.Context, path string, index int) (
 	}
 	selector := "t"
 	entries := "format=format_name:stream=index,codec_type,extradata_size"
-	args := []string{"-v", "error", "-of", "json"}
+	args := []string{"-v", "error", "-of", probeJSONFormat}
 	if index >= 0 {
 		selector = strconv.Itoa(index)
 		entries += ",extradata"
@@ -141,7 +140,7 @@ func (r *Runner) probeAttachments(ctx context.Context, path string, index int) (
 		} `json:"format"`
 		Streams []attachmentStream `json:"streams"`
 	}
-	if err := json.Unmarshal(out, &doc); err != nil {
+	if err := unmarshalProbe(out, &doc); err != nil {
 		return nil, err
 	}
 	for name := range strings.SplitSeq(doc.Format.Name, ",") {
