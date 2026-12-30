@@ -33,6 +33,7 @@ try:
         FEATURE_ID,
         FULL_TICKET_ID_RE,
         SHORT_TICKET_ID_RE,
+        check_scanner_targets,
         duplicate_matches,
         extract_ticket_id,
         parse_registry_meta,
@@ -46,6 +47,7 @@ except ModuleNotFoundError:  # Tests loaded by module name from the repository r
         FEATURE_ID,
         FULL_TICKET_ID_RE,
         SHORT_TICKET_ID_RE,
+        check_scanner_targets,
         duplicate_matches,
         extract_ticket_id,
         parse_registry_meta,
@@ -57,6 +59,7 @@ except ModuleNotFoundError:  # Tests loaded by module name from the repository r
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "testing" / "features.yaml"
+SCANNER_SOURCE = ROOT / "cmd" / "featurecheck" / "main.go"
 SERVER_TARGET = "server"
 PARKED = {"windows"}
 DEFAULT_ADR = ["0237"]
@@ -304,6 +307,7 @@ def build_plan(
         raise ValueError("--add-to-release requires --release VER")
 
     targets, full_parity, existing_ids = parse_registry_meta(registry_text)
+    check_scanner_targets(targets, SCANNER_SOURCE)  # featurecheck would reject this only after writes
     record_tickets(registry_text, {}, targets)  # refuse unsupported layouts before any ticket or write
     validate_decisions(registry_text, targets, full_parity)  # featurecheck validateDecisions, before side effects
     known = set(targets)

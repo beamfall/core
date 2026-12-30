@@ -451,6 +451,38 @@ class YamlAndCliTest(unittest.TestCase):
                 self.assertFalse(tasks.creates)
                 self.mock_sync.assert_not_called()
 
+    def test_scanner_target_mismatch_refused_before_any_write(self):
+        args = ["--id", "scanner-new", "--area", "api", "--summary", "Scanner.", "--apply"]
+        unknown = REGISTRY.replace("windows]", "windows, bogus] # commented", 1)
+        missing = REGISTRY.replace("androidtv, iphone", "iphone", 1).replace("windows]", "windows] # commented", 1)
+        for name, text, want in (("unknown", unknown, "unknown: bogus"), ("missing", missing, "missing: androidtv")):
+            with self.subTest(case=name):
+                self.reg.write_text(text)
+                self.mock_sync.reset_mock()
+                tasks = FakeTasks()
+                code, _, err = self.run_cli(args, tasks)
+                self.assertEqual(code, 2)
+                self.assertIn("registry targets do not match scanner targets", err)
+                self.assertIn(want, err)
+                self.assertEqual(self.reg.read_text(), text)
+                self.assertFalse(tasks.ensures or tasks.creates or tasks.release_adds)
+                self.mock_sync.assert_not_called()
+        with self.subTest(case="valid commented"):
+            self.reg.write_text(REGISTRY.replace("windows]", "windows] # commented", 1))
+            code, _, err = self.run_cli(args, FakeTasks())
+            self.assertEqual(code, 0, err)
+            self.assertIn("  - id: scanner-new\n", self.reg.read_text())
+
+    def test_scanner_targets_come_from_the_real_scanner_source(self):
+        real = (fi.ROOT / "testing" / "features.yaml").read_text()
+        fi.check_scanner_targets(fi.parse_registry_meta(real)[0], fi.SCANNER_SOURCE)
+        with tempfile.TemporaryDirectory() as directory:
+            garbled = pathlib.Path(directory) / "main.go"
+            garbled.write_text("package main\n")
+            for source in (garbled, garbled.with_name("absent.go")):
+                with self.subTest(source=source.name), self.assertRaisesRegex(ValueError, "scanner targets"):
+                    fi.check_scanner_targets(["server"], source)
+
     def test_comment_cannot_hide_parity_or_duplicate_id(self):
         args = ["--id", "example", "--area", "manage", "--summary", "Demo.", "--apply"]
         for comment in ("", " # policy", " # only parity"):

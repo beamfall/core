@@ -43,6 +43,7 @@ try:
         FEATURE_ID,
         FULL_TICKET_ID_RE,
         SHORT_TICKET_ID_RE,
+        check_scanner_targets,
         duplicate_matches,
         extract_ticket_id,
         parse_registry_meta,
@@ -56,6 +57,7 @@ except ModuleNotFoundError:  # Tests loaded by module name from the repository r
         FEATURE_ID,
         FULL_TICKET_ID_RE,
         SHORT_TICKET_ID_RE,
+        check_scanner_targets,
         duplicate_matches,
         extract_ticket_id,
         parse_registry_meta,
@@ -67,6 +69,7 @@ except ModuleNotFoundError:  # Tests loaded by module name from the repository r
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "testing" / "features.yaml"
+SCANNER_SOURCE = ROOT / "cmd" / "featurecheck" / "main.go"
 PARKED = {"windows"}
 SURFACE_NAMES = {
     "web": "web",
@@ -317,6 +320,7 @@ def main(argv=None):
 
     registry_text = REGISTRY.read_bytes().decode("utf-8")
     targets, full_parity, _ = parse_registry_meta(registry_text)
+    check_scanner_targets(targets, SCANNER_SOURCE)  # featurecheck would reject this only after writes
     record_tickets(registry_text, {}, targets)  # refuse unsupported layouts before any ticket or write
     validate_decisions(registry_text, targets, full_parity)  # before side effects
     if args.gaps_file:

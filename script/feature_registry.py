@@ -81,6 +81,41 @@ def duplicate_matches(result):
     return sorted(full_ids | (bare_ids - full_short_ids))
 
 
+_SCAN_JOBS_RE = re.compile(r"^var scanJobs = \[\]scanJob\{\n(.*?)^\}$", re.S | re.M)
+_SCAN_TARGETS_RE = re.compile(r"\btargets:\s*\[\]string\{([^}]*)\}")
+
+
+def scanner_targets(go_source):
+    """Return the target names featurecheck's scanJobs credit, read from its source."""
+    block = _SCAN_JOBS_RE.search(go_source)
+    found = set()
+    if block:
+        for names in _SCAN_TARGETS_RE.findall(block[1]):
+            found.update(re.findall(r'"([a-z0-9]+)"', names))
+    if not found:
+        raise ValueError("cannot read featurecheck scanner targets")
+    return found
+
+
+def check_scanner_targets(targets, source):
+    """Fail like featurecheck when registry targets differ from its scanner targets.
+
+    featurecheck rejects the mismatch only after a writer may have created
+    tickets or edited the registry, so the writers check it up front.
+    """
+    try:
+        scanner = scanner_targets(pathlib.Path(source).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"cannot read featurecheck scanner targets: {exc.strerror or exc}") from exc
+    registry = set(targets)
+    missing, unknown = sorted(scanner - registry), sorted(registry - scanner)
+    if missing or unknown:
+        raise ValueError(
+            "registry targets do not match scanner targets "
+            f"(missing: {', '.join(missing)}; unknown: {', '.join(unknown)})"
+        )
+
+
 def parse_registry_meta(text):
     """Accept the same one-line, bare-name lists as featurecheck."""
     lists = {}

@@ -22,6 +22,17 @@ GAPS (3 planned, unproven cell(s) with no ticket, by surface/area):
   windows/ux (1): ab-loupe
 """
 
+def scanner_source(targets):
+    jobs = "".join(f'\t{{dir: "d", ext: ".x", targets: []string{{"{t}"}}}},\n' for t in targets)
+    return "package main\n\nvar scanJobs = []scanJob{\n" + jobs + "}\n"
+
+
+# The fixture registry's targets stand in for the scanner set; the check itself stays live.
+_SCANNER_DIR = tempfile.TemporaryDirectory()
+SCANNER_GO = pathlib.Path(_SCANNER_DIR.name) / "main.go"
+SCANNER_GO.write_text(scanner_source(["server", "web", "tvos", "ipad", "windows"]))
+pgt.SCANNER_SOURCE = SCANNER_GO
+
 REGISTRY = """\
 schemaVersion: 1
 targets: [server, web, tvos, ipad, windows]
@@ -272,6 +283,40 @@ class CommentedLayoutTest(unittest.TestCase):
                     pgt.main(["--apply", "--gaps-file", str(gaps)])
                 ensure.assert_not_called()
                 self.assertEqual(path.read_text(), text)
+
+
+class ScannerTargetTest(unittest.TestCase):
+    def run_cli(self, text, *extra):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "features.yaml"
+            path.write_text(text)
+            gaps = path.with_name("gaps")
+            gaps.write_text("GAPS (1 planned):\n  web/ux (1): ab-loupe\n")
+            with mock.patch.object(pgt, "REGISTRY", path), mock.patch.object(
+                pgt, "ensure_ticket", return_value="CORE-1234"
+            ) as ensure:
+                try:
+                    pgt.main(["--gaps-file", str(gaps), *extra])
+                    err = None
+                except ValueError as exc:
+                    err = exc
+                return err, ensure, path.read_text() == text
+
+    def test_mismatch_refused_before_any_ticket_or_write(self):
+        unknown = REGISTRY.replace("windows]", "windows, bogus] # commented", 1)
+        missing = REGISTRY.replace("tvos, ipad", "ipad", 1)
+        for name, text, want in (("unknown", unknown, "unknown: bogus"), ("missing", missing, "missing: tvos")):
+            with self.subTest(case=name):
+                err, ensure, unchanged = self.run_cli(text, "--apply")
+                self.assertIsNotNone(err)
+                self.assertIn("registry targets do not match scanner targets", str(err))
+                self.assertIn(want, str(err))
+                ensure.assert_not_called()
+                self.assertTrue(unchanged)
+
+    def test_commented_matching_targets_still_accepted(self):
+        err, _, _ = self.run_cli(REGISTRY.replace("windows]", "windows] # commented", 1))
+        self.assertIsNone(err)
 
 
 class DecisionValidationTest(unittest.TestCase):
