@@ -443,6 +443,7 @@ func (s *Service) fingerprintSiblings(ctx context.Context, media store.Media, pa
 type fingerprintResult struct {
 	intro, credits, recap          segment
 	hasIntro, hasCredits, hasRecap bool
+	keepIntro                      bool
 }
 
 func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, path string, allowLateIntro bool) (fingerprintResult, error) {
@@ -490,9 +491,12 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 	result.intro, result.hasIntro = bestIntro.segment(0)
 	if allowLateIntro && !result.hasIntro && len(siblings) >= 2 && media.DurationSeconds >= 2*extendedHeadSeconds {
 		result.intro, result.hasIntro, err = s.lateOpening(ctx, spectral, path, siblings, limits.intro)
-		if err != nil {
-			return result, err
+		if ctx.Err() != nil {
+			return result, ctx.Err()
 		}
+		// The extended comparison is optional. Its failure must not
+		// discard a prior opening or invalidate the completed tail search.
+		result.keepIntro = err != nil
 	}
 	result.credits, result.hasCredits = bestCredits.segment(creditsOffset(media.DurationSeconds))
 	prior, err := s.store.PriorOrderedSiblingMedia(ctx, media.ID)
@@ -530,6 +534,13 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 	if err != nil {
 		return result, err
 	}
+	if result.keepIntro {
+		for _, m := range existing {
+			if m.SegmentKind == "intro" && m.EndSeconds != nil && overlaps(recap, segment{start: m.StartSeconds, end: *m.EndSeconds}) {
+				return result, nil
+			}
+		}
+	}
 	if hasNonReverseRecap(existing) {
 		return result, nil
 	}
@@ -546,6 +557,7 @@ func (s *Service) lateOpening(ctx context.Context, spectral spectralFingerprinte
 	if err != nil {
 		return segment{}, false, err
 	}
+	limits.requireEnd = true
 	const maxPeers = 4
 	var candidates []sharedRun
 	var readErr error
@@ -577,7 +589,7 @@ func (s *Service) lateOpening(ctx context.Context, spectral spectralFingerprinte
 		}
 		run := spectralSharedRun(self, peer, limits)
 		end := run.startWindow + run.windows
-		if !run.trusted() || !run.plausible(limits) || end <= fingerprintHeadWindows || end >= len(self)/spectralFramesPerWindow {
+		if !run.trusted() || !run.plausible(limits) || end <= fingerprintHeadWindows {
 			continue
 		}
 		for _, prior := range candidates {
@@ -666,7 +678,11 @@ func bestSiblingRuns[T any](ctx context.Context, st *store.Store, media store.Me
 // pre-COREREV-12 MethodFingerprint credits computed from file heads. Manual
 // rows and suppression locks are preserved by the store reconciliation seams.
 func (s *Service) reconcileFingerprints(ctx context.Context, id store.MediaID, result fingerprintResult) error {
-	if err := s.store.ReplaceDetectedMarkers(ctx, id, MethodFingerprint, nil, serverFilter, s.now()); err != nil {
+	if result.keepIntro {
+		if err := s.store.DropDetectedSegment(ctx, id, "credits", MethodFingerprint); err != nil {
+			return err
+		}
+	} else if err := s.store.ReplaceDetectedMarkers(ctx, id, MethodFingerprint, nil, serverFilter, s.now()); err != nil {
 		return err
 	}
 	if err := s.store.ReplaceDetectedMarkers(ctx, id, MethodReverseFingerprint, nil, serverFilter, s.now()); err != nil {
@@ -1119,6 +1135,8 @@ type runLimits struct {
 	// window 0 or EOF, so without this one shared segment could be claimed by
 	// both searches, or an intro and credits from different siblings overlap.
 	closing bool
+	// A late opening must end before the aligned capture ends on either side.
+	requireEnd bool
 }
 
 // plausible reports whether run can be a real intro or credits segment. A run
@@ -1286,7 +1304,7 @@ func spectralSharedRun(self, sibling []uint32, limits runLimits) sharedRun {
 				}
 				continue
 			}
-			if run := w - runStart; run >= minSharedWindows && fresh >= minSharedWindows {
+			if run := w - runStart; run >= minSharedWindows && fresh >= minSharedWindows && (!limits.requireEnd || w < last) {
 				runs = append(runs, sharedRun{
 					startWindow: runStart,
 					windows:     run,

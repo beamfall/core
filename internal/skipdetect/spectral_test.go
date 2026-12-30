@@ -2,6 +2,7 @@ package skipdetect
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"testing"
 
@@ -777,5 +778,46 @@ func TestMissingLateOpeningPeerPreservesCredits(t *testing.T) {
 	}
 	markers := markersOf(t, st, a.ID)
 	wantNoSegment(t, markers, "intro")
+	wantSegment(t, markers, "credits", 1740, 1800)
+}
+
+func TestLateOpeningRejectsCutoffInBothPeers(t *testing.T) {
+	theme := noise(101, 48)
+	a := spectralSibling{"main", 1800, join(noise(102, 286), theme, noise(103, 1466))}
+	b := spectralSibling{"second", 1800, join(noise(104, 390), theme, noise(105, 1362))}
+	c := spectralSibling{"third", 1800, join(noise(106, 390), theme, noise(107, 1362))}
+	wantNoSegment(t, detectSpectral(t, 0, a, b, c), "intro")
+}
+
+func TestLateOpeningDecodeErrorKeepsIntroAndSavesCredits(t *testing.T) {
+	st := storetest.Open(t)
+	enable(t, st, "library-local")
+	a, pa := seedVideo(t, st, "library-local", "current", 1800)
+	b, pb := seedVideo(t, st, "library-local", "available", 1800)
+	c, pc := seedVideo(t, st, "library-local", "broken", 1800)
+	linkOrderedContainer(t, st, "library-local", "decode-failure", a.ID, b.ID, c.ID)
+	if written, err := st.ReplaceDetectedSegment(t.Context(), a.ID, "intro", 220, 250, MethodFingerprint, 0.91, store.FlavorNone, fixedClock()()); err != nil || !written {
+		t.Fatalf("seed intro: %v %v", written, err)
+	}
+	tail := noise(110, 60)
+	failed := false
+	det := &fakeDetector{framesByPath: map[string][]uint32{
+		pa: join(noise(111, 1740), tail),
+		pb: join(noise(112, 1740), tail),
+	}, onFingerprint: func(path string) error {
+		if path == pc {
+			failed = true
+			return errors.New("unreadable test input")
+		}
+		return nil
+	}}
+	if err := NewService(st, det).DetectForMedia(t.Context(), a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !failed {
+		t.Fatal("unreadable sibling was not exercised")
+	}
+	markers := markersOf(t, st, a.ID)
+	wantSegment(t, markers, "intro", 220, 250)
 	wantSegment(t, markers, "credits", 1740, 1800)
 }
