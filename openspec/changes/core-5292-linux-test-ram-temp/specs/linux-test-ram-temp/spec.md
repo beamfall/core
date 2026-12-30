@@ -21,13 +21,18 @@ folder SHALL stay on disk. Other operating systems SHALL be unaffected.
 ### Requirement: Tests fall back to the disk
 
 The command SHALL run with its temp folder unchanged, and a note on stderr SHALL give the reason,
-when a mount tool is missing, the private mount is refused, or available memory is below the
+when it runs as root, a mount tool is missing, the private mount is refused, or available memory is below the
 minimum. Its exit status SHALL be the command's own.
 
 #### Scenario: Low memory
 
 - **WHEN** a command starts while available memory is below `RAM_TMP_MIN_FREE_MIB`
 - **THEN** it runs on disk
+
+#### Scenario: Root
+
+- **WHEN** root starts the command
+- **THEN** it runs on disk, because the namespace does not map the other users root's tests switch to
 
 #### Scenario: Private mounts not allowed
 

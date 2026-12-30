@@ -51,6 +51,18 @@ if [ "$(uname -s)" != Linux ]; then
   echo "ram-tmp_test: PASS (the mount itself needs Linux)"
   exit 0
 fi
+if [ "$(id -u)" = 0 ]; then
+  fallback "running as root"
+  echo "ram-tmp_test: PASS (root's tests stay on disk)"
+  exit 0
+fi
+printf '#!/bin/sh\necho 0\n' > "$TMP/bin/id"
+rm "$TMP/bin/uname"
+chmod +x "$TMP/bin/id"
+fallback "running as root" PATH="$TMP/bin:$PATH"
+status=0
+RAM_TMP_SIZE_MIB=0 "$wrapper" "$bin" 2> /dev/null || status=$?
+equal "unlimited size refused" 2 "$status"
 # A PATH without the mount tools.
 for tool in bash env awk id mkdir touch cat dirname basename uname; do
   ln -s "$(command -v "$tool")" "$TMP/linux/$tool"
@@ -83,15 +95,34 @@ exec "$(command -v mount)" "\$@"
 MOUNT
 chmod +x "$TMP/once/mount"
 fallback "the private tmpfs mount failed" PATH="$TMP/once:$PATH"
-equal "RAM folder" "$dir $TMP tmpfs" "$("$wrapper" "$bin" 'echo "$TMPDIR $GOTMPDIR $(stat -f -c %T "$TMPDIR")"')"
+equal "RAM folder" "$dir tmpfs" "$("$wrapper" "$bin" 'echo "$TMPDIR $(stat -f -c %T "$TMPDIR")"')"
 equal "nothing left outside" "" "$("$wrapper" "$bin" 'touch "$TMPDIR/left"'; ls -A "$dir")"
-# Go's build folder stays on disk, and an unchanged package still comes from Go's test cache.
+# t.TempDir is in the RAM folder (it follows GOTMPDIR before TMPDIR), Go's build folder is on disk,
+# the user's go settings still apply, and an unchanged package still comes from Go's test cache.
 mkdir "$TMP/module"
 printf 'module example.com/cached\n' > "$TMP/module/go.mod"
-printf 'package cached\n\nimport "testing"\n\nfunc TestTemp(t *testing.T) { t.TempDir() }\n' > "$TMP/module/cached_test.go"
-cached_run() { (cd "$TMP/module" && GOWORK=off GOFLAGS='' "$wrapper" go test . 2>&1); }
-cached_run > /dev/null || fail "go test in the RAM folder: $(cached_run)"
-case "$(cached_run)" in *"(cached)"*) ;; *) fail "a repeated go test was not cached: $(cached_run)" ;; esac
+cat > "$TMP/module/cached_test.go" <<'GO'
+package cached
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestTempDirInRAM(t *testing.T) {
+	if ram := os.Getenv("BEAMFALL_RAM_TMP_DIR"); ram == "" || !strings.HasPrefix(t.TempDir(), ram+"/") {
+		t.Fatalf("t.TempDir is %s, want it in %q", t.TempDir(), ram)
+	}
+}
+GO
+printf 'GOPRIVATE=example.com/private' > "$TMP/goenv"
+in_module() { (cd "$TMP/module" && GOENV="$TMP/goenv" GOWORK=off GOFLAGS='' "$wrapper" "$@" 2>&1); }
+equal "go settings" "$TMP example.com/private" "$(in_module go env GOTMPDIR GOPRIVATE | paste -sd ' ' -)"
+equal "caller's build folder" "$TMP/module" "$(GOTMPDIR="$TMP/module" in_module go env GOTMPDIR)"
+out="$(in_module go test .)" || fail "go test in the RAM folder: $out"
+out="$(in_module go test .)"
+case "$out" in *"(cached)"*) ;; *) fail "a repeated go test was not cached: $out" ;; esac
 # Leftover capabilities would let tests bypass file permissions.
 equal "capabilities" "0000000000000000" "$("$wrapper" "$bin" "awk '/^Cap/ { print \$2 }' /proc/self/status | sort -u")"
 equal "file permissions hold" "denied" \

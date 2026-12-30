@@ -13,13 +13,15 @@
 # before the command starts: a test that keeps them bypasses file permissions and fails.
 #
 # Put it around the whole `go` command. As a `go test -exec` wrapper it would turn Go's test cache
-# off. Go's build folder (GOTMPDIR) stays on disk, so linking does not use the RAM.
+# off. Go's build folder stays on disk, so linking does not use the RAM. The go command and
+# testing's t.TempDir both read GOTMPDIR from the environment, but only the go command also reads it
+# from its GOENV file, so the disk folder is set there, in a copy that keeps the user's settings.
 #
-# The command uses the disk as before, with a note on stderr, when the tools or the mount are
-# missing or less than RAM_TMP_MIN_FREE_MIB (default 8192) is available. RAM_TMP_SIZE_MIB (default
-# 4096) caps the folder. BEAMFALL_RAM_TMP=0 turns this off.
+# The command uses the disk as before, with a note on stderr, when it runs as root, the tools or the
+# mount are missing, or less than RAM_TMP_MIN_FREE_MIB (default 8192) is available.
+# RAM_TMP_SIZE_MIB (default 4096) caps the folder. BEAMFALL_RAM_TMP=0 turns this off.
 set -uo pipefail
-[ $# -gt 0 ] || { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 on_disk() { # on_disk REASON COMMAND...
   echo "ram-tmp: temp files on disk: $1" >&2
@@ -34,6 +36,9 @@ if [ "${BEAMFALL_RAM_TMP:-1}" = 0 ] || [ -n "${BEAMFALL_RAM_TMP_DIR:-}" ]; then 
 size=${RAM_TMP_SIZE_MIB:-4096}
 min_free=${RAM_TMP_MIN_FREE_MIB:-8192}
 case $size$min_free in *[!0-9]*) echo "ram-tmp: RAM_TMP_SIZE_MIB and RAM_TMP_MIN_FREE_MIB must be whole numbers" >&2; exit 2 ;; esac
+[ "$size" -gt 0 ] || { echo "ram-tmp: RAM_TMP_SIZE_MIB must be above 0 (tmpfs reads 0 as unlimited)" >&2; exit 2; }
+# Root's tests switch to other users, which the namespace does not map.
+[ "$(id -u)" != 0 ] || on_disk "running as root" "$@"
 for tool in unshare setpriv mount; do
   command -v "$tool" >/dev/null 2>&1 || on_disk "$tool is not installed" "$@"
 done
@@ -46,6 +51,7 @@ free=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null
 # old temp files away from it.
 disk=${TMPDIR:-/tmp}
 dir=${disk%/}/bf-ram-$(id -u)
+goenv=$(go env GOENV 2>/dev/null)
 mkdir -m 700 "$dir" 2>/dev/null
 if [ ! -d "$dir" ] || [ -L "$dir" ] || [ ! -O "$dir" ] || ! touch "$dir"; then
   on_disk "cannot use $dir" "$@"
@@ -56,14 +62,16 @@ fi
 # dropped all the same.
 in_ram() { # in_ram COMMAND...
   exec unshare --user --map-current-user --keep-caps --mount sh -c '
-    size=$1 dir=$2 disk=$3
-    shift 3
+    size=$1 dir=$2 build=$3 goenv=$4
+    shift 4
     if mount -t tmpfs -o "size=${size}m,mode=700" tmpfs "$dir"; then
-      export GOTMPDIR="${GOTMPDIR:-$disk}" TMPDIR="$dir" BEAMFALL_RAM_TMP_DIR="$dir"
+      { cat "$goenv" 2>/dev/null; printf "\nGOTMPDIR=%s\n" "$build"; } > "$dir/go-env"
+      unset GOTMPDIR
+      export GOENV="$dir/go-env" TMPDIR="$dir" BEAMFALL_RAM_TMP_DIR="$dir"
     else
       echo "ram-tmp: temp files on disk: the private tmpfs mount failed" >&2
     fi
-    exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "$@"' sh "$size" "$dir" "$disk" "$@"
+    exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "$@"' sh "$size" "$dir" "${GOTMPDIR:-$disk}" "$goenv" "$@"
 }
 # shellcheck disable=SC2016 # expands inside the namespace
 (in_ram sh -c '[ -n "${BEAMFALL_RAM_TMP_DIR:-}" ]') 2>/dev/null || on_disk "cannot mount a private tmpfs" "$@"
