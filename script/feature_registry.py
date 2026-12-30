@@ -129,9 +129,87 @@ def check_line_separators(text):
             raise ValueError(f"registry line {number} has a line separator featurecheck does not split on")
 
 
+_FEATURE_STATUSES = ("planned", "partial", "shipped")
+_SPACED_DECISION_HEADER = re.compile(r"(?:unsupported|tickets|release|distributions)[ \t]+:")
+
+
+def _flow_items(value):
+    """Port of featurecheck parseFlowList: bracket-trimmed, comma-split, non-empty items."""
+    value = value.strip()
+    value = value[1:] if value.startswith("[") else value
+    value = value[:-1] if value.endswith("]") else value
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def check_registry_structure(text):
+    """Refuse registry shapes featurecheck rejects (or silently skips) before a writer mutates.
+
+    Mirrors parseRegistryWithMeta: required feature fields, allowed status, unique non-empty
+    applies, one column-0 schemaVersion, and decision headers written with a space before the
+    colon, which featurecheck skips so their links and owner decisions would go unchecked.
+    """
+    versions, features, cur, block, block_indent = 0, 0, None, None, 0
+
+    def flush():
+        if cur is None:
+            return
+        missing = [name for name in ("area", "summary", "adr", "applies", "status") if not cur[name]]
+        if missing:
+            raise ValueError(f"feature {cur['id']!r} missing required field(s): {', '.join(missing)}")
+        if cur["status"] not in _FEATURE_STATUSES:
+            raise ValueError(f"feature {cur['id']!r} has invalid status {cur['status']!r} (want planned, partial, or shipped)")
+        if len(set(cur["applies"])) != len(cur["applies"]):
+            raise ValueError(f"feature {cur['id']!r} has a duplicate applies target")
+
+    for number, raw in enumerate(text.split("\n"), 1):
+        line = (raw[:-1] if raw.endswith("\r") else raw).rstrip(" \t")
+        trimmed = line.strip(" \t")
+        if not trimmed or trimmed.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" \t"))
+        if block is not None:
+            if indent > block_indent:
+                continue
+            block = None
+        if cur is not None:
+            if _SPACED_DECISION_HEADER.match(trimmed):
+                raise ValueError(f"registry line {number}: decision header must be `name:` with no space before the colon")
+            name = next((n for n in DECISION_ORDER if trimmed.startswith(n + ":")), None)
+            if name:
+                block, block_indent = name, indent
+                continue
+        if re.match(r"(?:targets|fullParity)[ \t]*:", trimmed):
+            continue
+        if trimmed.startswith("schemaVersion:"):
+            versions += 1
+            if indent or versions > 1:
+                raise ValueError(f"registry line {number}: schemaVersion must be declared once at column 0")
+            continue
+        if trimmed.startswith("-"):
+            flush()
+            features += 1
+            cur = {"id": trimmed, "area": "", "summary": "", "adr": [], "applies": [], "status": ""}
+            match = FEATURE_ID.fullmatch(line)
+            if match:
+                cur["id"] = match[1]
+            continue
+        if cur is None:
+            continue
+        for key in ("area", "summary", "status"):
+            if trimmed.startswith(key + ":"):
+                cur[key] = trimmed[len(key) + 1:].strip()
+        for key in ("adr", "applies"):
+            if trimmed.startswith(key + ":"):
+                cur[key] = _flow_items(trimmed[len(key) + 1:])
+    flush()
+    if not features:
+        raise ValueError("registry has no features")
+
+
 def parse_registry_meta(text):
     """Accept the same one-line, bare-name lists as featurecheck."""
     check_line_separators(text)
+    check_registry_structure(text)
     lists = {}
     schema_version = None
     ids = set()

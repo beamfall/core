@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -39,6 +40,19 @@ features:
 # Evidence — GATE-TEST (2026-08-21)
 # Command: make coverage-ratchet
 """
+
+
+MALFORMED_REGISTRIES = (
+    ("invalid status", lambda t: t.replace("status: planned", "status: typo", 1), "invalid status"),
+    ("missing summary", lambda t: re.sub(r"    summary:.*\n", "", t, count=1), "missing required field(s): summary"),
+    ("missing status", lambda t: re.sub(r"    status:.*\n", "", t, count=1), "missing required field(s): status"),
+    ("empty applies", lambda t: re.sub(r"    applies:.*\n", "    applies: []\n", t, count=1), "missing required field(s): applies"),
+    ("duplicate applies", lambda t: re.sub(r"    applies: \[(\w+)", r"    applies: [\1, \1", t, count=1), "duplicate applies"),
+    ("duplicate schemaVersion", lambda t: t.replace("schemaVersion: 1\n", "schemaVersion: 1\nschemaVersion: 1\n", 1), "schemaVersion"),
+    ("indented schemaVersion", lambda t: t.replace("features:\n", "features:\n  schemaVersion: 2\n", 1), "schemaVersion"),
+    ("spaced tickets header", lambda t: t.replace("    status: planned\n", "    status: planned\n    tickets :\n      web: CORE-1\n", 1), "no space before the colon"),
+    ("spaced unsupported header", lambda t: t.replace("    status: planned\n", "    status: planned\n    unsupported :\n      web: Reason\n", 1), "no space before the colon"),
+)
 
 
 class FakeTasks:
@@ -449,6 +463,22 @@ class YamlAndCliTest(unittest.TestCase):
                 self.assertEqual(self.reg.read_text(), REGISTRY)
                 self.assertFalse(tasks.ensures)
                 self.assertFalse(tasks.creates)
+                self.mock_sync.assert_not_called()
+
+    def test_malformed_registry_refused_before_any_write(self):
+        args = ["--id", "shape-new", "--area", "api", "--summary", "Shape.", "--apply"]
+        for name, mutate, want in MALFORMED_REGISTRIES:
+            with self.subTest(case=name):
+                text = mutate(REGISTRY)
+                self.assertNotEqual(text, REGISTRY)
+                self.reg.write_text(text)
+                self.mock_sync.reset_mock()
+                tasks = FakeTasks()
+                code, _, err = self.run_cli(args, tasks)
+                self.assertEqual(code, 2)
+                self.assertIn(want, err)
+                self.assertEqual(self.reg.read_text(), text)
+                self.assertFalse(tasks.ensures or tasks.creates or tasks.release_adds)
                 self.mock_sync.assert_not_called()
 
     def test_embedded_separator_refused_before_any_write(self):

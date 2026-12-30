@@ -4,6 +4,7 @@ import fcntl
 import importlib.util
 import os
 import pathlib
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -12,6 +13,19 @@ SCRIPT = pathlib.Path(__file__).resolve().parent / "parity-gap-tickets.py"
 spec = importlib.util.spec_from_file_location("parity_gap_tickets", SCRIPT)
 pgt = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pgt)
+
+MALFORMED_REGISTRIES = (
+    ("invalid status", lambda t: t.replace("status: planned", "status: typo", 1), "invalid status"),
+    ("missing summary", lambda t: re.sub(r"    summary:.*\n", "", t, count=1), "missing required field(s): summary"),
+    ("missing status", lambda t: re.sub(r"    status:.*\n", "", t, count=1), "missing required field(s): status"),
+    ("empty applies", lambda t: re.sub(r"    applies:.*\n", "    applies: []\n", t, count=1), "missing required field(s): applies"),
+    ("duplicate applies", lambda t: re.sub(r"    applies: \[(\w+)", r"    applies: [\1, \1", t, count=1), "duplicate applies"),
+    ("duplicate schemaVersion", lambda t: t.replace("schemaVersion: 1\n", "schemaVersion: 1\nschemaVersion: 1\n", 1), "schemaVersion"),
+    ("indented schemaVersion", lambda t: t.replace("features:\n", "features:\n  schemaVersion: 2\n", 1), "schemaVersion"),
+    ("spaced tickets header", lambda t: t.replace("    status: planned\n", "    status: planned\n    tickets :\n      web: CORE-1\n", 1), "no space before the colon"),
+    ("spaced unsupported header", lambda t: t.replace("    status: planned\n", "    status: planned\n    unsupported :\n      web: Reason\n", 1), "no space before the colon"),
+)
+
 
 GAPS = """\
 PER-SURFACE DECISIONS:
@@ -151,7 +165,10 @@ class RecordTest(unittest.TestCase):
             path.write_text(REGISTRY)
             gaps = path.with_name("gaps")
             gaps.write_text(GAPS)
-            newer = REGISTRY + "  - id: new-feature\n"
+            newer = REGISTRY + (
+                "  - id: new-feature\n    area: ux\n    summary: New.\n"
+                '    adr: ["0001"]\n    applies: [web]\n    status: planned\n'
+            )
 
             def interrupted(*args):
                 path.write_text(newer)
@@ -310,6 +327,17 @@ class ScannerTargetTest(unittest.TestCase):
                 err, ensure, unchanged = self.run_cli(text, "--apply")
                 self.assertIsNotNone(err)
                 self.assertIn("registry targets do not match scanner targets", str(err))
+                self.assertIn(want, str(err))
+                ensure.assert_not_called()
+                self.assertTrue(unchanged)
+
+    def test_malformed_registry_refused_before_any_ticket_or_write(self):
+        for name, mutate, want in MALFORMED_REGISTRIES:
+            with self.subTest(case=name):
+                text = mutate(REGISTRY)
+                self.assertNotEqual(text, REGISTRY)
+                err, ensure, unchanged = self.run_cli(text, "--apply")
+                self.assertIsNotNone(err)
                 self.assertIn(want, str(err))
                 ensure.assert_not_called()
                 self.assertTrue(unchanged)
