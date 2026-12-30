@@ -364,17 +364,27 @@ func (s *Service) importChapters(ctx context.Context, media store.Media, path st
 	if err != nil {
 		return nil, err
 	}
-	written := map[string]bool{}
-	var errs []error
-	if err := s.dropStaleChapterSegments(ctx, media, chapters); err != nil {
-		errs = append(errs, err)
-	}
+	// Specific chapter cues take precedence over position-based aliases,
+	// even when the more precise cue appears later in the file.
+	chosen := make(map[string]ffmpeg.Chapter)
 	for _, chapter := range chapters {
 		kind := chapterSegment(chapter, media.DurationSeconds)
-		if kind == "" || written[kind] {
+		if kind == "" || !(chapter.EndSeconds > chapter.StartSeconds) {
 			continue
 		}
-		if chapter.EndSeconds <= chapter.StartSeconds {
+		prev, exists := chosen[kind]
+		if !exists || (kindFromChapterTitle(prev.Title) == "" && kindFromChapterTitle(chapter.Title) != "") {
+			chosen[kind] = chapter
+		}
+	}
+	written := map[string]bool{}
+	var errs []error
+	if err := s.dropStaleChapterSegments(ctx, id, chosen); err != nil {
+		errs = append(errs, err)
+	}
+	for _, kind := range []string{"intro", "credits", "recap"} {
+		chapter, ok := chosen[kind]
+		if !ok {
 			continue
 		}
 		written[kind] = true
@@ -390,14 +400,7 @@ func (s *Service) importChapters(ctx context.Context, media store.Media, path st
 // dropStaleChapterSegments removes the segments an earlier read of the chapters
 // imported when they no longer name one of those kinds, so a chapter once taken for
 // an intro or credits stops being offered as skippable.
-func (s *Service) dropStaleChapterSegments(ctx context.Context, media store.Media, chapters []ffmpeg.Chapter) error {
-	id := media.ID
-	named := map[string]bool{}
-	for _, chapter := range chapters {
-		if chapter.EndSeconds > chapter.StartSeconds {
-			named[chapterSegment(chapter, media.DurationSeconds)] = true
-		}
-	}
+func (s *Service) dropStaleChapterSegments(ctx context.Context, id store.MediaID, chosen map[string]ffmpeg.Chapter) error {
 	existing, err := s.store.MarkersForMedia(ctx, id, serverFilter)
 	if err != nil {
 		return err
@@ -405,7 +408,7 @@ func (s *Service) dropStaleChapterSegments(ctx context.Context, media store.Medi
 	var errs []error
 	for _, m := range existing {
 		// Navigation chapters share the method and carry no kind.
-		if m.SegmentKind != "" && m.Method == MethodChapterImport && m.Provenance == store.ProvenanceDetected && !named[m.SegmentKind] {
+		if _, ok := chosen[m.SegmentKind]; !ok && m.SegmentKind != "" && m.Method == MethodChapterImport && m.Provenance == store.ProvenanceDetected {
 			errs = append(errs, s.store.DropDetectedSegment(ctx, id, m.SegmentKind, MethodChapterImport))
 		}
 	}
