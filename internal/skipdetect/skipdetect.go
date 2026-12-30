@@ -295,7 +295,7 @@ func (s *Service) detectForMedia(ctx context.Context, id store.MediaID) (bool, e
 	}
 
 	var errs []error
-	chapterKinds, err := s.importChapters(ctx, id, file.Path)
+	chapterKinds, err := s.importChapters(ctx, media, file.Path)
 	if err != nil {
 		errs = append(errs, &stageError{"chapters", fmt.Errorf("chapter import: %w", err)})
 	}
@@ -358,18 +358,19 @@ func (s *Service) runExtraDetectors(ctx context.Context, media store.Media, path
 // unrecognised chapters are ignored. Deterministic and cheap — the only method
 // that helps standalone films. It returns the kinds the chapters name, which the
 // fingerprint search then leaves alone.
-func (s *Service) importChapters(ctx context.Context, id store.MediaID, path string) (map[string]bool, error) {
+func (s *Service) importChapters(ctx context.Context, media store.Media, path string) (map[string]bool, error) {
+	id := media.ID
 	chapters, err := s.detector.Chapters(ctx, path)
 	if err != nil {
 		return nil, err
 	}
 	written := map[string]bool{}
 	var errs []error
-	if err := s.dropStaleChapterSegments(ctx, id, chapters); err != nil {
+	if err := s.dropStaleChapterSegments(ctx, media, chapters); err != nil {
 		errs = append(errs, err)
 	}
 	for _, chapter := range chapters {
-		kind := kindFromChapterTitle(chapter.Title)
+		kind := chapterSegment(chapter, media.DurationSeconds)
 		if kind == "" || written[kind] {
 			continue
 		}
@@ -389,11 +390,12 @@ func (s *Service) importChapters(ctx context.Context, id store.MediaID, path str
 // dropStaleChapterSegments removes the segments an earlier read of the chapters
 // imported when they no longer name one of those kinds, so a chapter once taken for
 // an intro or credits stops being offered as skippable.
-func (s *Service) dropStaleChapterSegments(ctx context.Context, id store.MediaID, chapters []ffmpeg.Chapter) error {
+func (s *Service) dropStaleChapterSegments(ctx context.Context, media store.Media, chapters []ffmpeg.Chapter) error {
+	id := media.ID
 	named := map[string]bool{}
 	for _, chapter := range chapters {
 		if chapter.EndSeconds > chapter.StartSeconds {
-			named[kindFromChapterTitle(chapter.Title)] = true
+			named[chapterSegment(chapter, media.DurationSeconds)] = true
 		}
 	}
 	existing, err := s.store.MarkersForMedia(ctx, id, serverFilter)
@@ -1366,6 +1368,28 @@ func floorDiv(a, b int) int {
 
 func ceilDiv(a, b int) int {
 	return -floorDiv(-a, b)
+}
+
+// Explicit title sequences occur at both ends. Require a complete label
+// and a bounded interval on the appropriate side of the timeline. A
+// sentence mentioning titles is not an instruction to skip the scene.
+func chapterSegment(chapter ffmpeg.Chapter, duration int) string {
+	if kind := kindFromChapterTitle(chapter.Title); kind != "" {
+		return kind
+	}
+	start, end := chapter.StartSeconds, chapter.EndSeconds
+	runtime := float64(duration)
+	if !(start >= 0 && end > start && end <= runtime+1) {
+		return ""
+	}
+	label := strings.Join(strings.Fields(strings.ToLower(chapter.Title)), " ")
+	if end <= runtime/2 && end-start <= maxIntroWindows && (label == "title sequence" || label == "main titles") {
+		return "intro"
+	}
+	if start >= runtime/2 && end-start <= fingerprintTailWindows && (label == "end titles" || label == "closing titles" || label == "outro" || label == "title sequence") {
+		return "credits"
+	}
+	return ""
 }
 
 // kindFromChapterTitle maps a chapter title to a skip-segment kind by a

@@ -1305,3 +1305,22 @@ func TestCustomSegmentDetectorProposalsAndGates(t *testing.T) {
 		t.Fatalf("custom marker = %+v (ok=%v)", intro, ok)
 	}
 }
+
+func TestTitleSequencesUseAuthoredPosition(t *testing.T) {
+	for _, tc := range []struct {
+		title      string
+		start, end float64
+		want       string
+	}{
+		{"TITLE  Sequence", 45, 60, "intro"}, {"Main Titles", 22, 55, "intro"},
+		{"Title Sequence", 1720, 1781, "credits"}, {"End Titles", 1710, 1800, "credits"},
+		{"Outro", 1780, 1800, "credits"}, {"Outro", 0, 44, ""},
+		{"Title Sequence", 895, 905, ""}, {"Title Sequence", 0, 700, ""},
+		{"Title Sequence", 1680, 1804, ""}, {"The title sequence returns", 20, 31, ""},
+		{"Main Titles", 0, 0, ""}, {"Opening Credits", 3, 42, "intro"},
+	} {
+		if got := chapterSegment(ffmpeg.Chapter{Title: tc.title, StartSeconds: tc.start, EndSeconds: tc.end}, 1800); got != tc.want {
+			t.Errorf("%+v: got %q", tc, got)
+		}
+	}
+}
