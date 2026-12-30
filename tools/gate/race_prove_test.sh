@@ -68,6 +68,13 @@ race_prove_rejects "a race warning with no test-level marker" "race detected dur
   "--- FAIL: TestDeliberateDataRace (0.00s)" \
   "FAIL	github.com/beamfall/core/internal/racefixture	0.2s"
 
+race_prove_rejects "a missed database race" "missed the deliberate race in TestDeliberateDatabaseRace" 1 \
+  "WARNING: DATA RACE" \
+  "--- FAIL: TestDeliberateDataRace (0.00s)" \
+  "    testing.go:1712: race detected during execution of test" \
+  "--- PASS: TestDeliberateDatabaseRace (0.00s)" \
+  "FAIL	github.com/beamfall/core/internal/racefixture	0.2s"
+
 # A genuine report must still be accepted, or the tightening would just break the
 # gate rather than sharpen it.
 race_prove_shim 1 \
@@ -76,6 +83,8 @@ race_prove_shim 1 \
   "Read at 0x00c000012345 by goroutine 8:" \
   "==================" \
   "--- FAIL: TestDeliberateDataRace (0.00s)" \
+  "    testing.go:1712: race detected during execution of test" \
+  "--- FAIL: TestDeliberateDatabaseRace (0.00s)" \
   "    testing.go:1712: race detected during execution of test" \
   "FAIL	github.com/beamfall/core/internal/racefixture	0.2s" \
   >"$TMP/race-prove.out" 2>&1 || {
