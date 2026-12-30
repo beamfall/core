@@ -12,9 +12,9 @@ tags are rejected by release policy.
 2. Create the writable paths with the ownership below. In **Docker → Add Container**, pick the
    template, set the paths, then select **Apply**.
 3. Open `http://<unraid-ip>:2326/web/setup` from a browser on the same network. Use the
-   one-time setup token from the container log
-   (`docker logs Beamfall-Core 2>&1 | grep 'first-run setup'`) when the wizard asks for it.
-   Use the Unraid host's address and published port 2326 for a bridge-networked container.
+   one-time token from the `On this machine` link in the first-run setup block in the container
+   log (`docker logs Beamfall-Core`). Enter the token when the wizard asks for it. For a
+   bridge-networked container, use the Unraid host's address and published port 2326.
 
 ## Publish to Unraid Community Applications
 
