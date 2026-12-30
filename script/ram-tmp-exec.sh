@@ -23,7 +23,8 @@ set -uo pipefail
 
 if [ "${1:-}" = --goflags ]; then
   flags=$(go env GOFLAGS) || exit $?
-  case " $flags" in *" -exec"* | *" --exec"*) echo "$flags"; exit 0 ;; esac
+  # A GOFLAGS entry may be quoted: "-exec=/path arg".
+  case " $flags" in *[[:space:]\"\']-exec=* | *[[:space:]\"\']--exec=*) echo "$flags"; exit 0 ;; esac
   [ "$(uname -s)" = Linux ] || { echo "$flags"; exit 0; }
   self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
   # GOFLAGS and -exec both split on spaces, so such a path cannot be passed through.
@@ -63,13 +64,20 @@ if [ ! -d "$dir" ] || [ -L "$dir" ] || [ ! -O "$dir" ] || ! touch "$dir"; then
   on_disk "cannot use $dir" "$@"
 fi
 
-# exec all the way down: go signals the process it started, so the test must keep that pid.
+# exec all the way down: go signals the process it started, so the test must keep that pid. The
+# mount can still fail after the check below passed (out of memory, say); the test then runs on disk,
+# with the capabilities dropped all the same.
 in_ram() { # in_ram COMMAND...
   exec unshare --user --map-current-user --keep-caps --mount sh -c '
-    mount -t tmpfs -o "size=$1m,mode=700" tmpfs "$2" || exit 125
+    size=$1 dir=$2
     shift 2
+    if mount -t tmpfs -o "size=${size}m,mode=700" tmpfs "$dir"; then
+      export TMPDIR="$dir" GOTMPDIR="$dir" BEAMFALL_RAM_TMP_DIR="$dir"
+    else
+      echo "ram-tmp-exec: temp files on disk: the private tmpfs mount failed" >&2
+    fi
     exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "$@"' sh "$size" "$dir" "$@"
 }
-(in_ram true) 2>/dev/null || on_disk "cannot mount a private tmpfs" "$@"
-export TMPDIR="$dir" GOTMPDIR="$dir" BEAMFALL_RAM_TMP_DIR="$dir"
+# shellcheck disable=SC2016 # expands inside the namespace
+(in_ram sh -c '[ -n "${BEAMFALL_RAM_TMP_DIR:-}" ]') 2>/dev/null || on_disk "cannot mount a private tmpfs" "$@"
 in_ram "$@"

@@ -53,11 +53,22 @@ configure_sandbox_go() {
 
 configure_sandbox_go
 
-# On Linux, give every Go test binary the later steps start a private RAM temp folder, so SQLite's
-# flush on every commit costs nothing (CORE-5292). GOFLAGS is unchanged on other systems.
-go_tests_in_ram_tmp() {
-  GOFLAGS="$(script/ram-tmp-exec.sh --goflags)"
-  export GOFLAGS
+# On Linux, give every Go test binary started between `on` and `off` a private RAM temp folder, so
+# SQLite's flush on every commit costs nothing (CORE-5292). Only the Go test steps get it: GOFLAGS is
+# part of the step reuse key, so the other steps would stop sharing passes with a preflight. GOFLAGS
+# does not change on other systems.
+go_tests_in_ram_tmp() { # go_tests_in_ram_tmp on|off
+  local flags
+  if [ "$1" = on ]; then
+    flags="$(script/ram-tmp-exec.sh --goflags)" || return
+    [ "$flags" != "$(go env GOFLAGS)" ] || return 0
+    GOFLAGS_BEFORE_RAM_TMP="${GOFLAGS-unset}"
+    export GOFLAGS="$flags"
+  elif [ -n "${GOFLAGS_BEFORE_RAM_TMP+set}" ]; then
+    GOFLAGS="$GOFLAGS_BEFORE_RAM_TMP"
+    [ "$GOFLAGS" != unset ] || unset GOFLAGS
+    unset GOFLAGS_BEFORE_RAM_TMP
+  fi
 }
 
 # Every top-level gate job owns one process group. Nested wrappers inherit that
@@ -1905,7 +1916,7 @@ wait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_scenario_ledger"
 # build graph. Sequencing prevents the tagged and coverage compilers from
 # peaking together and lets both reuse the persistent Go build cache.
 # Not earlier: `make lint` picks portable paths only while GOFLAGS is empty.
-go_tests_in_ram_tmp
+go_tests_in_ram_tmp on
 run_step "go test -tags beamfall_appstore conformance capabilities graph" go test -tags beamfall_appstore -count=1 ./internal/conformance ./internal/capabilities ./internal/graph
 run_scoped_step "ADR-0122 cross-repo wire conformance" contract make crossrepo-conformance
 run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json
@@ -1937,6 +1948,7 @@ run_step "Live TV Dev tagged tests" go test -tags beamfall_dev_live -count=1 ./i
 run_step "race-prove" make race-prove
 configure_race_short_scope
 run_step "race-short" make race-short
+go_tests_in_ram_tmp off
 
 # ADR-0121 §5 (TEST-CORE-4): E2E smoke — io-ops ledger completeness check.
 # Runs `cmd/ioe2e check`: cross-references every exported *ffmpeg.Runner method,

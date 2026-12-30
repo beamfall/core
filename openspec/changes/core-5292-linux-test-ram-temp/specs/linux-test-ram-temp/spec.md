@@ -37,3 +37,18 @@ minimum.
 
 - **WHEN** the host or container refuses a private user or mount namespace
 - **THEN** it runs on disk and its exit status is the test's own
+
+#### Scenario: Mount fails for one test binary
+
+- **WHEN** the mount worked in the check and then fails for the test itself
+- **THEN** the test runs on disk with no capabilities, and its exit status is the test's own
+
+### Requirement: Other gate steps keep their environment
+
+The full gate SHALL restore `GOFLAGS` after its last Go test step, so a step it shares with a
+preflight still reuses the preflight's pass.
+
+#### Scenario: Selftest after the Go test steps
+
+- **WHEN** the gate reaches a step after `race-short`
+- **THEN** `GOFLAGS` has the value, or the absence, it had before the Go test steps

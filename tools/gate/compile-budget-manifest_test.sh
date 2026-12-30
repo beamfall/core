@@ -367,7 +367,7 @@ active_tagged = [
     if line.strip() and not line.lstrip().startswith("#")
 ]
 expected_tagged = [
-    'go_tests_in_ram_tmp',
+    'go_tests_in_ram_tmp on',
     'run_step "go test -tags beamfall_appstore conformance capabilities graph" go test -tags beamfall_appstore -count=1 ./internal/conformance ./internal/capabilities ./internal/graph',
     'run_scoped_step "ADR-0122 cross-repo wire conformance" contract make crossrepo-conformance',
     'run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json',
