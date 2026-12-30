@@ -308,11 +308,14 @@ func (r *Runner) ConvertWithProgress(ctx context.Context, src, dst string, profi
 }
 
 func (r *Runner) runDetailWithProgress(ctx context.Context, cmd *exec.Cmd, onProgress func(ConvertProgress)) (string, error) {
+	return runProgressCommand(ctx, cmd, &progressWriter{onProgress: onProgress})
+}
+
+func runProgressCommand(ctx context.Context, cmd *exec.Cmd, pw *progressWriter) (string, error) {
 	group := newProcessGroup(cmd)
 	stderr := &boundedBuffer{limit: captureLimitBytes, onOverflow: group.kill}
 	var outTail lockedTail
 	outTail.tail.limit = hlsProgressLineBytes
-	pw := &progressWriter{onProgress: onProgress}
 	stdout := io.MultiWriter(pw, &outTail)
 	runErr := superviseGroup(ctx, group, stdout, stderr)
 	pw.flush()

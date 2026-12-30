@@ -1,0 +1,3 @@
+- [x] Prove the original boundary miss and single-comparison rejection.
+- [x] Bound the fallback and require agreement on both boundaries.
+- [x] Verify the detector, including preservation of early cues and cancellation.
