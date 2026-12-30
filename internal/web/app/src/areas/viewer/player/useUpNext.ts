@@ -21,6 +21,7 @@ export function useUpNext({
   songScale = 1,
   timeline,
   autoplay,
+  showCard = true,
   canAdvance,
   onAdvance,
   onAutoAdvance,
@@ -33,6 +34,7 @@ export function useUpNext({
   songScale?: number;
   timeline?: Timeline;
   autoplay: boolean;
+  showCard?: boolean;
   /** Recheck live ownership in case the party changes before React renders it. */
   canAdvance?: () => boolean;
   onAdvance: (next: PlaybackNext) => void;
@@ -107,6 +109,12 @@ export function useUpNext({
         close();
         return;
       }
+      // Hidden cards cannot offer Dismiss. Let the episode finish before autoplay.
+      if (!showCard) {
+        close();
+        if (autoplay && ended()) advance(true);
+        return;
+      }
       setVisible(true);
       if (!autoplay || (video.paused && !ended())) {
         stopTimer();
@@ -162,7 +170,7 @@ export function useUpNext({
       accept.current = null;
       hide.current = null;
     };
-  }, [attached, autoplay, credits, mediaID, nextID, songScale, timeline, videoRef]);
+  }, [attached, autoplay, credits, mediaID, nextID, showCard, songScale, timeline, videoRef]);
 
   const advance = useCallback(() => accept.current?.(false), []);
   const dismiss = useCallback(() => {

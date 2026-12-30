@@ -2383,9 +2383,7 @@ function FeaturePlayer({
     onContinue: advanceToNext,
   });
   const offeredNext =
-    offerVideoNext && look.showFloatingUpNext && !stillWatching.armed && !stillWatching.prompting
-      ? issuedVideoNext
-      : null;
+    offerVideoNext && !stillWatching.armed && !stillWatching.prompting ? issuedVideoNext : null;
   const creditsDuration = multipart?.durationSeconds ?? state.info?.timeline?.durationSeconds;
   const episodeCredits = useMemo(
     () =>
@@ -2400,6 +2398,7 @@ function FeaturePlayer({
     attached: playerAttached,
     mediaID: mediaId || "",
     next: offeredNext,
+    showCard: look.showFloatingUpNext,
     credits: episodeCredits,
     songScale,
     timeline: multipart,
@@ -2678,7 +2677,9 @@ function FeaturePlayer({
     prefs: {
       intro: resolvedPrefs.autoSkipIntro,
       recap: resolvedPrefs.autoSkipRecap,
-      credits: resolvedPrefs.autoSkipCredits && !(offeredNext && episodeCredits.length > 0),
+      credits:
+        resolvedPrefs.autoSkipCredits &&
+        !(look.showFloatingUpNext && offeredNext && episodeCredits.length > 0),
       ad: resolvedPrefs.autoSkipAd,
     },
     songScale,

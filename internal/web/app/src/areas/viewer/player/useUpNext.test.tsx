@@ -77,6 +77,25 @@ describe("useUpNext", () => {
     vi.useRealTimers();
   });
 
+  it("waits for EOF when cards are hidden and advances only once", () => {
+    const { video, view, onAdvance } = setup({ credits, showCard: false });
+    tick(video, 61);
+    expect(view.result.current.visible).toBe(false);
+    expect(view.result.current.countdown).toBeNull();
+    act(() => vi.advanceTimersByTime(11_000));
+    expect(onAdvance).not.toHaveBeenCalled();
+    act(() => video.finish());
+    act(() => video.finish());
+    expect(onAdvance).toHaveBeenCalledExactlyOnceWith(next);
+  });
+
+  it("respects disabled autoplay at EOF when cards are hidden", () => {
+    const { video, onAdvance } = setup({ showCard: false, autoplay: false });
+    act(() => video.finish());
+    act(() => vi.advanceTimersByTime(11_000));
+    expect(onAdvance).not.toHaveBeenCalled();
+  });
+
   it("does not restart after an end-of-item sleep stop restores the offer", () => {
     const { video, view, onAdvance } = setup({ next: null });
     act(() => {
