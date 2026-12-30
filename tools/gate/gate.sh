@@ -1336,6 +1336,7 @@ run_support_orchestration_tests() {
         'script/release-workflow-test.sh' \
         'tools/gate/design-token-drift_test.sh' \
         'python3 script/test_read_scopes_test.py' \
+        'python3 script/feature_intake_test.py' \
         'python3 script/test_commands_test.py'
   )
 }

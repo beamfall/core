@@ -52,8 +52,57 @@ def main() -> int:
             native=native,
         )
 
+    def run_seed_group(group: list[dict[str, object]]) -> None:
+        first = group[0]
+        pkg = str(first["pkg"])
+        tags = first.get("tags", [])
+        goos = first.get("goos", [])
+        goarch = first.get("goarch", [])
+        checked_tags, checked_goos, checked_goarch = FUZZ_ONE.validated(
+            pkg, str(first["target"]), tags, goos, goarch, fuzz_time
+        )
+        native_goos, native_goarch = native
+        if (checked_goos and native_goos not in checked_goos) or (checked_goarch and native_goarch not in checked_goarch):
+            for item in group:
+                print(f"fuzz skip {pkg} {item['target']}: native platform {native_goos}/{native_goarch}", flush=True)
+            return
+        names = [str(item["target"]) for item in group]
+        for name in names:
+            FUZZ_ONE.validated(pkg, name, tags, goos, goarch, fuzz_time)
+            print(f"fuzz {pkg} {name}", flush=True)
+        command = ["go", "test", "-count=1", "-v"]
+        if checked_tags:
+            command.extend(["-tags", ",".join(checked_tags)])
+        command.append("-run=^(" + "|".join(names) + ")$")
+        command.append(pkg + "/")
+        proc = subprocess.run(command, cwd=root, text=True, capture_output=True)
+        if proc.returncode != 0:
+            sys.stdout.write(proc.stdout)
+            sys.stderr.write(proc.stderr)
+            raise subprocess.CalledProcessError(proc.returncode, command, proc.stdout, proc.stderr)
+        lines = proc.stdout.splitlines()
+        for name in names:
+            if f"=== RUN   {name}" not in lines:
+                sys.stdout.write(proc.stdout)
+                raise RuntimeError(f"fuzz seed target did not execute: {pkg} {name}")
+            if not any(line.startswith(f"--- PASS: {name} (") for line in lines):
+                sys.stdout.write(proc.stdout)
+                raise RuntimeError(f"fuzz seed target did not pass: {pkg} {name}")
+
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        futures = [pool.submit(run, item) for item in targets]
+        if active:
+            futures = [pool.submit(run, item) for item in targets]
+        else:
+            groups: dict[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...]], list[dict[str, object]]] = {}
+            for item in targets:
+                key = (
+                    str(item["pkg"]),
+                    tuple(item.get("tags", [])),
+                    tuple(item.get("goos", [])),
+                    tuple(item.get("goarch", [])),
+                )
+                groups.setdefault(key, []).append(item)
+            futures = [pool.submit(run_seed_group, group) for group in groups.values()]
         for future in futures:
             future.result()
     return 0

@@ -28,7 +28,7 @@ func (r *Runner) ProbeOrigin(ctx context.Context, f *os.File, name string) (Prob
 		}
 		return data, err
 	}
-	data, err := run([]string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams"}, false)
+	data, err := run([]string{"-v", "error", "-print_format", probeJSONFormat, "-show_format", "-show_streams"}, false)
 	if err != nil {
 		return Probe{}, err
 	}

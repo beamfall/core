@@ -38,8 +38,38 @@ import subprocess
 import sys
 import time
 
+try:
+    from feature_registry import (
+        FEATURE_ID,
+        FULL_TICKET_ID_RE,
+        SHORT_TICKET_ID_RE,
+        check_scanner_targets,
+        duplicate_matches,
+        extract_ticket_id,
+        parse_registry_meta,
+        publish_registry,
+        record_tickets,
+        short_id,
+        validate_decisions,
+    )
+except ModuleNotFoundError:  # Tests loaded by module name from the repository root.
+    from script.feature_registry import (
+        FEATURE_ID,
+        FULL_TICKET_ID_RE,
+        SHORT_TICKET_ID_RE,
+        check_scanner_targets,
+        duplicate_matches,
+        extract_ticket_id,
+        parse_registry_meta,
+        publish_registry,
+        record_tickets,
+        short_id,
+        validate_decisions,
+    )
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "testing" / "features.yaml"
+SCANNER_SOURCE = ROOT / "cmd" / "featurecheck" / "main.go"
 PARKED = {"windows"}
 SURFACE_NAMES = {
     "web": "web",
@@ -51,8 +81,9 @@ SURFACE_NAMES = {
     "macos": "macOS",
     "windows": "Windows",
 }
-GAP_LINE = re.compile(r"^\s+([a-z0-9]+)/([a-z0-9-]+) \((\d+)\): (.+)$")
-TICKET_ID = re.compile(r"([A-Z]+-\d+)$")
+GAP_LINE = re.compile(r"\A[ \t]+([a-z0-9]+)/([a-z0-9-]+) \(([0-9]+)\): (.+)\Z")
+TICKET_ID = SHORT_TICKET_ID_RE
+FULL_TICKET_ID = FULL_TICKET_ID_RE
 DECISION_ORDER = ["unsupported", "tickets", "release", "distributions"]
 
 
@@ -80,11 +111,11 @@ def parse_gaps(text):
 def feature_summaries(registry_text):
     summaries, current = {}, None
     for line in registry_text.splitlines():
-        m = re.match(r"^  - id: (\S+)$", line)
+        m = FEATURE_ID.fullmatch(line)
         if m:
             current = m.group(1)
             continue
-        m = re.match(r"^    summary: (.+)$", line)
+        m = re.match(r"\A    summary: (.+)\Z", line)
         if m and current:
             summaries[current] = m.group(1)
     return summaries
@@ -145,13 +176,6 @@ def ticket_payload(surface, area, ids, summaries):
     }
 
 
-def short_id(ticket_id):
-    m = TICKET_ID.search(ticket_id or "")
-    if not m:
-        raise ValueError(f"not a ticket id: {ticket_id!r}")
-    return m.group(1)
-
-
 class Tasks:
     """Thin corvint-tasks client; `run` is replaceable in tests."""
 
@@ -198,13 +222,6 @@ class Tasks:
         return self.run(args, stdin=json.dumps(payload))
 
 
-def duplicate_matches(result):
-    """Ticket ids a DUPLICATE_ID refusal names."""
-    text = json.dumps(result)
-    return sorted(set(re.findall(r"ticket:[a-z]+:[a-z]+:[A-Z]+-\d+", text)) |
-                  set(re.findall(r"\b[A-Z]+-\d{3,}\b", " ".join(result.get("warnings") or []))))
-
-
 def ensure_ticket(tasks, surface, area, ids, summaries, log):
     """Return the short ticket id for a group, filing one when needed; None if held."""
     key = ledger_key(surface, area)
@@ -227,70 +244,70 @@ def ensure_ticket(tasks, surface, area, ids, summaries, log):
     if res.get("outcome") != "OK":
         raise RuntimeError(f"ticket create {key}: {res.get('codes')} {res.get('warnings')}")
     item = (res.get("items") or [{}])[0]
-    ticket_id = item.get("ticketId") or (item.get("ticket") or {}).get("ticketId")
-    if not ticket_id:
-        ticket_id = next(iter(re.findall(r"ticket:[a-z]+:[a-z]+:[A-Z]+-\d+", json.dumps(item))), None)
-    return short_id(ticket_id)
-
-
-def record_tickets(registry_text, assignments, targets):
-    """Add `surface: ticket` lines to each feature's tickets: block.
-
-    assignments maps feature id -> {surface: ticket}. Existing entries are kept;
-    a block is created after `unsupported:` (or before `release:` /
-    `distributions:`, or at the end of the feature) when absent.
-    """
-    lines = registry_text.split("\n")
-    out, i = [], 0
-    order = {t: n for n, t in enumerate(targets)}
-    while i < len(lines):
-        m = re.match(r"^  - id: (\S+)$", lines[i])
-        if not m or m.group(1) not in assignments:
-            out.append(lines[i])
-            i += 1
-            continue
-        j = i + 1
-        while j < len(lines) and lines[j].startswith("    "):
-            j += 1
-        out.extend(_with_tickets(lines[i:j], assignments[m.group(1)], order))
-        i = j
-    return "\n".join(out)
-
-
-def _with_tickets(feature_lines, adds, order):
-    blocks, start = {}, None
-    for n, line in enumerate(feature_lines):
-        m = re.match(r"^    ([a-z]+):\s*$", line)
-        if m and m.group(1) in DECISION_ORDER:
-            start = m.group(1)
-            blocks[start] = [n, n + 1]
-        elif start and line.startswith("      "):
-            blocks[start][1] = n + 1
-        else:
-            start = None
-    entries = {}
-    if "tickets" in blocks:
-        s, e = blocks["tickets"]
-        for line in feature_lines[s + 1:e]:
-            surface, _, value = line.strip().partition(":")
-            entries[surface] = value.strip()
-    for surface, ticket in adds.items():
-        entries.setdefault(surface, ticket)
-    block = ["    tickets:"] + [f"      {s}: {entries[s]}" for s in sorted(entries, key=lambda s: order.get(s, 99))]
-    if "tickets" in blocks:
-        s, e = blocks["tickets"]
-        return feature_lines[:s] + block + feature_lines[e:]
-    if "unsupported" in blocks:
-        at = blocks["unsupported"][1]
-    else:
-        later = [blocks[b][0] for b in ("release", "distributions") if b in blocks]
-        at = min(later) if later else len(feature_lines)
-    return feature_lines[:at] + block + feature_lines[at:]
+    return short_id(extract_ticket_id(item))
 
 
 def registry_targets(registry_text):
-    m = re.search(r"^targets: \[(.+)\]$", registry_text, re.M)
-    return [t.strip() for t in m.group(1).split(",")] if m else []
+    return parse_registry_meta(registry_text)[0]
+
+
+def flow_list(value):
+    """featurecheck parseFlowList: trim, drop one leading `[` and one trailing `]`, split on commas."""
+    value = value.strip()
+    value = value.removeprefix("[").removesuffix("]")
+    return [p.strip() for p in value.split(",") if p.strip()]
+
+
+def registry_cells(registry_text):
+    """Return {feature id: {area, applies, blocked}} where blocked holds surfaces already
+    excluded (`unsupported:`) or assigned (`tickets:`). Layout was vetted by record_tickets."""
+    features, current, block = {}, None, None
+    for line in registry_text.splitlines():
+        m = FEATURE_ID.fullmatch(line)
+        if m:
+            current = features[m.group(1)] = {"area": None, "applies": [], "blocked": set()}
+            block = None
+            continue
+        if current is None or not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        text = line.strip()
+        if indent == 4:
+            block = text.split(":")[0] if re.match(r"(unsupported|tickets):", text) else None
+            if text.startswith("area:"):
+                current["area"] = text[len("area:"):].strip()
+            elif text.startswith("applies:"):
+                current["applies"] = flow_list(text[len("applies:"):])
+        elif indent > 4 and block:
+            entry = re.match(r"([a-z0-9]+):", text)
+            if entry:
+                current["blocked"].add(entry.group(1))
+    return features
+
+
+def validate_groups(groups, registry_text, targets):
+    """Refuse every selected group the current registry cannot honour, before any ticket call."""
+    features, seen, errors = registry_cells(registry_text), {}, []
+    for surface, area, ids in groups:
+        key = ledger_key(surface, area)
+        if surface == "server" or surface not in targets:
+            errors.append(f"{key}: unknown or server surface {surface!r}")
+            continue
+        for fid in ids:
+            feat = features.get(fid)
+            if feat is None:
+                errors.append(f"{key}: unknown feature {fid!r}")
+            elif feat["area"] != area:
+                errors.append(f"{key}: feature {fid!r} is in area {feat['area']!r}")
+            elif surface not in feat["applies"]:
+                errors.append(f"{key}: {fid!r} does not apply to {surface}")
+            elif surface in feat["blocked"]:
+                errors.append(f"{key}: {fid!r} is already unsupported or ticketed on {surface}")
+            if (fid, surface) in seen:
+                errors.append(f"{key}: cell {fid}/{surface} repeats {seen[(fid, surface)]}")
+            seen.setdefault((fid, surface), key)
+    if errors:
+        raise ValueError("stale or invalid gaps, nothing filed:\n  " + "\n  ".join(errors))
 
 
 def main(argv=None):
@@ -301,6 +318,11 @@ def main(argv=None):
     ap.add_argument("--tasks-dir", default=str(ROOT), help="directory corvint-tasks runs in (holds .taskman)")
     args = ap.parse_args(argv)
 
+    registry_text = REGISTRY.read_bytes().decode("utf-8")
+    targets, full_parity, _ = parse_registry_meta(registry_text)
+    check_scanner_targets(targets, SCANNER_SOURCE)  # featurecheck would reject this only after writes
+    record_tickets(registry_text, {}, targets)  # refuse unsupported layouts before any ticket or write
+    validate_decisions(registry_text, targets, full_parity)  # before side effects
     if args.gaps_file:
         gaps_text = pathlib.Path(args.gaps_file).read_text()
     else:
@@ -309,7 +331,6 @@ def main(argv=None):
         if proc.returncode != 0:
             sys.exit(f"featurecheck -gaps failed:\n{proc.stderr}")
         gaps_text = proc.stdout
-    registry_text = REGISTRY.read_text()
     summaries = feature_summaries(registry_text)
     groups = parse_gaps(gaps_text)
     if args.only:
@@ -319,6 +340,7 @@ def main(argv=None):
         print("no unticketed planned cells")
         return 0
 
+    validate_groups(groups, registry_text, targets)
     tasks = Tasks(args.tasks_dir)
     assignments, held = {}, 0
     for surface, area, ids in groups:
@@ -334,7 +356,7 @@ def main(argv=None):
         for fid in ids:
             assignments.setdefault(fid, {})[surface] = ticket
     if assignments:
-        REGISTRY.write_text(record_tickets(registry_text, assignments, registry_targets(registry_text)))
+        publish_registry(REGISTRY, registry_text, record_tickets(registry_text, assignments, targets))
     return 1 if held else 0
 
 

@@ -74,6 +74,8 @@ type workerTask struct {
 	oshash        string
 	probe         probeOutcome
 	phash         string
+	deferTagRead  bool // only the ordered consumer knows whether directory preflight will probe this path
+	damagedText   bool // the stored tag text holds U+FFFD and was not read again yet (CORE-5044)
 	local         []LocalMetadata
 	localClean    bool
 	localEligible bool
