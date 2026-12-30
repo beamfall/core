@@ -834,9 +834,11 @@ func TestRescanTagsOnlyRepairKeepsInventoryAndStreamsReplaceIt(t *testing.T) {
 		name        string
 		repair      ffmpeg.Probe
 		wantStreams string
+		wantCodec   string
+		wantSeconds int
 	}{
-		{"tags only", ffmpeg.Probe{DurationSeconds: 60, Tags: tags("Jürgens")}, "mp3,subrip"},
-		{"fewer streams", ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 60, Tags: tags("Jürgens"), Streams: both[:1]}, "mp3"},
+		{"tags only", ffmpeg.Probe{Tags: tags("Jürgens")}, "mp3,subrip", "mp3", 60},
+		{"fewer streams", ffmpeg.Probe{Container: "flac", AudioCodec: "flac", DurationSeconds: 61, Tags: tags("Jürgens"), Streams: both[:1]}, "mp3", "flac", 61},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -853,9 +855,11 @@ func TestRescanTagsOnlyRepairKeepsInventoryAndStreamsReplaceIt(t *testing.T) {
 				probe       ffmpeg.Probe
 				title       string
 				wantStreams string
+				wantCodec   string
+				wantSeconds int
 			}{
-				{ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 60, Tags: tags("J\uFFFDrgens"), Streams: both}, "J\uFFFDrgens", "mp3,subrip"},
-				{tc.repair, "Jürgens", tc.wantStreams},
+				{ffmpeg.Probe{Container: "mp3", AudioCodec: "mp3", DurationSeconds: 60, Tags: tags("J\uFFFDrgens"), Streams: both}, "J\uFFFDrgens", "mp3,subrip", "mp3", 60},
+				{tc.repair, "Jürgens", tc.wantStreams, tc.wantCodec, tc.wantSeconds},
 			} {
 				prober.value = step.probe
 				result, err := Scan(ctx, st, prober, nil, parsers, nil, nil, Request{LibraryID: library.ID, Root: root})
@@ -874,8 +878,10 @@ func TestRescanTagsOnlyRepairKeepsInventoryAndStreamsReplaceIt(t *testing.T) {
 				for _, stream := range streams {
 					got = append(got, stream.Codec)
 				}
-				if media.Title != step.title || strings.Join(got, ",") != step.wantStreams {
-					t.Errorf("title = %q streams = %v, want %q %q", media.Title, got, step.title, step.wantStreams)
+				if media.Title != step.title || strings.Join(got, ",") != step.wantStreams ||
+					media.Codec != step.wantCodec || media.DurationSeconds != step.wantSeconds || media.Class != store.MediaClassAudio {
+					t.Errorf("title = %q streams = %v codec = %q seconds = %d class = %q, want %q %q %q %d audio",
+						media.Title, got, media.Codec, media.DurationSeconds, media.Class, step.title, step.wantStreams, step.wantCodec, step.wantSeconds)
 				}
 			}
 		})

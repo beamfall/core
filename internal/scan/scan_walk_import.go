@@ -322,7 +322,11 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 			// that saw no stream must not replace the stored stream and font
 			// inventory with empty lists; one that saw streams still does,
 			// including when it saw fewer than before.
+			// Its container, codec, class, duration and frame size are
+			// path-derived placeholders or absent too, so the Media keeps
+			// the facts it holds.
 			imported.Streams, imported.FontAttachments = nil, nil
+			imported.KeepProbeFacts = true
 		}
 		if s.owesHydration(stored.MediaID) {
 			imported.TagHydrationMarker = s.tagHydrationMarker
