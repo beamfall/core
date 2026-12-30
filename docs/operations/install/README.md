@@ -49,7 +49,7 @@ state and scratch and mounts the media read-only. Keep the state volume on local
 
 Compose publishes the setup port on NAS loopback by default. From a workstation with SSH access
 to the NAS, run `ssh -N -L 2326:127.0.0.1:2326 user@nas-host` and open
-`http://127.0.0.1:2326/web/setup`. Read the current setup token in the container log if prompted.
+`http://127.0.0.1:2326/web/setup`. Enter the one-time setup token from the container log.
 Use the [HTTPS Compose configuration](../../../packaging/compose/README.md#public-https) for
 browser access beyond that tunnel.
 
