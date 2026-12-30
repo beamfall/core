@@ -114,6 +114,7 @@ import {
   navTitleState,
   type PlayQueueItem,
   pinActiveCatalogQueue,
+  playQueueOf,
   type QueuePlacementAction,
   queueForPlaying,
   queueOfClass,
@@ -220,6 +221,38 @@ import {
 function hostTitleSelectionEpoch(): number | undefined {
   const { status, isHost } = getWatchParty();
   return status === "active" && isHost ? getPartyTransportEpoch() : undefined;
+}
+
+// A direct link has no card queue. Only infer one when the server's visible
+// list has a single, strictly ordered video context. Never jump a locked row.
+async function directVideoQueue(media: GenericMediaInfo, signal: AbortSignal) {
+  if (media.mediaClass !== "video" || media.playsAlone || media.locked) return;
+  const containers = new Set(
+    media.credits?.filter((c) => c.archetype === "container").map((c) => c.entityID),
+  );
+  const [id] = containers;
+  if (!id || containers.size !== 1) return;
+  const items = await fetchMediaForEntity(id, signal);
+  if (items.length < 2 || items.length > MAX_QUEUE || listsPlaysAlone(items)) return;
+  const at = items.findIndex((item) => item.id === media.id);
+  if (at < 0 || items[at].locked) return;
+  let previous = -1;
+  for (const item of items) {
+    if (
+      item.kind !== "media" ||
+      item.mediaClass !== "video" ||
+      item.index == null ||
+      !Number.isSafeInteger(item.index) ||
+      item.index <= previous
+    )
+      return;
+    previous = item.index;
+  }
+  let start = at;
+  let end = at + 1;
+  while (start > 0 && !items[start - 1].locked) start--;
+  while (end < items.length && !items[end].locked) end++;
+  return playQueueOf(items.slice(start, end));
 }
 
 // The player (/watch/*), ported from the vanilla play() + player view
@@ -596,7 +629,10 @@ function FeaturePlayer({
   // The media(id) read, by the Media it answered for: null info when it found
   // nothing or failed. Only the read for this Media counts, so a new item
   // never shows the previous item's title, artwork or credits.
+  const bareEntry =
+    !serverQueueRun && entry.state == null && !!identity && !entry.fromSources && !sourceRun;
   const [mediaRead, setMediaRead] = useState<{
+    videoQueue?: PlayQueueItem[];
     route: typeof queueRoute;
     info: GenericMediaInfo | null;
   } | null>(null);
@@ -675,7 +711,9 @@ function FeaturePlayer({
   const activeRawQueue =
     !serverQueueRun && localQueueOverride && localQueueOverride.identity === identity
       ? localQueueOverride.queue
-      : (navState.queue ?? directQueue);
+      : (navState.queue ??
+        directQueue ??
+        (bareEntry && mediaReadIsCurrent ? mediaRead.videoQueue : undefined));
   useEffect(() => {
     if (!serverQueueRun && identity && activeRawQueue?.length && navState.catalogKey) {
       pinActiveCatalogQueue(identity, activeRawQueue, navState.catalogKey);
@@ -866,7 +904,7 @@ function FeaturePlayer({
     adjustment,
     adjust,
   } = usePlayer(
-    queueReady ? mediaId : "",
+    queueReady && (!bareEntry || mediaReadIsCurrent) ? mediaId : "",
     {
       couldNotReachServer: t("couldNotReachServer"),
       playbackUnavailable: t("playbackUnavailable"),
@@ -2844,15 +2882,45 @@ function FeaturePlayer({
   useEffect(() => {
     if (!mediaId || !queueTitlesAllowed) return;
     const controller = new AbortController();
-    const settle = (info: GenericMediaInfo | null) => {
-      if (!controller.signal.aborted && !epoch?.aborted) {
-        setMediaRead({ route: queueRoute, info });
+    const { signal } = controller;
+    const settle = (info: GenericMediaInfo | null, videoQueue?: PlayQueueItem[]) => {
+      if (!signal.aborted && !epoch?.aborted) {
+        setMediaRead({ route: queueRoute, info, videoQueue });
       }
     };
+    // The playback decision takes the successor on its first request. Bound
+    // the optional reads so a slow catalog cannot block starting the title.
+    let info: GenericMediaInfo | null = null;
+    const timeout = bareEntry
+      ? window.setTimeout(() => {
+          settle(info);
+          controller.abort();
+        }, 3000)
+      : undefined;
     const read = serverQueueRun ? readMedia : fetchMedia;
-    void read(mediaId, controller.signal).then(settle, () => settle(null));
-    return () => controller.abort();
-  }, [mediaId, queueTitlesAllowed, epoch, queueRoute, serverQueueRun, readMedia]);
+    void (async () => {
+      try {
+        info = await read(mediaId, signal);
+        const queue =
+          bareEntry &&
+          !signal.aborted &&
+          !epoch?.aborted &&
+          info?.id === mediaId &&
+          !playQueueHolds(mediaId)
+            ? await directVideoQueue(info, signal)
+            : undefined;
+        settle(info, queue);
+      } catch {
+        settle(info);
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    })();
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [mediaId, queueTitlesAllowed, epoch, queueRoute, serverQueueRun, readMedia, bareEntry]);
 
   // Keys edited in this identity epoch keep their local value over a Profile
   // read, which may predate the write. A Profile switch starts a new epoch.

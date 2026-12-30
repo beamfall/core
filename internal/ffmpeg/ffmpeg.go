@@ -882,6 +882,13 @@ func spriteSheetDecodeArgs(pass spriteSheetPass) []string {
 // concatenated in one pass, scaled to width and capped at maxFPS. The clip is
 // written atomically via a temp file in dst's directory.
 func (r *Runner) SampleClip(ctx context.Context, src string, offsets []float64, segmentSeconds float64, width, maxFPS int, dst string) (err error) {
+	return r.SampleClipWithIdleTimeout(ctx, src, offsets, segmentSeconds, width, maxFPS, dst, 0)
+}
+
+// SampleClipWithIdleTimeout stops a stalled encoder without imposing a total
+// duration limit. Only an advancing frame counter or output timestamp renews
+// the allowance. The caller still controls preemption.
+func (r *Runner) SampleClipWithIdleTimeout(ctx context.Context, src string, offsets []float64, segmentSeconds float64, width, maxFPS int, dst string, idle time.Duration) (err error) {
 	if len(offsets) == 0 {
 		return errors.New("sample clip needs at least one offset")
 	}
@@ -901,7 +908,7 @@ func (r *Runner) SampleClip(ctx context.Context, src string, offsets []float64, 
 	}
 	defer out.joinDiscardError(&err)
 	args := []string{
-		"-v", "error",
+		"-v", "error", "-progress", "pipe:1",
 	}
 	dur := fmt.Sprintf("%.3f", segmentSeconds)
 	var concatInputs strings.Builder
@@ -935,9 +942,26 @@ func (r *Runner) SampleClip(ctx context.Context, src string, offsets []float64, 
 		"-f", "mp4",
 		"-y", "--", out.Path,
 	)
+	pw := &progressWriter{trackFrames: true}
+	parent := ctx
+	if idle > 0 {
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		timer := time.AfterFunc(idle, func() { cancel(context.DeadlineExceeded) })
+		defer timer.Stop()
+		pw.advance = func() { timer.Reset(idle) }
+	}
 	cmd := r.generationCommand(ctx, transformConfinement(src, out.Path), ffmpegPath, args...)
-	if detail, err := r.runDetail(ctx, cmd); err != nil {
-		return errors.Join(fmt.Errorf("ffmpeg sample clip: %s", detail), survivedError(err))
+	detail, runErr := runProgressCommand(ctx, cmd, pw)
+	if parent.Err() != nil {
+		return errors.Join(parent.Err(), survivedError(runErr))
+	}
+	if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+		return errors.Join(fmt.Errorf("ffmpeg sample clip: no progress for %s: %w", idle, context.DeadlineExceeded), survivedError(runErr))
+	}
+	if runErr != nil {
+		return errors.Join(fmt.Errorf("ffmpeg sample clip: %s", detail), survivedError(runErr))
 	}
 	return out.publish(dst)
 }
@@ -3095,7 +3119,7 @@ type ConvertProgress struct {
 
 // progressWriter consumes ffmpeg's -progress key=value stream, reporting each
 // increase of out_time_us via advance and completed progress blocks (out_time_us
-// and speed) via onProgress. Anything else in the stream is ignored.
+// and speed) via onProgress. Preview clips also count advancing video frames.
 type progressWriter struct {
 	mu         sync.Mutex
 	emitMu     sync.Mutex
@@ -3105,6 +3129,9 @@ type progressWriter struct {
 	dirty      bool
 	advance    func()
 	onProgress func(ConvertProgress)
+
+	trackFrames bool
+	lastFrame   int64
 }
 
 func (w *progressWriter) Write(p []byte) (int, error) {
@@ -3180,6 +3207,16 @@ func (w *progressWriter) dispatch(advances int, samples []ConvertProgress) {
 
 func (w *progressWriter) parseLineLocked(line string) (advanced bool, sample ConvertProgress, emit bool) {
 	trimmed := strings.TrimSpace(line)
+	// A clip can buffer frames in the encoder before the first timestamp.
+	// Keep other consumers' progress semantics strictly timestamp-based.
+	if value, ok := strings.CutPrefix(trimmed, "frame="); ok && w.trackFrames {
+		frame, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if err == nil && frame > w.lastFrame {
+			w.lastFrame = frame
+			return true, ConvertProgress{}, false
+		}
+		return false, ConvertProgress{}, false
+	}
 	if value, ok := strings.CutPrefix(trimmed, "out_time_us="); ok {
 		out, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || out <= w.lastOut || out > math.MaxInt64/int64(time.Microsecond) {
