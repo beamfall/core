@@ -32,9 +32,10 @@ Docker Compose spec:
    through an SSH tunnel: `ssh -L 2326:127.0.0.1:2326 <truenas-host>`) and
    finish setup in the Beamfall Console. The first-run setup URLs, including
    the one-time setup token, are the last lines in the app's container
-   logs once the server is listening; a browser on the local network needs
-   no token. Add further Library roots from the
-   Console — the compose file mounts one read-only media dataset by default.
+   logs once the server is listening. Use the token from the `On this machine`
+   link when the wizard asks for it, including when you connect from another
+   device. Add further Library roots from the Console. The compose file mounts
+   one read-only media dataset by default.
    To reach the UI from other machines, see
    [Network exposure](#network-exposure-beamfall_http_bind).
 

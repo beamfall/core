@@ -367,14 +367,15 @@ func TestFirstRunSetupURL(t *testing.T) {
 }
 
 // TestWriteFirstRunSetupBlock covers CORE-1603: the block is set apart by blank
-// lines and puts the token-free LAN address before the tokened loopback URL.
+// lines and puts the LAN address before the tokened loopback URL.
 func TestWriteFirstRunSetupBlock(t *testing.T) {
 	pinContainer(t, false) // the expected text is the bare-host wording, also when tests run in a container
 	var buf bytes.Buffer
 	writeFirstRunSetupBlock(&buf, "http", "[::]:8800", "tok", []string{"http://192.168.1.20:8800/web/"})
 	want := "\nBeamfall first-run setup\n" +
-		"  From this network (no token needed): http://192.168.1.20:8800/web/\n" +
-		"  From another device: open http://<this server's address>:8800/web/ (no token needed)\n" +
+		"  From this network: http://192.168.1.20:8800/web/\n" +
+		"  From another device: open http://<this server's address>:8800/web/\n" +
+		"  Enter the token from the setup link below.\n" +
 		"  On this machine: http://127.0.0.1:8800/web/setup?token=tok\n\n"
 	if buf.String() != want {
 		t.Fatalf("setup block = %q, want %q", buf.String(), want)
@@ -535,10 +536,10 @@ func TestLANSetupURLs(t *testing.T) {
 
 func TestRemoteSetupHint(t *testing.T) {
 	pinContainer(t, false)
-	if got, want := remoteSetupHint("http", "0.0.0.0:8800"), "open http://<this server's address>:8800/web/ (no token needed)"; got != want {
+	if got, want := remoteSetupHint("http", "0.0.0.0:8800"), "open http://<this server's address>:8800/web/"; got != want {
 		t.Fatalf("wildcard bind = %q, want %q", got, want)
 	}
-	if got := remoteSetupHint("https", "[::]:443"); got != "open https://<this server's address>:443/web/ (no token needed)" {
+	if got := remoteSetupHint("https", "[::]:443"); got != "open https://<this server's address>:443/web/" {
 		t.Fatalf("IPv6 wildcard bind = %q", got)
 	}
 	if got := remoteSetupHint("http", "192.168.4.3:8800"); got != "" {

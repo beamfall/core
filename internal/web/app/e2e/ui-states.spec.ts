@@ -361,6 +361,8 @@ test.describe("UI state inventory goldens", () => {
   test("setup first step golden", async ({ page }, testInfo) => {
     await gotoScreen(page, "/setup");
     await expectOneHeading(page);
+    await expect(page.getByRole("heading", { name: "Unlock with the setup token" })).toBeVisible();
+    await expect(page.getByLabel("Setup token", { exact: true })).toHaveAttribute("required", "");
     if (onVisualParityHost(testInfo, "setup-first-step.png")) {
       await expect(page).toHaveScreenshot("setup-first-step.png", shot);
     }

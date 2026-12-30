@@ -156,13 +156,13 @@ export async function createFirstLibrary(input: {
 export interface SetupResume {
   /** True once the one-time token has been consumed (a session exists). */
   alreadyBootstrapped: boolean;
-  /** False when this browser may finish setup without the token (LAN, CORE-1105). */
+  /** Whether the server reports the setup token as required. */
   tokenRequired?: boolean;
   /** Server-derived per-step completion, or null when not yet bootstrapped. */
   state: SetupState | null;
   /** Partially-created first Library state that must survive a reload. */
   firstLibraryProgress?: FirstLibraryProgress;
-  /** Addresses on the server's network that need no setup token (CORE-1600). */
+  /** Setup addresses on the server's network (CORE-1600). */
   lanUrls?: string[];
 }
 

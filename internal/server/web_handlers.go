@@ -132,8 +132,7 @@ func (s *Server) enrollWebDevice(w http.ResponseWriter, r *http.Request) {
 // feature:first-run-setup-token). It bypasses the normal pairing-code flow to
 // create the first MANAGER device+session, resolving the circular dependency on
 // fresh servers. CSRF header required; token is single-use and cleared on
-// success. While setup is pending, a request that passes lanSetupClaim may omit
-// the token (CORE-1105); other requests still need it.
+// success. Every pending wizard claim requires the token (ADR-0265).
 func (s *Server) setupFirstRun(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, maxControlBody)
@@ -150,7 +149,6 @@ func (s *Server) setupFirstRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.RemoteAddr = r.RemoteAddr
-	req.LANClaim = lanSetupClaim(r)
 	resp, err := s.pairing.Bootstrap(r.Context(), req)
 	if err != nil {
 		notePairingRefusal(r, refusalOperationSetup, err)
@@ -163,14 +161,8 @@ func (s *Server) setupFirstRun(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusTooManyRequests, "setup attempts throttled")
 		case errors.Is(err, pairing.ErrSetupTokenInvalid):
 			writeError(w, r, http.StatusUnauthorized, "setup token invalid or already used")
-		case errors.Is(err, pairing.ErrSetupTokenMissing) && requestIsLAN(r) && s.pairing.SetupRequired():
-			// The refusal and its status stand; only the explanation changes
-			// (CORE-1600). A LAN source whose only fault is the missing token
-			// was denied the LAN claim by the hostname rule, so it gets the same
-			// code and addresses as the GET /api/setup probe.
-			w.Header().Add("Vary", "Accept-Language")
-			writeCodedError(w, http.StatusBadRequest, l10n.Text(l10n.FromContext(r.Context()), l10n.SetupLANHintFinishSetup, nil),
-				lanHostnameNotAllowed, requestLANURLs(r))
+		case errors.Is(err, pairing.ErrSetupTokenMissing):
+			writeError(w, r, http.StatusBadRequest, "setup token required")
 		case errors.Is(err, pairing.ErrInvalidRequest):
 			writeError(w, r, http.StatusBadRequest, "invalid setup request")
 		default:
@@ -192,8 +184,7 @@ func (s *Server) setupFirstRun(w http.ResponseWriter, r *http.Request) {
 // {"required": false} once it has been consumed by POST /api/setup. No session,
 // no CSRF header — a fresh, unenrolled browser must be able to call it to decide
 // whether to route to the setup wizard. tokenRequired tells the wizard whether
-// this request would need the setup token (false for a LAN request while setup
-// is pending). It leaks only these booleans, never the token.
+// this request requires the setup token. The response never includes the token.
 func (s *Server) setupRequired(w http.ResponseWriter, r *http.Request) {
 	required := s.pairing.SetupRequired()
 	mode, err := s.pairing.SignInSecurityMode(r.Context())
@@ -201,15 +192,14 @@ func (s *Server) setupRequired(w http.ResponseWriter, r *http.Request) {
 		writeErrorCause(w, r, http.StatusInternalServerError, "setup status unavailable", err)
 		return
 	}
-	tokenRequired := required && !lanSetupClaim(r)
 	body := map[string]any{
 		"required":      required,
-		"tokenRequired": tokenRequired,
+		"tokenRequired": required,
 		"securityMode":  string(mode),
 	}
-	// A LAN browser that addressed a rebindable hostname is told the IP
-	// address it can claim this server at instead (CORE-1600).
-	if tokenRequired {
+	// Also report reachable listener addresses to same-network browsers
+	// accessing the setup page by hostname (CORE-1600).
+	if required && !requestIsRebindSafeLAN(r) {
 		if urls := requestLANURLs(r); len(urls) > 0 {
 			body["lanUrls"] = urls
 		}
@@ -217,23 +207,18 @@ func (s *Server) setupRequired(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// lanSetupClaim reports whether a first-run setup request may omit the setup
-// token (CORE-1105). The source must pass requestIsLAN, and the Host the
-// browser addressed must be one a public website cannot rebind to a LAN
-// address: an IP literal, localhost, or an mDNS .local name. Otherwise a page
-// on attacker.example could repoint its own name at a fresh server and claim
-// it through a visiting LAN browser, since the matching Host passes the
-// same-origin checks.
-func lanSetupClaim(r *http.Request) bool {
+// requestIsRebindSafeLAN checks for a LAN source addressing a Host that
+// resists rebinding: an IP literal, localhost, or an mDNS .local name.
+func requestIsRebindSafeLAN(r *http.Request) bool {
 	return requestIsLAN(r) && setupHostResistsRebinding(r.Host)
 }
 
 // rejectRebindablePlainHTTPSignIn refuses admin-password sign-in over plain
-// HTTP unless the request passes lanSetupClaim: a LAN source addressing a Host
+// HTTP unless the request passes requestIsRebindSafeLAN: a LAN source addressing a Host
 // a public website cannot rebind. HTTPS is accepted as for other web
 // credentials (CORE-1106).
 func rejectRebindablePlainHTTPSignIn(w http.ResponseWriter, r *http.Request) bool {
-	if requestIsHTTPS(r) || lanSetupClaim(r) {
+	if requestIsHTTPS(r) || requestIsRebindSafeLAN(r) {
 		return false
 	}
 	if requestIsLAN(r) {
