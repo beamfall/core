@@ -207,6 +207,8 @@ type SegmentDetector interface {
 type Service struct {
 	store          *store.Store
 	detector       Detector
+	spectralCache  *signatureCache[uint32]
+	loudnessCache  *signatureCache[float64]
 	extraDetectors []SegmentDetector
 	now            func() time.Time
 }
@@ -460,10 +462,13 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 	}
 	bestIntro, bestCredits, err := bestSiblingRuns(ctx, s.store, media, path, siblings, limits, siblingSignatures[uint32]{
 		head: func(src string) ([]uint32, error) {
-			return spectral.SpectralFingerprint(ctx, src, fingerprintHeadWindows)
+			return s.spectralHead(ctx, spectral, src, fingerprintHeadWindows)
 		},
 		tail: func(src string, durationSeconds int) ([]uint32, error) {
-			return spectral.SpectralFingerprintTail(ctx, src, fingerprintTailWindows, durationSeconds)
+			key := signatureKey{windows: fingerprintTailWindows, tail: true, duration: durationSeconds}
+			return s.spectralCache.read(ctx, src, key, func() ([]uint32, error) {
+				return spectral.SpectralFingerprintTail(ctx, src, fingerprintTailWindows, durationSeconds)
+			})
 		},
 		leading:  spectralSharedRun,
 		trailing: spectralSharedRun,
@@ -637,11 +642,11 @@ type openingSignature struct {
 }
 
 func (s *Service) openingSignatures(ctx context.Context, spectral spectralFingerprinter, path string) (openingSignature, error) {
-	loudness, err := s.detector.AudioFingerprint(ctx, path, reverseFingerprintHeadWindows)
+	loudness, err := s.loudness(ctx, path, reverseFingerprintHeadWindows)
 	if err != nil {
 		return openingSignature{}, err
 	}
-	frames, err := spectral.SpectralFingerprint(ctx, path, reverseFingerprintHeadWindows)
+	frames, err := s.spectralHead(ctx, spectral, path, reverseFingerprintHeadWindows)
 	if err != nil {
 		return openingSignature{}, err
 	}
@@ -665,7 +670,7 @@ func (s *Service) reverseFingerprint(ctx context.Context, spectral spectralFinge
 			continue
 		}
 		windowCount := int(math.Ceil(float64(sibling.DurationSeconds) / ffmpeg.FingerprintWindowSeconds))
-		full, err := s.detector.AudioFingerprint(ctx, file.Path, windowCount)
+		full, err := s.loudness(ctx, file.Path, windowCount)
 		if err != nil {
 			continue
 		}

@@ -62,10 +62,14 @@ func (s *Service) sweepItem(ctx context.Context, id store.MediaID) (ran, marked 
 	return true, false, nil
 }
 
-// sweepJobBatchSize bounds Media processed per claim so a preempting transcode
+// sweepJobBatchSize bounds expensive analyses per claim so a preempting transcode
 // never waits long (ADR-0013 checkpoints). Detection is heavier per item than
 // asset generation (it fingerprints siblings), so the batch is smaller.
 const sweepJobBatchSize = 3
+
+// Do not spend an entire scheduling turn on three ineligible entries in a
+// mixed library. Still cap lookups, and check for preemption on every item.
+const sweepLookupLimit = 96
 
 // NewSweepJob builds the deduped background detection job. The dedupe key keeps
 // a single sweep in flight; the post-scan hook re-arms it and the dedupe
@@ -91,7 +95,10 @@ func NewSweepJob(createdAt time.Time) (store.Job, error) {
 // opted-in Library is cheap — it walks IDs and skips them all. Each write is
 // idempotent and manual/suppression-respecting, so reruns over unchanged Media
 // neither duplicate nor clobber.
-func SweepHandler(service *Service) jobs.Handler {
+func SweepHandler(source *Service) jobs.Handler {
+	// Share decoder results across yielded claims, not with interactive calls.
+	service := *source
+	service.initSweepCaches()
 	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
 		var checkpoint sweepCheckpoint
 		if len(job.Checkpoint) > 0 {
@@ -101,7 +108,7 @@ func SweepHandler(service *Service) jobs.Handler {
 		}
 		// A retry owns the first slot. Resume after that ID, even if it
 		// disappeared between claims. Never charge an interrupted attempt.
-		after, limit := checkpoint.LastID, sweepJobBatchSize
+		after, limit := checkpoint.LastID, sweepLookupLimit
 		if checkpoint.RetryID != "" {
 			after = checkpoint.RetryID
 			limit--
@@ -113,6 +120,7 @@ func SweepHandler(service *Service) jobs.Handler {
 		if checkpoint.RetryID != "" {
 			ids = append([]store.MediaID{store.MediaID(after)}, ids...)
 		}
+		analyses := 0
 		for _, id := range ids {
 			if ctx.Err() != nil {
 				break
@@ -151,6 +159,12 @@ func SweepHandler(service *Service) jobs.Handler {
 			}
 			checkpoint.RetryID = ""
 			checkpoint.LastID = string(id)
+			if ran || err != nil {
+				analyses++
+				if analyses == sweepJobBatchSize {
+					break
+				}
+			}
 		}
 		checkpoint.Version = 1
 		data, err := json.Marshal(checkpoint)
@@ -165,9 +179,11 @@ func SweepHandler(service *Service) jobs.Handler {
 		if err := service.store.UpdateJobCheckpoint(context.WithoutCancel(ctx), job.ID, job.LeaseOwner, data, progress, time.Now().UTC()); err != nil {
 			return jobs.Result{Checkpoint: data}, err
 		}
-		if checkpoint.RetryID != "" || len(ids) == sweepJobBatchSize || ctx.Err() != nil {
+		if checkpoint.RetryID != "" || len(ids) == sweepLookupLimit || analyses == sweepJobBatchSize || ctx.Err() != nil {
 			return jobs.Result{Checkpoint: data}, jobs.ErrYielded
 		}
+		service.spectralCache.clear()
+		service.loudnessCache.clear()
 		return jobs.Result{Checkpoint: data}, nil
 	}
 }
