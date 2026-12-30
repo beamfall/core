@@ -109,6 +109,21 @@ class InMemoryServerQueue {
   }
 
   addMany(mediaIDs: readonly string[]) {
+    // A batch of distinct IDs none of which is queued appends in order, which
+    // is exactly what addAt does for each one (no duplicate to drop, no
+    // position). That takes one scan of the queue per batch instead of
+    // rescanning it for every ID. Repeated IDs, or any ID already queued,
+    // take the unchanged addAt path.
+    if (mediaIDs.length > 0 && new Set(mediaIDs).size === mediaIDs.length) {
+      const queued = new Set(this.entries.map((e) => e.mediaID));
+      if (!mediaIDs.some((mediaID) => queued.has(mediaID))) {
+        for (const mediaID of mediaIDs) {
+          this.entries.push({ id: `e-${++this.seq}`, mediaID });
+        }
+        if (!this.currentEntryID) this.currentEntryID = this.entries[0]?.id ?? null;
+        return;
+      }
+    }
     for (const mediaID of mediaIDs) {
       this.addAt(mediaID);
     }

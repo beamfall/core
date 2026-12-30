@@ -43,7 +43,7 @@ import {
   watchPartyTransport,
 } from "@/lib/graphql";
 import * as browse from "@/lib/graphql/browse";
-import type { GenericMediaInfo } from "@/lib/graphql/types";
+import type { GenericMediaInfo, NavigationManifest } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { RegisterProvider } from "@/lib/register";
 import { clearViewerCache } from "@/lib/viewerCache";
@@ -100,6 +100,7 @@ const viewer = vi.hoisted(() => ({
   profileID: "profile-a",
   revealed: true,
   identity: "viewer-1",
+  manifest: undefined as NavigationManifest | undefined,
   refresh: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/session", () => ({
@@ -107,6 +108,7 @@ vi.mock("@/lib/session", () => ({
     profiles: [],
     revealed: viewer.revealed,
     session: { profileID: viewer.profileID },
+    manifest: viewer.manifest,
     refresh: viewer.refresh,
   }),
   useViewerIdentity: () => viewer.identity,
@@ -1522,6 +1524,65 @@ describe("PlayerPage audio items (CORE-1143)", () => {
     expect(props?.onPreviousInQueue).toBeUndefined();
     expect(props?.onNextInQueue).toBeUndefined();
     expect(props?.showSkipIntervalLabel).toBe("");
+  });
+});
+
+describe("PlayerPage episode credits Up Next (CORE-5285)", () => {
+  afterEach(() => {
+    viewer.manifest = undefined;
+    vi.mocked(fetchClientPrefs).mockResolvedValue([]);
+  });
+
+  it("honors the profile autoplay policy and lets the credits card own the range", async () => {
+    viewer.manifest = {
+      profileID: viewer.profileID,
+      revealed: true,
+      generatedAt: "",
+      libraries: [{ id: "tv", title: "TV", pluginID: "filmtv", icon: "tv", previewClips: false }],
+      navigation: [],
+      layouts: [],
+      theme: { accentColor: "" },
+    };
+    vi.mocked(fetchMedia).mockResolvedValueOnce({
+      id: "media-alpha",
+      title: "Current episode",
+      libraryID: "tv",
+      mediaClass: "video",
+      favorited: false,
+      credits: [
+        { entityID: "show", title: "Show", archetype: "container", kind: "series", relation: "in" },
+      ],
+    });
+    vi.mocked(fetchClientPrefs).mockResolvedValue([{ key: "autoskip.credits", value: "on" }]);
+    renderPlayer(
+      playerState({
+        phase: "playing",
+        info: {
+          mediaClass: "video",
+          playerSpec: { queue: { autoplayNext: false } },
+          next: {
+            mediaID: "media-v2",
+            mediaClass: "video",
+            title: "Next Episode",
+            streams: [{ kind: "direct-play", url: "/api/media/v2" }],
+          },
+        } as PlayerState["info"],
+        markers: [{ segmentKind: "credits", title: "Credits", startSeconds: 60, endSeconds: 80 }],
+      }),
+    );
+    await act(async () => {});
+    const video = presentFirstFrame();
+    Object.defineProperty(video, "duration", { configurable: true, value: 100 });
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+    video.currentTime = 61;
+    fireEvent.timeUpdate(video);
+    const card = screen.getByRole("region", { name: STRINGS.en.upNext });
+    expect(video.currentTime).toBe(61);
+    expect(within(card).getByRole("button", { name: STRINGS.en.playNow })).toBeVisible();
+    expect(within(card).queryByText(/Playing in/)).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: STRINGS.en.dismiss }));
+    fireEvent.ended(video);
+    expect(screen.queryByRole("region", { name: STRINGS.en.upNext })).not.toBeInTheDocument();
   });
 });
 

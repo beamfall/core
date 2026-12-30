@@ -26,6 +26,28 @@ func putBackupChunk(t *testing.T, srv *Server, path, grant string) *httptest.Res
 	return backupUploadRequest(t, srv, http.MethodPut, path, "", []byte("hello"), withUploadGrant(grant, backupUploadChunkHeaders))
 }
 
+// tamperedBackupUploadGrant returns a grant whose decoded secret differs from
+// the original's. A grant is the raw URL base64 of a 32-byte secret, so its
+// first character carries six full bits and replacing it always changes the
+// decoded bytes. Rewriting the trailing characters does not: the last character
+// holds only four significant bits, and a replacement that matched the existing
+// tail left the grant unchanged, so the negative case could hit the valid path.
+func tamperedBackupUploadGrant(t *testing.T, grant string) string {
+	t.Helper()
+	if grant == "" {
+		t.Fatal("cannot tamper with an empty grant")
+	}
+	replacement := "A"
+	if strings.HasPrefix(grant, replacement) {
+		replacement = "B"
+	}
+	tampered := replacement + grant[1:]
+	if tampered == grant {
+		t.Fatalf("tampered grant equals the original: %q", grant)
+	}
+	return tampered
+}
+
 func finalizeBackupUpload(t *testing.T, srv *Server, path, grant string) *httptest.ResponseRecorder {
 	t.Helper()
 	return backupUploadRequest(t, srv, http.MethodPost, path, "", []byte(`{"fileName":"clip.mp4"}`), withUploadGrant(grant, nil))
@@ -94,7 +116,7 @@ func TestBackupUploadGrantIsBoundToItsSession(t *testing.T) {
 		"DELETE with grant":      backupUploadRequest(t, srv, http.MethodDelete, backupUploadPath, "", nil, withUploadGrant(grant, nil)),
 		"create with grant":      backupUploadRequest(t, srv, http.MethodPost, backupUploadsPath, "", []byte(`{}`), withUploadGrant(grant, nil)),
 		"grant as bearer":        backupUploadRequest(t, srv, http.MethodPut, backupUploadPath, grant, []byte("hello"), backupUploadChunkHeaders),
-		"tampered grant":         putBackupChunk(t, srv, backupUploadPath, grant[:len(grant)-2]+"AA"),
+		"tampered grant":         putBackupChunk(t, srv, backupUploadPath, tamperedBackupUploadGrant(t, grant)),
 	} {
 		if rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s = %d, want 401: %s", name, rec.Code, rec.Body.String())

@@ -20,6 +20,7 @@ type contextualDirectoryPreflight struct {
 	probes        map[string]ParseProbe
 	parsed        map[string]ParsedMedia
 	accepted      map[string]bool
+	declined      bool // reuse the probes for damaged text, but parse each file normally
 	fromDirectory bool
 	refused       bool
 	refusal       ParsedMedia
@@ -28,6 +29,12 @@ type contextualDirectoryPreflight struct {
 	// numbered part, so the folder is a parts folder and a still image in it
 	// is never an item (CORE-1833).
 	audioParts bool
+}
+
+// A declined batch still read the tags. Use them only for a deferred
+// repair; ordinary per-file parsing continues to use its worker probe.
+func (d *contextualDirectoryPreflight) useProbe(task *workerTask) bool {
+	return d != nil && (!d.declined || task.deferTagRead)
 }
 
 func (s *scanWalkState) dirHasNonImageMedia(dir string) bool {
@@ -189,9 +196,9 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 	}
 	if !decision.fromDirectory {
 		if !hasContext {
-			// Remember the declined batch, but leave per-file parsing enabled.
-			s.directoryPreflights[dir] = nil
-			return nil, nil
+			decision.declined = true
+			s.directoryPreflights[dir] = decision
+			return decision, nil
 		}
 		for _, candidate := range candidates {
 			isImage := imageClassForPath(candidate)
@@ -295,7 +302,7 @@ func (s *scanWalkState) parseFilename(path string, probe ParseProbe) (ParsedMedi
 }
 
 func (s *scanWalkState) parseFilenameOnly(path string, probe ParseProbe) (ParsedMedia, bool, bool) {
-	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil {
+	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil && !decision.declined {
 		if _, cached := decision.parsed[path]; cached || !decision.fromDirectory || !imageClassForPath(path) {
 			return decision.parsed[path], decision.accepted[path], false
 		}
@@ -386,9 +393,127 @@ func (s *scanWalkState) flushPendingParts() error {
 	if err := s.completePending(); err != nil {
 		return err
 	}
-	parts := s.pendingParts
+	all := s.pendingParts
 	s.pendingParts = nil
-	lastPath := parts[len(parts)-1].imported.Path // Parts arrive in walk order.
+	lastPath := all[len(all)-1].imported.Path // Parts arrive in walk order.
+	var imported []partGroupImport
+	for _, parts := range splitStoredGroups(all) {
+		group, err := s.flushPartGroup(parts)
+		if err != nil {
+			return err
+		}
+		if len(group.files) > 0 {
+			imported = append(imported, group)
+		}
+	}
+	if len(imported) == 0 {
+		s.releaseHeld()
+		return s.ctx.Err()
+	}
+	return s.reportPartGroups(imported, lastPath)
+}
+
+// splitStoredGroups divides the pending parts into the items they import as.
+// Parts of one stored Media, unchanged or changed on disk, import together,
+// whatever their keys and whatever new part sits between them, so a repair or
+// retag that reads different titles from them cannot import them apart, reuse the Media at part ordinal 0
+// and mark the earlier part missing. Parts of different stored Media stay
+// apart unless the Media carry exactly the same keys, which is a regroup
+// (CORE-3017): a title that only one of them also carries is not evidence
+// that they are one item. A new part joins the one item whose parts
+// carry its key; with no such item, or with several, it imports with the new
+// parts of its own key. Each item keeps its parts in walk order, and items
+// follow the walk order of their first part.
+func splitStoredGroups(parts []parsedPartImport) [][]parsedPartImport {
+	item := make([]int, len(parts)) // index of the first part of the part's item
+	byMedia := map[store.MediaID]int{}
+	mediaKeys := map[int]map[string]bool{} // first part of a stored Media -> its keys
+	for i, part := range parts {
+		if part.storedOf == "" {
+			continue
+		}
+		first, ok := byMedia[part.storedOf]
+		if !ok {
+			first = i
+			byMedia[part.storedOf] = i
+			mediaKeys[first] = map[string]bool{}
+		}
+		item[i] = first
+		mediaKeys[first][part.key] = true
+	}
+	bySignature := map[string]int{}
+	canonical := map[int]int{}
+	for first := range parts {
+		keys, ok := mediaKeys[first]
+		if !ok {
+			continue
+		}
+		sorted := make([]string, 0, len(keys))
+		for key := range keys {
+			sorted = append(sorted, key)
+		}
+		sort.Strings(sorted)
+		signature := strings.Join(sorted, "\x00")
+		if _, ok := bySignature[signature]; !ok {
+			bySignature[signature] = first
+		}
+		canonical[first] = bySignature[signature]
+	}
+	storedKeys := map[string]map[int]bool{} // key -> items carrying it
+	for i, part := range parts {
+		if part.storedOf == "" {
+			continue
+		}
+		item[i] = canonical[item[i]]
+		if storedKeys[part.key] == nil {
+			storedKeys[part.key] = map[int]bool{}
+		}
+		storedKeys[part.key][item[i]] = true
+	}
+	byNewKey := map[string]int{}
+	for i, part := range parts {
+		if part.storedOf != "" {
+			continue
+		}
+		if stored := storedKeys[part.key]; len(stored) == 1 {
+			for first := range stored {
+				item[i] = first
+			}
+			continue
+		}
+		first, ok := byNewKey[part.key]
+		if !ok {
+			first = i
+			byNewKey[part.key] = i
+		}
+		item[i] = first
+	}
+	var groups [][]parsedPartImport
+	index := map[int]int{}
+	for i, part := range parts {
+		g, ok := index[item[i]]
+		if !ok {
+			g = len(groups)
+			index[item[i]] = g
+			groups = append(groups, nil)
+		}
+		groups[g] = append(groups[g], part)
+	}
+	return groups
+}
+
+// partGroupImport is one imported item of a flush, held until the whole flush
+// has imported so that it is counted and reported once.
+type partGroupImport struct {
+	media store.Media
+	files []store.MediaFile
+}
+
+// flushPartGroup imports one item's parts. It counts and reports nothing: a
+// scan stopped between the items of a flush resumes before every file of the
+// flush and walks them again, so reportPartGroups does that once, after the
+// last item, whether or not that item was skipped.
+func (s *scanWalkState) flushPartGroup(parts []parsedPartImport) (partGroupImport, error) {
 	orderParts(parts)
 	imports := make([]store.ImportMediaFilePart, len(parts))
 	var media store.Media
@@ -407,7 +532,7 @@ func (s *scanWalkState) flushPendingParts() error {
 			rejected := make(map[string]bool, len(conflict.Paths))
 			for _, path := range conflict.Paths {
 				if skipErr := s.skipOrPropagate(path, conflict.ForPath(path)); skipErr != nil {
-					return skipErr
+					return partGroupImport{}, skipErr
 				}
 				s.dropTallies(path)
 				rejected[path] = true
@@ -420,13 +545,11 @@ func (s *scanWalkState) flushPendingParts() error {
 			for _, part := range parts {
 				s.dropTallies(part.imported.Path)
 			}
-			s.releaseHeld()
 		}
-		return err
+		return partGroupImport{}, err
 	}
 	if len(parts) == 0 {
-		s.releaseHeld()
-		return s.ctx.Err()
+		return partGroupImport{}, nil
 	}
 	// The group is in the catalog from here, so a scan stopped before
 	// reporting it still counts every part (see resumeCheckpoint).
@@ -435,13 +558,13 @@ func (s *scanWalkState) flushPendingParts() error {
 		paths[i] = file.Path
 		s.noteImported(file.Path, media.ID)
 	}
-	s.unreportedParts = paths
+	s.unreportedParts = append(s.unreportedParts, paths...)
 	first := parts[0]
 	if err := s.refreshParserFields(media.ID, first.refresh); err != nil {
-		return err
+		return partGroupImport{}, err
 	}
 	if err := ensurePartBoundaryMarkersInRoot(s.ctx, s.req.Root, s.approvedDirs, s.st, s.prober, s.parser, parts, media, files, now()); err != nil {
-		return err
+		return partGroupImport{}, err
 	}
 	// A multi-part Media hydrates from its first part's tags and path under
 	// the single-file rule: when that part is new or changed on disk, or
@@ -449,10 +572,10 @@ func (s *scanWalkState) flushPendingParts() error {
 	// Otherwise, like an unchanged single file, it refreshes its sidecar.
 	if first.hydrate {
 		if err := s.hydrateMetadata(media, first.imported.Path, first.imported.ContentFingerprint, first.tags, first.probed, true); err != nil {
-			return err
+			return partGroupImport{}, err
 		}
 	} else if err := s.hydrateUnchanged(media, first.imported.Path, first.imported.ContentFingerprint, probeOutcome{}, s.owesHydration(media.ID)); err != nil {
-		return err
+		return partGroupImport{}, err
 	}
 	if s.folderPosters {
 		s.applyFolderPoster(first.imported.Path, first.parsed.PartGroup, media.ID)
@@ -470,24 +593,32 @@ func (s *scanWalkState) flushPendingParts() error {
 		}
 		s.autoIdentify(last, media.ID, first.imported.ContentFingerprint, first.parsed, "scan: auto-identify failed")
 	}
-	// The group reports once, after its last part. The resume point stays
-	// before the group until then: a resume from a part inside it would
-	// re-walk only the later parts and import them as a group of their own,
-	// which drops the earlier parts from the Media. One report per group also
-	// keeps a group larger than a job's batch from yielding inside it and
-	// resuming onto it again forever (CORE-2195).
-	for _, file := range files {
-		s.result.FilesSeen++
-		s.applyTally(file.Path)
-		s.result.Files = append(s.result.Files, ImportedFile{
-			Path:               file.Path,
-			MediaID:            media.ID,
-			ContentFingerprint: file.ContentFingerprint,
-		})
-		if !s.result.seenMedia[media.ID] {
-			s.result.seenMedia[media.ID] = true
-			s.result.MediaImported++
-			s.noteGroupMedia(media.ID)
+	return partGroupImport{media: media, files: files}, nil
+}
+
+// reportPartGroups counts and reports the items a flush imported, after its
+// last item. The group reports once, after its last part. The resume point
+// stays before the group until then: a resume from a part inside it would
+// re-walk only the later parts and import them as a group of their own,
+// which drops the earlier parts from the Media. One report per group also
+// keeps a group larger than a job's batch from yielding inside it and
+// resuming onto it again forever (CORE-2195).
+func (s *scanWalkState) reportPartGroups(groups []partGroupImport, lastPath string) error {
+	for _, group := range groups {
+		for _, file := range group.files {
+			s.recordTextReread(file.Path, group.media.ID, file.ContentFingerprint)
+			s.result.FilesSeen++
+			s.applyTally(file.Path)
+			s.result.Files = append(s.result.Files, ImportedFile{
+				Path:               file.Path,
+				MediaID:            group.media.ID,
+				ContentFingerprint: file.ContentFingerprint,
+			})
+			if !s.result.seenMedia[group.media.ID] {
+				s.result.seenMedia[group.media.ID] = true
+				s.result.MediaImported++
+				s.noteGroupMedia(group.media.ID)
+			}
 		}
 	}
 	if s.result.LastPath == "" || compareWalkOrder(s.req.Root, lastPath, s.result.LastPath) > 0 {
@@ -546,15 +677,34 @@ func appendParsedStructuralMediaFields(fields []store.MediaField, parsed ParsedM
 	return fields
 }
 
-func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool) error {
+// keepsPendingParts says whether a part joins the pending parts instead of
+// flushing them. A repair or retag can read different titles from the parts of
+// a stored group, and a new part with a title of its own can sort between
+// them. Flushing at either would import the stored group's parts apart
+// and mark the earlier ones missing, so every part of the folder waits for the
+// flush, which splits them again (splitStoredGroups).
+func (s *scanWalkState) keepsPendingParts(parsed ParsedMedia, key string) bool {
+	if s.pendingParts[len(s.pendingParts)-1].key == key {
+		return true
+	}
+	for _, part := range s.pendingParts {
+		if part.storedOf != "" && part.parsed.PartGroup == parsed.PartGroup && part.parsed.Class == parsed.Class {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool, storedOf store.MediaID) error {
 	key := s.parsedPartKey(parsed)
-	if len(s.pendingParts) > 0 && s.pendingParts[len(s.pendingParts)-1].key != key {
+	if len(s.pendingParts) > 0 && !s.keepsPendingParts(parsed, key) {
 		if err := s.flushPendingParts(); err != nil {
 			return err
 		}
 	}
 	s.pendingParts = append(s.pendingParts, parsedPartImport{
 		key:            key,
+		storedOf:       storedOf,
 		imported:       imported,
 		parsed:         parsed,
 		refresh:        refresh,
@@ -708,6 +858,12 @@ func (s *scanWalkState) refreshParserFields(mediaID store.MediaID, refresh store
 		return nil
 	}
 	return s.st.RefreshParserMediaFields(s.ctx, mediaID, refresh)
+}
+
+// parseProbeHasRepairEvidence reports whether a probe saw a stream or a tag,
+// the evidence a repair of damaged stored text needs. A duration alone is not.
+func parseProbeHasRepairEvidence(probe ParseProbe) bool {
+	return probe.HasVideo || probe.HasAudio || len(probe.Tags) > 0
 }
 
 func parseProbeEmpty(probe ParseProbe) bool {

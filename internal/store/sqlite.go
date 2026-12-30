@@ -2443,6 +2443,10 @@ func eachVisibleMedia(ctx context.Context, readers mediaReaders, ids []MediaID, 
 	return nil
 }
 
+// ErrNoPrimaryMediaFile indicates a successful lookup with no available
+// primary file. Callers may skip the item without masking storage errors.
+var ErrNoPrimaryMediaFile = errors.New("media file not found")
+
 func (s *Store) primaryMediaFileSQL(ctx context.Context, id MediaID) (MediaFile, error) {
 	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
 	if err != nil {
@@ -2468,7 +2472,7 @@ func primaryMediaFileSQL(ctx context.Context, db *sql.DB, id MediaID) (MediaFile
 		LIMIT 1
 	`, id).Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &lastSeen, &file.SizeBytes, &mtimeMS)
 	if errors.Is(err, sql.ErrNoRows) {
-		return MediaFile{}, errors.New("media file not found")
+		return MediaFile{}, ErrNoPrimaryMediaFile
 	}
 	if err != nil {
 		return MediaFile{}, err
@@ -4605,7 +4609,9 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	if allDurationKnown {
 		mediaPrimary.DurationSecondsHint = totalDuration
 	}
-	keepProbeFacts := false
+	// The title belongs to the group even if its first part disappeared.
+	// Probe facts, in contrast, depend on which file is now first.
+	keepTitle, keepProbeFacts := primary.KeepParsedTitle, false
 	if primary.KeepProbeFacts {
 		first, err := firstVersionFingerprintSQL(ctx, tx, mediaID)
 		if err != nil {
@@ -4613,7 +4619,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 		}
 		keepProbeFacts = first == primary.ContentFingerprint || (first != "" && first == replacedPrimary)
 	}
-	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, mediaPrimary, plane.encrypted, false, keepProbeFacts)
+	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, mediaPrimary, plane.encrypted, keepTitle, keepProbeFacts)
 	if err != nil {
 		return Media{}, nil, false, nil, err
 	}

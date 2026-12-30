@@ -102,7 +102,7 @@ import {
   type SubtitleAppearanceField,
 } from "../lib/subtitleAppearance";
 import { albumTrackRows, audioQueue, isAudioListing } from "../lib/trackList";
-import { playbackDurationSeconds } from "../lib/transport";
+import { episodeCreditsRanges, playableUpNext, playbackDurationSeconds } from "../lib/transport";
 import { useCanonicalMediaAddress, useMediaAddress } from "../lib/useCanonicalMediaAddress";
 import { readVersionChoice, writeVersionChoice } from "../lib/versionChoice";
 import {
@@ -2370,26 +2370,40 @@ function FeaturePlayer({
   // "Are you still watching?" (CORE-1689): after the Profile's run of
   // countdown-started items, the prompt takes the place of the next autoplay.
   // The audio path has no countdown, so it never counts or asks.
+  const offerVideoNext =
+    infoIsCurrent && !serverQueueRun && !isAudio && !partyLeads && !sleepEndsItem;
+  const issuedVideoNext = playableUpNext(issuedNext, declaredNextID);
+  const autoplayNext = playerSpec.queue?.autoplayNext === true;
   const stillWatching = useStillWatching({
     videoRef,
     mediaID: mediaId || "",
     after: resolvedPrefs.stillWatchingAfter,
-    next: issuedNext,
-    enabled: !serverQueueRun && !isAudio && !partyLeads && !sleepEndsItem,
+    next: issuedVideoNext,
+    enabled: offerVideoNext && autoplayNext,
     onContinue: advanceToNext,
   });
+  const offeredNext =
+    offerVideoNext && !stillWatching.armed && !stillWatching.prompting ? issuedVideoNext : null;
+  const creditsDuration = multipart?.durationSeconds ?? state.info?.timeline?.durationSeconds;
+  const episodeCredits = useMemo(
+    () =>
+      episodeCreditsRanges(
+        infoIsCurrent && libraryType === "tv" ? state.markers : [],
+        creditsDuration,
+      ),
+    [infoIsCurrent, libraryType, state.markers, creditsDuration],
+  );
   const upNext = useUpNext({
     videoRef,
     attached: playerAttached,
-    next:
-      serverQueueRun ||
-      isAudio ||
-      partyLeads ||
-      sleepEndsItem ||
-      stillWatching.armed ||
-      stillWatching.prompting
-        ? null
-        : issuedNext,
+    mediaID: mediaId || "",
+    next: offeredNext,
+    showCard: look.showFloatingUpNext,
+    credits: episodeCredits,
+    songScale,
+    timeline: multipart,
+    autoplay: autoplayNext,
+    canAdvance: () => !epoch?.aborted && (inline || !watchPartyDefersUpNext(getWatchParty())),
     onAdvance: advanceToNext,
     onAutoAdvance: (next) => noteAutoAdvance(next.mediaID),
   });
@@ -2652,8 +2666,9 @@ function FeaturePlayer({
     if (upNextVisible) reveal();
   }, [upNextVisible, reveal]);
 
-  // Auto-skip (ADR-0048 Decision 6): composes with, never replaces, Up Next's
-  // separate end-of-file auto-advance above.
+  // An offered episode successor owns its credits transition. Let the credits
+  // play under the card (even after dismissal), and leave manual Skip Credits
+  // and all other marker preferences with transport.
   const autoSkip = useAutoSkip({
     videoRef,
     attached: playerAttached,
@@ -2662,7 +2677,9 @@ function FeaturePlayer({
     prefs: {
       intro: resolvedPrefs.autoSkipIntro,
       recap: resolvedPrefs.autoSkipRecap,
-      credits: resolvedPrefs.autoSkipCredits,
+      credits:
+        resolvedPrefs.autoSkipCredits &&
+        !(look.showFloatingUpNext && offeredNext && episodeCredits.length > 0),
       ad: resolvedPrefs.autoSkipAd,
     },
     songScale,
@@ -3576,7 +3593,10 @@ function FeaturePlayer({
               <StillWatchingPrompt
                 title={stillWatching.title}
                 onContinue={stillWatching.continueWatching}
-                onStop={stillWatching.stop}
+                onStop={() => {
+                  upNext.dismiss();
+                  stillWatching.stop();
+                }}
               />
             )}
             {playing && autoSkip.skipped && (

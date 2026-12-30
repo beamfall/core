@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -116,6 +117,16 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	if err := s.refreshMovedRow(task); err != nil {
 		return err
 	}
+	// Directory decisions belong to the ordered consumer. If preflight
+	// will not run, perform the deferred read before the usual stream checks.
+	if task.deferTagRead && s.directoryPreflights[filepath.Dir(path)] == nil &&
+		s.directoryContext(path).DirectoryMediaFileCount != DirectoryMediaFileCountMultiple {
+		if err := s.acquireBudget(s.ctx); err != nil {
+			return err
+		}
+		task.probeFile(s.ctx, s.prober)
+		s.releaseBudget()
+	}
 	// Never commit a changed fingerprint on a failed tag probe. A stale
 	// fast-path item also needs the worker's verified probe: retrying here
 	// could read replacement bytes after an unstable sample.
@@ -136,7 +147,7 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	if err != nil {
 		return err
 	}
-	if decision != nil {
+	if decision.useProbe(task) {
 		probe := decision.probes[path]
 		if s.excludesStreams(probe.HasVideo, probe.HasAudio) {
 			return s.skipRejectedStream(path)
@@ -253,6 +264,33 @@ func (s *scanWalkState) applyParsedMetadata(imported *store.ImportMediaFile, pat
 	}
 }
 
+// Keep the stored title when the repair probe lost the tag that named the
+// group. If a tag matches the fallback, change it on a private copy and ask
+// the parser whether the title follows it. An unrelated album can also
+// match the directory name.
+func (s *scanWalkState) partTitleIsFallback(path string, probe ParseProbe, parsed ParsedMedia) bool {
+	title := parsedMediaTitle(s.parser, path, probe, parsed.Title)
+	untagged := probe
+	untagged.Tags = nil
+	fallback, ok := s.parser.Parse(path, untagged)
+	if !ok || parsedMediaTitle(s.parser, path, untagged, fallback.Title) != title {
+		return false
+	}
+	probe.Tags = maps.Clone(probe.Tags)
+	changed := false
+	for key, value := range probe.Tags {
+		if strings.TrimSpace(value) == title {
+			probe.Tags[key] = value + " (tag)"
+			changed = true
+		}
+	}
+	if !changed {
+		return true
+	}
+	alternate, ok := s.parser.Parse(path, probe)
+	return !ok || parsedMediaTitle(s.parser, path, probe, alternate.Title) == title
+}
+
 func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	path := task.path
 	stored := task.stored
@@ -279,6 +317,17 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// parser fields, or a Media without a duration) refreshes them.
 	if task.probe.succeeded {
 		applyProbeFacts(&imported, task.probe.value)
+		if task.damagedText && imported.Class != store.MediaClassImage && !probeOwnsInventory(task.probe) {
+			// Tags or a duration settle text, not the stream inventory. A read
+			// that saw no stream must not replace the stored stream and font
+			// inventory with empty lists; one that saw streams still does,
+			// including when it saw fewer than before.
+			// Its container, codec, class, duration and frame size are
+			// path-derived placeholders or absent too, so the Media keeps
+			// the facts it holds.
+			imported.Streams, imported.FontAttachments = nil, nil
+			imported.KeepProbeFacts = true
+		}
 		if s.owesHydration(stored.MediaID) {
 			imported.TagHydrationMarker = s.tagHydrationMarker
 		}
@@ -296,7 +345,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// prober never does, so it cannot undo an earlier probed parse.
 	parseProbe := ParseProbe{}
 	authoritative := imported.Class == store.MediaClassImage
-	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil {
+	if decision := s.directoryPreflights[filepath.Dir(path)]; decision.useProbe(task) {
 		parseProbe = decision.probes[path]
 		authoritative = authoritative || !parseProbeEmpty(parseProbe)
 		if !task.probe.succeeded && parseProbe.DurationSeconds > 0 {
@@ -316,6 +365,20 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 			return err
 		}
 		parseProbe = cached
+	}
+	// Damaged stored text is settled only by a read that saw a stream or a tag.
+	// A duration-only probe has neither, so the title parsed from it is the
+	// filename fallback: accepting it would replace the stored title and record
+	// the reread, hiding the file from the later repair. Direct worker probes
+	// and deferred sibling probes take the same check.
+	if task.damagedText && authoritative && imported.Class != store.MediaClassImage && !parseProbeHasRepairEvidence(parseProbe) {
+		authoritative = false
+	}
+	if task.damagedText && authoritative {
+		if s.rereadTextPaths == nil {
+			s.rereadTextPaths = map[string]struct{}{}
+		}
+		s.rereadTextPaths[path] = struct{}{}
 	}
 	if s.parser != nil {
 		var refused bool
@@ -338,7 +401,14 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// extractor outcomes (CORE-3029).
 	standalone := s.importsStandalone(imported)
 	if !standalone && s.isParsedPart(parsed, parsedOK) {
-		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, task.probe.succeeded, false); err != nil {
+		if task.damagedText && authoritative && s.parserReadsTags && !stored.FromCopy {
+			imported.KeepParsedTitle = s.partTitleIsFallback(path, parseProbe, parsed)
+		}
+		storedOf := stored.MediaID
+		if stored.FromCopy {
+			storedOf = ""
+		}
+		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, task.probe.succeeded, false, storedOf); err != nil {
 			return err
 		}
 		return s.ctx.Err()
@@ -350,9 +420,37 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	if !standalone {
 		versionKey = s.versionGroupKey(imported, parsed, parsedOK)
 	}
+	// A damaged artist can be the only reason to probe the next file.
+	// If a later Version is walked first, its tags must not clear that
+	// signal before the first Version in label order repairs the field.
+	refreshFields := func(id store.MediaID) error {
+		if task.damagedText && authoritative && id == stored.MediaID {
+			first, versioned, err := s.st.MediaFactsFingerprint(s.ctx, id)
+			if err != nil {
+				return err
+			}
+			if versioned && first != stored.ContentFingerprint {
+				return nil
+			}
+		}
+		return s.refreshParserFields(id, refresh)
+	}
 	if mediaID, attached, err := s.attachVersion(versionKey, imported, parsed, task.stored); err != nil || attached {
 		if err != nil {
 			return err
+		}
+		if task.damagedText && authoritative && mediaID == stored.MediaID {
+			// An attach writes no title, yet this file may be the first
+			// Version, whose title the Media shows. The import writes it
+			// only then (CORE-5044). The anchor settled the hydration marker,
+			// which this import must not reopen.
+			imported.TagHydrationMarker = ""
+			if _, _, err := s.st.ImportMediaFile(s.ctx, imported); err != nil {
+				return skipManagedAdmissionInFlight(err, path)
+			}
+			if err := refreshFields(mediaID); err != nil {
+				return err
+			}
 		}
 		if err := s.refreshAttachedSidecars(mediaID, path, stored.ContentFingerprint); err != nil {
 			return err
@@ -387,7 +485,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	if groupedStillVersion(imported, file) {
 		return s.completeGroupedStill(media.ID, path, stored.ContentFingerprint)
 	}
-	if err := s.refreshParserFields(media.ID, refresh); err != nil {
+	if err := refreshFields(media.ID); err != nil {
 		return err
 	}
 	if task.probe.succeeded && len(task.probe.value.Chapters) > 0 {
@@ -441,8 +539,9 @@ func (s *scanWalkState) retryAutoIdentify(task *workerTask, mediaID store.MediaI
 	// when the tags feed the search: the bundle declares embedded tag hints,
 	// or the parser reads the tag title and year itself, so a filename that
 	// contradicts the tags is not what gets searched (CORE-3026).
+	decision := s.directoryPreflights[filepath.Dir(task.path)]
 	if (len(s.tagHints) > 0 || s.parserReadsTags) && s.parser != nil && s.prober != nil && !task.probe.succeeded &&
-		s.directoryPreflights[filepath.Dir(task.path)] == nil && !imageClassForPath(task.path) {
+		!decision.useProbe(task) && !imageClassForPath(task.path) {
 		if err := s.acquireBudget(s.ctx); err != nil {
 			return err
 		}
@@ -542,7 +641,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	authoritative := probeSucceeded || isImage
 	// A folder preflight parsed the file with its own probe, so the parse and
 	// its field ownership follow that probe, not the worker's (CORE-2554).
-	if decision := s.directoryPreflights[filepath.Dir(path)]; decision != nil {
+	if decision := s.directoryPreflights[filepath.Dir(path)]; decision.useProbe(task) {
 		parseProbe = decision.probes[path]
 		authoritative = isImage || !parseProbeEmpty(parseProbe)
 	}
@@ -574,7 +673,14 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	// extractor outcomes (CORE-3029).
 	standalone := s.importsStandalone(imported)
 	if !standalone && s.isParsedPart(parsed, parsedOK) {
-		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, probeSucceeded, probeSucceeded); err != nil {
+		// A changed file stays with the Media its path belongs to: imported
+		// apart from that Media's other parts it would reuse the Media and
+		// mark them missing.
+		var storedOf store.MediaID
+		if task.stored.OK && !task.stored.FromCopy {
+			storedOf = task.stored.MediaID
+		}
+		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, probeSucceeded, probeSucceeded, storedOf); err != nil {
 			return err
 		}
 		return s.ctx.Err()
@@ -697,6 +803,12 @@ func applyProbeFacts(imported *store.ImportMediaFile, probe ffmpeg.Probe) {
 	imported.VideoHeightHint = probe.VideoHeight
 	imported.Streams = streamsFromProbe(probe.Streams)
 	imported.FontAttachments = fontsFromProbe(probe.FontAttachments)
+}
+
+// probeOwnsInventory reports whether a probe saw a stream, the evidence that
+// lets it replace a stored stream and font inventory (tags alone do not).
+func probeOwnsInventory(probe probeOutcome) bool {
+	return probe.hasVideo || probe.hasAudio || len(probe.value.Streams) > 0
 }
 
 // hydrateUnchanged hydrates an unchanged file again when a backfill scan owes

@@ -131,7 +131,7 @@ const coverageTestTimeout = "30m"
 func measureCoverage() (*measurement, error) {
 	return measureCoverageWith(func(profile string) ([]byte, error) {
 		// #nosec G204 -- fixed go test argv; profile is the process-created temp file.
-		cmd := exec.Command("go", "test", "-timeout="+coverageTestTimeout, "-coverprofile="+profile, "./...")
+		cmd := exec.Command("go", "test", "-count=1", "-timeout="+coverageTestTimeout, "-coverprofile="+profile, "./...")
 		return cmd.CombinedOutput()
 	})
 }
