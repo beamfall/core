@@ -15,6 +15,8 @@
 #            Fast enough to run on every autonomous merge, and
 #            it INCLUDES the deliberately-racy RED-proving fixture (internal/racefixture)
 #            so the gate proves the detector is live.
+#   prove  — runs only the racy fixture, with the same build flags. It must fail:
+#            `make race-prove` requires a race report from each of its tests.
 #   full   — the nightly tier. `-race ./...` over everything, with a raised
 #            per-package timeout and capped -p/-parallel so graph/store finish.
 #   full-lane — one part of the hosted full race matrix.
@@ -816,7 +818,7 @@ PY
     else
       echo "==> race-test short: -race -short over $pkg_count packages + $hot_pkg_count focused hot packages (excludes graph/store/web; capped parallelism)"
     fi
-    echo "build flags on every race command: ${RACE_BUILD_FLAGS[*]}"
+    echo "build flags on every race command:$(printf ' %q' "${RACE_BUILD_FLAGS[@]}")"
     if [ "$pkg_count" -gt 0 ]; then
       echo "resolved ordinary: go test -race -short -count=1 -p $ordinary_p -parallel 2 -test.timeout=$ordinary_timeout ${pkgs[*]}"
     fi

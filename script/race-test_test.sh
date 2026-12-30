@@ -303,6 +303,9 @@ fi
 
 if [[ "${1:-}" == "test" ]]; then
   if [[ " $* " == *" -list "* ]]; then
+    if [[ -n "${GO_TEST_LIST_ARGS_FILE:-}" ]]; then
+      printf '%s\n' "$*" >>"$GO_TEST_LIST_ARGS_FILE"
+    fi
     if [[ "${GO_LIST_MODE:-pass}" != empty ]]; then
       printf '%s\n' TestDelta TestEcho TestBravo FuzzCodec TestAlpha ExampleStore TestCharlie
     fi
@@ -1081,8 +1084,14 @@ test_full_lanes() {
       "$RACE_TEST" full-lane "$lane" >/dev/null
   done
   for lane in store-{1..4} app-{1..3}; do
-    PATH="$fake_go_dir:$PATH" GO_TEST_ARGS_FILE="$calls" "$RACE_TEST" full-lane "$lane" >/dev/null
+    PATH="$fake_go_dir:$PATH" GO_TEST_ARGS_FILE="$calls" GO_TEST_LIST_ARGS_FILE="$calls.list" \
+      "$RACE_TEST" full-lane "$lane" >/dev/null
   done
+  sort -u "$calls.list" | diff -u - <(
+    for lane in app store; do
+      printf '%s\n' "test $RACE_FLAGS -count=1 -list ^(Test|Fuzz|Example) ./internal/$lane"
+    done
+  )
   diff -u - "$calls" <<EOF
 $race_flags ./...
 $race_flags ./internal/graph

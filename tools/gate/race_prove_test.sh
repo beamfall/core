@@ -103,7 +103,8 @@ race_prove_shim 1 \
     exit 1
   }
 # The proof only covers the race tiers if it builds the way they do.
-grep -Fq -- "test -race -gcflags=modernc.org/sqlite/lib=-race=false -d=checkptr=0 " "$TMP/race-prove.args" || {
+grep -Fq -- "test -race -gcflags=modernc.org/sqlite/lib=-race=false -d=checkptr=0 -gcflags=modernc.org/libc=-d=checkptr=0 -gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/backend/...=-race=false -d=checkptr=0 -gcflags=github.com/tetratelabs/wazero/internal/engine/wazevo/ssa=-race=false -d=checkptr=0 -count=1 ./internal/racefixture" \
+  "$TMP/race-prove.args" || {
   cat "$TMP/race-prove.args" >&2
   echo "race-prove did not use the race tiers' build flags" >&2
   exit 1
@@ -114,7 +115,8 @@ grep -Fq -- "test -race -gcflags=modernc.org/sqlite/lib=-race=false -d=checkptr=
 # unavailable detector.
 # `set -o pipefail` is in force and the fixture is meant to red, so capture the
 # output first: piping straight into grep would report every host as detectorless.
-( cd "$ROOT" && BEAMFALL_PROVE_RACE=1 CGO_ENABLED=1 go test -race -count=1 ./internal/racefixture ) \
+( cd "$ROOT" && BEAMFALL_PROVE_RACE=1 CGO_ENABLED=1 go test -race -count=1 \
+    -run '^TestDeliberateDataRace$' ./internal/racefixture ) \
   >"$TMP/race-preflight.out" 2>&1 || true
 if grep -q 'WARNING: DATA RACE' "$TMP/race-preflight.out"; then
   make -C "$ROOT" race-prove >"$TMP/race-prove.out" 2>&1 || {
