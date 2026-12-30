@@ -473,7 +473,7 @@ from pathlib import Path
 import sys
 
 text = Path(sys.argv[1]).read_text()
-collapsed = 'run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json'
+collapsed = 'run_step "go test + line-coverage ratchet" script/ram-tmp.sh go run ./cmd/covratchet -floor testing/coverage-floor.json'
 if text.count(collapsed) != 1:
     raise SystemExit("collapsed package-test/coverage step must appear exactly once")
 if 'run_step "go test" go test ./...' in text:
