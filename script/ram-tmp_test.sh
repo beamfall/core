@@ -120,6 +120,9 @@ printf 'GOPRIVATE=example.com/private' > "$TMP/goenv"
 in_module() { (cd "$TMP/module" && GOENV="$TMP/goenv" GOWORK=off GOFLAGS='' "$wrapper" "$@" 2>&1); }
 equal "go settings" "$TMP example.com/private" "$(in_module go env GOTMPDIR GOPRIVATE | paste -sd ' ' -)"
 equal "caller's build folder" "$TMP/module" "$(GOTMPDIR="$TMP/module" in_module go env GOTMPDIR)"
+mkdir "$TMP/saved"
+printf 'GOTMPDIR=%s\n' "$TMP/saved" > "$TMP/goenv"
+equal "saved build folder" "$TMP/saved" "$(in_module go env GOTMPDIR)"
 out="$(in_module go test .)" || fail "go test in the RAM folder: $out"
 out="$(in_module go test .)"
 case "$out" in *"(cached)"*) ;; *) fail "a repeated go test was not cached: $out" ;; esac

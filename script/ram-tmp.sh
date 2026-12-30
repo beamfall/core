@@ -52,6 +52,7 @@ free=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null
 disk=${TMPDIR:-/tmp}
 dir=${disk%/}/bf-ram-$(id -u)
 goenv=$(go env GOENV 2>/dev/null)
+build=$(go env GOTMPDIR 2>/dev/null)
 mkdir -m 700 "$dir" 2>/dev/null
 if [ ! -d "$dir" ] || [ -L "$dir" ] || [ ! -O "$dir" ] || ! touch "$dir"; then
   on_disk "cannot use $dir" "$@"
@@ -71,7 +72,7 @@ in_ram() { # in_ram COMMAND...
     else
       echo "ram-tmp: temp files on disk: the private tmpfs mount failed" >&2
     fi
-    exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "$@"' sh "$size" "$dir" "${GOTMPDIR:-$disk}" "$goenv" "$@"
+    exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "$@"' sh "$size" "$dir" "${build:-$disk}" "$goenv" "$@"
 }
 # shellcheck disable=SC2016 # expands inside the namespace
 (in_ram sh -c '[ -n "${BEAMFALL_RAM_TMP_DIR:-}" ]') 2>/dev/null || on_disk "cannot mount a private tmpfs" "$@"
