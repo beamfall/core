@@ -124,6 +124,7 @@ func (c *internalConverter) ConvertFile(_ context.Context, src, dst, _ string) (
 // each fence point and asserts the stale owner is rejected with the step's
 // exact residue guarantees, then that the successor converges the replacement.
 func TestConvertSuccessionFenceInterleavings(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		step string
 		// verify inspects the state the fenced-out owner left behind.
@@ -234,6 +235,7 @@ func TestConvertSuccessionFenceInterleavings(t *testing.T) {
 // admission retries once — the live generation completes instead of failing
 // terminally to a straggler it already fenced out.
 func TestConvertAdmissionCollisionSelfHeals(t *testing.T) {
+	t.Parallel()
 	fx := newInternalConvertFixture(t)
 	lease := fx.claimLease(t, "worker-a")
 	fx.st.convertStepHook = func(step string) {
@@ -265,6 +267,7 @@ func TestConvertAdmissionCollisionSelfHeals(t *testing.T) {
 // TestAdmitStagedFileNoReplaceLinkFastPath proves the same-filesystem
 // admission links the staged inode (no byte copy) and consumes staging.
 func TestAdmitStagedFileNoReplaceLinkFastPath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	staging := filepath.Join(dir, "staged.convert-tmp")
 	if err := os.WriteFile(staging, []byte("payload"), 0o600); err != nil {
@@ -295,6 +298,7 @@ func TestAdmitStagedFileNoReplaceLinkFastPath(t *testing.T) {
 // Deliberately breaking this (replace-capable admission) makes the assertion
 // fail with the destination's bytes swapped.
 func TestAdmitStagedFileNoReplaceRefusesExisting(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	staging := filepath.Join(dir, "staged.convert-tmp")
 	if err := os.WriteFile(staging, []byte("stale-generation"), 0o600); err != nil {

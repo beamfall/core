@@ -51,6 +51,7 @@ func queuedScanJobs(t *testing.T, st *store.Store, libraryID store.LibraryID) in
 // Library stop at delete, without a restart, and resume at restore together
 // with a scan of every root.
 func TestLibraryObserverStopsAtDeleteAndResumesAtRestore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	library, err := st.CreateLibrary(ctx, "Films", false, "", "profile-default")
@@ -131,6 +132,7 @@ func TestLibraryObserverStopsAtDeleteAndResumesAtRestore(t *testing.T) {
 // CORE-1284: a Library created while the server runs gets a scan schedule
 // that fires without a restart.
 func TestLibraryObserverSchedulesALibraryCreatedAtRuntime(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	wake := newJobWake()
@@ -170,6 +172,7 @@ func TestLibraryObserverSchedulesALibraryCreatedAtRuntime(t *testing.T) {
 // A purge leaves nothing running for the Library and tolerates one that was
 // never stopped, as after a delete made by an older server process.
 func TestLibraryObserverPurgeForgetsWatchAndSchedule(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	library, err := st.CreateLibrary(ctx, "Films", false, "", "profile-default")

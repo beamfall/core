@@ -562,6 +562,7 @@ var originalScopedFields = []string{
 // asserts every mutationFields key is actually dispatched — so a mutation can
 // never sit in the registry without a resolver wired in execute().
 func TestActionRegistryMatchesDispatch(t *testing.T) {
+	t.Parallel()
 	baseline := make(map[string]bool, len(originalScopedFields))
 	for _, name := range originalScopedFields {
 		baseline[name] = true
@@ -621,6 +622,7 @@ func TestActionRegistryMatchesDispatch(t *testing.T) {
 }
 
 func TestFieldHandlerRegistryMatchesDispatch(t *testing.T) {
+	t.Parallel()
 	dispatch := dispatchKeys(t)
 	noErrorField := map[string]bool{
 		"adminsession":        true,
@@ -687,6 +689,7 @@ func TestFieldHandlerRegistryMatchesDispatch(t *testing.T) {
 }
 
 func TestFieldHandlerClassificationMetadata(t *testing.T) {
+	t.Parallel()
 	for name, handler := range fieldHandlerRegistry {
 		if suppressedDispatchFields[name] {
 			continue
@@ -715,6 +718,7 @@ func TestFieldHandlerClassificationMetadata(t *testing.T) {
 }
 
 func TestFieldHandlerWireMetadataExceptions(t *testing.T) {
+	t.Parallel()
 	type contract struct {
 		dataKey  string
 		errField string
@@ -812,6 +816,7 @@ func registryTestPlan(field string) operationPlan {
 }
 
 func TestSelectedFieldDispatchOrdersAreGloballyDeterministic(t *testing.T) {
+	t.Parallel()
 	fields := map[string]bool{
 		"queueadd":             true,
 		"queueclear":           true,
@@ -827,6 +832,7 @@ func TestSelectedFieldDispatchOrdersAreGloballyDeterministic(t *testing.T) {
 }
 
 func TestNotificationsHasExactlyOneDispatch(t *testing.T) {
+	t.Parallel()
 	got := selectedFieldDispatchOrders(map[string]bool{"notifications": true})
 	want := fieldDispatchPlan{88}
 	if !equalDispatchPlan(got, want) {
@@ -862,6 +868,7 @@ var unauthenticatedDispatchFields = map[string]bool{
 // dispatch→registry — so this test closes the drift hole: add a resolver,
 // forget its role/scope classification, and the build fails here.
 func TestEveryDispatchedFieldIsClassified(t *testing.T) {
+	t.Parallel()
 	dispatch := dispatchKeys(t)
 	classified := make(map[string]bool, len(scopedFields)+len(unauthenticatedDispatchFields))
 	for name := range scopedFields {
@@ -990,6 +997,7 @@ func sortedKeys(m map[string]bool) []string {
 // field to adminFields but omit roleAdmin from its fieldHandler, and this fails
 // because the request resolves instead of being refused.
 func TestConsoleFieldsRequireAdminSession(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	exposeAgentFields(handler)
 	for field := range adminFields {
@@ -1018,6 +1026,7 @@ func TestConsoleFieldsRequireAdminSession(t *testing.T) {
 // allowlist and refused for every other Console field, so the browser Admin
 // Session requirement is unchanged and the allowlist cannot grow silently.
 func TestAdminAPITokenPassesOnlyCLIOps(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	_, token, err := st.CreateAPIToken(t.Context(), "cli", time.Now().UTC())
 	if err != nil {
@@ -1057,6 +1066,7 @@ func TestAdminAPITokenPassesOnlyCLIOps(t *testing.T) {
 // token: list, scan, and revoke succeed, a manager session without an Admin
 // Session is still refused, and a mixed request cannot smuggle a non-CLI field.
 func TestAdminAPITokenCLIOpsEndToEnd(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	info, token, err := st.CreateAPIToken(t.Context(), "cli", time.Now().UTC())
 	if err != nil {
@@ -1097,6 +1107,7 @@ func TestAdminAPITokenCLIOpsEndToEnd(t *testing.T) {
 // agent token runs every Console field except the credential-minting and
 // ownership-transfer ones; neither tier can widen itself through GraphQL.
 func TestAPITokenTiersBoundConsoleFields(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	allowAgentAccess(t, handler)
@@ -1155,6 +1166,7 @@ func TestAPITokenTiersBoundConsoleFields(t *testing.T) {
 // return other errors (bad args, manager-role gate); only the admin-session
 // gate is forbidden here.
 func TestNonConsoleFieldsAreNotAdminGated(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	for field := range scopedFields {
 		if adminFields[field] {
@@ -1172,6 +1184,7 @@ func TestNonConsoleFieldsAreNotAdminGated(t *testing.T) {
 // by the conformance gate: the returned slice is sorted and lists exactly the
 // mutationFields keys.
 func TestMutationFieldsSorted(t *testing.T) {
+	t.Parallel()
 	got := MutationFields()
 	if !sort.StringsAreSorted(got) {
 		t.Errorf("MutationFields() is not sorted: %v", got)
@@ -1191,6 +1204,7 @@ func TestMutationFieldsSorted(t *testing.T) {
 // needs no browser lookup. Reading is the only Library operation a token gets:
 // every Library mutation still answers with the Admin Session gate.
 func TestAdminAPITokenDiscoversLibraries(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	library, err := st.CreateLibrary(t.Context(), "Home Videos", false, "", "profile-default")
 	if err != nil {

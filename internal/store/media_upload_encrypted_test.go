@@ -66,6 +66,7 @@ func dirHoldsMarker(t *testing.T, dir string) bool {
 }
 
 func TestMediaUploadEncryptingLibraryDiscardsPlaintextStaging(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, dataDir, upload, filter := encryptedUploadFixture(t)
 	if err := st.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
@@ -92,6 +93,7 @@ func TestMediaUploadEncryptingLibraryDiscardsPlaintextStaging(t *testing.T) {
 // A discard the encryption change could not finish (the process died, or a
 // remove failed) is caught by the next session access or periodic sweep.
 func TestMediaUploadSweepAndAccessDiscardEncryptedLibraryStaging(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, dataDir, upload, filter := encryptedUploadFixture(t)
 	staging := filepath.Join(dataDir, "media-upload-staging")

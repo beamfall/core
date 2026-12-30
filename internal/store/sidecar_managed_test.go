@@ -10,6 +10,7 @@ import (
 // full replace, and on an Encrypted Library never reach catalog.db.
 
 func TestManagedSidecarCaptionsAreLibraryOwnedAndSurviveRescan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -78,6 +79,7 @@ func TestManagedSidecarCaptionsAreLibraryOwnedAndSurviveRescan(t *testing.T) {
 }
 
 func TestAddManagedSidecarCaptionValidatesPath(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {

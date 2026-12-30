@@ -14,6 +14,7 @@ import (
 )
 
 func TestHasApprovedWorkerGrant(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	const pid = "seam-plugin"
@@ -38,6 +39,7 @@ func TestHasApprovedWorkerGrant(t *testing.T) {
 }
 
 func TestClearPluginSecretsRemovesOnlyOwnedRefs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	files := secretFiles{dir: filepath.Join(dir, "missing")}
 	if err := files.ClearPluginSecrets("alpha"); err != nil {
@@ -69,6 +71,7 @@ func TestClearPluginSecretsRemovesOnlyOwnedRefs(t *testing.T) {
 }
 
 func TestDeclaresScraperAndPushBackendFiltering(t *testing.T) {
+	t.Parallel()
 	bundle := plugin.Bundle{Scrapers: []plugin.ScraperSpec{{ID: "one"}, {ID: "two"}}}
 	if !declaresScraper(bundle, "two") || declaresScraper(bundle, "three") || declaresScraper(plugin.Bundle{}, "one") {
 		t.Fatal("declaresScraper mismatch")

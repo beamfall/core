@@ -13,6 +13,7 @@ import (
 // an Attached Origin Node never authors catalog-identity rows (Media / Library /
 // Entity). Each author path must return the authority sentinel.
 func TestAttachedRefusesCatalogRowAuthoring(t *testing.T) {
+	t.Parallel()
 	st := openAttached(t)
 	ctx := context.Background()
 
@@ -60,6 +61,7 @@ func TestAttachedRefusesCatalogRowAuthoring(t *testing.T) {
 // TestAttachedRefusesEngagementAuthoring asserts the ADR-0123 §2 authority face:
 // an Attached node never authors engagement (events.db projection, decision 12).
 func TestAttachedRefusesEngagementAuthoring(t *testing.T) {
+	t.Parallel()
 	st := openAttached(t)
 	ctx := context.Background()
 
@@ -98,6 +100,7 @@ func TestAttachedRefusesEngagementAuthoring(t *testing.T) {
 // exist), but it must NEVER return the authority sentinel — proving the role
 // gate does not over-reach into the byte-local face.
 func TestAttachedAllowsByteLocalWrites(t *testing.T) {
+	t.Parallel()
 	st := openAttached(t)
 	ctx := context.Background()
 
@@ -112,6 +115,7 @@ func TestAttachedAllowsByteLocalWrites(t *testing.T) {
 // TestMainAuthorsFreely confirms the default (Main) store still authors — the
 // guard is a no-op for the single-server operator (back-compatible).
 func TestMainAuthorsFreely(t *testing.T) {
+	t.Parallel()
 	st, err := Open(context.Background(), migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatalf("open main store: %v", err)

@@ -14,6 +14,7 @@ import (
 // Profile-stamped, signal-typed payload. No new transport, no persisted group
 // state — just one outbox row, exactly like a session-control event.
 func TestAppendGroupSyncEventRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -59,6 +60,7 @@ func TestAppendGroupSyncEventRoundTrip(t *testing.T) {
 // group id or Profile (the SSE delivery gate), or carrying an out-of-vocabulary
 // signal — fail-closed, never a malformed outbox row.
 func TestAppendGroupSyncEventValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(0, 0).UTC()

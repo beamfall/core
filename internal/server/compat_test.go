@@ -162,6 +162,7 @@ func compatBoundRouteRequest(path string) *http.Request {
 }
 
 func TestCompatDefaultsMatchPublishedServerCapabilities(t *testing.T) {
+	t.Parallel()
 	srv := compatTestServer(t)
 	policy := srv.compat.snapshot()
 	if len(policy.KnownCapabilities) != len(srv.capabilities) {
@@ -183,6 +184,7 @@ func TestCompatDefaultsMatchPublishedServerCapabilities(t *testing.T) {
 }
 
 func TestCompatHandshakeBootstrapAuthenticationAndCSRF(t *testing.T) {
+	t.Parallel()
 	srv := compatTestServer(t)
 	contract := compatTestContract("core-web-ui")
 
@@ -214,6 +216,7 @@ func TestCompatHandshakeBootstrapAuthenticationAndCSRF(t *testing.T) {
 }
 
 func TestCompatRefusalDoesNotBlockCredentialLogout(t *testing.T) {
+	t.Parallel()
 	srv := compatTestServer(t)
 	srv.compat.markRefused("session:session-default")
 	req := newJSONRequest(http.MethodPost, "/api/web/logout", strings.NewReader(`{}`))
@@ -231,6 +234,7 @@ func TestCompatRefusalDoesNotBlockCredentialLogout(t *testing.T) {
 }
 
 func TestCompatSharedBoundaryCoversNamedWebRoutes(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{
 		"/api/graphql",
 		"/api/playback-info",
@@ -308,6 +312,7 @@ func TestCompatEmbeddedSkewRefusesEveryNamedWebRoute(t *testing.T) {
 }
 
 func TestCompatCookieWithNonBearerAuthorizationRemainsWebBound(t *testing.T) {
+	t.Parallel()
 	srv := compatTestServer(t)
 	policy := srv.compat.snapshot()
 	policy.EmbeddedUIRevision++
@@ -331,6 +336,7 @@ func TestCompatCookieWithNonBearerAuthorizationRemainsWebBound(t *testing.T) {
 }
 
 func TestCompatCookieProvisionalDecisionExpiresWithoutRenewal(t *testing.T) {
+	t.Parallel()
 	srv := compatTestServer(t)
 	now := time.Unix(1_800_000_000, 0)
 	srv.compat.now = func() time.Time { return now }
@@ -350,6 +356,7 @@ func TestCompatCookieProvisionalDecisionExpiresWithoutRenewal(t *testing.T) {
 }
 
 func TestCompatGenerationRenewalIsAsymmetric(t *testing.T) {
+	t.Parallel()
 	t.Run("server-derived renews", func(t *testing.T) {
 		srv := compatTestServer(t)
 		first := httptest.NewRecorder()
@@ -383,6 +390,7 @@ func TestCompatGenerationRenewalIsAsymmetric(t *testing.T) {
 }
 
 func TestCompatRefusedRehandshakeDeletesPriorAcceptance(t *testing.T) {
+	t.Parallel()
 	srv := compatTestServer(t)
 	accepted := compatHandshakeRecord(t, srv, compatTestContract("core-web-ui"), authorizeViewerCookies)
 	if accepted.Decision != "compatible" {
@@ -402,6 +410,7 @@ func TestCompatRefusedRehandshakeDeletesPriorAcceptance(t *testing.T) {
 }
 
 func TestCompatHandshakeDoesNotReflectUnknownRequestedCapability(t *testing.T) {
+	t.Parallel()
 	contract := compatTestContract("core-web-ui")
 	const unknown = "torrent-plugin-endpoint"
 	contract.RequestedCapabilities = []string{unknown}
@@ -426,6 +435,7 @@ func TestCompatHandshakeDoesNotReflectUnknownRequestedCapability(t *testing.T) {
 }
 
 func TestCompatNativePinnedSurfacesAndInvalidation(t *testing.T) {
+	t.Parallel()
 	surfaces := []string{
 		"macos-manager",
 		"ios-viewer",
@@ -460,6 +470,7 @@ func TestCompatNativePinnedSurfacesAndInvalidation(t *testing.T) {
 }
 
 func TestCompatV1NeverGatedByRefusedDecision(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	key := mintKey(t, st, "compat-v1", "", store.ScopeReadCatalog)
 	contract := compatTestContract("developer-api-client")
@@ -476,6 +487,7 @@ func TestCompatV1NeverGatedByRefusedDecision(t *testing.T) {
 }
 
 func TestCompatAuthFingerprintCoversAuthorizationTriggers(t *testing.T) {
+	t.Parallel()
 	base := auth.Scope{
 		DeviceID:          "device",
 		DeviceRole:        store.DeviceRoleViewer,
@@ -537,6 +549,7 @@ func TestCompatAuthFingerprintCoversAuthorizationTriggers(t *testing.T) {
 }
 
 func TestCompatGenerationUsesEveryDurableInput(t *testing.T) {
+	t.Parallel()
 	base := CompatGenerationInputs{
 		BuildRevision:              "build-a",
 		CoreRevisions:              [2]capabilities.Revision{1, 1},
@@ -582,6 +595,7 @@ func TestCompatGenerationUsesEveryDurableInput(t *testing.T) {
 }
 
 func TestCompatGenerationSeparatesAdjacentSets(t *testing.T) {
+	t.Parallel()
 	base := CompatGenerationInputs{
 		KnownCapabilities: map[string]bool{"known": true},
 		RevokedBuilds:     map[string]bool{"revoked": true},
@@ -595,6 +609,7 @@ func TestCompatGenerationSeparatesAdjacentSets(t *testing.T) {
 }
 
 func TestCompatEveryGenerationInputRefusesSubmittedRecord(t *testing.T) {
+	t.Parallel()
 	tests := map[string]func(capabilities.Policy, string, int) (capabilities.Policy, string, int){
 		"build revision": func(policy capabilities.Policy, _ string, plugin int) (capabilities.Policy, string, int) {
 			return policy, "next-build", plugin
@@ -676,6 +691,7 @@ func (*compatEventStore) LibraryVisible(context.Context, store.LibraryID, store.
 }
 
 func TestCompatEventGuardRunsBeforeEveryEmission(t *testing.T) {
+	t.Parallel()
 	srv := compatTestServer(t)
 	srv.events = &compatEventStore{events: []store.OutboxEvent{
 		{Seq: 1, Kind: "job.first", AggregateType: "job", AggregateID: "one"},
@@ -726,6 +742,7 @@ func TestCompatEventGuardRunsBeforeEveryEmission(t *testing.T) {
 }
 
 func TestCompatUnboundNativeResponseIsUnchanged(t *testing.T) {
+	t.Parallel()
 	srv := compatTestServer(t)
 	request := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/api/manifest", nil)
@@ -754,6 +771,7 @@ func TestCompatUnboundNativeResponseIsUnchanged(t *testing.T) {
 // compatible decision and mint no decision id, while the enrolled build the
 // server knows still succeeds.
 func TestCompatHandshakeRefusesUnverifiedBuildProvenance(t *testing.T) {
+	t.Parallel()
 	const surface = "macos-manager"
 
 	t.Run("legitimate enrolled build", func(t *testing.T) {
@@ -841,6 +859,7 @@ func TestCompatHandshakeRefusesUnverifiedBuildProvenance(t *testing.T) {
 // artifact digest of its own), while a native credential cannot claim the
 // embedded-only mapping even when it copies the correct build id and digest.
 func TestCompatEmbeddedArtifactIsServerSupplied(t *testing.T) {
+	t.Parallel()
 	browserContract := capabilities.EmbeddedUIContract()
 	browserContract.ArtifactHash = ""
 
@@ -865,6 +884,7 @@ func TestCompatEmbeddedArtifactIsServerSupplied(t *testing.T) {
 // The compatibility middleware must hand every bound route the decision
 // identity so downstream cache entries can be keyed on it.
 func TestCompatDecisionBindingReachesByteRoutes(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	capture := func(req *http.Request) (generation, subject, decisionID string, bound bool) {
 		next := func(_ http.ResponseWriter, r *http.Request) {
@@ -1043,6 +1063,7 @@ const compatCreateLibraryMutation = `mutation { createLibrary(title: "Home Video
 // session's Profile, which changes the decision's auth fingerprint, and the
 // next request must still be served without a reload or new handshake.
 func TestCompatWebSessionSurvivesItsOwnLibraryGrant(t *testing.T) {
+	t.Parallel()
 	for name, handshake := range map[string]bool{"submitted": true, "server-derived": false} {
 		t.Run(name, func(t *testing.T) {
 			srv, _ := compatTestServerWithStore(t)
@@ -1077,6 +1098,7 @@ func TestCompatWebSessionSurvivesItsOwnLibraryGrant(t *testing.T) {
 // after a grant change keeps the submitted decision's remaining lifetime
 // rather than shortening it to the provisional TTL.
 func TestCompatAuthChangeKeepsSubmittedDecisionLifetime(t *testing.T) {
+	t.Parallel()
 	srv, st := compatTestServerWithStore(t)
 	now := time.Unix(1_800_000_000, 0)
 	srv.compat.now = func() time.Time { return now }
@@ -1109,6 +1131,7 @@ func compatAuthFingerprintFor(t *testing.T, srv *Server, authorize func(*http.Re
 }
 
 func TestCompatNativeAuthChangeStaysRefused(t *testing.T) {
+	t.Parallel()
 	srv, _ := compatTestServerWithStore(t)
 	response := compatHandshakeRecord(t, srv, compatTestContract("macos-manager"), authorizeManager)
 	if response.Decision != "compatible" {
@@ -1123,6 +1146,7 @@ func TestCompatNativeAuthChangeStaysRefused(t *testing.T) {
 }
 
 func TestCompatRefusedWebSubjectStaysRefusedAcrossAuthChange(t *testing.T) {
+	t.Parallel()
 	for name, restart := range map[string]bool{"in process": false, "durable refusal": true} {
 		t.Run(name, func(t *testing.T) {
 			srv, st := compatTestServerWithStore(t)
@@ -1167,6 +1191,7 @@ func TestCompatRefusedWebSubjectStaysRefusedAcrossAuthChange(t *testing.T) {
 // re-derive is not a side door around expiry or the submitted-record
 // generation rule: with the grants also changed, each still refuses.
 func TestCompatAuthChangeDoesNotRenewOtherMismatches(t *testing.T) {
+	t.Parallel()
 	grant := func(t *testing.T, srv *Server, st *store.Store) {
 		t.Helper()
 		profileID := compatProfileID(t, srv, authorizeManagerCookies)
@@ -1200,6 +1225,7 @@ func TestCompatAuthChangeDoesNotRenewOtherMismatches(t *testing.T) {
 }
 
 func TestCompatGraphQLRefusalEnvelopeAndRESTUnchanged(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		prepare  func(*Server)

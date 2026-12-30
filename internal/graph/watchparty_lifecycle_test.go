@@ -20,6 +20,7 @@ func endPartyBody(partyID string) string {
 
 // feature:watch-party
 func TestWatchPartyHostLeaveHandsOff(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	partyID := formTwoProfileParty(t, h)
@@ -54,6 +55,7 @@ func TestWatchPartyHostLeaveHandsOff(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyHostEndsForEveryone(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	partyID := formTwoProfileParty(t, h)
@@ -81,6 +83,7 @@ func TestWatchPartyHostEndsForEveryone(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyDroppedStreamExpires(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	partyID := formTwoProfileParty(t, h)

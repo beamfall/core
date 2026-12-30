@@ -59,6 +59,7 @@ func historyPosition(t *testing.T, st *Store, profile ProfileID) (int, bool) {
 }
 
 func TestHistoryTokenBindsReportsAndLedgerIsPerOwnerAndDevice(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	owner, token := historyOwner(t, st, "profile-default")
@@ -137,6 +138,7 @@ func historyCurrent(t *testing.T, st *Store, owner ProfileOwnerID) string {
 }
 
 func TestHistoryTokenEveryDeletionReplacesItOnce(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -247,6 +249,7 @@ func strandAfterEventsStep(t *testing.T, st *Store, owner ProfileOwnerID, t0 str
 // the token again or remove a report made under the new token: its ID is
 // recorded as erased in that transaction.
 func TestHistoryTokenResumedDeletionSkipsErasedEventsStep(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -267,6 +270,7 @@ func TestHistoryTokenResumedDeletionSkipsErasedEventsStep(t *testing.T) {
 }
 
 func TestHistoryTokenProfileDeletionTombstones(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	p, err := st.CreateProfile(ctx, "Gone", ProfileAdult, LibraryFilter{AllLibraries: true})
@@ -321,6 +325,7 @@ func keyedProgress(t *testing.T, st *Store, arrived, observed time.Time, positio
 // An offline Device's last report for a play may arrive a day later; it
 // counts toward the same play (CORE-3619, C6).
 func TestHistoryLateKeyedReportJoinsItsPlay(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	played := time.Date(2026, 11, 10, 20, 0, 0, 0, time.UTC)
 	for i := 0; i <= 20; i++ {
@@ -345,6 +350,7 @@ func TestHistoryLateKeyedReportJoinsItsPlay(t *testing.T) {
 // token has moved on before the resume, the resume abandons the intent rather
 // than erase history written under the newer token (C7).
 func TestHistoryTokenResumeEnforcesTheIntentsToken(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -388,6 +394,7 @@ func TestHistoryTokenResumeEnforcesTheIntentsToken(t *testing.T) {
 // finishes that one first and then runs its own events step, so it never
 // reports success while a report made after the older deletion survives.
 func TestHistoryTokenFreshDeletionRunsAsItsOwnOperation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -411,6 +418,7 @@ func TestHistoryTokenFreshDeletionRunsAsItsOwnOperation(t *testing.T) {
 // Concurrent one-Media deletions each answer the token their own events
 // transaction generated, never another deletion's (C5).
 func TestHistoryTokenMediaDeletionsAnswerTheirOwnToken(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -456,6 +464,7 @@ func strandBeforeEventsStep(t *testing.T, st *Store, owner ProfileOwnerID, t0 st
 // operation's stranded intent: it erases nothing and leaves that intent for
 // recovery.
 func TestHistoryTokenStaleDeletionDoesNotResumeAStrandedOne(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -477,6 +486,7 @@ func TestHistoryTokenStaleDeletionDoesNotResumeAStrandedOne(t *testing.T) {
 // token that deletion replaces is answered as a mismatch there (no PIN is
 // verified or recorded after it).
 func TestHistoryTokenPrecheckFinishesAStrandedDeletionFirst(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	owner, t0 := historyOwner(t, st, "profile-default")

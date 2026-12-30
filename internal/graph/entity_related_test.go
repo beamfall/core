@@ -22,6 +22,7 @@ import (
 // kind and direction (CORE-2036) with the kind's declared display name, items as entity Source items,
 // and no groups for an Entity linked only to Media.
 func TestEntityQueryListsRelatedEntityGroups(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:          "tunes",

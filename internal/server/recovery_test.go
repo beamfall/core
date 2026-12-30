@@ -141,6 +141,7 @@ func TestServeHTTPPanicLogKeepsNonTokenPaths(t *testing.T) {
 }
 
 func TestServeHTTPPanicAfterCommitDoesNotRewriteResponse(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	handleRecoveryTestRoute(srv, "GET /panic-after-write", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
@@ -160,6 +161,7 @@ func TestServeHTTPPanicAfterCommitDoesNotRewriteResponse(t *testing.T) {
 }
 
 func TestServeHTTPPanicRestoresBoundaryHeadersBeforeJSONError(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	handleRecoveryTestRoute(srv, "GET /panic-stale-headers", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "999")
@@ -194,6 +196,7 @@ func TestServeHTTPPanicRestoresBoundaryHeadersBeforeJSONError(t *testing.T) {
 }
 
 func TestServeHTTPRepanicsErrAbortHandler(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	handleRecoveryTestRoute(srv, "GET /abort", func(http.ResponseWriter, *http.Request) {
 		panic(http.ErrAbortHandler)

@@ -10,6 +10,7 @@ import (
 // a row keyed on device, a second register from the same device REPLACES it in
 // place (a refreshed token, no duplicate), and the fan-out read returns it.
 func TestUpsertDevicePushTokenPersistsAndRefreshes(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -46,6 +47,7 @@ func TestUpsertDevicePushTokenPersistsAndRefreshes(t *testing.T) {
 
 // TestDevicePushTokenValidation asserts the required-field guards.
 func TestDevicePushTokenValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	cases := []DevicePushToken{
@@ -69,6 +71,7 @@ func TestDevicePushTokenValidation(t *testing.T) {
 // already-revoked "device-revoked"; both register a token, only the active one
 // is returned.
 func TestDevicePushTokensForProfileExcludesRevokedDevice(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -110,6 +113,7 @@ func TestDevicePushTokensForProfileExcludesRevokedDevice(t *testing.T) {
 // TestDevicePushTokensForProfileEmpty returns an empty slice (not nil/error) for
 // a Profile with no registered devices.
 func TestDevicePushTokensForProfileEmpty(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	tokens, err := st.DevicePushTokensForProfile(context.Background(), "profile-default")
 	if err != nil {

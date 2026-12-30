@@ -30,6 +30,7 @@ func importScanRetireMedia(t *testing.T, st *Store, libraryID LibraryID, name st
 // half: only live Media of the named class in the named Library move to the
 // trash, each with a media.trash activity entry, and a repeat call is a no-op.
 func TestTrashMediaRetiredByScanTrashesOnlyMatchingMedia(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	library := createRetentionLibrary(t, st, "Scan Retire")
@@ -73,6 +74,7 @@ func TestTrashMediaRetiredByScanTrashesOnlyMatchingMedia(t *testing.T) {
 // TestTrashMediaRetiredByScanRefusesWhileTrashDisabled pins hard invariant 6
 // for the scan's autonomous retirement.
 func TestTrashMediaRetiredByScanRefusesWhileTrashDisabled(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, TrashDisabled: true})
 	if err != nil {

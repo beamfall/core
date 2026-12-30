@@ -80,6 +80,7 @@ func seedReportedPlays(t *testing.T, st *Store) time.Time {
 
 // feature:play-history
 func TestPlayHistoryRecordsDeviceAndMethod(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllLibraries: true}
@@ -133,6 +134,7 @@ func TestPlayHistoryRecordsDeviceAndMethod(t *testing.T) {
 
 // feature:play-history
 func TestPlayStatsBreaksDownByDeviceMethodAndDay(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllLibraries: true}
@@ -198,6 +200,7 @@ func TestPlayStatsBreaksDownByDeviceMethodAndDay(t *testing.T) {
 
 // feature:play-history
 func TestPlayReadsVisibleOnlyDropHiddenMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllLibraries: true}
@@ -229,6 +232,7 @@ func TestPlayReadsVisibleOnlyDropHiddenMedia(t *testing.T) {
 
 // feature:play-history
 func TestPlaybackProgressRecordsDeviceAndMethod(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	paused := true
@@ -254,6 +258,7 @@ func TestPlaybackProgressRecordsDeviceAndMethod(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistorySplitsEveryDeviceSwitch(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r0: TV, then phone, then TV again within the play gap
 	// is three plays, and the second TV play does not bridge the phone's time.
 	st := openSeeded(t)
@@ -356,6 +361,7 @@ func clientPlaying(t *testing.T, st *Store, profile ProfileID, media MediaID, r 
 
 // feature:play-history
 func TestPlayHistoryKeepsConcurrentStreamsApart(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r1: a TV and a phone playing the same item on one
 	// Profile at once, each reporting every 15 seconds and 5 seconds apart,
 	// are two plays, not dozens of one-report runs. A TV, then the phone,
@@ -398,6 +404,7 @@ func TestPlayHistoryKeepsConcurrentStreamsApart(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryCreditsNothingAfterAPausedReport(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r1: paused at 300, then 45 seconds later a seek to
 	// 1500 while still paused, earns nothing. Paused heartbeats that repeat
 	// the position earn nothing either, even from a client that does not say
@@ -436,6 +443,7 @@ func TestPlayHistoryCreditsNothingAfterAPausedReport(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryCreditsCoalescedReports(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r1: reports lost on the way mean the server can see
 	// 100 and then 400 five minutes later. That is five minutes of playing,
 	// not a pause.
@@ -458,6 +466,7 @@ func TestPlayHistoryCreditsCoalescedReports(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryMethodCoversMostOfThePlay(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r1: played direct from 10:00, the server switched the
 	// stream to transcode at 10:05, and a report the client observed at
 	// 10:04 arrived at 10:06, so it records transcode. The play was direct
@@ -497,6 +506,7 @@ func TestPlayHistoryMethodCoversMostOfThePlay(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistorySplitsRepeatedHandoffs(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r2: a minute each on a TV, a phone, the TV and the
 	// phone, each stretch starting two minutes after the last and resuming
 	// where the previous one stopped, is four plays of 60 seconds when each
@@ -542,6 +552,7 @@ func TestPlayHistorySplitsRepeatedHandoffs(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryShortHandoffKeepsEveryPlay(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r3: 60 seconds on a TV, 45 on a phone, then the TV
 	// resumes 50 seconds after its last report and plays 60 more. Three
 	// playback IDs, three plays, 165 seconds; the TV's two plays never bridge
@@ -574,6 +585,7 @@ func TestPlayHistoryShortHandoffKeepsEveryPlay(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryCreditsADelayedReport(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r3: a TV and a phone each play 180 seconds at once.
 	// One TV report is lost to a 75-second network stall, so the TV's next
 	// report arrives 75 seconds and 75 positions after the last. The TV
@@ -610,6 +622,7 @@ func playHistoryOf(t *testing.T, st *Store) []Play {
 
 // feature:play-history
 func TestPlayHistoryCreditsPlayedTimeWhenTheClockGoesBack(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r6: the device clock is set back two minutes after the
 	// first report, so the four heartbeats over the next minute carry event
 	// times only a millisecond apart. Their played count still grows by 15
@@ -631,6 +644,7 @@ func TestPlayHistoryCreditsPlayedTimeWhenTheClockGoesBack(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryCreditsNothingForADelayedSeek(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r6: after a minute of play the viewer seeks from 60 to
 	// 180, and that report arrives 45 seconds after the one before. The seek
 	// added nothing to the played count, so it earns nothing, and the 15
@@ -653,6 +667,7 @@ func TestPlayHistoryCreditsNothingForADelayedSeek(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryStepsAResumedPlayFromCountsBeforeSince(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r7: a play runs 600 seconds, pauses for an hour and
 	// resumes for 60 more under the same playback ID. Listing from just
 	// before the resume must credit the resumed play its 60 seconds, not the
@@ -688,6 +703,7 @@ func TestPlayHistoryStepsAResumedPlayFromCountsBeforeSince(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryLetsPlayedCountsAloneDecide(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r7: once a playback ID sends played counts, a report of
 	// it without one adds nothing. Counts of 0 and 60 seconds with a report
 	// between that omits its count earn 60 seconds, not 90.
@@ -710,6 +726,7 @@ func TestPlayHistoryLetsPlayedCountsAloneDecide(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryCreditsARepeatedReportOnce(t *testing.T) {
+	t.Parallel()
 	// A report at 15 seconds played is sent again and arrives late, after the
 	// report at 30. Each played second is credited once: 45 in all.
 	st := openSeeded(t)
@@ -727,6 +744,7 @@ func TestPlayHistoryCreditsARepeatedReportOnce(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryIgnoresANegativePlayedCount(t *testing.T) {
+	t.Parallel()
 	// A played count below zero is not believed, so it cannot lower the
 	// baseline the next report is measured from: 30 seconds, not 1,030.
 	st := openSeeded(t)
@@ -744,6 +762,7 @@ func TestPlayHistoryIgnoresANegativePlayedCount(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryCountsAPlaybackByItsPlayedTime(t *testing.T) {
+	t.Parallel()
 	// A play is opened, played for 10 seconds and left paused, its paused
 	// heartbeats running on for ten minutes. Ten minutes of reports are not
 	// a play: it played 10 seconds, short of the 30-second minimum.
@@ -793,6 +812,7 @@ func stalledReports(t *testing.T, st *Store, day time.Time, queued []struct {
 
 // feature:play-history
 func TestPlayHistoryCreditsReportsQueuedBehindAStall(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r3 and r6: the report at 300 stalls, and the device
 	// clock is set back; a pause at 302, a resume eight seconds later and a
 	// heartbeat 14 seconds after that queue behind it and arrive, with event
@@ -811,6 +831,7 @@ func TestPlayHistoryCreditsReportsQueuedBehindAStall(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryCreditsNothingForAPausedSeekQueuedBehindAStall(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r3: the report at 300 stalls; a pause at 301, a paused
 	// seek to 3599, play, and the finish at 3600 a second later queue behind
 	// it. Only the seconds played count: 302 in all.
@@ -827,6 +848,7 @@ func TestPlayHistoryCreditsNothingForAPausedSeekQueuedBehindAStall(t *testing.T)
 
 // feature:play-history
 func TestPlayHistoryKeepsTheLegacyRuleForOldReports(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r2: reports written before they recorded the client's
 	// position read as they always did. Five minutes played, a 20-minute
 	// pause, a seek from 300 to 1500, then a minute more: the gap over a
@@ -847,6 +869,7 @@ func TestPlayHistoryKeepsTheLegacyRuleForOldReports(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryOrdersPlaybackReportsByReceipt(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r2: one play reports 0, 60 and 120 a minute apart, and
 	// the client's clock jumps back before the third report. Receipt order
 	// still credits 120 seconds.
@@ -870,6 +893,7 @@ func TestPlayHistoryOrdersPlaybackReportsByReceipt(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryTrailingMethodDoesNotTakeThePlay(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r2: ten minutes with no held method, then one last
 	// report that records transcode. The play stays unknown, and none of its
 	// time lands in the transcode breakdown.
@@ -892,6 +916,7 @@ func TestPlayHistoryTrailingMethodDoesNotTakeThePlay(t *testing.T) {
 
 // feature:play-history
 func TestPlayStatsDeviceAndMethodBreakdownsAddUp(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r0: rankings keep the top ten, but the Device and
 	// method breakdowns list every entry so they sum to the totals.
 	st := openSeeded(t)

@@ -74,6 +74,7 @@ func identifyHealthMedia(t *testing.T, st *Store, id MediaID) {
 //
 // feature:library-health
 func TestLibraryHealthPluginLessLibrary(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -138,6 +139,7 @@ func TestLibraryHealthPluginLessLibrary(t *testing.T) {
 //
 // feature:library-health
 func TestLibraryHealthMusicLikeLibrary(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	setHealthLibraryPlugin(t, st, "library-local", "tags-plugin")
@@ -202,6 +204,7 @@ func TestLibraryHealthMusicLikeLibrary(t *testing.T) {
 //
 // feature:library-health
 func TestLibraryHealthEpisodeLikeLibrary(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	setHealthLibraryPlugin(t, st, "library-local", "episodic-plugin")

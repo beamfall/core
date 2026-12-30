@@ -7,6 +7,7 @@ import (
 )
 
 func TestRecordLiveRefreshTracksFailureStreakAndLastSuccess(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	if _, ok, err := st.LiveRefreshStatus(ctx, liveTestLibrary); err != nil || ok {

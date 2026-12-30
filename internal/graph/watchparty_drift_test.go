@@ -29,6 +29,7 @@ func reportPartyDrift(t *testing.T, h *Handler, partyID string, driftMS int64) R
 
 // feature:watch-party
 func TestWatchPartyMemberReportsDriftAcrossProfiles(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	partyID := formTwoProfileParty(t, h)
@@ -53,6 +54,7 @@ func TestWatchPartyMemberReportsDriftAcrossProfiles(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyMemberResyncDoesNotMoveTheParty(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	partyID := formTwoProfileParty(t, h)
@@ -71,6 +73,7 @@ func TestWatchPartyMemberResyncDoesNotMoveTheParty(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyDriftRefusesNonMember(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	partyID := formTwoProfileParty(t, h)

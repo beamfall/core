@@ -8,6 +8,7 @@ import (
 )
 
 func TestLibraryIconVocabulary(t *testing.T) {
+	t.Parallel()
 	icons := LibraryIcons()
 	if len(icons) != 16 {
 		t.Fatalf("len(LibraryIcons()) = %d, want 16", len(icons))
@@ -35,6 +36,7 @@ func TestLibraryIconVocabulary(t *testing.T) {
 }
 
 func TestDefaultLibraryIcon(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		classes []string
@@ -61,6 +63,7 @@ func TestDefaultLibraryIcon(t *testing.T) {
 }
 
 func TestLibraryEffectiveIcon(t *testing.T) {
+	t.Parallel()
 	audio := []string{"audio"}
 	if got := (Library{}).EffectiveIcon("", audio); got != LibraryIconNote {
 		t.Fatalf("no choice: EffectiveIcon = %q, want %q", got, LibraryIconNote)
@@ -76,6 +79,7 @@ func TestLibraryEffectiveIcon(t *testing.T) {
 }
 
 func TestSetLibraryIcon(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
@@ -149,6 +153,7 @@ func TestSetLibraryIcon(t *testing.T) {
 // vocabulary; a name outside it falls back to the class default, and an
 // owner's choice still wins.
 func TestDeclaredLibraryIcon(t *testing.T) {
+	t.Parallel()
 	audio := []string{"audio"}
 	if got := DefaultLibraryIcon(LibraryIconMic, audio); got != LibraryIconMic {
 		t.Fatalf("declared: DefaultLibraryIcon = %q, want %q", got, LibraryIconMic)

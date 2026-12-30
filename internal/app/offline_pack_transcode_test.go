@@ -34,6 +34,7 @@ func (r *recordingConverter) Probe(_ context.Context, path string) (ffmpeg.Probe
 }
 
 func TestOfflinePackTranscoderMapsEachQualityToItsPreset(t *testing.T) {
+	t.Parallel()
 	runner := &recordingConverter{}
 	transcode := offlinePackTranscoder(runner)
 	for quality, want := range map[string]string{
@@ -58,6 +59,7 @@ func TestOfflinePackTranscoderMapsEachQualityToItsPreset(t *testing.T) {
 // primary video stream's HDR signal reaches the preset, so FFmpeg tone-maps
 // an HDR source, while an SDR source keeps the plain preset.
 func TestOfflinePackTranscoderPassesTheSourceVideoSignal(t *testing.T) {
+	t.Parallel()
 	preset, _ := ffmpeg.PackProfileByName("pack-720p")
 	audio := store.MediaFileStream{Index: 0, Type: "audio", Codec: "aac"}
 	for label, tc := range map[string]struct {
@@ -86,6 +88,7 @@ func TestOfflinePackTranscoderPassesTheSourceVideoSignal(t *testing.T) {
 // with an inventory is not probed again, and a failed probe refuses rather than
 // guessing SDR.
 func TestOfflinePackTranscoderProbesASourceWithoutAnInventory(t *testing.T) {
+	t.Parallel()
 	preset, _ := ffmpeg.PackProfileByName("pack-720p")
 	hdrProbe := ffmpeg.Probe{Streams: []ffmpeg.ProbeStream{
 		{Index: 0, Type: "video", Codec: "mjpeg", AttachedPicture: true},
@@ -126,6 +129,7 @@ func TestOfflinePackTranscoderProbesASourceWithoutAnInventory(t *testing.T) {
 // HDR10-tagged clip with no recorded inventory and checks the conversion is
 // asked to tone-map that stream. Skipped without ffmpeg.
 func TestOfflinePackTranscoderProbesAnUnprobedHDRSourceRealBinary(t *testing.T) {
+	t.Parallel()
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		t.Skip("ffmpeg not installed")
@@ -171,6 +175,7 @@ func (r *probingRecorder) Convert(_ context.Context, _, _ string, profile ffmpeg
 // refusing; with no default flag the first video stream is both read and
 // mapped.
 func TestOfflinePackTranscoderMapsTheStreamItReadsTheSignalFrom(t *testing.T) {
+	t.Parallel()
 	preset, _ := ffmpeg.PackProfileByName("pack-720p")
 	audio := store.MediaFileStream{Index: 0, Type: "audio", Codec: "aac", Default: true}
 	doViP5 := store.MediaFileStream{Index: 1, Type: "video", Codec: "hevc", DoViProfile: 5}
@@ -226,6 +231,7 @@ func (r *recordingPipe) TranscodeToPipe(_ context.Context, in ffmpeg.PipeInput, 
 // the encrypted-library transcoder hands FFmpeg the loopback endpoint and its
 // token, under the same preset and source signal as a plain Library.
 func TestOfflinePackPipeTranscoderUsesTheEndpointAndThePresets(t *testing.T) {
+	t.Parallel()
 	runner := &recordingPipe{}
 	transcode := offlinePackPipeTranscoder(runner)
 	in := encderiv.Input{URL: "http://127.0.0.1:40000/source/abc", Secret: "abc", Port: 40000}
@@ -254,6 +260,7 @@ func TestOfflinePackPipeTranscoderUsesTheEndpointAndThePresets(t *testing.T) {
 // encrypted-library duration probe measures the source through the same
 // loopback endpoint and token the transcode reads.
 func TestOfflinePackPipeDurationProbeUsesTheEndpoint(t *testing.T) {
+	t.Parallel()
 	runner := &recordingPipe{}
 	probe := offlinePackPipeDurationProbe(runner)
 	in := encderiv.Input{URL: "http://127.0.0.1:40000/source/abc", Secret: "abc", Port: 40000}
@@ -283,6 +290,7 @@ func (r *recordingProgressConverter) ConvertWithProgress(_ context.Context, _, _
 }
 
 func TestOfflinePackTranscoderForwardsProgressAndProbedDuration(t *testing.T) {
+	t.Parallel()
 	runner := &recordingProgressConverter{
 		recordingConverter: recordingConverter{
 			probe: ffmpeg.Probe{
@@ -330,6 +338,7 @@ func TestOfflinePackTranscoderForwardsProgressAndProbedDuration(t *testing.T) {
 // quality is the transcode preset's video ceiling and audio rate, and Original
 // has none (CORE-4173).
 func TestOfflinePackQualityKbpsReadsThePackPresets(t *testing.T) {
+	t.Parallel()
 	for quality, want := range map[string]offlinepack.QualityRate{
 		offlinepack.QualityHigh:   {VideoKbps: 8000, AudioKbps: 192},
 		offlinepack.QualityMedium: {VideoKbps: 4000, AudioKbps: 160},
@@ -348,6 +357,7 @@ func TestOfflinePackQualityKbpsReadsThePackPresets(t *testing.T) {
 // failure of the optional duration probe stays best-effort and the conversion
 // runs, but a surviving ffprobe process group is fatal and no conversion starts.
 func TestOfflinePackOptionalDurationProbeFailureModes(t *testing.T) {
+	t.Parallel()
 	streams := []store.MediaFileStream{{Index: 0, Type: "video", Codec: "h264"}}
 	progress := func(offlinepack.TranscodeProgress) {}
 

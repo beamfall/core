@@ -15,6 +15,7 @@ import (
 // Media is a normal, browsable, file-backed row that Beamfall never claims to
 // have identified against any provider.
 func TestCreateManualMediaMintsNoExternalID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}
@@ -52,6 +53,7 @@ func TestCreateManualMediaMintsNoExternalID(t *testing.T) {
 // TestCreateManualMediaIsIdempotent is the mockup's save-error recovery: a retry
 // after a partial failure must land on the same Media, never a duplicate.
 func TestCreateManualMediaIsIdempotent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 
@@ -71,6 +73,7 @@ func TestCreateManualMediaIsIdempotent(t *testing.T) {
 // TestCreateManualMediaRequiresTitleAndLibrary keeps the required-field contract
 // at the store boundary, not only in the form.
 func TestCreateManualMediaRequiresTitleAndLibrary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	if _, err := st.CreateManualMedia(ctx, ManualMedia{LibraryID: "library-local"}); err == nil {
@@ -85,6 +88,7 @@ func TestCreateManualMediaRequiresTitleAndLibrary(t *testing.T) {
 }
 
 func TestUnmatchedCreateReservationSurvivesRestartAndRejectsConflict(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	first, err := Open(ctx, dataDir, Options{SeedDevelopmentData: true})
@@ -274,6 +278,7 @@ func CreateManualMediaFixture(ctx context.Context, st *Store) (MediaID, error) {
 // written at the identified tier, so a later scan of the same content carrying a
 // filename-derived guess cannot overwrite what the operator typed.
 func TestManualMediaTitleSurvivesRescan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}

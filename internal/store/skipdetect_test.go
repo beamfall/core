@@ -36,6 +36,7 @@ func importVideo(t *testing.T, st *store.Store, title string) store.MediaID {
 // OFF and round-trips through the server_config-backed store helper (no
 // migration, no new column).
 func TestSkipDetectionToggleDefaultOff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	enabled, err := st.SkipDetectionEnabled(ctx, "library-local")
@@ -63,6 +64,7 @@ func TestSkipDetectionToggleDefaultOff(t *testing.T) {
 // CORE-3080: with no stored choice, a series-shaped Library (Media in an
 // ordered container) defaults ON, while an explicit stored choice always wins.
 func TestSkipDetectionDefaultsOnForSeriesShapedLibrary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "container", Container: true}}); err != nil {
@@ -94,6 +96,7 @@ func TestSkipDetectionDefaultsOnForSeriesShapedLibrary(t *testing.T) {
 // ordered container. A film library whose only ordered relations are credits
 // reads OFF by default, and films sharing a credited actor are not siblings.
 func TestCastBillingIsNotAnOrderedContainer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "season", Container: true}}); err != nil {
@@ -136,6 +139,7 @@ func TestCastBillingIsNotAnOrderedContainer(t *testing.T) {
 // ordered container see each other (self excluded), an unordered relation does
 // NOT make siblings, and a Media in no ordered container has none.
 func TestOrderedSiblingMedia(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	a, b, c := importVideo(t, st, "a"), importVideo(t, st, "b"), importVideo(t, st, "c")
@@ -183,6 +187,7 @@ func TestOrderedSiblingMedia(t *testing.T) {
 }
 
 func TestPriorOrderedSiblingMedia(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	a, b, c, d := importVideo(t, st, "prior-a"), importVideo(t, st, "prior-b"), importVideo(t, st, "prior-c"), importVideo(t, st, "prior-d")
@@ -222,6 +227,7 @@ func TestPriorOrderedSiblingMedia(t *testing.T) {
 // primitive directly: idempotent over its own detected output, and a no-op
 // (returning false) when a manual segment of the kind exists.
 func TestReplaceDetectedSegmentIdempotentAndManualWins(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	id := importVideo(t, st, "seg")
@@ -263,6 +269,7 @@ func TestReplaceDetectedSegmentIdempotentAndManualWins(t *testing.T) {
 // TestReplaceDetectedSegmentRequiresAdFlavor pins the two-way correspondence
 // ADR-0193 Decision 2 draws between the `ad` kind and detection flavor.
 func TestReplaceDetectedSegmentRequiresAdFlavor(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	id := importVideo(t, st, "ad-flavor")
@@ -284,6 +291,7 @@ func TestReplaceDetectedSegmentRequiresAdFlavor(t *testing.T) {
 // confidence. The seam stays method-generic (ADR-0048 chapter-import/fingerprint
 // and ADR-0179's classifier share it); what is pinned is the round-trip.
 func TestReplaceDetectedSegmentRecordsFlavorConfidence(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	id := importVideo(t, st, "ad-provenance")
@@ -314,6 +322,7 @@ func TestReplaceDetectedSegmentRecordsFlavorConfidence(t *testing.T) {
 // idempotent replace, so a re-run that reclassifies a previously-`inserted` ad
 // leaves no stale, live, auto-skippable marker behind.
 func TestReplaceDetectedSegmentDropsHostReadAndClearsPriorOutput(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	id := importVideo(t, st, "ad-reclassified")
@@ -342,6 +351,7 @@ func TestReplaceDetectedSegmentDropsHostReadAndClearsPriorOutput(t *testing.T) {
 // TestHostReadDropDoesNotDisturbManualOrSuppression proves the drop path still
 // honours the two ADR-0048 Decision 5 guards it shares with a normal write.
 func TestHostReadDropDoesNotDisturbManualOrSuppression(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -387,6 +397,7 @@ func TestHostReadDropDoesNotDisturbManualOrSuppression(t *testing.T) {
 // confidence ARE "recorded for eval" — in segment_detection, which nothing
 // serves — while the served marker table stays empty.
 func TestSegmentDetectionRecordsBothFlavorsWithoutServingAMarker(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	id := importVideo(t, st, "ad-eval")
@@ -431,6 +442,7 @@ func TestSegmentDetectionRecordsBothFlavorsWithoutServingAMarker(t *testing.T) {
 
 // TestRecordSegmentDetectionValidation covers every guard on the eval seam.
 func TestRecordSegmentDetectionValidation(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	id := importVideo(t, st, "ad-eval-validation")

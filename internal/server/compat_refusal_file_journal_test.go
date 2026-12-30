@@ -63,6 +63,7 @@ func TestRefusalFileJournalResolvesRelativeDirectory(t *testing.T) {
 }
 
 func TestRefusalFileJournalRejectsUncleanPathOnEveryOperation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	for _, dir := range []string{"relative/refusals", "/tmp/../tmp/refusals"} {
@@ -83,6 +84,7 @@ func TestRefusalFileJournalRejectsUncleanPathOnEveryOperation(t *testing.T) {
 }
 
 func TestRefusalFileJournalHonorsCanceledContext(t *testing.T) {
+	t.Parallel()
 	journal := newCompatRefusalFileJournal(filepath.Join(t.TempDir(), "refusals"))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -102,6 +104,7 @@ func TestRefusalFileJournalHonorsCanceledContext(t *testing.T) {
 }
 
 func TestRefusalFileJournalLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	dir := filepath.Join(t.TempDir(), "refusals")
@@ -169,6 +172,7 @@ func TestRefusalFileJournalLifecycle(t *testing.T) {
 }
 
 func TestRefusalFileJournalLoadFailsClosedOnCorruptRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	valid := refusalEntry("session:valid", now, time.Hour)
@@ -224,6 +228,7 @@ func TestRefusalFileJournalLoadFailsClosedOnCorruptRecords(t *testing.T) {
 }
 
 func TestRefusalFileJournalReportsUnusableDirectory(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	blocker := filepath.Join(t.TempDir(), "not-a-dir")
@@ -243,6 +248,7 @@ func TestRefusalFileJournalReportsUnusableDirectory(t *testing.T) {
 }
 
 func TestWithCompatRefusalJournalDirTrimsConfiguredPath(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "refusals")
 	srv := &Server{}
 	WithCompatRefusalJournalDir("  " + dir + "\n")(srv)

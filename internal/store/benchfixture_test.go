@@ -26,6 +26,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/beamfall/core/internal/apptest/testparallel"
 )
 
 const (
@@ -76,6 +78,7 @@ func benchStore(tb testing.TB) *Store {
 }
 
 func TestMain(m *testing.M) {
+	testparallel.LimitSQLite()
 	code := m.Run()
 	if benchSt != nil {
 		_ = benchSt.Close()

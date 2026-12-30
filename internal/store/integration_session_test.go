@@ -14,6 +14,7 @@ import (
 )
 
 func TestIntegrationSessionKindsAndOptIn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	if _, err := st.catalogW.ExecContext(ctx, `
@@ -69,6 +70,7 @@ func TestIntegrationSessionKindsAndOptIn(t *testing.T) {
 }
 
 func TestIntegrationSessionTransactionRollbackSurvivesReopen(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		trigger string
@@ -145,6 +147,7 @@ func TestIntegrationSessionTransactionRollbackSurvivesReopen(t *testing.T) {
 }
 
 func TestIntegrationSessionMigrationPreservesLegacyRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -195,6 +198,7 @@ func TestIntegrationSessionMigrationPreservesLegacyRows(t *testing.T) {
 }
 
 func TestSessionReadRejectsKeylessAndUnknownLegacyRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	if _, err := st.catalogW.ExecContext(ctx, `

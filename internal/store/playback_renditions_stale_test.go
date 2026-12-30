@@ -62,6 +62,7 @@ func assertRenditionStatus(t *testing.T, st *Store, id PlaybackRenditionID, want
 // earlier server) is failed, while a generation this process is still running
 // is left alone so its publication still succeeds.
 func TestFailStalePlaybackRenditionGenerationsFailsOnlyAbandonedRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	base := time.Unix(1_000, 0).UTC()
@@ -111,6 +112,7 @@ func TestFailStalePlaybackRenditionGenerationsFailsOnlyAbandonedRows(t *testing.
 // half: a generation started by a process that then stopped is failed by the
 // next process's sweep.
 func TestFailStalePlaybackRenditionGenerationsAfterRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := migratedDataDir(t)
 	first, err := Open(ctx, dir, Options{SeedDevelopmentData: true})

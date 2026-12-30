@@ -26,6 +26,7 @@ func groupControlPost(t *testing.T, h *Handler, target, command, groupID string,
 //
 // feature:ambient-group-conductor
 func TestControlSessionGroupCommandsReachIdleSameProfileDevices(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	groupID := formGroupID(t, h, authorizeViewer)

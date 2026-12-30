@@ -42,6 +42,7 @@ func countMediaEvents(events []OutboxEvent, kind string, id MediaID) int {
 // is wired to the realtime outbox (H13): a first import emits media.created and
 // a re-import of the same content emits media.updated (not a second created).
 func TestImportMediaFileEmitsCreatedThenUpdated(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -104,6 +105,7 @@ func TestImportMediaFileEmitsCreatedThenUpdated(t *testing.T) {
 // visibility check excludes trashed rows, so re-trashing errors before the
 // UPDATE — but the guard still covers a concurrent-writer TOCTOU race.)
 func TestTrashMediaEmitsDeleted(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}
@@ -120,6 +122,7 @@ func TestTrashMediaEmitsDeleted(t *testing.T) {
 // TestUpdateMediaMetadataEmitsUpdated proves the metadata write path emits
 // media.updated.
 func TestUpdateMediaMetadataEmitsUpdated(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -138,6 +141,7 @@ func TestUpdateMediaMetadataEmitsUpdated(t *testing.T) {
 // an event can never reference an unpersisted Media. Importing into a
 // nonexistent library fails inside importMediaFileSQL's tx before any commit.
 func TestFailedMediaWriteEmitsNoEvent(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -185,6 +189,7 @@ func deletionPayloadLibrary(t *testing.T, events []OutboxEvent, id MediaID) Libr
 // the delivery side can reveal-filter by Library without a live read of the gone
 // row. The restricted item's payload must carry library-archive.
 func TestTrashMediaDeletedEventCarriesLibrary(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}
@@ -207,6 +212,7 @@ func TestTrashMediaDeletedEventCarriesLibrary(t *testing.T) {
 // TestRestoreMediaEmitsCreated proves un-trash emits media.created so a client
 // that dropped the item on media.deleted re-adds it.
 func TestRestoreMediaEmitsCreated(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -226,6 +232,7 @@ func TestRestoreMediaEmitsCreated(t *testing.T) {
 // TestBulkEditApplyEmitsUpdatedPerItem proves a bulk descriptive-field edit
 // emits one media.updated per affected Media (and only the visible ones).
 func TestBulkEditApplyEmitsUpdatedPerItem(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -248,6 +255,7 @@ func TestBulkEditApplyEmitsUpdatedPerItem(t *testing.T) {
 // TestOrganizeApplyEmitsUpdatedPerMovedMedia proves a path move emits
 // media.updated for every moved Media after the catalog commit.
 func TestOrganizeApplyEmitsUpdatedPerMovedMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -283,6 +291,7 @@ func TestOrganizeApplyEmitsUpdatedPerMovedMedia(t *testing.T) {
 // media.updated, and that the no-op early returns emit nothing (a write that
 // changed no row must not announce a change).
 func TestFieldWritesEmitUpdated(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -321,6 +330,7 @@ func TestFieldWritesEmitUpdated(t *testing.T) {
 }
 
 func TestUpsertScannedMediaTagSkipsUnchangedValueAndProvenance(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const id = "media-alpha"
@@ -355,6 +365,7 @@ func TestUpsertScannedMediaTagSkipsUnchangedValueAndProvenance(t *testing.T) {
 // (with the cluster's LibraryID) for each merged-away loser and one
 // media.updated for the survivor.
 func TestMergeApplyEmitsDeletedAndUpdated(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -396,6 +407,7 @@ func TestMergeApplyEmitsDeletedAndUpdated(t *testing.T) {
 // restored prior values on a still-present Media), mirroring how BulkEditApply
 // announces the forward edit.
 func TestUndoBatchBulkEditEmitsUpdated(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -432,6 +444,7 @@ func TestUndoBatchBulkEditEmitsUpdated(t *testing.T) {
 // trashed loser emits media.created for that loser — the inverse of MergeApply's
 // media.deleted, mirroring how RestoreMedia announces a restored-from-trash row.
 func TestUndoBatchMergeEmitsCreated(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -486,6 +499,7 @@ func TestUndoBatchMergeEmitsCreated(t *testing.T) {
 // delivery (server.eventPermitted, covered by the server tests). A re-import of
 // restricted media-archive must still produce an outbox row here.
 func TestRestrictedMediaEventWritesUnconditionally(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}

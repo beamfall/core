@@ -11,6 +11,7 @@ import (
 )
 
 func TestDeviceMessageRoutes(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	call := func(path, body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
 		method := http.MethodGet

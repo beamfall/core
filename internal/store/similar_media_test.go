@@ -63,6 +63,7 @@ func loadSimilarMediaFixture(t *testing.T) (*Store, similarMediaFixture) {
 }
 
 func TestSimilarMediaFixtureOrder(t *testing.T) {
+	t.Parallel()
 	st, fx := loadSimilarMediaFixture(t)
 	ctx := context.Background()
 	fixtureIDs := map[MediaID]bool{}
@@ -92,6 +93,7 @@ func TestSimilarMediaFixtureOrder(t *testing.T) {
 }
 
 func TestSimilarMediaKeepsExactOpposite(t *testing.T) {
+	t.Parallel()
 	st, fx := loadSimilarMediaFixture(t)
 	results, err := st.SimilarMedia(context.Background(), LibraryFilter{AllLibraries: true}, fx.Kind, []MediaID{"sonic-fast-bright"}, 10)
 	if err != nil {
@@ -104,6 +106,7 @@ func TestSimilarMediaKeepsExactOpposite(t *testing.T) {
 }
 
 func TestSimilarMediaLimit(t *testing.T) {
+	t.Parallel()
 	st, fx := loadSimilarMediaFixture(t)
 	results, err := st.SimilarMedia(context.Background(), LibraryFilter{AllLibraries: true}, fx.Kind, []MediaID{"sonic-fast-bright"}, 1)
 	if err != nil {
@@ -115,6 +118,7 @@ func TestSimilarMediaLimit(t *testing.T) {
 }
 
 func TestSimilarMediaValidation(t *testing.T) {
+	t.Parallel()
 	st := openConformanceSeed(t)
 	ctx := context.Background()
 	if _, err := st.SimilarMedia(ctx, LibraryFilter{}, "", []MediaID{"media-alpha"}, 10); err == nil {
@@ -137,6 +141,7 @@ func TestSimilarMediaValidation(t *testing.T) {
 }
 
 func TestSimilarMediaCentroidSkipsMismatchedAndCancelling(t *testing.T) {
+	t.Parallel()
 	vectors := map[MediaID][]float32{
 		"a": {1, 0},
 		"b": {0, 1, 0}, // differs from the first usable seed's width
@@ -161,6 +166,7 @@ func TestSimilarMediaCentroidSkipsMismatchedAndCancelling(t *testing.T) {
 }
 
 func TestSimilarMediaCandidateLimit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ dims, want int }{
 		{0, maxSemanticSearchCandidates},
 		{32, 125_000},
@@ -176,6 +182,7 @@ func TestSimilarMediaCandidateLimit(t *testing.T) {
 }
 
 func TestSortCandidatesStableDescending(t *testing.T) {
+	t.Parallel()
 	got := []embeddingCandidate{{"a", 0.1}, {"b", 0.9}, {"c", 0.1}, {"d", -0.5}, {"e", 0.9}}
 	sortCandidates(got)
 	want := []embeddingCandidate{{"b", 0.9}, {"e", 0.9}, {"a", 0.1}, {"c", 0.1}, {"d", -0.5}}

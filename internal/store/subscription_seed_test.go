@@ -12,6 +12,7 @@ import (
 // unchanged rerun writes nothing, a pending result never replaces an
 // accepted one, and a skipped folder stays skipped.
 func TestSubscriptionSeedFolderOutcomes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {

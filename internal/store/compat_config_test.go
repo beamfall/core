@@ -9,6 +9,7 @@ import (
 )
 
 func TestJellyfinCompatConfigFallsBackToBootstrapUntilWritten(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	defaults := JellyfinCompatConfig{Enabled: true, AllowedCIDRs: []string{"192.168.1.0/24"}}
@@ -27,6 +28,7 @@ func TestJellyfinCompatConfigFallsBackToBootstrapUntilWritten(t *testing.T) {
 }
 
 func TestJellyfinCompatCIDRsMustSitInATrustZone(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	good := []string{" 192.168.1.7/24 ", "10.0.0.0/8", "127.0.0.1/32", "fd12:3456::/48", "::1/128", "169.254.0.0/16", "192.168.1.0/24"}
@@ -48,6 +50,7 @@ func TestJellyfinCompatCIDRsMustSitInATrustZone(t *testing.T) {
 }
 
 func TestJellyfinCompatAllowlistRefusesRestrictedAndChecksAtUseTime(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	open, err := st.CreateLibrary(ctx, "Open", false, "", "profile-default")
@@ -92,6 +95,7 @@ func TestJellyfinCompatAllowlistRefusesRestrictedAndChecksAtUseTime(t *testing.T
 }
 
 func TestProfileIntegrationSignInOptIn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	child, err := st.CreateProfile(ctx, "Kid", ProfileManaged, LibraryFilter{AllLibraries: true})

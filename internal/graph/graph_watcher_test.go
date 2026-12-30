@@ -31,6 +31,7 @@ func (f fakeWatcherProvider) Status(libraryID store.LibraryID) (bool, bool, stri
 }
 
 func TestWatcherStatusAdminGatedAndLibraryFiltered(t *testing.T) {
+	t.Parallel()
 	// feature:watcher
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)

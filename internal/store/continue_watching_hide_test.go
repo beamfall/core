@@ -18,6 +18,7 @@ func continueWatchingIDs(t *testing.T, st *Store, profile ProfileID) []MediaID {
 }
 
 func TestContinueWatchingHideKeepsProgressAndReturnsOnPlay(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	start := timeToMillis(time.Now().UTC())
@@ -84,6 +85,7 @@ func TestContinueWatchingHideKeepsProgressAndReturnsOnPlay(t *testing.T) {
 }
 
 func TestContinueWatchingHideUndoAndEdges(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
@@ -142,6 +144,7 @@ func continueHidden(t *testing.T, st *Store, profile ProfileID, media MediaID) b
 // A Version merge copies a removed Media's progress onto a survivor that had
 // none; the survivor stays off Continue Watching, live and after a rebuild.
 func TestContinueWatchingHideSurvivesVersionMerge(t *testing.T) {
+	t.Parallel()
 	t.Run("split versions", func(t *testing.T) {
 		st := openSeeded(t)
 		ctx := t.Context()

@@ -56,6 +56,7 @@ func pqWantMismatch(t *testing.T, label string, errs []graphError) {
 }
 
 func TestQueueWriteWithStaleExpectedProfileIsRefused(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -72,6 +73,7 @@ func TestQueueWriteWithStaleExpectedProfileIsRefused(t *testing.T) {
 }
 
 func TestEveryQueueMutationHonoursExpectedProfile(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -104,6 +106,7 @@ func TestEveryQueueMutationHonoursExpectedProfile(t *testing.T) {
 }
 
 func TestStationStartHonoursExpectedProfile(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -123,6 +126,7 @@ func TestStationStartHonoursExpectedProfile(t *testing.T) {
 // refused as a Profile mismatch after a switch, not reported as an unknown
 // seed: the precondition runs before the seed resolves.
 func TestStationStartForAnotherProfilesSeedIsAMismatch(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -151,6 +155,7 @@ func TestStationStartForAnotherProfilesSeedIsAMismatch(t *testing.T) {
 // A supplied but blank expectedProfileID is malformed, not absent: it never
 // falls back to the session's current Profile.
 func TestBlankExpectedProfileIsRefusedOnEveryQueueMutation(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -205,6 +210,7 @@ func TestBlankExpectedProfileIsRefusedOnEveryQueueMutation(t *testing.T) {
 }
 
 func TestQueueWriteWithMatchingExpectedProfileApplies(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -219,6 +225,7 @@ func TestQueueWriteWithMatchingExpectedProfileApplies(t *testing.T) {
 }
 
 func TestQueueWriteWithoutExpectedProfileKeepsOldBehaviour(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -237,6 +244,7 @@ func TestQueueWriteWithoutExpectedProfileKeepsOldBehaviour(t *testing.T) {
 // applies after it is refused: the check reads the binding at apply time, not
 // the scope resolved when the request arrived.
 func TestQueueWriteResolvedBeforeSwitchIsRefusedAfterIt(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -272,6 +280,7 @@ func pqPost(h *Handler, body []byte, authorize func(*http.Request)) ([]graphErro
 }
 
 func TestConcurrentSwitchNeverMovesPreconditionedWriteToNewProfile(t *testing.T) {
+	t.Parallel()
 	// feature:play-queue
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -317,6 +326,7 @@ func TestConcurrentSwitchNeverMovesPreconditionedWriteToNewProfile(t *testing.T)
 }
 
 func TestSetContinueWatchingHiddenWithStaleExpectedProfileIsRefused(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	ctx := t.Context()

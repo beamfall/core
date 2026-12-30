@@ -37,6 +37,7 @@ func getFFmpegSource(t *testing.T, dir string) *httptest.ResponseRecorder {
 }
 
 func TestFFmpegSourceServesBundledArchiveWithChecksum(t *testing.T) {
+	t.Parallel()
 	name := "beamfall-ffmpeg-7.1.4-3-linux-amd64-source.tar"
 	dir := writeFFmpegSource(t, testFFmpegSourceSum+"  "+name+"\n", map[string]string{name: "archive"})
 	rec := getFFmpegSource(t, dir)
@@ -58,6 +59,7 @@ func TestFFmpegSourceServesBundledArchiveWithChecksum(t *testing.T) {
 }
 
 func TestFFmpegSourceIsNotFoundWithoutAValidBundle(t *testing.T) {
+	t.Parallel()
 	name := "beamfall-ffmpeg-7.1.4-3-linux-amd64-source.tar"
 	cases := map[string]string{
 		"no directory":       filepath.Join(t.TempDir(), "absent"),
@@ -80,6 +82,7 @@ func TestFFmpegSourceIsNotFoundWithoutAValidBundle(t *testing.T) {
 // compatibility decision was refused, like GET /source; protected routes
 // remain refused for the same session.
 func TestFFmpegSourceIsExemptFromCompatibilityRefusal(t *testing.T) {
+	t.Parallel()
 	name := "beamfall-ffmpeg-7.1.4-3-linux-amd64-source.tar"
 	dir := writeFFmpegSource(t, testFFmpegSourceSum+"  "+name+"\n", map[string]string{name: "tar bytes"})
 	srv := compatTestServer(t)

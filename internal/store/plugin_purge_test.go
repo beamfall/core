@@ -10,6 +10,7 @@ import (
 // their fields and relations, while leaving other Kinds in the same Library
 // untouched. Empty libraries or kinds are no-ops.
 func TestPurgePluginData(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -76,6 +77,7 @@ func TestPurgePluginData(t *testing.T) {
 }
 
 func TestPurgePluginDataRollsBackAcrossLibraries(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	second, err := st.CreateLibrary(ctx, "Plugin B", false, "demo", "profile-default")

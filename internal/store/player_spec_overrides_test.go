@@ -18,6 +18,7 @@ func overrideBool(v bool) *bool        { return &v }
 // video-stage override, clamped to the host bounds; unset or unparseable
 // values stay "follow the media".
 func TestPlayerSpecOverrideMigrationKeepsTheLegacySkipInterval(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -75,6 +76,7 @@ func TestPlayerSpecOverrideMigrationKeepsTheLegacySkipInterval(t *testing.T) {
 }
 
 func TestPlayerSpecOverrideRoundTripAndReset(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.UnixMilli(1_700_000_000_000).UTC()
@@ -114,6 +116,7 @@ func TestPlayerSpecOverrideRoundTripAndReset(t *testing.T) {
 }
 
 func TestPlayerSpecOverrideRejectsOutOfBoundsAndUnknownTargets(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now()
@@ -136,6 +139,7 @@ func TestPlayerSpecOverrideRejectsOutOfBoundsAndUnknownTargets(t *testing.T) {
 }
 
 func TestLibraryPlaybackOverrideRoundTripResetAndCascade(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	library, err := st.CreateLibrary(ctx, "Spoken", false, "", "profile-default")
@@ -190,6 +194,7 @@ func TestLibraryPlaybackOverrideRoundTripResetAndCascade(t *testing.T) {
 // playback.skip-interval until they switch to the override, and playback reads
 // only the override, so each write must reach it with the migration's rule.
 func TestLegacySkipIntervalWriteMirrorsIntoTheVideoStageOverride(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.UnixMilli(1_700_000_000_000).UTC()

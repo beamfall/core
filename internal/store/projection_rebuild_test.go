@@ -15,6 +15,7 @@ type projectionSnapshot struct {
 }
 
 func TestProjectionRebuildDeterministicFromFrozenBase(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -137,6 +138,7 @@ func firstDifferingProjection(left, right []projectionSnapshot) string {
 }
 
 func TestProjectionRebuildRefusesUnloggedRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if _, err := st.eventsW.ExecContext(ctx, `
@@ -155,6 +157,7 @@ func TestProjectionRebuildRefusesUnloggedRows(t *testing.T) {
 // log cannot reproduce exercise the refusal; a fully logged history must
 // rebuild unchanged.
 func TestProjectionRebuildVerifiesReplayAgainstExistingRows(t *testing.T) {
+	t.Parallel()
 	const profile, media = "profile-default", "media-alpha"
 	legacyRow := func(t *testing.T, st *Store) {
 		t.Helper()
@@ -238,6 +241,7 @@ func TestProjectionRebuildVerifiesReplayAgainstExistingRows(t *testing.T) {
 // The rebuild's snapshot table and EXCEPT run with temp_store=MEMORY on their
 // own connection, and the pooled writer keeps its own setting afterwards.
 func TestProjectionRebuildKeepsTempDataInMemory(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	var prior int

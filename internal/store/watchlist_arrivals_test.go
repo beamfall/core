@@ -79,6 +79,7 @@ func (f arrivalFixture) arrivals(profile ProfileID) []Notification {
 }
 
 func TestWatchlistArrivalsNotifyOnceAcrossRestart(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := migratedDataDir(t)
 	open := func() *Store {
@@ -132,6 +133,7 @@ func TestWatchlistArrivalsNotifyOnceAcrossRestart(t *testing.T) {
 }
 
 func TestWatchlistArrivalsRespectWatchTimeRevealAndPreferences(t *testing.T) {
+	t.Parallel()
 	st := openDemoSeeded(t)
 	ctx := t.Context()
 	f := arrivalFixture{t: t, st: st}

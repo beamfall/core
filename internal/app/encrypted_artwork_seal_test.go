@@ -15,6 +15,7 @@ import (
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/libencrypt"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // interruptingArtworkSealer fails its first upload seal, the way a crash part
@@ -46,7 +47,7 @@ func TestEncryptLibrarySealsActiveArtworkAndKeptUploads(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
-			dataDir := t.TempDir()
+			dataDir := storetest.MigratedDataDir(t)
 			st, err := store.Open(ctx, dataDir, store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
 			if err != nil {
 				t.Fatal(err)

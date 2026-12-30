@@ -8,6 +8,7 @@ import (
 )
 
 func TestCircleBindingPreferenceBatch(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	save := func(value string) string {

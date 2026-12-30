@@ -45,6 +45,7 @@ func (s providerOutboundPolicySource) OutboundPolicy(_ context.Context, provider
 // A provider subtitle download must reach the egress proxy through the same
 // wiring composition performs, and the payload must come back to the caller.
 func TestProviderSubtitleFetchRoutesThroughWiredEgressAdapter(t *testing.T) {
+	t.Parallel()
 	proxy := &recordingOutboundProxy{response: integrationhost.OutboundResponse{
 		StatusCode: http.StatusOK,
 		Body:       []byte("WEBVTT\n"),
@@ -70,6 +71,7 @@ func TestProviderSubtitleFetchRoutesThroughWiredEgressAdapter(t *testing.T) {
 // The paired negative: with the adapter unwired the seam reports unavailable, so
 // the positive case above cannot pass on any path that skips the wiring.
 func TestProviderSubtitleFetchUnavailableWithoutWiredAdapter(t *testing.T) {
+	t.Parallel()
 	handler := &mediahttp.Handler{}
 	if _, err := handler.FetchProviderSubtitle(context.Background(), "provider", "https://allowed.example.test/subtitle.vtt"); !errors.Is(err, mediahttp.ErrProviderSubtitleFetchUnavailable) {
 		t.Fatalf("unwired fetch err = %v, want unavailable", err)
@@ -86,6 +88,7 @@ func TestProviderSubtitleFetchUnavailableWithoutWiredAdapter(t *testing.T) {
 // proxy through the production adapter: a non-allowlisted origin (and a
 // same-host different-port origin) is denied before any transport runs.
 func TestWiredProviderSubtitleFetchRefusesNonAllowlistedOrigin(t *testing.T) {
+	t.Parallel()
 	handler := &mediahttp.Handler{}
 	wireProviderSubtitleFetch(handler, integrationhost.NewHardenedOutboundProxy(providerOutboundPolicySource{
 		"provider": {"https://allowed.example.test"},

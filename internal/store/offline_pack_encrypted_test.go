@@ -121,6 +121,7 @@ func TestSealedEncryptedLibraryPackTargetsRefuse(t *testing.T) {
 // catalog media foreign key: an item naming Media on no readable plane is
 // refused, and deleting catalog Media still removes its pack items.
 func TestOfflinePackItemsNeedReadableMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	if _, err := st.CreateOfflinePack(ctx, OfflinePack{ProfileID: "profile-default", TargetKind: "media"},

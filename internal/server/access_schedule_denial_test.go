@@ -17,6 +17,7 @@ import (
 // failure keeps the 401 "invalid session".
 // feature:access-schedules
 func TestPlaybackRoutesReportAccessScheduleEnded(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	// The test clock is Thursday 1970-01-01; the only window is a Sunday.
 	if err := st.SetProfileAccessWindows(context.Background(), "profile-managed", []store.ProfileAccessWindow{
@@ -61,6 +62,7 @@ func TestPlaybackRoutesReportAccessScheduleEnded(t *testing.T) {
 // the generic 401 with no reason on playback-info and preview-info.
 // feature:access-schedules
 func TestPlaybackRoutesKeepGenericRefusalForScopedKeyOutsideSchedule(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	if err := st.SetProfileAccessWindows(context.Background(), "profile-managed", []store.ProfileAccessWindow{
 		{Weekday: 0, StartMinute: 0, EndMinute: 1440},

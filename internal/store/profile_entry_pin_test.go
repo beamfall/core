@@ -41,6 +41,7 @@ func waitForProfileEntryPINVerifier(t *testing.T, st *Store, id ProfileID) strin
 }
 
 func TestSetProfileEntryPINEnrollmentPolicy(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	testPINEnrollmentPolicy(t, st.SetProfileEntryPIN, st.VerifyProfileEntryPIN)
 }
@@ -71,6 +72,7 @@ func testPINEnrollmentPolicy(t *testing.T, set, verify func(context.Context, Pro
 }
 
 func TestVerifyProfileEntryPINAcceptsPrePolicyPIN(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const pin, profileID = "7", "profile-default"
@@ -88,6 +90,7 @@ func TestVerifyProfileEntryPINAcceptsPrePolicyPIN(t *testing.T) {
 }
 
 func TestProfileEntryPINIsSaltedAndIndependentFromReveal(t *testing.T) {
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -157,6 +160,7 @@ func assertProfileEntryPINVerifierHashes(t *testing.T, verifier, pin string) {
 }
 
 func TestProfileEntryPINVerifyFailsClosedWithoutVerifier(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	adult, err := st.CreateProfile(ctx, "No Entry PIN", ProfileAdult, LibraryFilter{Revealed: true, AllLibraries: true})
@@ -186,6 +190,7 @@ func TestProfileEntryPINVerifyFailsClosedWithoutVerifier(t *testing.T) {
 }
 
 func TestMalformedProfileEntryPINRejectsSwitchWithoutDerivation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := WithCredentialDerivationObserver(t.Context(), func(CredentialDerivation) {
 		t.Error("malformed verifier reached Argon2id")
@@ -213,6 +218,7 @@ func TestMalformedProfileEntryPINRejectsSwitchWithoutDerivation(t *testing.T) {
 // decision of 2026-11-18 (CORE-2581): an adult Profile with no entry PIN opens
 // without one, from any Profile, ignoring a supplied PIN, and still relocks.
 func TestSetSessionProfileWithEntryPINOpensAdultWithoutPIN(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	adult, err := st.CreateProfile(ctx, "No Entry PIN", ProfileAdult, LibraryFilter{Revealed: true, AllLibraries: true})
@@ -244,6 +250,7 @@ func TestSetSessionProfileWithEntryPINOpensAdultWithoutPIN(t *testing.T) {
 }
 
 func TestProfileEntryPINsSetReportsOnlyAdultsWithAPIN(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	open, err := st.CreateProfile(ctx, "Open Adult", ProfileAdult, LibraryFilter{Revealed: true, AllLibraries: true})
@@ -270,6 +277,7 @@ func TestProfileEntryPINsSetReportsOnlyAdultsWithAPIN(t *testing.T) {
 }
 
 func TestSetSessionProfileWithEntryPINIsAtomicAndRelocks(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	target, err := st.CreateProfile(ctx, "Entry Target", ProfileAdult, LibraryFilter{Revealed: true, AllLibraries: true})
@@ -310,6 +318,7 @@ func TestSetSessionProfileWithEntryPINIsAtomicAndRelocks(t *testing.T) {
 }
 
 func TestSetSessionProfileWithEntryPINAllowsManagedTargetWithoutPIN(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 

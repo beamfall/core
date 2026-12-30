@@ -21,6 +21,7 @@ type collectionShareListing struct {
 // makes it readable but never editable; a revoke hides it again on the very
 // next request.
 func TestCollectionShareGraphACL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -132,6 +133,7 @@ func TestCollectionShareGraphACL(t *testing.T) {
 // TestCollectionShareAuthorityRefusesSharedScreens proves a player-bound or
 // Ambient scope reads as a shared screen and cannot manage shares.
 func TestCollectionShareAuthorityRefusesSharedScreens(t *testing.T) {
+	t.Parallel()
 	ambient := auth.Scope{ProfileID: "profile-default", AmbientPosture: true}
 	if !ambient.LibraryFilter().SharedScreen {
 		t.Fatal("ambient posture filter is not a shared screen")

@@ -46,6 +46,7 @@ func catalogueEntries(n int) []FeedCatalogEntry {
 }
 
 func TestSubscriptionCatalogCommitsInitialSelectionWithRows(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := t.Context()
 	earlierPoll := now.Add(time.Minute)
@@ -75,6 +76,7 @@ func TestSubscriptionCatalogCommitsInitialSelectionWithRows(t *testing.T) {
 }
 
 func TestRestoreSubscriptionEntryInvalidatesDocumentValidators(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}
@@ -92,6 +94,7 @@ func TestRestoreSubscriptionEntryInvalidatesDocumentValidators(t *testing.T) {
 }
 
 func TestMergeUndoInvalidatesSubscriptionDocumentValidators(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{opKindMerge, opKindMergeVersion} {
 		t.Run(kind, func(t *testing.T) {
 			st, sub, now := catalogueFixture(t)
@@ -171,6 +174,7 @@ func testRestoreSubscriptionDocumentValidators(t *testing.T, st *Store, sub Subs
 }
 
 func TestUpsertSubscriptionCatalogCreatesFileLessMediaIdempotently(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := context.Background()
 	entries := catalogueEntries(40)
@@ -258,6 +262,7 @@ func TestUpsertSubscriptionCatalogCreatesFileLessMediaIdempotently(t *testing.T)
 }
 
 func TestScanImportBindsDownloadToEntryMedia(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := context.Background()
 	created, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, catalogueEntries(2), now)
@@ -312,6 +317,7 @@ func TestScanImportBindsDownloadToEntryMedia(t *testing.T) {
 }
 
 func TestSubscriptionCatalogueHashesURLGUIDsAndKeepsStreamIdentity(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := t.Context()
 	const guid = "https://cdn.example.com/audio.mp3?signature=test-secret"
@@ -394,6 +400,7 @@ func TestSubscriptionCatalogueHashesURLGUIDsAndKeepsStreamIdentity(t *testing.T)
 }
 
 func TestRemoveSubscriptionStampsFeedOriginForPreexistingDownloads(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := t.Context()
 	entry := FeedCatalogEntry{
@@ -440,6 +447,7 @@ func TestRemoveSubscriptionStampsFeedOriginForPreexistingDownloads(t *testing.T)
 }
 
 func TestUpsertSubscriptionCatalogBindsPreCatalogueDownload(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := context.Background()
 	path := "/media/local/incoming/old.mp3"
@@ -463,6 +471,7 @@ func TestUpsertSubscriptionCatalogBindsPreCatalogueDownload(t *testing.T) {
 }
 
 func TestSubscriptionRefreshWindowAndDueState(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := context.Background()
 	const minGap = 5 * time.Minute
@@ -489,6 +498,7 @@ func TestSubscriptionRefreshWindowAndDueState(t *testing.T) {
 }
 
 func TestSubscriptionPollCompletionPreservesNewerRefresh(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cases := map[string]func(*Store, Subscription, time.Time) error{
 		"success": func(st *Store, sub Subscription, now time.Time) error {
@@ -536,6 +546,7 @@ func TestSubscriptionPollCompletionPreservesNewerRefresh(t *testing.T) {
 }
 
 func TestSubscriptionDownloadPolicyRoundTrip(t *testing.T) {
+	t.Parallel()
 	st, sub, _ := catalogueFixture(t)
 	ctx := context.Background()
 	policy, err := st.SubscriptionDownloadPolicy(ctx, sub.ID)
@@ -562,6 +573,7 @@ func TestSubscriptionDownloadPolicyRoundTrip(t *testing.T) {
 }
 
 func TestRecordSubscriptionMoveObservation(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := context.Background()
 	moved := "https://feeds.example.com/moved.xml?token=hush"
@@ -605,6 +617,7 @@ func TestRecordSubscriptionMoveObservation(t *testing.T) {
 }
 
 func TestUpsertSubscriptionCatalogInsertsNewestLast(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := context.Background()
 	entries := catalogueEntries(5) // guid-00 is the newest
@@ -624,6 +637,7 @@ func TestUpsertSubscriptionCatalogInsertsNewestLast(t *testing.T) {
 }
 
 func TestRecentlyAddedOrdersFeedMediaByPublicationTime(t *testing.T) {
+	t.Parallel()
 	st, subA, now := catalogueFixture(t)
 	ctx := context.Background()
 	subB, err := st.AddSubscription(ctx, Subscription{
@@ -663,6 +677,7 @@ func TestRecentlyAddedOrdersFeedMediaByPublicationTime(t *testing.T) {
 }
 
 func TestOpaqueFeedGUIDLookupUsesIndexAndFindsLegacyURLs(t *testing.T) {
+	t.Parallel()
 	st, _, _ := catalogueFixture(t)
 	ctx := context.Background()
 	conn, err := st.catalogW.Conn(ctx)

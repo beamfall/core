@@ -10,6 +10,7 @@ import (
 )
 
 func TestResponseJSONEncodingPreservesEmptyDataAndUsesPooledBuffers(t *testing.T) {
+	t.Parallel()
 	emptyData := response{Data: map[string]any{}}
 	rawEmpty, err := json.Marshal(emptyData)
 	if err != nil {

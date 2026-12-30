@@ -92,6 +92,7 @@ func buildMigratedTemplate() (catalog, events []byte, err error) {
 // TestMigratedDataDirIsPrivate pins the isolation contract: two template
 // copies never share rows or schema.
 func TestMigratedDataDirIsPrivate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	open := func() *Store {
 		st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})

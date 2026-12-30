@@ -6,6 +6,7 @@ import (
 )
 
 func TestLibraryEncryptionOwnersIncludesTrashedLibraries(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {

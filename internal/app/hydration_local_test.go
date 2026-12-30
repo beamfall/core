@@ -171,6 +171,7 @@ func (r *rehydrationScan) identifyLike(title, note string) {
 // unchanged file is read again on the next scan, and a removed sidecar
 // unlocks every value without clearing it.
 func TestScanWritesSidecarValuesAtLocalTier(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.adapter = newSidecarAdapter(t, r.counted)
 	r.write("sidecar audio bytes padding padding", 3*time.Hour, map[string]string{})
@@ -231,6 +232,7 @@ func TestScanWritesSidecarValuesAtLocalTier(t *testing.T) {
 }
 
 func TestValidateLocalRejectsOutOfBundleValues(t *testing.T) {
+	t.Parallel()
 	adapter := newSidecarAdapter(t, newFakeHydrationStore())
 	text := func(name string) store.MediaField {
 		return store.MediaField{Name: name, Type: store.EntityFieldText, Text: "x"}
@@ -269,6 +271,7 @@ func TestValidateLocalRejectsOutOfBundleValues(t *testing.T) {
 // A store that cannot write local values fails the hydration instead of
 // dropping them, and a mapper's undeclared signature field fails the check.
 func TestSidecarHydrationNeedsDeclaredSupport(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fake := newFakeHydrationStore()
 	adapter := newSidecarAdapter(t, fake)
@@ -311,6 +314,7 @@ func (r *rehydrationScan) credits() []string {
 // read changes nothing, keeps its old signature so the next scan retries, and
 // a later readable sidecar that drops the last credit removes it.
 func TestSidecarUnreadableIsNotRemoval(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.adapter = newSidecarAdapter(t, r.counted)
 	r.write("sidecar audio bytes padding padding", 3*time.Hour, map[string]string{})
@@ -344,6 +348,7 @@ func TestSidecarUnreadableIsNotRemoval(t *testing.T) {
 // the one the parse read, not the one the scan's check saw, so a sidecar that
 // changed between the two is read again on the next scan.
 func TestSidecarRecordsParsedSignature(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.adapter = newSidecarAdapterFor(t, r.counted, sidecarTestMapper{parsedSignature: "parsed-bytes"})
 	r.write("sidecar audio bytes padding padding", 3*time.Hour, map[string]string{})
@@ -363,6 +368,7 @@ func TestSidecarRecordsParsedSignature(t *testing.T) {
 // CORE-0361: a plan that only names an Entity (a name-only credit, a parent)
 // must not erase the fields an earlier write stored on it.
 func TestHydrationFieldlessEntityKeepsStoredFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	library, err := st.CreateLibrary(ctx, "Library", false, testHydrationPluginID, "profile-default")
@@ -405,6 +411,7 @@ func (r *rehydrationScan) writeSidecarFor(path, content string) {
 // a sidecar-only refresh. Nothing is released, the selection does not move
 // on to a later file's sidecar and the recorded identity stays.
 func TestSidecarLookupFailureIsUnreadable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := newRehydrationScan(t)
 	r.adapter = newSidecarAdapter(t, r.counted)
@@ -440,6 +447,7 @@ func TestSidecarLookupFailureIsUnreadable(t *testing.T) {
 // moves to another file whose sidecar has the same signature, the recorded
 // identity differs, so the other sidecar's values are applied.
 func TestSidecarIdentityNamesTheSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := newRehydrationScan(t)
 	r.adapter = newSidecarAdapterFor(t, r.counted, sidecarTestMapper{fixedSignature: "same"})
@@ -469,6 +477,7 @@ func TestSidecarIdentityNamesTheSource(t *testing.T) {
 // sidecar that states nothing is applied: the previous values unlock, the
 // credits it owned go and the next scan does not apply it again.
 func TestSidecarWithNoValuesReplacesTheLastOne(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.adapter = newSidecarAdapter(t, r.counted)
 	r.write("sidecar audio bytes padding padding", 3*time.Hour, map[string]string{})

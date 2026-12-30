@@ -17,6 +17,7 @@ import (
 // Subscriptions do not own stays (CORE-3811). The sweep then removes staging a
 // download finished after the change.
 func TestEncryptingLibraryDiscardsSubscriptionStaging(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
@@ -74,6 +75,7 @@ func TestEncryptingLibraryDiscardsSubscriptionStaging(t *testing.T) {
 // TestSweepKeepsPlaintextLibrarySubscriptionStaging proves the sweep leaves a
 // plaintext Library's staging for its poller to resume.
 func TestSweepKeepsPlaintextLibrarySubscriptionStaging(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.OpenAt(t, storetest.MigratedDataDir(t))
 	root := t.TempDir()

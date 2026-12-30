@@ -38,14 +38,17 @@ func (foldedAlbumMapper) MapHydration(metadata map[string]string, path string) H
 // (recoverable), a rating and a watchlist entry recorded on a loser carry over,
 // and each merge is in activity history with the batch that undoes it.
 func TestTitleFoldRepairMergesSplitEntitiesOnRescan(t *testing.T) {
+	t.Parallel()
 	testFoldRepair(t, "First Band", "FIRST BAND")
 }
 
 func TestTitleFoldRepairKeepsOldestAfterMetadataRecasesTitle(t *testing.T) {
+	t.Parallel()
 	testFoldRepair(t, "first band", "First Band")
 }
 
 func TestTitleFoldRepairKeepsOldestAfterMetadataChangesPunctuation(t *testing.T) {
+	t.Parallel()
 	testFoldRepair(t, "First-BAND", "First Band")
 }
 
@@ -267,8 +270,9 @@ func (r *recordingFoldStore) MergeTitleFoldVariants(ctx context.Context, winner,
 // in activity history (parent first) with the batch that undoes it, and undoing
 // those batches newest first gives the old holder its Media back.
 func TestTitleFoldMergeRetriesAfterFailureAndUndoRestoresTheMedia(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,8 +383,9 @@ func TestTitleFoldMergeRetriesAfterFailureAndUndoRestoresTheMedia(t *testing.T) 
 // instead of creating twins beside them: they keep their IDs (and so their
 // artwork), their spelling and their item state, and nothing is merged.
 func TestTitleFoldNewSpellingJoinsTheEstablishedVariant(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,9 +473,10 @@ func TestTitleFoldNewSpellingJoinsTheEstablishedVariant(t *testing.T) {
 // two parents, and undoing the merge puts each child back under its own
 // spelling alone.
 func TestTitleFoldKeepsAChildThatOnlyTheNewerParentHeld(t *testing.T) {
+	t.Parallel()
 	for _, order := range [][]int{{0, 1}, {1, 0}} {
 		ctx := context.Background()
-		st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+		st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -584,8 +590,9 @@ func TestTitleFoldKeepsAChildThatOnlyTheNewerParentHeld(t *testing.T) {
 // unrecorded by a process that stopped is recorded by the next adapter, so
 // every merge stays findable and undoable from history.
 func TestTitleFoldMergeOwesItsActivityEntryUntilWritten(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,8 +716,9 @@ func (f *failingFoldArtwork) AdoptEntityArtwork(ctx context.Context, survivor, m
 // copy that fails fails the hydration before anything merges, so the retry
 // merges and copies.
 func TestTitleFoldMergeKeepsArtworkOnTheSurvivor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -811,8 +819,9 @@ func titleFoldMerges(t *testing.T, st *store.Store) []store.ActivityEntry {
 // merges anyway, so the split does not survive behind completion markers, and
 // the scan ends with one parent and one child holding all six Media.
 func TestTitleFoldRescanMergesVariantsThatKeepTheirSpelling(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -895,8 +904,9 @@ func TestTitleFoldRescanMergesVariantsThatKeepTheirSpelling(t *testing.T) {
 // rehydrating the older child neither trashes it nor carries its other parent
 // and Media over.
 func TestTitleFoldLeavesASharedChildVariantAlone(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ import (
 // smart-collection-reference source, then delete it. The wire entity stays
 // generic — a Channel is a structural object, not a domain type.
 func TestChannelRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -110,6 +111,7 @@ func TestChannelRoundTrip(t *testing.T) {
 // just as easily mean "cannot see the Library", and the test would pass while
 // the ownership guard was absent.
 func TestChannelEditsAreProfileScoped(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -175,6 +177,7 @@ func TestChannelEditsAreProfileScoped(t *testing.T) {
 // leaves the whole suite green, i.e. the shared-Channel policy would be
 // asserted only in a comment.
 func TestServerSharedChannelIsEditableByAnyProfile(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)

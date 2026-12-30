@@ -8,6 +8,7 @@ import (
 )
 
 func TestDeviceBuildBindingIsExactPerDeviceAndSurface(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC()
@@ -83,6 +84,7 @@ func TestDeviceBuildBindingIsExactPerDeviceAndSurface(t *testing.T) {
 }
 
 func TestDeviceBuildBindingSchemaRefusesWhatTheStoreRefuses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	if err := st.EnrollDevice(ctx,

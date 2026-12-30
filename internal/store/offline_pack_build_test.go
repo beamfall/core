@@ -18,6 +18,7 @@ func testOfflinePackBuild(id OfflinePackID) OfflinePackBuild {
 // idempotent, progress only moves forward, a failure keeps progress and a
 // reason, a restart happens once, and sealing the pack removes the row.
 func TestOfflinePackBuildLifecycle(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC)
@@ -106,6 +107,7 @@ func TestOfflinePackBuildLifecycle(t *testing.T) {
 // TestOfflinePackBuildDismissAndSchema covers dismissal of a failed row and
 // the table's closed state and progress constraints.
 func TestOfflinePackBuildDismissAndSchema(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC)

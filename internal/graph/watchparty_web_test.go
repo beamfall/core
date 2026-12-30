@@ -50,6 +50,7 @@ func formTwoProfileParty(t *testing.T, h *Handler) string {
 
 // feature:watch-party
 func TestWatchPartyTransitionReachesEveryMemberProfile(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -86,6 +87,7 @@ func TestWatchPartyTransitionReachesEveryMemberProfile(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyRosterBroadcastOnAcceptAndLeave(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -132,6 +134,7 @@ func TestWatchPartyRosterBroadcastOnAcceptAndLeave(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyRemoteFormAndJoinRefused(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -165,6 +168,7 @@ func TestWatchPartyRemoteFormAndJoinRefused(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyRefusesTitleSomeMemberCannotSee(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -187,6 +191,7 @@ func TestWatchPartyRefusesTitleSomeMemberCannotSee(t *testing.T) {
 
 // feature:watch-party
 func TestWatchPartyAcceptRefusedWhenCurrentTitleHidden(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)

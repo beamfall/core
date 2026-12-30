@@ -44,6 +44,7 @@ func (s stubRemoteAccess) Endpoints(context.Context) []RemoteEndpoint { return s
 // feature:direct-https-acme
 // feature:self-hosted-relay
 func TestRemoteAccessAdminGated(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 
 	// A session without an open Admin Session is denied.
@@ -59,6 +60,7 @@ func TestRemoteAccessAdminGated(t *testing.T) {
 //
 // feature:dual-url-endpoints
 func TestConnectionEndpointsAuthenticatedDeviceVector(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	handler.SetRemoteAccess(stubRemoteAccess{
 		endpoints: []RemoteEndpoint{
@@ -93,6 +95,7 @@ func TestConnectionEndpointsAuthenticatedDeviceVector(t *testing.T) {
 }
 
 func TestConnectionEndpointsRequiresAuthentication(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(
 		`{"query":"query { connectionEndpoints { version endpoints { kind url } } }"}`))
@@ -104,6 +107,7 @@ func TestConnectionEndpointsRequiresAuthentication(t *testing.T) {
 }
 
 func TestConnectionEndpointsWithoutProviderIsVersionedEmptySet(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	data, errs := post(t, handler,
 		`{"query":"query { connectionEndpoints { version endpoints { kind url } } }"}`,
@@ -122,6 +126,7 @@ func TestConnectionEndpointsWithoutProviderIsVersionedEmptySet(t *testing.T) {
 // feature:direct-https-acme
 // feature:self-hosted-relay
 func TestRemoteAccessHonestlyDisabledWithoutProvider(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -145,6 +150,7 @@ func TestRemoteAccessHonestlyDisabledWithoutProvider(t *testing.T) {
 // feature:direct-https-acme
 // feature:self-hosted-relay
 func TestRemoteAccessReportsConfiguredPaths(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -182,6 +188,7 @@ func TestRemoteAccessReportsConfiguredPaths(t *testing.T) {
 //
 // feature:self-hosted-relay
 func TestRemoteAccessOmitsDisabledPath(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -210,6 +217,7 @@ func TestRemoteAccessOmitsDisabledPath(t *testing.T) {
 //
 // feature:dual-url-endpoints
 func TestRemoteAccessSurfacesOrderedEndpoints(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -244,6 +252,7 @@ func TestRemoteAccessSurfacesOrderedEndpoints(t *testing.T) {
 
 // feature:dual-url-endpoints
 func TestConnectionEndpointsRelayPrivacy(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t)
 	candidates := []RemoteEndpoint{
 		{Kind: "lan", URL: "http://192.168.1.2"},

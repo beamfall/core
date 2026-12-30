@@ -53,6 +53,7 @@ func resolvedThemeWire(t *testing.T, handler *Handler, authorize func(*http.Requ
 // that to them; schema failures are refused with the resolver's reason and
 // contrast failures are stored as authored and reported as repairs.
 func TestThemesArePerProfileAndValidated(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandlerWithStore(storetest.Open(t))
 
 	if _, errs := saveThemeWire(t, handler, authorizeViewer, "", `{"schema_version":3,"seeds":{"tint":"#ff0000"}}`); len(errs) == 0 || errs[0].Message != "invalid theme: unknown-field at /seeds/tint" {
@@ -114,6 +115,7 @@ func TestThemesArePerProfileAndValidated(t *testing.T) {
 // the owner's server default: only an Admin Session sets it, every session
 // reads it, and a Profile with no theme resolves to it.
 func TestServerDefaultThemeIsOwnerSetAndResolvedForProfilesWithoutATheme(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	document := `{"schema_version":3,"seeds":{"accent":"#4f8cff"}}`
@@ -188,6 +190,7 @@ func resolvedRoles(t *testing.T, info ResolvedThemeInfo, scheme string) map[stri
 // honours theme.preset when no saved theme is selected, layers theme.accent
 // over the preset or the selected theme, and ignores values it cannot use.
 func TestResolvedThemeAppliesPresetAndAccent(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandlerWithStore(storetest.Open(t))
 
 	// An unknown preset and a malformed accent change nothing.
@@ -246,6 +249,7 @@ func TestResolvedThemeAppliesPresetAndAccent(t *testing.T) {
 }
 
 func TestPluginSkinsInThemesResolutionAndReadOnly(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandlerWithStore(storetest.Open(t))
 	skinDoc := `{"schema_version":3,"name":"Sunset","color_overrides":{"dark":{"bg-root":"#101018","accent":"#ff8c42"}}}`
 	handler.SetPluginSkinSource(func(_ context.Context) ([]PluginSkinEntry, error) {

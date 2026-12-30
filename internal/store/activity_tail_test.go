@@ -7,6 +7,7 @@ import (
 )
 
 func TestActivityEntriesAfterTailsUnscopedActions(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	latest, err := st.LatestActivityID(ctx)
@@ -44,6 +45,7 @@ func TestActivityEntriesAfterTailsUnscopedActions(t *testing.T) {
 }
 
 func TestLatestEventSeqMatchesOutboxTail(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	seq, err := st.LatestEventSeq(ctx)

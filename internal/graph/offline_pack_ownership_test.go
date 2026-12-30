@@ -92,6 +92,7 @@ func deleteAllMyData(t *testing.T, st *store.Store) {
 // clientKey, the same clientKey on the same Device returns that build, and a
 // different clientKey starts its own.
 func TestKeyedOfflinePackCreateListsAndJoinsByClientKey(t *testing.T) {
+	t.Parallel()
 	handler, _ := newOfflinePackHandler(t)
 	generation := offlineOwnerFor(t, handler, authorizeViewer).PackGeneration
 	if generation == "" {
@@ -132,6 +133,7 @@ func TestKeyedOfflinePackCreateListsAndJoinsByClientKey(t *testing.T) {
 // one is refused with PACK_GENERATION_MISMATCH and builds nothing, and both
 // offlineOwner and the deletion answer carry the new one.
 func TestOfflinePackCreateUnderAnOldGenerationIsRefused(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	old := offlineOwnerFor(t, handler, authorizeViewer).PackGeneration
 	deleteAllMyData(t, st)
@@ -155,6 +157,7 @@ func TestOfflinePackCreateUnderAnOldGenerationIsRefused(t *testing.T) {
 // A build admitted before a deletion seals nothing after it, though its job
 // still runs.
 func TestOfflinePackBuildAdmittedBeforeADeletionSealsNothing(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	generation := offlineOwnerFor(t, handler, authorizeViewer).PackGeneration
 	created, errs := keyedCreate(t, handler, "key-before", generation)
@@ -220,6 +223,7 @@ func mustNotLeak(t *testing.T, label string, data map[string]json.RawMessage, er
 // clientKey, and its own create with the same clientKey never joins the
 // owner's build (C9: no pack operation crosses owners).
 func TestOfflinePackOfAnotherProfileIsNotReadRenewedOrRevoked(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	const ownerKey = "key-owner-secret"
 	building, errs := keyedCreate(t, handler, ownerKey, offlineOwnerFor(t, handler, authorizeViewer).PackGeneration)
@@ -294,6 +298,7 @@ func TestOfflinePackOfAnotherProfileIsNotReadRenewedOrRevoked(t *testing.T) {
 // grant, no retry of its failed build, and its read leaves the pack's grant
 // sequence where it was.
 func TestOfflinePackOfAnotherDeviceIsNotRenewed(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	file, err := st.PrimaryMediaFile(t.Context(), "media-alpha", store.LibraryFilter{AllLibraries: true, Revealed: true})
 	if err != nil {
@@ -379,6 +384,7 @@ func TestOfflinePackOfAnotherDeviceIsNotRenewed(t *testing.T) {
 // is the one offlineOwner answers, and after a deletion the list is empty
 // under the new generation, which a create then accepts.
 func TestOfflinePackListCarriesPackGeneration(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	type listView struct {
 		PackGeneration string          `json:"packGeneration"`

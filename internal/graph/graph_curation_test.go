@@ -14,6 +14,7 @@ import (
 )
 
 func TestCurationReadsExposeFieldsRelationsAndFiles(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	handler := newTestHandlerWithStore(st)
@@ -115,6 +116,7 @@ func TestCurationReadsExposeFieldsRelationsAndFiles(t *testing.T) {
 }
 
 func TestRelationReadsBatchFavoriteFixtures(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	handler := newTestHandlerWithStore(st)
@@ -221,6 +223,7 @@ func TestRelationReadsBatchFavoriteFixtures(t *testing.T) {
 }
 
 func TestCurationRelationWritesAreManagerGatedAndRevealFiltered(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	handler := newTestHandlerWithStore(st)
@@ -293,6 +296,7 @@ func TestCurationRelationWritesAreManagerGatedAndRevealFiltered(t *testing.T) {
 // ingest wrote with attributes; it has no attributes argument, so it must keep
 // them rather than clear them (CORE-2913).
 func TestUpsertEntityRelationKeepsAttributes(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	handler := newTestHandlerWithStore(st)
@@ -353,6 +357,7 @@ func TestUpsertEntityRelationKeepsAttributes(t *testing.T) {
 // renumbers the rest and keeps their attributes, and refuses a request that
 // also gives sortOrder.
 func TestUpsertEntityRelationPositionPlacesAndRenumbers(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	handler := newTestHandlerWithStore(st)
@@ -400,6 +405,7 @@ func TestUpsertEntityRelationPositionPlacesAndRenumbers(t *testing.T) {
 // (CORE-2439): each related Media carries its artwork, duration and class, the
 // same values media(id) returns, so a client can draw a card.
 func TestMediaRelationsCarryCardFields(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	handler := newTestHandlerWithStore(st)
@@ -444,6 +450,7 @@ func TestMediaRelationsCarryCardFields(t *testing.T) {
 // ceiling, a related item above the ceiling stays listed but carries locked,
 // so a client's play queue can step over it instead of stopping on a refusal.
 func TestMediaRelationsFlagLockedCeilingItems(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := certTestHandler(t, st)
 	ctx := context.Background()

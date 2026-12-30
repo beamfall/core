@@ -39,6 +39,7 @@ func replay(t *testing.T, h *Handler, body string) OfflineEngagementReplay {
 // unknown Media is rejected without a record, completion fires the watched
 // observer once, and one engagement-changed invalidation follows the batch.
 func TestReplayOfflineEngagementAppliesOnceAndRejectsHidden(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	obs := &fakeWatchedObserver{}
@@ -92,6 +93,7 @@ func TestReplayOfflineEngagementAppliesOnceAndRejectsHidden(t *testing.T) {
 }
 
 func TestReplayOfflineEngagementRefusesOversizeBatchAndBadEvents(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	events := make([]map[string]any, 501)
 	for i := range events {
@@ -136,6 +138,7 @@ func TestReplayOfflineEngagementRefusesOversizeBatchAndBadEvents(t *testing.T) {
 }
 
 func TestReplayOfflineEngagementHonoursExpectedProfile(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	body, _ := json.Marshal(map[string]any{
 		"query": `mutation Replay($events: [OfflineEngagementEventInput!]!, $expectedProfileID: ID) { replayOfflineEngagement(events: $events, expectedProfileID: $expectedProfileID) { applied } }`,
@@ -157,6 +160,7 @@ func TestReplayOfflineEngagementHonoursExpectedProfile(t *testing.T) {
 // terminal for the client, and a backdated reportPlayback with no token, the
 // Android queue's path, answers success and records nothing.
 func TestOfflineReplayFromBeforeAHistoryDeletionIsNotRecorded(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	played := time.Now().Add(-time.Hour).UnixMilli()
@@ -186,6 +190,7 @@ func TestOfflineReplayFromBeforeAHistoryDeletionIsNotRecorded(t *testing.T) {
 }
 
 func TestPlaysWithWatchHistoryOffAreTerminalAndSilent(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	obs := &fakeWatchedObserver{}

@@ -27,6 +27,7 @@ func provenanceSource(t *testing.T, st *Store, id MediaID, field string) string 
 // re-identify cannot overwrite it — the source-precedence record subsumes the
 // legacy *_identified boolean, which stays set.
 func TestManualEditSurvivesReidentify(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	imported := ImportMediaFile{
@@ -97,6 +98,7 @@ func TestManualEditSurvivesReidentify(t *testing.T) {
 // lower-tier scan write, and a manual bulk-edit field survives an operator
 // re-identify.
 func TestPluginFieldPrecedence(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	imported := ImportMediaFile{
@@ -158,6 +160,7 @@ func TestPluginFieldPrecedence(t *testing.T) {
 }
 
 func TestManualFieldClearTombstoneBlocksRefresh(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -193,6 +196,7 @@ func TestManualFieldClearTombstoneBlocksRefresh(t *testing.T) {
 }
 
 func TestMachineRemovalTombstoneBlocksScraperRefresh(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -227,6 +231,7 @@ func TestMachineRemovalTombstoneBlocksScraperRefresh(t *testing.T) {
 // TestMetadataSourceRankTotalOrder pins the precedence chain
 // user/manual > local sidecar > identified > parsed > hydrated > machine-derived.
 func TestMetadataSourceRankTotalOrder(t *testing.T) {
+	t.Parallel()
 	order := []MutationSource{
 		MutationSourceManual, MutationSourceLocal, MutationSourceOperator, MutationSourceScan,
 		MutationSourceHydrated, MutationSourceAI,
@@ -246,6 +251,7 @@ func TestMetadataSourceRankTotalOrder(t *testing.T) {
 // (media, field, 'operator') provenance record from a pre-migration
 // title_identified=1 row, and leaves unlocked rows without a provenance row.
 func TestProvenanceMigrationBackfillsIdentifiedRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)

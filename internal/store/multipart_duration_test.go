@@ -7,6 +7,7 @@ import (
 )
 
 func TestImportMediaFilePartsSumsPartDurationsAndUpdatesOnFastPath(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	lib, err := st.CreateLibrary(ctx, "Audio Parts", false, "", "profile-default")
@@ -116,6 +117,7 @@ func TestImportMediaFilePartsSumsPartDurationsAndUpdatesOnFastPath(t *testing.T)
 }
 
 func TestSetMultiPartMediaDurationSkipsStandaloneMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	lib, err := st.CreateLibrary(ctx, "Single Items", false, "", "profile-default")

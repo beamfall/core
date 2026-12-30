@@ -12,6 +12,7 @@ import (
 )
 
 func TestOfflinePackDownloadGrantPersistsAcrossRestartAndCannotBeRestored(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dataDir, backupDir := migratedDataDir(t), t.TempDir()
 	opts := Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}}
@@ -160,6 +161,7 @@ func TestOfflinePackDownloadGrantSealInvalidatesMixedPack(t *testing.T) {
 }
 
 func TestOfflinePackDownloadGrantIssueChecksCurrentMemberRestrictions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	if err := st.UpdateLibraryRestricted(ctx, "library-archive", false); err != nil {
@@ -197,6 +199,7 @@ func TestOfflinePackDownloadGrantIssueChecksCurrentMemberRestrictions(t *testing
 }
 
 func TestOfflinePackDownloadGrantConsumeChecksClosedPlane(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	now := time.Now()
@@ -218,6 +221,7 @@ func TestOfflinePackDownloadGrantConsumeChecksClosedPlane(t *testing.T) {
 }
 
 func TestOfflinePackDownloadGrantConsumeMatchesFrozenPart(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	now := time.Now()
 	binding := seedDownloadGrantPack(t, st, now, "media-alpha", "media-archive")
@@ -249,6 +253,7 @@ func TestOfflinePackDownloadGrantConsumeMatchesFrozenPart(t *testing.T) {
 }
 
 func TestOfflinePackDownloadGrantOutstandingCap(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	now := time.Now()

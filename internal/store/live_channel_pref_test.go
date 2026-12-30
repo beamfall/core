@@ -9,6 +9,7 @@ import (
 )
 
 func TestLiveChannelPrefsAreStoredPerProfile(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	t0 := time.UnixMilli(1_800_000_000_000)
@@ -46,6 +47,7 @@ func TestLiveChannelPrefsAreStoredPerProfile(t *testing.T) {
 }
 
 func TestReorderLiveChannelsPlacesAndClears(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	t0 := time.UnixMilli(1_800_000_000_000)
@@ -90,6 +92,7 @@ func TestReorderLiveChannelsPlacesAndClears(t *testing.T) {
 }
 
 func TestLiveChannelPrefsRefuseNonLiveAndHiddenMedia(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ctx := context.Background()
 	yes := true

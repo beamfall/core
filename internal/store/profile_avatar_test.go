@@ -8,6 +8,7 @@ import (
 )
 
 func TestProfileAvatarRoundTripAndClear(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
@@ -40,6 +41,7 @@ func TestProfileAvatarRoundTripAndClear(t *testing.T) {
 }
 
 func TestProfileAvatarRefusesAnythingButAToken(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)

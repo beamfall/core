@@ -12,6 +12,7 @@ import (
 // inline query — and both ordering policies, storing only the source expression
 // and policy inputs (never a generated track order).
 func TestChannelCRUDBothSourceFormsAndOrderings(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1000, 0).UTC()
@@ -103,6 +104,7 @@ func TestChannelCRUDBothSourceFormsAndOrderings(t *testing.T) {
 
 // TestChannelRejectsInvalidPolicies pins the ordering/repeat validation.
 func TestChannelRejectsInvalidPolicies(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1000, 0).UTC()
@@ -129,6 +131,7 @@ func TestChannelRejectsInvalidPolicies(t *testing.T) {
 // Channel (empty ProfileID) and a per-Profile Channel both surface for the
 // owning Profile.
 func TestChannelSharedVisibleAlongsideProfile(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1000, 0).UTC()

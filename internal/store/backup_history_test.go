@@ -13,7 +13,7 @@ import (
 // seedBackupStore opens a seeded store whose backups may be written into dest.
 func seedBackupStore(t *testing.T, dest string) *Store {
 	t.Helper()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	st, err := Open(context.Background(), dataDir, Options{SeedDevelopmentData: true, AllowedRoots: []string{dest}})
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +71,7 @@ func TestBackupHistoryListsSetsNewestFirstAndVerifies(t *testing.T) {
 }
 
 func TestBackupHistoryRejectsDestOutsideAllowlist(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st := seedBackupStore(t, dest)
@@ -80,6 +81,7 @@ func TestBackupHistoryRejectsDestOutsideAllowlist(t *testing.T) {
 }
 
 func TestVerifyBackupSetFailsOnTamperedSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st := seedBackupStore(t, dest)
@@ -106,6 +108,7 @@ func TestVerifyBackupSetFailsOnTamperedSnapshot(t *testing.T) {
 }
 
 func TestVerifyBackupSetRejectsManifestOutsideAllowlist(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st := seedBackupStore(t, dest)
@@ -161,6 +164,7 @@ func TestVerifyBackupSetRejectsManifestOutsideAllowlist(t *testing.T) {
 }
 
 func TestVerifyBackupSetRejectsNonManifestBasename(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st := seedBackupStore(t, dest)
@@ -210,6 +214,7 @@ func TestPruneBackupsKeepsNewestN(t *testing.T) {
 }
 
 func TestPruneBackupsKeepBelowOneRetainsAll(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st := seedBackupStore(t, dest)
@@ -226,6 +231,7 @@ func TestPruneBackupsKeepBelowOneRetainsAll(t *testing.T) {
 }
 
 func TestReadVerifiedManifestRefusesNewerSchemaThanBinary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st := seedBackupStore(t, dest)

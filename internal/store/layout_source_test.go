@@ -150,6 +150,7 @@ func TestLayoutSourceOptionsUseProtectedCatalog(t *testing.T) {
 }
 
 func TestLayoutGridScalarSortsBeforePaging(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -230,6 +231,7 @@ func TestLayoutGridScalarSortsBeforePaging(t *testing.T) {
 }
 
 func TestLayoutCursorMergeStopsAtFilteredPage(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -276,6 +278,7 @@ func TestLayoutCursorMergeStopsAtFilteredPage(t *testing.T) {
 }
 
 func TestLayoutCatalogTitleCursorUsesIndex(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const library = LibraryID("library-local")
@@ -396,6 +399,7 @@ func addLayoutMember(t *testing.T, st *Store, library LibraryID, parent EntityID
 }
 
 func TestLayoutEntityEngagementSortUsesVisibleMembers(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const profile = ProfileID("profile-default")
@@ -479,6 +483,7 @@ func TestLayoutEntityEngagementSortUsesVisibleMembers(t *testing.T) {
 }
 
 func TestLayoutEngagementRechecksNestedMembership(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openDemoSeeded(t)
 	const profile = ProfileID("profile-demo-default")
@@ -541,6 +546,7 @@ func TestLayoutEngagementRechecksNestedMembership(t *testing.T) {
 }
 
 func TestLayoutEngagementPreservesLibraryScopedRollUp(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	const profile = ProfileID("profile-default")

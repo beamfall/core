@@ -15,6 +15,7 @@ import (
 )
 
 func TestImportStatusUnmatchedRecordsAreRunScopedAndRedacted(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := t.Context()
@@ -80,6 +81,7 @@ func TestImportStatusUnmatchedRecordsAreRunScopedAndRedacted(t *testing.T) {
 }
 
 func TestImportStatusRejectsUnauthorizedRequest(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(
 		`{"query":"query { importStatus(jobID:\"job-nope\") { id unmatchedRecords { id } } }"}`,

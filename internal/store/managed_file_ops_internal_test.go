@@ -14,6 +14,7 @@ import (
 // (RestoreManagedPath cannot read it) nor purgeable (the sweep refuses to destroy
 // what it cannot prove expired) — hard invariant 6.
 func TestWriteManagedTrashManifestIsAtomic(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("running as root: directory permissions do not deny writes")
 	}

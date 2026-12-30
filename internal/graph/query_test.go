@@ -22,6 +22,7 @@ func fieldNames(query string) []string {
 }
 
 func TestTopLevelFields(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		query string
 		want  []string
@@ -119,6 +120,7 @@ func TestTopLevelFields(t *testing.T) {
 // gate (the old strings.Contains routing matched "jobs" anywhere in the
 // query text).
 func TestSearchArgumentDoesNotTriggerManagerGate(t *testing.T) {
+	t.Parallel()
 	query := `query Search($query: String!) { search(query: "jobs trashList relock") { id } }`
 	fields := topLevelFields(query)
 	if !fields["search"] {
@@ -132,6 +134,7 @@ func TestSearchArgumentDoesNotTriggerManagerGate(t *testing.T) {
 }
 
 func TestPrepareOperationMergesOnlyEquivalentResponseKeys(t *testing.T) {
+	t.Parallel()
 	plan, err := prepareOperation(request{Query: `query { same: serverInfo @skip(if: true) same: serverInfo }`})
 	if err != nil {
 		t.Fatal(err)
@@ -148,12 +151,14 @@ func TestPrepareOperationMergesOnlyEquivalentResponseKeys(t *testing.T) {
 }
 
 func TestPrepareOperationRejectsWrongFieldCase(t *testing.T) {
+	t.Parallel()
 	if _, err := prepareOperation(request{Query: `query { SERVERINFO { name } }`}); err == nil || !strings.Contains(err.Error(), "SERVERINFO") {
 		t.Fatalf("uppercase field error = %v, want exact-case rejection", err)
 	}
 }
 
 func TestGraphQLAliasesFragmentsDirectivesAndEmptyData(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t)
 	data, errs := post(t, h, `{"query":"query Q($show:Boolean=true){ first:serverInfo @include(if:$show) ...F } fragment F on Query { second:serverInfo }","operationName":"Q"}`, nil)
 	if len(errs) != 0 || data["first"] == nil || data["second"] == nil {
@@ -174,6 +179,7 @@ func TestGraphQLAliasesFragmentsDirectivesAndEmptyData(t *testing.T) {
 }
 
 func TestMutationErrorOmitsDataAndReadAliasOwnsErrorPath(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(`{"query":"mutation { marked: markNotificationRead }"}`))
 	authorizeViewer(req)
@@ -205,6 +211,7 @@ func TestMutationErrorOmitsDataAndReadAliasOwnsErrorPath(t *testing.T) {
 // document runs resolvers, and trips their authz branch, that the operation
 // never selected.
 func TestFragmentDefinitionDoesNotDispatch(t *testing.T) {
+	t.Parallel()
 	for _, query := range []string{
 		`query { serverInfo } fragment F on Media { apiKeys libraryHealth }`,
 		`fragment F on Media { apiKeys }`,
@@ -220,6 +227,7 @@ func TestFragmentDefinitionDoesNotDispatch(t *testing.T) {
 }
 
 func TestSelectedOperationFields(t *testing.T) {
+	t.Parallel()
 	doc := `
 		query Public { serverInfo { name } }
 		mutation Private { deleteLibrary(libraryID: "library-local") { id } }
@@ -241,6 +249,7 @@ func TestSelectedOperationFields(t *testing.T) {
 }
 
 func TestSelectedOperationFieldsPreservesFragmentParsing(t *testing.T) {
+	t.Parallel()
 	doc := `
 		query Public {
 			... on Query { serverInfo { name } }
@@ -258,6 +267,7 @@ func TestSelectedOperationFieldsPreservesFragmentParsing(t *testing.T) {
 }
 
 func TestSelectedOperationFieldsAllowsSingleOperationWithFragmentDefinition(t *testing.T) {
+	t.Parallel()
 	doc := `query Public { serverInfo { name } } fragment AdminFields on Query { apiKeys { id } }`
 	fields, err := selectedOperationFields(doc, "")
 	if err != nil {
@@ -278,6 +288,7 @@ func fieldNamesFromSet(fields map[string]bool) []string {
 }
 
 func TestServeHTTPFragmentFieldsParticipateInAuth(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { ...Private } fragment Private on Query { currentSession { id } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -291,6 +302,7 @@ func TestServeHTTPFragmentFieldsParticipateInAuth(t *testing.T) {
 }
 
 func TestServeHTTPUnselectedOperationDoesNotParticipateInAuth(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"operationName":"Public","query":"query Public { serverInfo { name } } query Private { ...PrivateFields } fragment PrivateFields on Query { currentSession { id } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
@@ -317,6 +329,7 @@ func TestServeHTTPUnselectedOperationDoesNotParticipateInAuth(t *testing.T) {
 }
 
 func TestServeHTTPRejectsInvalidDocumentsBeforeAuth(t *testing.T) {
+	t.Parallel()
 	cases := map[string]request{
 		"malformed":           {Query: `query { currentSession `},
 		"duplicate operation": {Query: `query A { currentSession { id } } query A { serverInfo }`},
@@ -358,6 +371,7 @@ func TestServeHTTPRejectsInvalidDocumentsBeforeAuth(t *testing.T) {
 }
 
 func TestVarsTypedReads(t *testing.T) {
+	t.Parallel()
 	req := request{Variables: map[string]any{
 		"flag":   true,
 		"count":  float64(3),
@@ -397,6 +411,7 @@ func TestVarsTypedReads(t *testing.T) {
 }
 
 func TestGraphIntBounds(t *testing.T) {
+	t.Parallel()
 	req := request{Variables: map[string]any{
 		"zero":   float64(0),
 		"large":  float64(9999),
@@ -429,6 +444,7 @@ func TestGraphIntBounds(t *testing.T) {
 // TestSourceValueVarKeepsBlankValues pins CORE-3342: a whitespace-only value
 // must not trim to empty, which next-up reads as "every Media class".
 func TestSourceValueVarKeepsBlankValues(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		value any
 		want  string

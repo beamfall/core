@@ -13,6 +13,7 @@ import (
 // label and https subscribe link to the Console and setup, a scraper with no
 // AuthRef carries none, and the stored secret never appears on the wire.
 func TestConsoleConfigCarriesScraperCredentialHelp(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	authRef := plugin.ScopedCredentialRef("demo", "shared-api-key")
@@ -67,6 +68,7 @@ func TestConsoleConfigCarriesScraperCredentialHelp(t *testing.T) {
 // TestConsoleConfigOmitsCredentialHelpByDefault proves the pinned SDK path:
 // without declarations no scraper carries credentialHelp.
 func TestConsoleConfigOmitsCredentialHelpByDefault(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -91,6 +93,7 @@ func TestConsoleConfigOmitsCredentialHelpByDefault(t *testing.T) {
 // Credential status row's detail is "<plugin>: <label>", never the internal
 // bfplugin credential ref.
 func TestPluginStatusCredentialRowNamesPluginAndLabel(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	handler.scraperExtensions = func(plugin.ScraperSpec) plugin.ScraperExtensions {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestOfflinePackCreateListItemsRevoke(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC)
@@ -55,6 +56,7 @@ func TestOfflinePackCreateListItemsRevoke(t *testing.T) {
 }
 
 func TestOfflinePackRejectsEmpty(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -68,6 +70,7 @@ func TestOfflinePackRejectsEmpty(t *testing.T) {
 }
 
 func TestOfflinePackRejectsUnknownProfile(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	_, err := st.CreateOfflinePack(ctx, OfflinePack{
@@ -84,6 +87,7 @@ func TestOfflinePackRejectsUnknownProfile(t *testing.T) {
 }
 
 func TestOfflinePackCreateRollsBackWhenItemInsertFails(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	_, err := st.CreateOfflinePack(ctx, OfflinePack{
@@ -99,6 +103,7 @@ func TestOfflinePackCreateRollsBackWhenItemInsertFails(t *testing.T) {
 }
 
 func TestOfflinePackCreateRollsBackWhenReadbackFails(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -134,6 +139,7 @@ func TestOfflinePackCreateRollsBackWhenReadbackFails(t *testing.T) {
 }
 
 func TestOfflinePackRejectsInvalidState(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -157,6 +163,7 @@ func TestOfflinePackRejectsInvalidState(t *testing.T) {
 }
 
 func TestOfflinePackRejectsBytesReadyAboveTotal(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -183,6 +190,7 @@ func TestOfflinePackRejectsBytesReadyAboveTotal(t *testing.T) {
 }
 
 func TestOfflinePackSchemaRejectsRawInvalidRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	nowMS := time.Now().UTC().UnixMilli()
@@ -207,6 +215,7 @@ func TestOfflinePackSchemaRejectsRawInvalidRows(t *testing.T) {
 }
 
 func TestOfflinePackExpirySweep(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	created := time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC)
@@ -244,6 +253,7 @@ func TestOfflinePackExpirySweep(t *testing.T) {
 }
 
 func TestPackTokenLedgerRecordReadDelete(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC)

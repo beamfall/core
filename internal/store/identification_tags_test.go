@@ -29,6 +29,7 @@ func TestIdentificationTagsSkipEncryptedMedia(t *testing.T) {
 }
 
 func TestIdentificationTagRollbackAndReplacement(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, media := seededSharedMedia(t)
 	defer st.Close()
@@ -70,6 +71,7 @@ func TestIdentificationTagRollbackAndReplacement(t *testing.T) {
 }
 
 func TestIdentificationTagManualOwnership(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"reassign", "bulk", "claim"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()

@@ -12,6 +12,7 @@ import (
 )
 
 func TestV1MediaDetailProtectsLegacyURLGUID(t *testing.T) {
+	t.Parallel()
 	const guid = "https://cdn.example.com/track.mp3?signature=test-secret"
 	detail := newV1MediaDetail(store.Media{Title: guid}, []store.MediaExternalID{
 		{Scheme: "feed-guid", Value: guid},
@@ -28,6 +29,7 @@ func TestV1MediaDetailProtectsLegacyURLGUID(t *testing.T) {
 }
 
 func TestV1LookupResolvesOpaqueLegacyFeedGUID(t *testing.T) {
+	t.Parallel()
 	const guid = "https://cdn.example.com/track.mp3?signature=test-secret"
 	srv, st := newTestServerWithStore(t)
 	for _, id := range []store.MediaExternalID{
@@ -63,6 +65,7 @@ func TestV1LookupResolvesOpaqueLegacyFeedGUID(t *testing.T) {
 // item only by another system's identifier can ask whether it is in the
 // library, and only Media the key can see answer.
 func TestV1LookupMediaByExternalID(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	// media-alpha lives in library-local; media-archive in the restricted
@@ -121,6 +124,7 @@ func TestV1LookupMediaByExternalID(t *testing.T) {
 }
 
 func TestV1LookupMediaByExternalIDRejectsBadQueriesAndScopes(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	key := mintKey(t, st, "lookup", "profile-managed", store.ScopeReadCatalog)
 	for _, path := range []string{

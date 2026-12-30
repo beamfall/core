@@ -44,6 +44,7 @@ func importFileOnDisk(t *testing.T, st *Store, libraryID LibraryID, path, title,
 }
 
 func TestMoveFileOnDiskDoesNotOverwriteDestination(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := filepath.Join(root, "src.mp4")
 	dst := filepath.Join(root, "dst.mp4")
@@ -70,6 +71,7 @@ func TestMoveFileOnDiskDoesNotOverwriteDestination(t *testing.T) {
 }
 
 func TestApplyFileMovesTxCompensatesInReverseOrder(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -126,6 +128,7 @@ func TestApplyFileMovesTxCompensatesInReverseOrder(t *testing.T) {
 }
 
 func TestUndoBatchCompensatesDiskMoveWhenBatchUpdateFails(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -177,6 +180,7 @@ func TestUndoBatchCompensatesDiskMoveWhenBatchUpdateFails(t *testing.T) {
 }
 
 func TestCompensateFileMovesJoinsCauseAndEveryFilesystemFailure(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	firstOld := filepath.Join(root, "first-old.mp4")
 	firstNew := filepath.Join(root, "first-new.mp4")
@@ -215,6 +219,7 @@ func assertFileContent(t *testing.T, path, want string) {
 }
 
 func TestOrganizePreviewAndApplyMovesFilesReversibly(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -332,6 +337,7 @@ func TestOrganizePreviewAndApplyMovesFilesReversibly(t *testing.T) {
 // command: go test ./internal/store -count=1
 // start: 2026-08-21T01:29:08Z; end: 2026-08-21T01:31:20Z; elapsed: 132s; exit: 0
 func TestUndoBatchRepointsCatalogWhenOrganizedFileIsMissing(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -407,6 +413,7 @@ func TestUndoBatchRepointsCatalogWhenOrganizedFileIsMissing(t *testing.T) {
 }
 
 func TestOrganizeDropsItemsWithUnresolvableTokens(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -429,6 +436,7 @@ func TestOrganizeDropsItemsWithUnresolvableTokens(t *testing.T) {
 }
 
 func TestOrganizeRejectsInvalidArgs(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if _, err := st.OrganizePreview(ctx, "library-local", "  ", LibraryFilter{AllLibraries: true}); err == nil {
@@ -449,6 +457,7 @@ func TestOrganizeRejectsInvalidArgs(t *testing.T) {
 }
 
 func TestOrganizeRejectsTraversalOutOfRoot(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -527,6 +536,7 @@ func TestOrganizeRejectsTraversalOutOfRoot(t *testing.T) {
 }
 
 func TestMergeTrashesDuplicatesThroughTrashAndUndoRestores(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -589,6 +599,7 @@ func TestMergeTrashesDuplicatesThroughTrashAndUndoRestores(t *testing.T) {
 }
 
 func TestMergeRejectsNonDuplicateKeep(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()

@@ -15,6 +15,7 @@ import (
 // entries of a followed Subscription leave the subscription-new Source as soon
 // as their Library seals.
 func TestSubscriptionNewDropsSealedLibraryEntries(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	added := time.Now().UTC().Add(-time.Hour)

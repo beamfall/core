@@ -302,6 +302,7 @@ func hydrateTestMetadata(adapter *hydrationAdapter, path string, metadata map[st
 }
 
 func TestHydrateMetadataWritesDeclaredModel(t *testing.T) {
+	t.Parallel()
 	st := newFakeHydrationStore()
 	adapter := newTestAdapter(st)
 	tags := map[string]string{
@@ -358,6 +359,7 @@ func TestHydrateMetadataWritesDeclaredModel(t *testing.T) {
 }
 
 func TestHydrationAdaptersSupportNonMusicMediaShape(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testHydrationBundle(), testArchiveHydrationBundle()})
 	if err != nil {
 		t.Fatal(err)
@@ -408,6 +410,7 @@ func TestHydrationAdaptersSupportNonMusicMediaShape(t *testing.T) {
 }
 
 func TestHydrateMetadataWritesDeclaredRelationAttributeTypes(t *testing.T) {
+	t.Parallel()
 	attributes := map[string]string{
 		"credited-as": "Fixture Credit",
 		"weight":      "4.5",
@@ -441,6 +444,7 @@ func TestHydrateMetadataWritesDeclaredRelationAttributeTypes(t *testing.T) {
 }
 
 func TestHydrateMetadataAbsentOnly(t *testing.T) {
+	t.Parallel()
 	st := newFakeHydrationStore()
 	// A prior user edit on the album field must survive re-hydration.
 	st.fields[testMedia] = []store.MediaField{{Name: "album", Type: store.EntityFieldText, Text: "User Edit"}}
@@ -454,6 +458,7 @@ func TestHydrateMetadataAbsentOnly(t *testing.T) {
 }
 
 func TestHydrateMetadataEmptyInputNoWrites(t *testing.T) {
+	t.Parallel()
 	st := newFakeHydrationStore()
 	adapter := newTestAdapter(st)
 	if err := hydrateTestMetadata(adapter, "/x.flac", nil); err != nil {
@@ -465,6 +470,7 @@ func TestHydrateMetadataEmptyInputNoWrites(t *testing.T) {
 }
 
 func TestHydrationPlanMarkCompleteControlsMarker(t *testing.T) {
+	t.Parallel()
 	dropped := HydrationPlan{
 		MediaFields: []store.MediaField{{}},
 		Relations:   []HydrationRelation{{}},
@@ -508,6 +514,7 @@ func TestHydrationPlanMarkCompleteControlsMarker(t *testing.T) {
 }
 
 func TestHydrateMetadataRejectsInvalidPlanBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
 	validPrefix := []store.MediaField{{Name: "title", Type: store.EntityFieldText, Text: "must stay atomic"}}
 	attributePlan := func(attributes map[string]string) HydrationPlan {
 		return HydrationPlan{MarkComplete: true, MediaFields: validPrefix, Relations: []HydrationRelation{{
@@ -622,6 +629,7 @@ func assertNoHydrationWrites(t *testing.T, st *fakeHydrationStore) {
 }
 
 func TestScrobbleSelectorsFromBundle(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testHydrationBundle()})
 	if err != nil {
 		t.Fatalf("registry: %v", err)
@@ -649,6 +657,7 @@ func TestScrobbleSelectorsFromBundle(t *testing.T) {
 // and their prerequisites must be declared, and MarkComplete needs a declared
 // flag marker.
 func TestHydrateMetadataRejectsUndeclaredMarkerAndRelationNames(t *testing.T) {
+	t.Parallel()
 	album := HydrationEntity{Kind: "album", Title: "Container"}
 	for _, tt := range []struct {
 		name   string
@@ -757,6 +766,7 @@ func hydrateScopedTrack(t *testing.T, st *fakeHydrationStore, media store.MediaI
 // Entities, each pointing at its own scope Entity, and the same title under one
 // scope is one Entity however many Media carry it.
 func TestHydrationSeparatesSameTitledEntitiesByScope(t *testing.T) {
+	t.Parallel()
 	st := newFakeHydrationStore()
 	first := hydrateScopedTrack(t, st, "media-1", "Shared Collection", "First Band")
 	second := hydrateScopedTrack(t, st, "media-2", "Shared Collection", "Second Band")
@@ -788,6 +798,7 @@ func TestHydrationSeparatesSameTitledEntitiesByScope(t *testing.T) {
 // Entity written under the title-only id keeps that id (so nothing is orphaned
 // or duplicated on rescan) when it records no scope yet or only this one.
 func TestHydrationAdoptsUnscopedEntityForItsOnlyScope(t *testing.T) {
+	t.Parallel()
 	legacy := identify.EntityIDForName(testLib, "album", "Shared Collection")
 	artist := identify.EntityIDForName(testLib, "artist", "First Band")
 	for name, relations := range map[string][]store.EntityRelation{
@@ -816,6 +827,7 @@ func TestHydrationAdoptsUnscopedEntityForItsOnlyScope(t *testing.T) {
 // written only after every id resolves, so the title-only Entity, which
 // records no scope yet, goes to the first scope and the second gets its own.
 func TestHydrationGivesATitleOnlyEntityToOneScopeOfAPlan(t *testing.T) {
+	t.Parallel()
 	st := newFakeHydrationStore()
 	legacy := identify.EntityIDForName(testLib, "album", "Shared Collection")
 	st.entities[legacy] = store.Entity{ID: legacy, LibraryID: testLib, Kind: "album", Title: "Shared Collection"}
@@ -845,6 +857,7 @@ func TestHydrationGivesATitleOnlyEntityToOneScopeOfAPlan(t *testing.T) {
 // title-only Entity that records a different scope is somebody else's, so the
 // scope being hydrated gets its own Entity and the existing one is untouched.
 func TestHydrationKeepsUnscopedEntityOfAnotherScope(t *testing.T) {
+	t.Parallel()
 	st := newFakeHydrationStore()
 	legacy := identify.EntityIDForName(testLib, "album", "Shared Collection")
 	other := identify.EntityIDForName(testLib, "artist", "First Band")
@@ -871,8 +884,9 @@ func TestHydrationKeepsUnscopedEntityOfAnotherScope(t *testing.T) {
 // the second scope's Media to its own, with no third Entity and no Media left
 // behind.
 func TestHydrationSplitsMergedEntityAfterScopeRepair(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -978,8 +992,9 @@ func (refusingEnqueueStore) EnqueueJob(context.Context, store.Job) (store.Job, e
 // repair queues a backfill scan of every root of the Library, and the pending
 // mark survives a failed enqueue so the next start queues it instead.
 func TestScopeRepairQueuesBackfillScan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1150,6 +1165,7 @@ func (r *rendezvousHydrationStore) EntityRelationTargets(ctx context.Context, li
 // different scopes: one adopts it, the other gets its own scoped Entity, and
 // every track's album records only that track's album artist.
 func TestConcurrentHydrationAdoptsTitleOnlyEntityOnce(t *testing.T) {
+	// Not parallel: the two scans must meet within a short window.
 	inner := newFakeHydrationStore()
 	legacy := identify.EntityIDForName(testLib, "album", "Shared Collection")
 	inner.entities[legacy] = store.Entity{ID: legacy, LibraryID: testLib, Kind: "album", Title: "Shared Collection"}
@@ -1277,6 +1293,7 @@ func recordedFingerprint(key string) string {
 }
 
 func TestHydrateMetadataKeyedOnContentFingerprint(t *testing.T) {
+	t.Parallel()
 	st := newFakeHydrationStore()
 	adapter := newRehydrationAdapter(t, st)
 	text := func(name string) string {
@@ -1316,6 +1333,7 @@ func TestHydrateMetadataKeyedOnContentFingerprint(t *testing.T) {
 }
 
 func TestHydrateMetadataRejectsUndeclaredFingerprintField(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testHydrationBundle()})
 	if err != nil {
 		t.Fatal(err)
@@ -1447,6 +1465,7 @@ func (m taggedFixtureHydration) HydrationTag() HydrationTag {
 }
 
 func TestHydrationRegistrationRejectsInvalidTagField(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, field, fieldType string }{
 		{name: "undeclared", field: "format"},
 		{name: "wrong type", field: "format", fieldType: "number"},
@@ -1487,6 +1506,7 @@ func (p *backfillTagProbe) ProbeMetadataTags(_ context.Context, path string, key
 }
 
 func TestTagBackfillLeavesArtistFieldsIntact(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	ctx := t.Context()
 	r.write("previously hydrated audio bytes", 3*time.Hour, map[string]string{
@@ -1546,6 +1566,7 @@ func TestTagBackfillLeavesArtistFieldsIntact(t *testing.T) {
 }
 
 func TestScanWritesAndClearsIndependentTag(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	registry, err := plugin.NewRegistry([]plugin.Bundle{rehydrationBundle()})
 	if err != nil {
@@ -1566,6 +1587,7 @@ func TestScanWritesAndClearsIndependentTag(t *testing.T) {
 }
 
 func TestFreshHydrationReplacesBackfilledTag(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{rehydrationBundle()})
 	if err != nil {
 		t.Fatal(err)
@@ -1606,6 +1628,7 @@ func TestFreshHydrationReplacesBackfilledTag(t *testing.T) {
 }
 
 func TestHydrationRefreshesTagWithUnchangedKey(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	registry, err := plugin.NewRegistry([]plugin.Bundle{rehydrationBundle()})
 	if err != nil {
@@ -1659,6 +1682,7 @@ func TestHydrationRefreshesTagWithUnchangedKey(t *testing.T) {
 }
 
 func TestTagBackfillIncludesTrashedMedia(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	ctx := t.Context()
 	r.write("audio to backfill", 3*time.Hour, map[string]string{"title": "Track"})
@@ -1690,6 +1714,7 @@ func TestTagBackfillIncludesTrashedMedia(t *testing.T) {
 }
 
 func TestScanRehydratesRetaggedFile(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.write("original audio bytes padding padding", 3*time.Hour, map[string]string{"title": "One", "album": "First"})
 	r.scan()
@@ -1739,6 +1764,7 @@ func (r *rehydrationScan) rehydrate(fingerprint string, tags map[string]string) 
 }
 
 func TestRehydrationReplacesScanTierFields(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.write("original audio bytes padding padding", 2*time.Hour, map[string]string{"title": "One", "album": "First"})
 	r.scan()
@@ -1767,6 +1793,7 @@ func (r *rehydrationScan) relationSources(name string) []string {
 // CORE-1654: a replace rewrites every relation kind the plan carries,
 // many-cardinality credits included, and keeps the kinds it does not carry.
 func TestRehydrationReplacesManyCardinalityRelations(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.write("original audio bytes padding padding", 2*time.Hour, map[string]string{
 		"title": "One", "contributors": "Contributor Alpha,Contributor Beta", "category": "Category One",
@@ -1794,6 +1821,7 @@ func TestRehydrationReplacesManyCardinalityRelations(t *testing.T) {
 }
 
 func TestRehydrationPreservesOperatorRelationUntilRemoved(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	tags := map[string]string{"title": "Track", "album": "Tagged Collection"}
 	r.write("original audio bytes padding padding", 2*time.Hour, tags)
@@ -1855,6 +1883,7 @@ func TestRehydrationPreservesOperatorRelationUntilRemoved(t *testing.T) {
 }
 
 func TestRehydrationKeepsLockedTitle(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.write("original audio bytes padding padding", 2*time.Hour, map[string]string{"title": "One", "album": "First"})
 	r.scan()
@@ -1868,6 +1897,7 @@ func TestRehydrationKeepsLockedTitle(t *testing.T) {
 }
 
 func TestRehydrationKeepsManualTitle(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	r.write("original audio bytes padding padding", 2*time.Hour, map[string]string{"title": "One", "album": "First"})
 	r.scan()
@@ -2006,6 +2036,7 @@ func (r *rehydrationScan) move(rel string) {
 // the content fingerprint alone would skip it; the path-derived disc number
 // must still be re-derived, while an unmoved, unchanged file is not reworked.
 func TestScanRehydratesMovedFileIntoDiscFolder(t *testing.T) {
+	t.Parallel()
 	r := newRehydrationScan(t)
 	registry, err := plugin.NewRegistry([]plugin.Bundle{rehydrationBundle()})
 	if err != nil {
@@ -2059,6 +2090,7 @@ func TestScanRehydratesMovedFileIntoDiscFolder(t *testing.T) {
 // repoints the stored path, so without invalidation the next scan took the
 // unchanged-file fast path and never re-derived the disc number.
 func TestScanRehydratesManagedMoveBetweenDiscFolders(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := newRehydrationScan(t)
 	registry, err := plugin.NewRegistry([]plugin.Bundle{rehydrationBundle()})
@@ -2114,6 +2146,7 @@ func (boundedTestHydrationMapper) HydratedMediaFields() []string { return []stri
 // with hydration, and a plan writing any other field is refused, so the bound
 // the scan relies on to reconcile older parser values holds (CORE-2554).
 func TestHydrationMapperNamingItsMediaFieldsBoundsCapability(t *testing.T) {
+	t.Parallel()
 	if capability := newTestAdapter(newFakeHydrationStore()).Capability(); capability.MediaFieldsBounded {
 		t.Fatalf("unnamed mapper capability = %+v, want unbounded", capability)
 	}
@@ -2141,6 +2174,7 @@ func (probeRefreshMapper) MapHydration(map[string]string, string) HydrationPlan 
 }
 
 func TestHydrationRetriesProbeRefreshAfterLockError(t *testing.T) {
+	t.Parallel()
 	st := newFakeHydrationStore()
 	a := newTestAdapterWithMapper(st, probeRefreshMapper{})
 	input := scanpkg.MetadataHydrationInput{MediaID: testMedia, LibraryID: testLib, Class: store.MediaClassAudio, MetadataProbed: true}
@@ -2161,6 +2195,7 @@ func TestHydrationRetriesProbeRefreshAfterLockError(t *testing.T) {
 }
 
 func TestTagRefreshUsesLocksAtWriteTime(t *testing.T) {
+	t.Parallel()
 	for _, initiallyLocked := range []bool{true, false} {
 		for _, removed := range []bool{true, false} {
 			t.Run("locked="+strconv.FormatBool(initiallyLocked)+"/removed="+strconv.FormatBool(removed), func(t *testing.T) {

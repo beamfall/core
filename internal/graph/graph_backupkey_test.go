@@ -45,6 +45,7 @@ func (f *fakeBackupKeyEscrow) Acknowledge(escrowID string) error {
 // revealBackupKey, refuse a stale escrow ID, and report nothing pending once
 // the key is confirmed or when no escrow is wired.
 func TestBackupKeyFieldsRevealAndAcknowledge(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -107,6 +108,7 @@ func TestBackupKeyFieldsRevealAndAcknowledge(t *testing.T) {
 // No API token tier may reveal or confirm the backup key, even an agent token
 // that runs every other Console field.
 func TestBackupKeyRevealRefusesEveryTokenTier(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	handler.SetBackupKeyEscrow(&fakeBackupKeyEscrow{escrowID: "escrow-a", expiresAt: time.Now().Add(24 * time.Hour)})
@@ -130,6 +132,7 @@ func TestBackupKeyRevealRefusesEveryTokenTier(t *testing.T) {
 }
 
 func TestBackupKeyDaysLeftRoundsUp(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		left time.Duration

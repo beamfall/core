@@ -39,6 +39,7 @@ func importGraphFile(t *testing.T, st *store.Store, libraryID, path, title, osha
 }
 
 func TestOrganizePreviewOverGraphQL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
@@ -80,6 +81,7 @@ func TestOrganizePreviewOverGraphQL(t *testing.T) {
 }
 
 func TestMergeMediaOverGraphQL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
@@ -117,6 +119,7 @@ func TestMergeMediaOverGraphQL(t *testing.T) {
 }
 
 func TestMergeEntitiesOverGraphQL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	for _, id := range []store.EntityID{"winner", "loser"} {
@@ -154,6 +157,7 @@ func TestMergeEntitiesOverGraphQL(t *testing.T) {
 }
 
 func TestMergeEntitiesRequiresManagerRole(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := graphPost(t, handler, authorizeViewer,
 		`{"query":"mutation($winnerEntityID:String!,$loserEntityID:String!){ mergeEntities(winnerEntityID:$winnerEntityID, loserEntityID:$loserEntityID){ batchID } }","variables":{"winnerEntityID":"winner","loserEntityID":"loser"}}`)
@@ -167,6 +171,7 @@ func TestMergeEntitiesRequiresManagerRole(t *testing.T) {
 }
 
 func TestFileOpsRequireManagerRole(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := graphPost(t, handler, authorizeViewer,
 		`{"query":"query($libraryID:String!,$template:String!){ organizePreview(libraryID:$libraryID, template:$template){ mediaID } }","variables":{"libraryID":"library-local","template":"{title}"}}`)
@@ -183,6 +188,7 @@ func TestFileOpsRequireManagerRole(t *testing.T) {
 // caller's Profile (CORE-3768): a duplicate above the Profile's certification
 // ceiling is neither trashed nor accepted as the survivor.
 func TestMergeMediaHonorsProfileScope(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)

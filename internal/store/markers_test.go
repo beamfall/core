@@ -16,6 +16,7 @@ import (
 func float64Ptr(value float64) *float64 { return &value }
 
 func TestMarkerRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
@@ -134,6 +135,7 @@ func TestMarkerRoundTrip(t *testing.T) {
 }
 
 func TestMarkerValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -180,6 +182,7 @@ func TestMarkerValidation(t *testing.T) {
 // can carry them — the narrowing is enforced by the database, not just
 // application code.
 func TestSegmentKindVocabularyNarrowed(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -224,6 +227,7 @@ func TestSegmentKindVocabularyNarrowed(t *testing.T) {
 // provenance (manual default; detected with method + confidence), and a manual
 // write clears any stray detector fields.
 func TestSegmentProvenance(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -277,6 +281,7 @@ func TestSegmentProvenance(t *testing.T) {
 // overwrites a manual segment, while a manual write (a user edit) freely
 // updates — and promotes — a detected one.
 func TestManualSegmentWins(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -324,6 +329,7 @@ func TestManualSegmentWins(t *testing.T) {
 }
 
 func TestReplaceDetectedMarkersPreservesManualMarkers(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -365,6 +371,7 @@ func TestReplaceDetectedMarkersPreservesManualMarkers(t *testing.T) {
 // behave distinctly: delete-and-suppress establishes a reversible (Media, kind)
 // lock; reset-to-auto-detection clears it.
 func TestSegmentSuppressVsReset(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -418,6 +425,7 @@ func TestSegmentSuppressVsReset(t *testing.T) {
 }
 
 func TestMarkersRevealFiltering(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -457,6 +465,7 @@ func TestMarkersRevealFiltering(t *testing.T) {
 }
 
 func TestMarkersRideMediaThroughTrash(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -488,6 +497,7 @@ func TestMarkersRideMediaThroughTrash(t *testing.T) {
 // closing the ADR-0048 Decision 5 promotion path: editing a detected `ad`
 // promotes it to manual and it stays an `ad`.
 func TestAdSegmentKindIsDetectorAuthoredOnly(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -535,6 +545,7 @@ func TestAdSegmentKindIsDetectorAuthoredOnly(t *testing.T) {
 // regression: the predicate must not be written as "not externally writable",
 // which is true for the empty kind a title-only or tag-only Marker carries.
 func TestMarkerCreationUnaffectedForOrdinaryMarkers(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -552,6 +563,7 @@ func TestMarkerCreationUnaffectedForOrdinaryMarkers(t *testing.T) {
 // the Go layer: the closed vocabulary, the two-way `ad` correspondence, and the
 // manual-promotion clear.
 func TestMarkerFlavorIsDetectorOnly(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -602,6 +614,7 @@ func TestMarkerFlavorIsDetectorOnly(t *testing.T) {
 // Marker table through ANY write path. markersQuery serves every live marker
 // unfiltered, so a stored host-read ad IS a surfaced, auto-skipped ad.
 func TestHostReadAdCannotBecomeALiveMarkerByAnyPath(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -662,6 +675,7 @@ func mustMarkers(t *testing.T, st *Store, mediaID MediaID) []Marker {
 // unrepresentable. IFNULL in the CHECKs is what makes the NULL-segment_kind case
 // fail — SQLite treats a NULL CHECK result as a pass.
 func TestMarkerFlavorSchemaInvariants(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC().UnixMilli()
@@ -695,6 +709,7 @@ func TestMarkerFlavorSchemaInvariants(t *testing.T) {
 // marker_suppression CHECK too: delete-and-suppress and reset-to-auto-detection
 // work for the new kind instead of failing at the schema.
 func TestSuppressSegmentAcceptsAd(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -731,6 +746,7 @@ func TestSuppressSegmentAcceptsAd(t *testing.T) {
 // while PRAGMA foreign_key_check stayed clean, so nothing but a test can catch
 // it. Migrating a pre-0099 database with real rows is that test.
 func TestSkipSegmentAdMigrationPreservesMarkerRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -827,6 +843,7 @@ func TestSkipSegmentAdMigrationPreservesMarkerRows(t *testing.T) {
 // TestSegmentDetectionSchemaConstraints pins the new table's CHECKs and its
 // Media cascade directly, independent of the Go guards above it.
 func TestSegmentDetectionSchemaConstraints(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC().UnixMilli()

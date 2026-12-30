@@ -14,6 +14,7 @@ import (
 )
 
 func TestAudioAdMediaCursorIsAudioOnlyToggleGatedAndRelationIndependent(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	audioA := importDetectionMedia(t, st, "cursor-a", MediaClassAudio)
@@ -74,6 +75,7 @@ func importDetectionMedia(t *testing.T, st *Store, title string, class MediaClas
 }
 
 func TestApplyDetectionRunZeroCandidateAndBoundaryAdmission(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	base := detectionRunFixture("run-zero", "media-alpha", detectionIdentityFixture("cal-1"))
@@ -141,6 +143,7 @@ func TestApplyDetectionRunZeroCandidateAndBoundaryAdmission(t *testing.T) {
 }
 
 func TestApplyDetectionRunRejectsOutOfOrderCompletion(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	newer := detectionRunFixture("run-newer", "media-alpha", detectionIdentityFixture("cal-newer"))
@@ -159,6 +162,7 @@ func TestApplyDetectionRunRejectsOutOfOrderCompletion(t *testing.T) {
 }
 
 func TestApplyDetectionRunScopesSupersessionByMediaAndMethod(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	first := detectionRunFixture("run-first", "media-alpha", detectionIdentityFixture("cal-a"))
@@ -205,6 +209,7 @@ func TestApplyDetectionRunScopesSupersessionByMediaAndMethod(t *testing.T) {
 }
 
 func TestDetectionCandidateImmutabilityAllowsAuditedMediaPurge(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	run := detectionRunFixture("run-purge", "media-alpha", detectionIdentityFixture("cal-purge"))
@@ -226,6 +231,7 @@ func TestDetectionCandidateImmutabilityAllowsAuditedMediaPurge(t *testing.T) {
 }
 
 func TestDetectionRunValidationPrecedesWrites(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	base := detectionRunFixture("run-invalid", "media-alpha", detectionIdentityFixture("cal-invalid"))
 	cases := []DetectionCandidate{
@@ -307,6 +313,7 @@ func assertCatalogCount(t *testing.T, st *Store, want int, query string, args ..
 }
 
 func TestDetectionLifecycleErrorsAreStable(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	_, err := st.UndoDetectionRevocation(context.Background(), "missing", time.Now())
 	if !errors.Is(err, ErrDetectionLifecycleNotFound) {
@@ -315,6 +322,7 @@ func TestDetectionLifecycleErrorsAreStable(t *testing.T) {
 }
 
 func TestAudioAdDetectionMigrationUpgradesCurrentCatalog(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)
@@ -365,6 +373,7 @@ func TestAudioAdDetectionMigrationUpgradesCurrentCatalog(t *testing.T) {
 }
 
 func TestDetectionLifecycleSchemaRejectsInvalidTransitions(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	first := detectionRunFixture("run-transition-a", "media-alpha", detectionIdentityFixture("cal-a"))

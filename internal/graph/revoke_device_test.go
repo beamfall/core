@@ -63,6 +63,7 @@ func (f *fakeTerminator) DetachPlayback(sessionID store.SessionID, mediaID store
 //
 // feature:device-revocation
 func TestRevokeDeviceAbortsTranscodesForThatDeviceOnly(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	term := &fakeTerminator{live: map[store.SessionID]int{"session-default": 1, "session-managed": 1, "session-manager": 1}}
@@ -138,6 +139,7 @@ func TestRevokeDeviceAbortsTranscodesForThatDeviceOnly(t *testing.T) {
 //
 // feature:device-revocation
 func TestRevokeDeviceGuards(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	handler.SetTranscodeTerminator(&fakeTerminator{live: map[store.SessionID]int{}})
@@ -177,6 +179,7 @@ func TestRevokeDeviceGuards(t *testing.T) {
 }
 
 func TestSetDeviceRoleGuardsCurrentDevice(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -212,6 +215,7 @@ func TestSetDeviceRoleGuardsCurrentDevice(t *testing.T) {
 //
 // feature:device-revocation
 func TestRevokeDeviceAbortsATranscodeAfterEndPlayback(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	term := &fakeTerminator{live: map[store.SessionID]int{"session-default": 1}}
@@ -253,6 +257,7 @@ func TestRevokeDeviceAbortsATranscodeAfterEndPlayback(t *testing.T) {
 // quiet past the activity window whose auth session already rotated still has
 // its transcode aborted.
 func TestRevokeAllDevicesAbortsIdleLedgerSessions(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	handler := newTestHandlerWithStore(st)

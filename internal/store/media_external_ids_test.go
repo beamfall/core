@@ -9,6 +9,7 @@ import (
 // identifier the Media did not carry emits one media.updated, so an integration
 // watching for it sees hydration's late attach; re-attaching it emits nothing.
 func TestAddMediaExternalIDAnnouncesNewIdentifierOnce(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	before := mediaUpdatedEvents(t, st, "media-alpha")
@@ -24,6 +25,7 @@ func TestAddMediaExternalIDAnnouncesNewIdentifierOnce(t *testing.T) {
 }
 
 func TestMediaExternalIDsBatchGroupsByMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, add := range []struct {

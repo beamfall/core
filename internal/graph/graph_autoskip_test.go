@@ -22,6 +22,7 @@ import (
 
 // (a) The three prefs default off for a Profile that has set nothing.
 func TestAutoSkipPrefsDefaultOff(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 
@@ -34,6 +35,7 @@ func TestAutoSkipPrefsDefaultOff(t *testing.T) {
 // (b) Set + read round-trips per kind, independently, through the store and the
 // default-off reader. Any value other than "on" reads as off.
 func TestAutoSkipPrefsRoundTripPerKind(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -73,6 +75,7 @@ func TestAutoSkipPrefsRoundTripPerKind(t *testing.T) {
 // (d) A Profile only sets its own prefs: enabling auto-skip on one Profile does
 // not leak into another.
 func TestAutoSkipPrefsScopedPerProfile(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -92,6 +95,7 @@ func TestAutoSkipPrefsScopedPerProfile(t *testing.T) {
 // Exercised over the real GraphQL handler, set and read back via
 // the same operations any other client pref uses; no dedicated field is added.
 func TestAutoSkipPrefsSurfacedInClientPrefs(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -150,6 +154,7 @@ func TestAutoSkipPrefsSurfacedInClientPrefs(t *testing.T) {
 // the segment KIND alone (detection flavor never reaches a client and never
 // gates auto-skip) — and it is independent of them.
 func TestAutoSkipAdPrefResolvesLikeTheOthers(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -188,6 +193,7 @@ func TestAutoSkipAdPrefResolvesLikeTheOthers(t *testing.T) {
 // autoskip.sponsor proves nothing; what is pinned here is that no resolution
 // branch reads it, in either direction.
 func TestSponsorAutoSkipKeyIsNotImplemented(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	ctx := context.Background()

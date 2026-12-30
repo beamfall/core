@@ -8,6 +8,7 @@ import (
 // TestSubscriptionCatalogPersistsShareLinks proves the feed's public links
 // survive ingest and come back through MediaShareSource for a visible Media.
 func TestSubscriptionCatalogPersistsShareLinks(t *testing.T) {
+	t.Parallel()
 	st, sub, now := catalogueFixture(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}

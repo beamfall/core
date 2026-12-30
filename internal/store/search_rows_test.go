@@ -8,6 +8,7 @@ import (
 // TestSearchRowDetailsHonoursLibraryVisibility pins that a search row's display
 // detail is served only for a Library the caller's scope can see.
 func TestSearchRowDetailsHonoursLibraryVisibility(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	items := []SourceItem{

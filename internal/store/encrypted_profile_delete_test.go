@@ -232,6 +232,7 @@ func TestIdentificationRevisionAdmitsOnlyActorErasure(t *testing.T) {
 // TestDeleteProfileClearsCatalogRevisionAndSuppressionActor covers the shared
 // catalog half of CORE-3511 gap 9.
 func TestDeleteProfileClearsCatalogRevisionAndSuppressionActor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	profile, err := st.CreateProfile(ctx, "Departing", ProfileAdult, LibraryFilter{AllLibraries: true})

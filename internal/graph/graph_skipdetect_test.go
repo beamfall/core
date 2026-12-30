@@ -23,6 +23,7 @@ import (
 // session is refused, and once an Admin Session is open the mutation flips the
 // toggle and the read reflects it.
 func TestSetSkipDetectionEnabledRequiresAdminAndFlipsToggle(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 
@@ -69,6 +70,7 @@ func TestSetSkipDetectionEnabledRequiresAdminAndFlipsToggle(t *testing.T) {
 // TestSkipDetectionEnabledReadRequiresAdmin: the read side is the same
 // operator tier as the write side — a non-admin manager session is refused.
 func TestSkipDetectionEnabledReadRequiresAdmin(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t)
 	if _, errs := post(t, h, `{"query":"{ skipDetectionEnabled { libraryID enabled } }"}`, authorizeManager); len(errs) == 0 ||
 		!strings.Contains(errs[0].Message, "admin session required") {
@@ -80,6 +82,7 @@ func TestSkipDetectionEnabledReadRequiresAdmin(t *testing.T) {
 // client error, not a silent no-op — the toggle can never be used as an
 // existence oracle for a hidden Library.
 func TestSetSkipDetectionEnabledRejectsUnknownLibrary(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -160,6 +163,7 @@ func boolLiteral(b bool) string {
 // skipdetect.Service against the same store: enabled, a titled-chapter Media
 // yields a detected segment; disabled, an identical Media yields none.
 func TestSetSkipDetectionEnabledGatesDetectionSweepEndToEnd(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -214,6 +218,7 @@ var forbiddenMarkerWireFields = []string{"flavor", "provenance", "method", "conf
 // produces, not a frozen tag set: an unrelated additive field must not fail it,
 // but a leaked provenance field must — in any of the three shapes.
 func TestServedMarkerShapesOmitDetectorProvenance(t *testing.T) {
+	t.Parallel()
 	shapes := []struct {
 		name  string
 		value any
@@ -241,6 +246,7 @@ func TestServedMarkerShapesOmitDetectorProvenance(t *testing.T) {
 // `inserted` ad because a `host-read` row cannot exist — the store refuses it
 // — so using one would assert against an impossible state.
 func TestMarkerInfoDropsFlavorAndConfidenceOfAServedAd(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	now := time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC)
@@ -277,6 +283,7 @@ func TestMarkerInfoDropsFlavorAndConfidenceOfAServedAd(t *testing.T) {
 // straight into the store, so the refusal has to hold through the real
 // dispatcher, not only at the store API.
 func TestCreateMarkerMutationCannotAuthorAdKind(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 
@@ -306,6 +313,7 @@ func (o *skipDetectionToggleObserver) SkipDetectionEnabled(_ context.Context, id
 // CORE-3080: turning detection on tells the composition root to queue the
 // skip-detect sweep; turning it off does not.
 func TestSetSkipDetectionEnabledNotifiesObserverOnlyWhenEnabling(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	observer := &skipDetectionToggleObserver{}

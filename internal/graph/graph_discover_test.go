@@ -32,6 +32,7 @@ func (s *categorySearcher) CategoryFeeds(_ context.Context, category, region, la
 }
 
 func TestFeedCategoriesAndCategoryFeeds(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	var gotCategory, gotRegion string
 	searcher := &categorySearcher{
@@ -75,6 +76,7 @@ func (s *discoverArtworkSearcher) TrendingFeeds(context.Context, string, string)
 // artwork path, a private or plain-http address is dropped, and a path the
 // server already serves passes through (CORE-2966).
 func TestDiscoverResultsCarryServerRelativeArtwork(t *testing.T) {
+	t.Parallel()
 	art := []string{"https://img.example.com/a.jpg", "https://10.0.0.5/b.jpg", "http://img.example.com/c.jpg", "/api/entity/artwork/e1/poster", "//img.example.com/d.jpg"}
 	results := func() []FeedTrendingResult {
 		out := make([]FeedTrendingResult, len(art))
@@ -136,6 +138,7 @@ func TestDiscoverResultsCarryServerRelativeArtwork(t *testing.T) {
 }
 
 func TestFeedCategoriesEmptyWithoutCategorizer(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	handler.SetFeedSearcher(feedSearchFunc(func(context.Context, string) ([]FeedSearchResult, error) { return nil, nil }))
 	var categories []FeedCategory
@@ -146,6 +149,7 @@ func TestFeedCategoriesEmptyWithoutCategorizer(t *testing.T) {
 }
 
 func TestDiscoverFieldsRejectManagedProfile(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	for _, query := range []string{
 		`query { feedCategories { id } }`,
@@ -237,6 +241,7 @@ func suggestionFixture(t *testing.T, feedURL, title func(name string) string) (*
 }
 
 func TestFollowSuggestionsSharesRelatedEntitiesOnBox(t *testing.T) {
+	t.Parallel()
 	handler, subs := suggestionFixture(t,
 		func(name string) string { return "https://feeds.example.com/" + name + ".xml" },
 		func(name string) string { return "Feed " + name })
@@ -268,6 +273,7 @@ func TestFollowSuggestionsSharesRelatedEntitiesOnBox(t *testing.T) {
 // stored address carries credentials and which have no title: the response
 // names them by host alone and contains no part of the secret.
 func TestFollowSuggestionsNeverExposeFeedCredentials(t *testing.T) {
+	t.Parallel()
 	handler, subs := suggestionFixture(t,
 		func(name string) string {
 			u := url.URL{Scheme: "https", User: url.UserPassword("alice", "hunter2pw"), Host: "feeds.example.com",

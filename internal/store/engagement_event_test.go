@@ -12,6 +12,7 @@ import (
 const testEventKind = "plugin-counter"
 
 func TestAppendEngagementEventAndAggregate(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -60,6 +61,7 @@ func TestAppendEngagementEventAndAggregate(t *testing.T) {
 // increment), never an UPDATE/DELETE of history. The net aggregate falls, but
 // the full timeline — including the cancelled increment — is preserved.
 func TestEngagementEventCorrectionIsAppendOnly(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	target := EngagementEventTarget{MediaID: "media-alpha"}
@@ -102,6 +104,7 @@ func TestEngagementEventCorrectionIsAppendOnly(t *testing.T) {
 // Events are Profile-private: a read scoped to one Profile never sees another
 // Profile's events, even for the same target and kind.
 func TestEngagementEventProfileScoped(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	target := EngagementEventTarget{MediaID: "media-alpha"}
@@ -139,6 +142,7 @@ func TestEngagementEventProfileScoped(t *testing.T) {
 // An event may target an Entity instead of (or as well as) a Media, and reads
 // scope to the named target independently (ADR-0027 entity aggregates).
 func TestEngagementEventEntityTarget(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -167,6 +171,7 @@ func TestEngagementEventEntityTarget(t *testing.T) {
 // The kind discriminates: a target's events of one kind are invisible to a read
 // for another kind, so plugin-declared kinds never collide.
 func TestEngagementEventKindIsolation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	target := EngagementEventTarget{MediaID: "media-alpha"}
@@ -186,6 +191,7 @@ func TestEngagementEventKindIsolation(t *testing.T) {
 }
 
 func TestAppendEngagementEventValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	cases := []struct {
@@ -209,6 +215,7 @@ func TestAppendEngagementEventValidation(t *testing.T) {
 // requirement); the log preserves a backdated time rather than overwriting it
 // with now.
 func TestEngagementEventPreservesOccurredAt(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	backdated := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -238,6 +245,7 @@ func TestEngagementEventPreservesOccurredAt(t *testing.T) {
 // Library is dropped while relocked and present once revealed; an Entity-only
 // event (no Media reference) always exports.
 func TestEngagementEventMyDataExportRevealFilters(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -280,6 +288,7 @@ func TestEngagementEventMyDataExportRevealFilters(t *testing.T) {
 // removes every row (Media AND Entity-only); a per-Media delete removes only that
 // Media's rows and leaves the Entity-only row intact.
 func TestEngagementEventMyDataHardDelete(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := profileDefaultFilter(true)
@@ -321,6 +330,7 @@ func TestEngagementEventMyDataHardDelete(t *testing.T) {
 // The orphan prune sweeps Media-targeted event rows whose Media no longer exists,
 // but never an Entity-only row (it has no Media-existence anchor).
 func TestEngagementEventPruneSweepsMediaOrphansOnly(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 

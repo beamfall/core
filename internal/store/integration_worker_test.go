@@ -21,6 +21,7 @@ func openIWStore(t *testing.T) (*Store, context.Context) {
 
 // TestIntegrationWorkerRoundTrip proves the worker row upserts and reads back.
 func TestIntegrationWorkerRoundTrip(t *testing.T) {
+	t.Parallel()
 	st, ctx := openIWStore(t)
 	now := time.Now()
 	if _, ok, err := st.IntegrationWorker(ctx, "p"); err != nil || ok {
@@ -41,6 +42,7 @@ func TestIntegrationWorkerRoundTrip(t *testing.T) {
 
 // TestPluginGrantRoundTrip proves grant rows upsert/read with their bound scope.
 func TestPluginGrantRoundTrip(t *testing.T) {
+	t.Parallel()
 	st, ctx := openIWStore(t)
 	now := time.Now()
 	g := PluginGrantRow{PluginID: "p", Kind: "read-catalog", Approved: true, BoundProfileID: ProfileID("prof")}
@@ -59,6 +61,7 @@ func TestPluginGrantRoundTrip(t *testing.T) {
 // TestPluginGrantScopeConflictRejected proves the store refuses a grant binding
 // both a Profile and all-Libraries — the Go guard before the DB CHECK.
 func TestPluginGrantScopeConflictRejected(t *testing.T) {
+	t.Parallel()
 	st, ctx := openIWStore(t)
 	bad := PluginGrantRow{PluginID: "p", Kind: "read-catalog", BoundProfileID: ProfileID("prof"), AllLibraries: true}
 	if err := st.SetPluginGrant(ctx, bad, time.Now()); !errors.Is(err, ErrGrantScopeConflict) {
@@ -68,6 +71,7 @@ func TestPluginGrantScopeConflictRejected(t *testing.T) {
 
 // TestPluginUpdateSourceRoundTrip proves the update-source row upserts/reads.
 func TestPluginUpdateSourceRoundTrip(t *testing.T) {
+	t.Parallel()
 	st, ctx := openIWStore(t)
 	u := PluginUpdateSourceRow{PluginID: "p", Kind: "folder", Location: "/srv/plugins", PinKind: "hash", Pin: "abc"}
 	if err := st.SetPluginUpdateSource(ctx, u, time.Now()); err != nil {
@@ -106,6 +110,7 @@ func TestPluginUpdateSourceRoundTrip(t *testing.T) {
 // event tail never includes per-Profile device aggregates (session/group/
 // extension) — those are device-subscriber signals a worker does not receive.
 func TestReadEventOutboxFilteredDropsDeviceAggregates(t *testing.T) {
+	t.Parallel()
 	st, ctx := openIWStore(t)
 	now := time.Now()
 	// A session-control event (device-subscriber aggregate).
@@ -128,6 +133,7 @@ func TestReadEventOutboxFilteredDropsDeviceAggregates(t *testing.T) {
 // is column-scoped and a concurrent worker status never loses either update
 // (CORE-0740).
 func TestSetIntegrationWorkerStateKeepsWorkerStatus(t *testing.T) {
+	t.Parallel()
 	st, ctx := openIWStore(t)
 	now := time.Now()
 	if err := st.SetIntegrationWorker(ctx, IntegrationWorkerRow{PluginID: "p", Version: "1.0", State: "enabled"}, now); err != nil {

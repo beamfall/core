@@ -10,6 +10,7 @@ import (
 )
 
 func TestTestFaultsDisabledByDefault(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := newJSONRequest(http.MethodPost, "/api/test/faults", bytes.NewReader([]byte(`{"method":"GET","path":"/health","status":503}`)))
 	rec := httptest.NewRecorder()
@@ -20,6 +21,7 @@ func TestTestFaultsDisabledByDefault(t *testing.T) {
 }
 
 func TestTestFaultsInjectAndClearPerEndpoint(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.SetTestFaults(true)
 
@@ -63,6 +65,7 @@ func TestTestFaultsDelayAndEmptyPayload(t *testing.T) {
 }
 
 func TestTestFaultsCloseDropsRealConnection(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.SetTestFaults(true)
 	ts := httptest.NewServer(srv)
@@ -77,6 +80,7 @@ func TestTestFaultsCloseDropsRealConnection(t *testing.T) {
 }
 
 func TestTestFaultsRejectsRelayedLoopbackRequest(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.SetTestFaults(true)
 
@@ -103,6 +107,7 @@ func TestTestFaultsRejectsRelayedLoopbackRequest(t *testing.T) {
 // allowlist, or a hop header the relaying proxy added — while a client that
 // really is on this host keeps the control.
 func TestTestFaultControlRefusesEveryRelayedClient(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		remoteAddr    string

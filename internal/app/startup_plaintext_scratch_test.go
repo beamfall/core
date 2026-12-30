@@ -13,6 +13,7 @@ import (
 // cannot be erased, and erases both once the operator repairs them
 // (CORE-3740, CORE-3741).
 func TestStartupRefusesUndeletablePlaintextScratch(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}

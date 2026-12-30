@@ -44,6 +44,7 @@ func (f *fakePlaybackCache) BudgetBytes() int64 { return f.budget }
 //
 // feature:precomputed-renditions
 func TestPlaybackRenditionCacheConsoleAdminGated(t *testing.T) {
+	// Not parallel: admin password checks share two process-wide slots.
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.SetAdminPassword(ctx, "correct horse battery", time.Now().UTC()); err != nil {
@@ -146,6 +147,7 @@ func TestPlaybackRenditionCacheConsoleAdminGated(t *testing.T) {
 //
 // feature:precomputed-renditions
 func TestPlaybackRenditionCacheUnconfiguredRefusesWrites(t *testing.T) {
+	// Not parallel: admin password checks share two process-wide slots.
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.SetAdminPassword(ctx, "correct horse battery", time.Now().UTC()); err != nil {

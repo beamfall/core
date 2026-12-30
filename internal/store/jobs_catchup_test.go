@@ -10,6 +10,7 @@ import (
 )
 
 func TestCatchUpDedupeKeepsPendingGenerationThroughCompletion(t *testing.T) {
+	t.Parallel()
 	for _, floor := range []int64{100, 101, 102} {
 		t.Run(fmt.Sprintf("new-floor-%d", floor), func(t *testing.T) {
 			ctx := context.Background()
@@ -88,6 +89,7 @@ func TestCatchUpDedupeKeepsPendingGenerationThroughCompletion(t *testing.T) {
 }
 
 func TestCatchUpDedupeNormalizesLegacyFloors(t *testing.T) {
+	t.Parallel()
 	for _, versions := range [][2]int{{1, 2}, {2, 1}, {1, 1}} {
 		t.Run(fmt.Sprintf("v%d-then-v%d", versions[0], versions[1]), func(t *testing.T) {
 			ctx := context.Background()

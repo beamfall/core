@@ -14,6 +14,7 @@ import (
 // config returns its default until written, then a partial write persists and
 // reads back (feature:console-config, store half).
 func TestConsoleConfigDefaultsAndPatch(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -73,6 +74,7 @@ func TestConsoleConfigDefaultsAndPatch(t *testing.T) {
 }
 
 func TestConsoleConfigWithDefaultsUsesBootstrapFallbackUntilPersisted(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -105,6 +107,7 @@ func TestConsoleConfigWithDefaultsUsesBootstrapFallbackUntilPersisted(t *testing
 // OFF, round-trips through the existing server_config KV table (NO migration),
 // and persists across a fresh read.
 func TestEnrichmentEnabledOptIn(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -142,6 +145,7 @@ func TestEnrichmentEnabledOptIn(t *testing.T) {
 // server_config key-value table (NO schema migration), and validate the closed
 // channel vocabulary (feature:console-config).
 func TestUpdateCheckConfig(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -186,6 +190,7 @@ func TestUpdateCheckConfig(t *testing.T) {
 }
 
 func TestObservabilityConfigDefaultOff(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -220,6 +225,7 @@ func TestObservabilityConfigDefaultOff(t *testing.T) {
 // override back to default on an empty string (feature:transcode-config, store
 // half).
 func TestTranscodeConfigPatchAndClear(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -289,6 +295,7 @@ func TestTranscodeConfigPatchAndClear(t *testing.T) {
 // ValidationError that leaves the stored cap alone, and that the cap and temp
 // directory clear back to their defaults (CORE-1970).
 func TestTranscodeResourceSettings(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -332,6 +339,7 @@ func TestTranscodeResourceSettings(t *testing.T) {
 // TestPluginActivationOverride proves activation defaults true with no row and
 // flips on an explicit override (feature:console-config, store half).
 func TestPluginActivationOverride(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -370,6 +378,7 @@ func TestPluginActivationOverride(t *testing.T) {
 // no password field exists, and a stored value never contains the secret. It
 // also proves the routing-validation rejections.
 func TestQBittorrentConfigPersistsRoutingNotPassword(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -447,6 +456,7 @@ func TestQBittorrentConfigPersistsRoutingNotPassword(t *testing.T) {
 // TestConsoleConfigRemoteEnrollmentDefaultAndPatch proves the remote-enrollment
 // toggle defaults OFF and that explicit writes persist and read back.
 func TestConsoleConfigRemoteEnrollmentDefaultAndPatch(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(0, 0).UTC()
@@ -481,6 +491,7 @@ func TestConsoleConfigRemoteEnrollmentDefaultAndPatch(t *testing.T) {
 // store half: the Viewer pairing-code switch defaults off, persists when
 // written, and reads back after a fresh read.
 func TestConsoleConfigViewerPairingCodesDefaultAndRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(0, 0).UTC()
@@ -530,6 +541,7 @@ func TestConsoleConfigViewerPairingCodesDefaultAndRoundTrip(t *testing.T) {
 // TestPortMappingEnabledRoundTrip proves the automatic port-mapping opt-in
 // defaults off and persists both ways (CORE-1969).
 func TestPortMappingEnabledRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -555,6 +567,7 @@ func TestPortMappingEnabledRoundTrip(t *testing.T) {
 // lifetimes default to 30 days and 15 minutes, persist a changed value, accept
 // 0 as never-expire, and refuse values outside their bounds (CORE-2303).
 func TestSessionLifetimeDefaultsChangeAndNever(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1_000_000, 0).UTC()
@@ -619,6 +632,7 @@ func intPtr(v int) *int { return &v }
 // applies to sessions that are still live, measured from the change, and never
 // revives one that already lapsed or opens an Admin Session that was closed.
 func TestSessionLifetimeChangeRebasesLiveSessions(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1_000_000, 0).UTC()
@@ -684,6 +698,7 @@ func TestSessionLifetimeChangeRebasesLiveSessions(t *testing.T) {
 }
 
 func TestStripPhotoMetadataDefaultsOnAndRoundTrips(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -722,6 +737,7 @@ func TestStripPhotoMetadataDefaultsOnAndRoundTrips(t *testing.T) {
 }
 
 func TestLANViewerAutoJoinDefaultsOffAndRoundTrips(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1_700_000_000, 0).UTC()

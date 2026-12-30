@@ -13,6 +13,7 @@ import (
 // Every seeded file keeps its row and path, and its streams, fonts and sidecar
 // captions stay reachable by fingerprint (CORE-2775).
 func TestMediaFileCopyMigrationKeepsExistingFiles(t *testing.T) {
+	t.Parallel()
 	for _, plane := range []struct {
 		name       string
 		migrations fs.FS
@@ -114,6 +115,7 @@ func TestMediaFileCopyMigrationKeepsExistingFiles(t *testing.T) {
 // encrypted-library 0037 add media_file_copy_sidecar without touching existing
 // media_file, media_file_copy or media_file_sidecar_caption rows (CORE-4299).
 func TestMediaFileCopySidecarMigrationKeepsExistingFiles(t *testing.T) {
+	t.Parallel()
 	for _, plane := range []struct {
 		name       string
 		migrations fs.FS

@@ -66,6 +66,7 @@ func (f *fakeExtensionPusher) Push(_ context.Context, targets []PushNotification
 // raises a pending ExtensionRequest, drops a notification into every adult
 // Profile's inbox, and invokes the push fan-out with the inbox event ID.
 func TestRequestExtensionPushesToAdults(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	pusher := &fakeExtensionPusher{}
@@ -109,6 +110,7 @@ func TestRequestExtensionPushesToAdults(t *testing.T) {
 // TestRequestExtensionAdultRejected proves an adult Profile cannot request an
 // extension — it has no schedule gate to extend (and no self-approval path).
 func TestRequestExtensionAdultRejected(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := extPost(t, handler,
 		`{"query":"mutation { requestExtension { id status } }"}`,
@@ -122,6 +124,7 @@ func TestRequestExtensionAdultRejected(t *testing.T) {
 // Profile cannot respond to (approve/deny) an extension request — only an adult
 // may. This blocks the managed requester from self-approving.
 func TestRespondExtensionManagedSelfApproveRejected(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -152,6 +155,7 @@ func TestRespondExtensionManagedSelfApproveRejected(t *testing.T) {
 // TestRespondExtensionAdultApproves proves an adult can approve and the grant is
 // recorded (the household model: any adult is an authorized responder).
 func TestRespondExtensionAdultApproves(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -175,6 +179,7 @@ func TestRespondExtensionAdultApproves(t *testing.T) {
 }
 
 func TestRespondExtensionRejectsForgedAndReplayedToken(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -212,6 +217,7 @@ func TestRespondExtensionRejectsForgedAndReplayedToken(t *testing.T) {
 }
 
 func TestRespondExtensionRejectsRevokedDeviceScope(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -249,6 +255,7 @@ func TestRespondExtensionRejectsRevokedDeviceScope(t *testing.T) {
 // the FIRST request in a session is auto-approved (no adult response, no push),
 // and a SECOND request in the same session falls back to pending (adult needed).
 func TestPreauthorizationAutoApproves(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	pusher := &fakeExtensionPusher{}
@@ -302,6 +309,7 @@ func (b *recordingExtBackend) Send(_ context.Context, _ string, p push.Payload) 
 // TestExtensionStorePusherMinimalPayload is the second half of acceptance (a):
 // the fan-out delivers an opaque, resolvable event ID to adult devices.
 func TestExtensionStorePusherMinimalPayload(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 
@@ -370,6 +378,7 @@ func assertRequestPush(t *testing.T, st *store.Store, payloads []push.Payload, k
 // credentials configured) makes the fan-out a clean no-op — the request, inbox,
 // and SSE outcome carry the flow without push.
 func TestExtensionStorePusherDormantNoop(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	pusher := NewExtensionStorePusher(st, push.NewDispatcher(nil))
 	if err := pusher.Push(context.Background(), []PushNotificationTarget{{ProfileID: "profile-default", NotificationID: "note-1"}}); err != nil {
@@ -382,6 +391,7 @@ func TestExtensionStorePusherDormantNoop(t *testing.T) {
 // is refused, and an open Admin Session can set it for a managed Profile but not
 // an adult one.
 func TestSetExtensionPreauthorizationRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 

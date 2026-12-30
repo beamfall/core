@@ -34,6 +34,7 @@ func containsMediaID(items []SourceItem, id MediaID) bool {
 // directly addressable both as a Media item and through the "extras of parent"
 // relation read.
 func TestExtraExcludedFromBrowseButFetchable(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -77,6 +78,7 @@ func TestExtraExcludedFromBrowseButFetchable(t *testing.T) {
 // the Extra bit (ExtraFromPath unset, as for uploads and managed imports)
 // does not silently un-exclude an already-flagged Extra.
 func TestExtraFlagIsStickyAcrossRescan(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
 
@@ -95,6 +97,7 @@ func TestExtraFlagIsStickyAcrossRescan(t *testing.T) {
 // Extra bit the scan decided from the path replaces the stored bit, so a
 // rescan repairs a file once misclassified as an Extra.
 func TestPathDecidedImportClearsStaleExtraFlag(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -122,6 +125,7 @@ func TestPathDecidedImportClearsStaleExtraFlag(t *testing.T) {
 // edition-of relation group on the detail read, while each keeps its own
 // per-edition watch state (their timelines differ — ADR-0009 §2).
 func TestEditionOfGroupsCutsWithIndependentEngagement(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -209,6 +213,7 @@ func importExtraForTest(t *testing.T, st *Store, fingerprint, title, oshash stri
 // shelves — continue-watching and recently/most-played — while a
 // normal feature with the same engagement state stays present.
 func TestExtraExcludedFromEngagementShelves(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}, Revealed: true}
@@ -267,6 +272,7 @@ func TestExtraExcludedFromEngagementShelves(t *testing.T) {
 // child being an Extra and the second a normal episode, next-up surfaces the
 // normal episode, skipping the Extra.
 func TestExtraExcludedFromNextUp(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}, Revealed: true}
@@ -314,6 +320,7 @@ func TestExtraExcludedFromNextUp(t *testing.T) {
 // A byte-identical trailer must never make a real feature look
 // like a duplicate, nor appear in HealthDuplicateGroups.
 func TestExtraExcludedFromDedupeAndStats(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}, Revealed: true}
@@ -396,6 +403,7 @@ func containsHealthItem(items []HealthItem, id MediaID) bool {
 // TestLinkMediaRelationRejectsUnknownShapeAndSelfLink guards the fixed-vocabulary
 // and no-self-link invariants on the Media->Media relation.
 func TestLinkMediaRelationRejectsUnknownShapeAndSelfLink(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	a := importForTest(t, st, "rel-a", "A", false)
@@ -414,6 +422,7 @@ func TestLinkMediaRelationRejectsUnknownShapeAndSelfLink(t *testing.T) {
 // the all-items Source must only narrow it, and keyword search must not list an
 // Extra the browse Sources hide.
 func TestSearchExcludesExtras(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}

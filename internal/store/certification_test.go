@@ -44,6 +44,7 @@ func seedCertifiedLibrary(t *testing.T, st *Store, pluginID string, restricted b
 }
 
 func TestCertificationCeilingFiltersMediaReads(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	libraryID, ids := seedCertifiedLibrary(t, st, "filmtv", false, "low", "mid", "high", "")
@@ -134,6 +135,7 @@ func assertItemSet(t *testing.T, surface string, items []SourceItem, ids map[str
 }
 
 func TestCertificationCeilingComposesWithRevealFiltering(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	// A restricted, plugin-bound Library: both gates must hold at once.
@@ -165,6 +167,7 @@ func TestCertificationCeilingComposesWithRevealFiltering(t *testing.T) {
 }
 
 func TestProfileCertificationCeilingRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -227,6 +230,7 @@ func TestProfileCertificationCeilingRoundTrip(t *testing.T) {
 // set larger than SQLite's bound-variable limit (32766) must not fail
 // certification-filtered reads, and the granted item stays visible.
 func TestCertificationGrantSetAboveSQLiteVariableLimit(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	libraryID, ids := seedCertifiedLibrary(t, st, "filmtv", false, "low", "high")
@@ -261,6 +265,7 @@ func TestCertificationGrantSetAboveSQLiteVariableLimit(t *testing.T) {
 }
 
 func TestCertificationFilterPredicateEquivalence(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	_, filmIDs := seedCertifiedLibrary(t, st, "filmtv", false, "", "low", "mid", "high")

@@ -102,7 +102,7 @@ func consoleAcknowledgeBackupKey(t *testing.T, beamfall *App, escrowID string) [
 func newBackupKeyApp(t *testing.T) (*App, config.Config) {
 	t.Helper()
 	ctx := context.Background()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(ctx, cfg, nil, nil)
 	if err != nil {
@@ -123,6 +123,7 @@ func openConsoleAdminSession(t *testing.T, beamfall *App) {
 // it, and the escrow file is removed. A backup taken after confirming opens
 // with the revealed key. Without an Admin Session nothing is revealed.
 func TestConsoleBackupKeyRevealAndAcknowledge(t *testing.T) {
+	t.Parallel()
 	beamfall, cfg := newBackupKeyApp(t)
 	escrowPath := filepath.Join(cfg.DataDir, "secrets", "backup-key-bootstrap-escrow.json")
 
@@ -177,6 +178,7 @@ func TestConsoleBackupKeyRevealAndAcknowledge(t *testing.T) {
 // The console keeps showing it, and confirming it late keeps the sets taken on
 // either side of the window restorable.
 func TestConsoleBackupKeyIsKeptPastItsWindow(t *testing.T) {
+	t.Parallel()
 	beamfall, cfg := newBackupKeyApp(t)
 	openConsoleAdminSession(t, beamfall)
 	first := consoleRevealBackupKey(t, beamfall)
@@ -202,6 +204,7 @@ func TestConsoleBackupKeyIsKeptPastItsWindow(t *testing.T) {
 }
 
 func TestBackupKeyEscrowConfirmsPastItsWindow(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	start := time.Now().UTC().Add(-2 * backupcore.BootstrapEscrowLifetime)
 	if _, err := backupcore.CreateBootstrapEscrow(dataDir, start); err != nil {

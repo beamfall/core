@@ -41,6 +41,7 @@ func (c *progressCountingConn) QueryContext(ctx context.Context, query string, a
 // facts are one Profile-scoped query per 500 IDs, IDs without a row are
 // absent, and a second Profile's row on the same Media never leaves the store.
 func TestProgressByMediaBatchesPerProfile(t *testing.T) {
+	t.Parallel()
 	progressCountingDriverOnce.Do(func() {
 		sql.Register(progressCountingDriverName, &progressCountingDriver{inner: &sqlite.Driver{}})
 	})
@@ -110,6 +111,7 @@ func TestProgressByMediaBatchesPerProfile(t *testing.T) {
 // default Profile's progress never reaches a different acting Profile, and a
 // container shows every visible child as unfinished for it.
 func TestAnnotateEngagementHidesAnotherProfilesProgress(t *testing.T) {
+	t.Parallel()
 	st := openDemoSeeded(t)
 	items := engagementFixture()
 	if err := st.AnnotateEngagement(context.Background(), "profile-demo-other", LibraryFilter{AllLibraries: true}, items, nil); err != nil {

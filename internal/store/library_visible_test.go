@@ -11,6 +11,7 @@ import "testing"
 // re-opened the empty default would re-introduce the H4 fail-open; a regression
 // that weakened the restricted guard would leak content.
 func TestLibraryVisibleContract(t *testing.T) {
+	t.Parallel()
 	const target = LibraryID("library-target")
 	const other = LibraryID("library-other")
 
@@ -75,6 +76,7 @@ func TestLibraryVisibleContract(t *testing.T) {
 // combination. The restricted guard is the confidentiality boundary and holds
 // independently of the (now fail-closed) AllowedIDs/sentinel gate.
 func TestLibraryVisibleRestrictedGuardIndependentOfAllowedIDs(t *testing.T) {
+	t.Parallel()
 	const target = LibraryID("library-target")
 	restricted := Library{ID: target, IsRestricted: true}
 

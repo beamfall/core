@@ -20,6 +20,7 @@ type batchEditResponse struct {
 }
 
 func TestBatchEditPreviewAndApplyOverGraphQL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	vars := `"variables":{"items":[` +
@@ -59,6 +60,7 @@ func TestBatchEditPreviewAndApplyOverGraphQL(t *testing.T) {
 }
 
 func TestBatchEditRequiresManagerRoleAndBound(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	var resp response
 	raw := graphPost(t, handler, authorizeViewer,

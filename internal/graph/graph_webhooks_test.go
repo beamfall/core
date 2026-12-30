@@ -61,6 +61,7 @@ func (f *fakeWebhooks) SetSettings(s webhook.Settings) (webhook.Settings, error)
 // The webhook fields are Admin-Session gated, reach the manager with the
 // console's input, and log each configuration change.
 func TestWebhookFieldsAreDispatchedAndAdminGated(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	fake := &fakeWebhooks{}
@@ -176,6 +177,7 @@ func (f *postRenameSyncFailWebhooks) SetSettings(s webhook.Settings) (webhook.Se
 }
 
 func TestWebhookMutationsRecordActivityOnPostRenameSyncFailure(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	stub := &postRenameSyncFailWebhooks{fail: true}
@@ -205,6 +207,7 @@ func TestWebhookMutationsRecordActivityOnPostRenameSyncFailure(t *testing.T) {
 
 // Without a manager the fields say so rather than failing opaquely.
 func TestWebhookFieldsReportUnavailableWithoutManager(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -224,6 +227,7 @@ func (c customFormatsWebhooks) Formats() []webhook.Format {
 }
 
 func TestWebhookSettingsIncludesCustomFormats(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	handler.SetWebhooks(customFormatsWebhooks{

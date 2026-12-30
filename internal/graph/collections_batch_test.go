@@ -14,6 +14,7 @@ import (
 // and privacy flags across household and private collections while filtering out
 // trashed/inaccessible members and covers.
 func TestCollectionsResolverBatchMatchesPrivateSharedAndVisible(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := t.Context()

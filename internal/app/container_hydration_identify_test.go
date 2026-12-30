@@ -17,6 +17,7 @@ import (
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // ordinalParser parses "S02E05"-style names into sequence "02", index 5 and
@@ -93,9 +94,10 @@ func containerLookupBundle(endpoint string) singleBundle {
 // the show and season fields and posters onto the Entities local hydration
 // wrote, keeping their titles. Nothing new is created.
 func TestIdentifyHydratesContainersFromItemLookup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	server, paths := containerLookupServer(t)
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +177,7 @@ func TestIdentifyHydratesContainersFromItemLookup(t *testing.T) {
 // no ordinal, while the show, whose map names no {sequence}, is still
 // hydrated.
 func TestOperatorOrdinalHydratesOnlyTheMatchingSeasonContainer(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		holderOrdinal *int
@@ -187,7 +190,7 @@ func TestOperatorOrdinalHydratesOnlyTheMatchingSeasonContainer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			server, _ := containerLookupServer(t)
-			st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+			st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 			if err != nil {
 				t.Fatal(err)
 			}

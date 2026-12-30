@@ -49,6 +49,7 @@ func (e *failingEmbedder) EmbedQuery(ctx context.Context, query string) ([]float
 // feature:auto-tag-review
 // feature:ai-indexing-optout
 func TestEnrichmentPanelAdminGated(t *testing.T) {
+	// Not parallel: admin password checks share two process-wide slots.
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.SetAdminPassword(ctx, "correct horse battery", time.Now().UTC()); err != nil {
@@ -202,6 +203,7 @@ func TestEnrichmentPanelAdminGated(t *testing.T) {
 // feature:search-mode
 // feature:search-explainability
 func TestSearchModeKeywordAndFallback(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if _, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
@@ -291,6 +293,7 @@ func TestSearchModeKeywordAndFallback(t *testing.T) {
 //
 // feature:semantic-capability
 func TestSemanticCapabilityReportsPluginAbsent(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -323,6 +326,7 @@ func TestSemanticCapabilityReportsPluginAbsent(t *testing.T) {
 //
 // feature:search-mode
 func TestSearchModeSemanticRevealScoped(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	vec := []float32{1, 0, 0}
@@ -511,6 +515,7 @@ func TestSearchResultEmbedQueryErrorFallsBackWithoutLoggingRawQuery(t *testing.T
 //
 // feature:search-mode
 func TestSearchModeRecommendOptIn(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const profile = store.ProfileID("profile-default")

@@ -24,6 +24,7 @@ import (
 )
 
 func TestListenPortReadsTCPAndHostPortAddrs(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		addr net.Addr
@@ -43,6 +44,7 @@ func TestListenPortReadsTCPAndHostPortAddrs(t *testing.T) {
 }
 
 func TestLoopbackOnlyIsTrueOnlyForLoopbackTCPListeners(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		addr net.Addr
@@ -64,6 +66,7 @@ func TestLoopbackOnlyIsTrueOnlyForLoopbackTCPListeners(t *testing.T) {
 }
 
 func TestLogStartupLocationNamesDataDirAndLoopbackOnlyBind(t *testing.T) {
+	t.Parallel()
 	var out strings.Builder
 	logger := slog.New(slog.NewTextHandler(&out, nil))
 	logStartupLocation(logger, "rel-data", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 2326})
@@ -97,6 +100,7 @@ func (s stubLocalExtractor) ExtractLocal(context.Context, string, string, string
 // relation pairs are dropped and the declared cardinality overrides whatever
 // the extractor claimed.
 func TestValidatingLocalExtractorKeepsOnlyDeclaredRelations(t *testing.T) {
+	t.Parallel()
 	inner := stubLocalExtractor{result: scanpkg.LocalMetadata{
 		Fields:             map[string]any{"camera_make": "Acme"},
 		ImpliedMediaFields: map[string]string{"year": "2024"},
@@ -124,6 +128,7 @@ func TestValidatingLocalExtractorKeepsOnlyDeclaredRelations(t *testing.T) {
 }
 
 func TestValidatingLocalExtractorPropagatesInnerError(t *testing.T) {
+	t.Parallel()
 	boom := errors.New("extract failed")
 	inner := stubLocalExtractor{
 		result: scanpkg.LocalMetadata{Entities: []scanpkg.LocalEntity{{Kind: "album", Relation: "album-track"}}},
@@ -158,6 +163,7 @@ func (stubScrobbleLinks) LibraryEligible(context.Context, string) (bool, error) 
 // dispatcher's dead-letter and skip feeds field by field, rendering a set
 // timestamp as RFC3339 UTC and an unset one as the empty string.
 func TestScrobbleStatusSourceTranslatesFeeds(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 3, 4, 10, 30, 0, 0, time.FixedZone("UTC+2", 2*60*60))
 	dispatcher, err := scrobble.New(scrobble.Config{
 		DeadLetter: stubScrobbleDeadLetters{entries: []scrobble.DeadLetter{
@@ -197,6 +203,7 @@ func TestScrobbleStatusSourceTranslatesFeeds(t *testing.T) {
 // mirrors the persisted ingest ledger newest first, with UTC RFC3339 times and
 // an empty time for an entry that never recorded one.
 func TestQBittorrentIngestAdapterStatusMapsLedgerFeed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	srv := fakeQBTEndpoint(t)
@@ -299,6 +306,7 @@ func requireValidationError(t *testing.T, err error, contains string) {
 }
 
 func TestQBittorrentConfigurerRejectsWithoutRunningIngestor(t *testing.T) {
+	t.Parallel()
 	err := qbittorrentConfigurer{}.Configure(context.Background(), graph.QBittorrentIngestInput{URL: "http://127.0.0.1:1"})
 	if err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Fatalf("err = %v, want not-running refusal", err)
@@ -310,6 +318,7 @@ func TestQBittorrentConfigurerRejectsWithoutRunningIngestor(t *testing.T) {
 }
 
 func TestQBittorrentConfigurerRejectsInvalidOrUnreachableEndpoint(t *testing.T) {
+	t.Parallel()
 	srv := fakeQBTEndpoint(t)
 	configurer, st := newTestQBittorrentConfigurer(t, srv.URL)
 	ctx := context.Background()
@@ -334,6 +343,7 @@ func TestQBittorrentConfigurerRejectsInvalidOrUnreachableEndpoint(t *testing.T) 
 // the config store; a later routing-only edit (SetPassword false) logs in with
 // the stored password rather than an empty one.
 func TestQBittorrentConfigurerPersistsAcceptedConfigAndReusesStoredPassword(t *testing.T) {
+	t.Parallel()
 	endpoint := newAuthQBTEndpoint(t, "s3cret")
 	configurer, st := newTestQBittorrentConfigurer(t, endpoint.URL)
 	ctx := context.Background()
@@ -372,6 +382,7 @@ func TestQBittorrentConfigurerPersistsAcceptedConfigAndReusesStoredPassword(t *t
 }
 
 func TestQBittorrentConfigurerRejectedRoutingPersistsNothing(t *testing.T) {
+	t.Parallel()
 	endpoint := newAuthQBTEndpoint(t, "s3cret")
 	configurer, st := newTestQBittorrentConfigurer(t, endpoint.URL)
 	ctx := context.Background()
@@ -393,6 +404,7 @@ func TestQBittorrentConfigurerRejectedRoutingPersistsNothing(t *testing.T) {
 // drain runs only the requested classes, counts what it ran, reports zero once
 // the queue is empty, and returns a job failure instead of hiding it.
 func TestRunPendingJobsDrainsRequestedClassesAndSurfacesFailures(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	clip := filepath.Join(root, "clip.mp4")
 	if err := os.WriteFile(clip, []byte("clip bytes"), 0o600); err != nil {
@@ -403,7 +415,7 @@ func TestRunPendingJobsDrainsRequestedClassesAndSurfacesFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(ctx, cfg, nil, nil)
 	if err != nil {

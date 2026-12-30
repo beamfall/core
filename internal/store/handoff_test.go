@@ -8,6 +8,7 @@ import (
 )
 
 func TestBeamHandoffOfferConsumesOnce(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1000, 0).UTC()
@@ -39,6 +40,7 @@ func TestBeamHandoffOfferConsumesOnce(t *testing.T) {
 }
 
 func TestBeamHandoffOfferPersistsClassAndReveal(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(1500, 0).UTC()
@@ -86,6 +88,7 @@ func TestBeamHandoffOfferPersistsClassAndReveal(t *testing.T) {
 }
 
 func TestBeamHandoffOfferReplacementAndExpiry(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Unix(2000, 0).UTC()

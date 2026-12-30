@@ -51,6 +51,7 @@ func baseURLWrapped(t *testing.T, underlying http.ResponseWriter) http.ResponseW
 }
 
 func TestBaseURLWriterFlushReachesSupportedWriter(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	w := baseURLWrapped(t, rec)
 	if err := http.NewResponseController(w).Flush(); err != nil {
@@ -73,6 +74,7 @@ func TestBaseURLWriterFlushReachesSupportedWriter(t *testing.T) {
 }
 
 func TestBaseURLWriterFlushReportsUnsupportedWriter(t *testing.T) {
+	t.Parallel()
 	underlying := &noFlushWriter{header: http.Header{}}
 	if err := http.NewResponseController(underlying).Flush(); !errors.Is(err, http.ErrNotSupported) {
 		t.Fatalf("fixture: bare writer Flush = %v, want ErrNotSupported", err)
@@ -86,6 +88,7 @@ func TestBaseURLWriterFlushReportsUnsupportedWriter(t *testing.T) {
 }
 
 func TestBaseURLWriterFlushReportsUnderlyingError(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("client went away")
 	underlying := &failingFlushWriter{noFlushWriter: noFlushWriter{header: http.Header{}}, err: cause}
 	w := baseURLWrapped(t, underlying)

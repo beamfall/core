@@ -12,6 +12,7 @@ import (
 )
 
 func TestNotificationServiceApprovalAndPublish(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	const signup = "/v1/notification-services"
 	const send = "/v1/notifications"

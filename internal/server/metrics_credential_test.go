@@ -63,6 +63,7 @@ func declaredLoopbackProxy(t *testing.T, srv *Server) {
 // third path that serves whoever reaches it. Every ambiguous bearer shape is
 // refused rather than guessed at.
 func TestMetricsScrapeCredentialClosesTheUnprovableCase(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		remoteAddr    string
@@ -354,6 +355,7 @@ func TestMetricsRefusalIsNotAnOracle(t *testing.T) {
 // guard is the source itself: the comparison must run through crypto/subtle,
 // and must not fall back to a short-circuiting equality.
 func TestMetricsCredentialComparisonStaysConstantTime(t *testing.T) {
+	t.Parallel()
 	source, err := os.ReadFile("metrics_credential.go")
 	if err != nil {
 		t.Fatal(err)

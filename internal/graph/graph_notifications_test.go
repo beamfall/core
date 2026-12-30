@@ -46,6 +46,7 @@ func notifPost(t *testing.T, handler *Handler, body string, authorize func(*http
 // references restricted content (library-archive), but a revealed session does;
 // a content-free notice is visible to both.
 func TestNotificationsQueryRevealFiltered(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -97,6 +98,7 @@ func TestNotificationsQueryRevealFiltered(t *testing.T) {
 
 // TestNotificationsUnreadOnly proves the unreadOnly argument filters to unread.
 func TestNotificationsUnreadOnly(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -135,6 +137,7 @@ func TestNotificationsUnreadOnly(t *testing.T) {
 // notification addressed to profile-default reports found=false and does not
 // mutate it.
 func TestMarkNotificationReadRecipientGated(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -245,6 +248,7 @@ func pushPost(t *testing.T, handler *Handler, body string, authorize func(*http.
 // device + Profile taken from the authenticated SESSION, never the request — a
 // session can only register a token for its own enrolled device.
 func TestRegisterDevicePushTokenUsesSessionScope(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	reg := &fakePushRegistrar{enabled: true}
@@ -275,6 +279,7 @@ func TestRegisterDevicePushTokenUsesSessionScope(t *testing.T) {
 // is gated off (or unwired) the mutation reports enabled=false WITHOUT an error,
 // so the client cleanly falls back to the polled inbox.
 func TestRegisterDevicePushTokenDisabled(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	reg := &fakePushRegistrar{enabled: false}
@@ -295,6 +300,7 @@ func TestRegisterDevicePushTokenDisabled(t *testing.T) {
 }
 
 func TestSubscriptionNotificationPreferencesAndPrivateLookup(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := t.Context()

@@ -14,6 +14,7 @@ import (
 // sees it in the picker payload, and only a short token is accepted
 // (CORE-1196).
 func TestProfilesQueryCarriesChosenAvatar(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	post := func(body string) []byte {

@@ -9,6 +9,7 @@ import (
 )
 
 func TestManagedRenameAndMoveOntoExternallyDeletedPath(t *testing.T) {
+	t.Parallel()
 	t.Run("rename file", func(t *testing.T) {
 		st, root, filter := setupManagedStalePathTest(t)
 		ctx := t.Context()
@@ -175,6 +176,7 @@ func TestManagedRenameAndMoveOntoExternallyDeletedPath(t *testing.T) {
 }
 
 func TestRestoreManagedPathOntoExternallyDeletedPath(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"file", "folder"} {
 		t.Run(kind, func(t *testing.T) {
 			st, root, filter := setupManagedStalePathTest(t)
@@ -364,6 +366,7 @@ func TestRestoreManagedPathOntoExternallyDeletedPath(t *testing.T) {
 }
 
 func TestBatchRenameAndExcludedSiblingPreserveMovingRows(t *testing.T) {
+	t.Parallel()
 	t.Run("batch rename chain onto externally-deleted tail", func(t *testing.T) {
 		st, root, filter := setupManagedStalePathTest(t)
 		ctx := t.Context()

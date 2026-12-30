@@ -11,6 +11,7 @@ import (
 // CORE-1244: serve -seed development designates profile-default as owner once,
 // and leaves other seeds and existing owners alone.
 func TestDesignateDevelopmentSeedOwner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	open := func(profile store.SeedProfile) *store.Store {
 		st, err := store.Open(ctx, t.TempDir(), store.Options{SeedProfile: profile})

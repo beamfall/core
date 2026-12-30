@@ -8,6 +8,7 @@ import (
 )
 
 func TestAdultProfileSwitchRequiresIndependentEntryPIN(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -56,6 +57,7 @@ func TestAdultProfileSwitchRequiresIndependentEntryPIN(t *testing.T) {
 // Profile with no entry PIN opens without one, profiles reports entryPinSet so
 // a picker can skip its prompt, and a Profile with a PIN still refuses a wrong one.
 func TestAdultProfileWithoutEntryPINSwitchesFreely(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	open, err := st.CreateProfile(t.Context(), "Open Adult", store.ProfileAdult, store.LibraryFilter{AllLibraries: true})

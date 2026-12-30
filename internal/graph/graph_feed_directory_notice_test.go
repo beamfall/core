@@ -21,6 +21,7 @@ func (s noticingFeedSearcher) DirectoryNotices() []FeedDirectoryNotice { return 
 // directory key reaches the Manager as a status row of its own plugin only
 // (CORE-3005).
 func TestPluginStatusShowsFeedDirectoryNotice(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)

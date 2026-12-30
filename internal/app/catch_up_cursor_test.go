@@ -36,6 +36,7 @@ func (*catchUpAudioGenerator) LoudnessMeasure(context.Context, string) (float64,
 }
 
 func TestAssetCatchUpEnqueuesAndVisitsMediaAfterPurge(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{})
 	if err != nil {

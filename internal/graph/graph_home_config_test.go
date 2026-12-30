@@ -31,6 +31,7 @@ func postHomeStudioJSON(t *testing.T, handler http.Handler, query string, variab
 }
 
 func TestHomeStudioGraphRoundTrip(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandlerWithStore(storetest.Open(t))
 
 	// 1. Default homeConfig
@@ -140,6 +141,7 @@ func TestHomeStudioGraphRoundTrip(t *testing.T) {
 }
 
 func TestHomeWatchlistCountsVisibleIncomingPartMembers(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	const profile = store.ProfileID("profile-default")
@@ -223,6 +225,7 @@ func TestHomeWatchlistCountsVisibleIncomingPartMembers(t *testing.T) {
 }
 
 func TestHomeShelfEvaluatesRollUpContainersForAudioMultiVsSingle(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	bundle := plugin.Bundle{

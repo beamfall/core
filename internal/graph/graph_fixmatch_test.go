@@ -31,6 +31,7 @@ const fixMatchSourcesTestQuery = `query($mediaID: String!) {
 }`
 
 func TestFixMatchSourcesUsesOwningBundleAndProvenance(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{filmtv.Bundle(), music.Bundle()})
 	if err != nil {
@@ -102,6 +103,7 @@ func TestFixMatchSourcesUsesOwningBundleAndProvenance(t *testing.T) {
 // Movies, a film stays on TMDB Movies, and an unclassified item keeps the
 // bundle's first source.
 func TestFixMatchSourcesDefaultsToTheMediaClassScraper(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{filmtv.Bundle()})
 	if err != nil {
@@ -153,6 +155,7 @@ func TestFixMatchSourcesDefaultsToTheMediaClassScraper(t *testing.T) {
 }
 
 func TestFixMatchReadsRequireManagerAndVisibleMedia(t *testing.T) {
+	t.Parallel()
 	handler, _ := newIdentifyTestHandler(t)
 	for _, query := range []string{
 		fixMatchSourcesTestQuery,
@@ -236,6 +239,7 @@ func (e *rematchTestEngine) Search(ctx context.Context, spec plugin.ScraperSpec,
 }
 
 func TestFixMatchReidentifiesMatchedItemAndRespectsLocks(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	engine := &rematchTestEngine{}
 	service := identify.NewService(engine, handler.plugins, st)
@@ -390,6 +394,7 @@ func TestFixMatchReidentifiesMatchedItemAndRespectsLocks(t *testing.T) {
 // a best candidate under the plugin threshold, and a candidate that cleared the
 // threshold yet was still parked (the fail-closed ambiguous tie).
 func TestUnmatchedQueueReportsFailureReasonTaxonomy(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	for _, row := range []struct {
@@ -441,6 +446,7 @@ func TestUnmatchedQueueReportsFailureReasonTaxonomy(t *testing.T) {
 // produced it, ordered best-first, and a tie at the top is reported as the
 // fail-closed "ambiguous" rather than presented as a confident answer.
 func TestFixMatchCandidatesScoresAndAttributesSource(t *testing.T) {
+	t.Parallel()
 	handler := newScoredFixMatchHandler(t, map[string]float64{"strong": 0.9, "weak": 0.4})
 
 	got, err := handler.fixMatchCandidates(context.Background(), managerScope(), request{
@@ -473,6 +479,7 @@ func TestFixMatchCandidatesScoresAndAttributesSource(t *testing.T) {
 // two candidates sharing the top score are ambiguous even though
 // both clear the threshold, so the Console never renders a coin flip as certain.
 func TestFixMatchCandidatesReportsAmbiguousTie(t *testing.T) {
+	t.Parallel()
 	handler := newScoredFixMatchHandler(t, map[string]float64{"strong": 0.9, "weak": 0.9})
 
 	got, err := handler.fixMatchCandidates(context.Background(), managerScope(), request{
@@ -490,6 +497,7 @@ func TestFixMatchCandidatesReportsAmbiguousTie(t *testing.T) {
 // MatchScorer honest: the Console is told the candidates are unscored rather
 // than being handed a meaningless 0% confidence.
 func TestFixMatchCandidatesUnscoredWithoutScorer(t *testing.T) {
+	t.Parallel()
 	handler, _ := newIdentifyTestHandler(t)
 
 	got, err := handler.fixMatchCandidates(context.Background(), managerScope(), request{
@@ -507,6 +515,7 @@ func TestFixMatchCandidatesUnscoredWithoutScorer(t *testing.T) {
 // operator who already knows the id skips search entirely, and a bad id is a
 // clean error rather than a silent empty candidate.
 func TestIdentifyLookupFetchesPastedID(t *testing.T) {
+	t.Parallel()
 	handler, _ := newIdentifyTestHandler(t)
 	body := `{"query":"query IdentifyLookup($pluginID: String!, $scraperID: String!, $candidateID: String!) { identifyLookup(pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID) { id title summary year } }","variables":{"pluginID":"demo","scraperID":"lookup","candidateID":"42"}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -541,6 +550,7 @@ func TestIdentifyLookupFetchesPastedID(t *testing.T) {
 // the diff names current vs proposed for every core descriptive field AND the
 // Media row is byte-for-byte untouched afterwards.
 func TestFixMatchPreviewDiffsWithoutWriting(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
@@ -598,6 +608,7 @@ func (s stubMediaTitles) ParsedMediaTitle(context.Context, store.MediaID, string
 // parser owns the Media's display title, Apply keeps it, so the preview
 // proposes it too rather than the scraper's title.
 func TestFixMatchPreviewProposesTheAppliedTitle(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	handler.identify.SetMediaTitles(stubMediaTitles("S01E03"))
 	ctx := context.Background()
@@ -642,6 +653,7 @@ func (s stubIdentifiedTitles) IdentifiedMediaTitle(_ context.Context, _ store.Me
 // builds the title from the identification's field values, the preview
 // proposes that title and Apply writes it.
 func TestFixMatchPreviewProposesTheIdentifiedTitle(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t, func(bundle *plugin.Bundle) {
 		bundle.MediaFields = []plugin.FieldSpec{{Name: "phase", Type: "text"}}
 		bundle.Scrapers[0].ImpliedMediaFields = map[string]string{"media.phase": "Smells Like Mean Spirit"}
@@ -682,6 +694,7 @@ func TestFixMatchPreviewProposesTheIdentifiedTitle(t *testing.T) {
 // reveal-and-Library posture as fixMatch — a preview must not leak a hidden
 // item's current metadata.
 func TestFixMatchPreviewRejectsHiddenMedia(t *testing.T) {
+	t.Parallel()
 	handler, _ := newIdentifyTestHandler(t)
 	_, err := handler.fixMatchPreview(context.Background(), auth.Scope{}, request{
 		Variables: map[string]any{
@@ -775,6 +788,7 @@ func (yearScorer) Score(candidate sdk.Candidate, parsed sdk.ParsedMedia) float64
 // TestFixMatchCandidatesYearBreaksTie is CORE-2910: equal titles tie without a
 // year, and the operator's year makes the matching candidate the clear answer.
 func TestFixMatchCandidatesYearBreaksTie(t *testing.T) {
+	t.Parallel()
 	handler := newScoredFixMatchHandler(t, nil)
 	handler.identify.RegisterScorer("demo", yearScorer{}, 0.75)
 	vars := func(extra map[string]any) request {
@@ -814,6 +828,7 @@ func TestFixMatchCandidatesYearBreaksTie(t *testing.T) {
 // A sidecar's local-tier lock is not offered for clearing: Fix Match's clear
 // lifts only manual locks, so the listing names only those.
 func TestFixMatchLockedFieldsOmitsLocalTierLocks(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := t.Context()
 	const id = store.MediaID("media-alpha")

@@ -41,6 +41,7 @@ func (f *fakeConverter) ConvertFile(_ context.Context, src, dst, _ string) (stri
 // preserved in trash (recoverable, invariant 6), and the original is gone from
 // its live path.
 func TestConvertManagedFileWritesNewPreservesOriginal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -99,6 +100,7 @@ func TestConvertManagedFileWritesNewPreservesOriginal(t *testing.T) {
 // Library (no encrypted-plane write path yet) the conversion is refused before
 // the converter runs — nothing is staged, admitted, or trashed.
 func TestConvertManagedFileRefusesEncryptedLibrary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -140,6 +142,7 @@ func TestConvertManagedFileRefusesEncryptedLibrary(t *testing.T) {
 // profile whose LibraryFilter does not grant visibility to the library is
 // rejected before any conversion runs.
 func TestConvertManagedFileRejectedWithoutAuthority(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -173,6 +176,7 @@ func TestConvertManagedFileRejectedWithoutAuthority(t *testing.T) {
 // TestConvertManagedFileRejectsNonMedia confirms a managed path that is not
 // cataloged media is rejected (conversion operates only on library media).
 func TestConvertManagedFileRejectsNonMedia(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -203,6 +207,7 @@ func TestConvertManagedFileRejectsNonMedia(t *testing.T) {
 // TestConvertManagedFileConverterFailureLeavesOriginal confirms a failing
 // FFmpeg run aborts the conversion without admitting or trashing anything.
 func TestConvertManagedFileConverterFailureLeavesOriginal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()

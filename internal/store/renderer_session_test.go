@@ -8,6 +8,7 @@ import (
 )
 
 func TestControlRendererSessionApplyReplayConflictReuseAndPrune(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	t0 := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
@@ -146,6 +147,7 @@ func TestControlRendererSessionApplyReplayConflictReuseAndPrune(t *testing.T) {
 }
 
 func TestLegacySessionControlBumpsRendererRevision(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
@@ -190,6 +192,7 @@ func TestLegacySessionControlBumpsRendererRevision(t *testing.T) {
 }
 
 func TestControlRendererSessionValidationAndRollback(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)

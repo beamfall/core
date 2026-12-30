@@ -18,6 +18,7 @@ func framedImport(libraryID LibraryID, path string, width, height int) ImportMed
 // anchor leaves the default slot; a re-import keeps both labels; and a third
 // copy joins labelled siblings only by a free label of their kind.
 func TestImportMediaFileVersionDerivesLabelsForUnlabelledCopies(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -70,6 +71,7 @@ func TestImportMediaFileVersionDerivesLabelsForUnlabelledCopies(t *testing.T) {
 // be different items, so the store refuses them with ErrVersionSlotTaken and
 // leaves the anchor in the default slot.
 func TestImportMediaFileVersionDerivedLabelsNeedADifference(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -113,6 +115,7 @@ func TestImportMediaFileVersionDerivedLabelsNeedADifference(t *testing.T) {
 }
 
 func TestDerivedVersionLabels(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		width, height int
 		path          string
@@ -137,6 +140,7 @@ func TestDerivedVersionLabels(t *testing.T) {
 // derived anchor's path take its slot on the same Media (Codex review of
 // CORE-2473).
 func TestImportMediaFileVersionDerivedAnchorReplacedInPlace(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -168,6 +172,7 @@ func TestImportMediaFileVersionDerivedAnchorReplacedInPlace(t *testing.T) {
 // third copy that matches one of them in resolution and container stays its
 // own Media (Codex review of CORE-2473).
 func TestImportMediaFileVersionDerivedJoinNeedsTheVersionsKind(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -199,6 +204,7 @@ func TestImportMediaFileVersionDerivedJoinNeedsTheVersionsKind(t *testing.T) {
 // anchor can leave another existing file first; the Media row then stops
 // claiming the anchor's frame size (Codex review of CORE-2473).
 func TestImportMediaFileVersionRelabelledAnchorDropsItsFrame(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -232,6 +238,7 @@ func TestImportMediaFileVersionRelabelledAnchorDropsItsFrame(t *testing.T) {
 // own Media and the missing file returns to its slot (Codex review of
 // CORE-2473).
 func TestImportMediaFileVersionDerivedLabelWaitsForAMissingFile(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -264,6 +271,7 @@ func TestImportMediaFileVersionDerivedLabelWaitsForAMissingFile(t *testing.T) {
 // anchor is an explicitly labelled Version and no labels are derived (Codex
 // review of CORE-2473).
 func TestImportMediaFileVersionReplacedDerivedVersionKeepsItsLabel(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()

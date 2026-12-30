@@ -61,6 +61,7 @@ func (f *fakeFolderArtworkPolicyStore) LibraryRestricted(context.Context, store.
 }
 
 func TestServeFolderArtworkNoStoreForRestrictedAndEncrypted(t *testing.T) {
+	t.Parallel()
 	pngBytes := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
 	for _, tc := range []struct {
 		name      string
@@ -94,6 +95,7 @@ func TestServeFolderArtworkNoStoreForRestrictedAndEncrypted(t *testing.T) {
 }
 
 func TestCORSRejectsCrossSchemeAndMalformedOriginsAndDirectTLSEmitsHSTS(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 
 	for _, origin := range []string{
@@ -122,6 +124,7 @@ func TestCORSRejectsCrossSchemeAndMalformedOriginsAndDirectTLSEmitsHSTS(t *testi
 }
 
 func TestWriteJSONDefaultsToNoStoreAndPreservesExplicitCacheControl(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	writeJSON(rec, http.StatusOK, map[string]bool{"ok": true})
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
@@ -137,6 +140,7 @@ func TestWriteJSONDefaultsToNoStoreAndPreservesExplicitCacheControl(t *testing.T
 }
 
 func TestEnrollDeviceRejectsBrowserOrigin(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := newJSONRequest(http.MethodPost, "/api/enroll", bytes.NewReader([]byte(`{"code":"ABCDEFGH","deviceName":"Browser"}`)))
 	req.Header.Set(auth.CSRFHeader, "1")
@@ -151,6 +155,7 @@ func TestEnrollDeviceRejectsBrowserOrigin(t *testing.T) {
 }
 
 func TestOIDCStartAndModerationRateLimits(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.SetOIDC(&OIDCController{providerName: "TestOIDC"})
 	srv.oidcStartLimiter = newFixedWindowLimiter(2, time.Minute, 16)
@@ -203,6 +208,7 @@ func TestOIDCStartAndModerationRateLimits(t *testing.T) {
 }
 
 func TestHSTSFollowsTrustedProxyResolution(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	kp, err := ParseKnownProxies("10.0.0.10", false)
 	if err != nil {
@@ -234,6 +240,7 @@ func TestHSTSFollowsTrustedProxyResolution(t *testing.T) {
 }
 
 func TestRequestRemoteIPNormalizationAndLimiterEviction(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		remoteAddr string
 		want       string

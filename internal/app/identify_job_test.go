@@ -22,6 +22,7 @@ import (
 // deduped identify job; a handler built after a restart works the persisted
 // requests off; and the finish hooks run once, when the job completes.
 func TestIdentifyRunsAsItsOwnLibraryJob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	dir := filepath.Join(root, "Summer Picnic")

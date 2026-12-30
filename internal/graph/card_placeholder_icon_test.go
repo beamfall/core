@@ -18,6 +18,7 @@ import (
 // and the Library defaults to that icon; Media in a Library whose plugin
 // declares none, and in a plugin-less Library, omit it.
 func TestPlaceholderIconFollowsThePluginDeclaration(t *testing.T) {
+	t.Parallel()
 	bundleFor := func(id plugin.ID, icon string) plugin.Bundle {
 		return plugin.Bundle{
 			ID:              id,

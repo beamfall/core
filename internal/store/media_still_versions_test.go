@@ -67,6 +67,7 @@ func mediaContainer(t *testing.T, st *Store, id MediaID) string {
 // was catalogued first; the emptied Media stays a non-restorable tombstone,
 // and a second pass changes nothing.
 func TestGroupStillVersionsEitherOrder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		files []string
@@ -116,6 +117,7 @@ func TestGroupStillVersionsEitherOrder(t *testing.T) {
 // processed still joins it as the default Version, whose facts the Media row
 // then carries.
 func TestGroupStillVersionsKeepsAuthoredSensorMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -150,6 +152,7 @@ func TestGroupStillVersionsKeepsAuthoredSensorMedia(t *testing.T) {
 // TestGroupStillVersionsFailsClosed: collisions, several authored members,
 // other directories, edited copies, bursts and clips stay separate Media.
 func TestGroupStillVersionsFailsClosed(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -194,6 +197,7 @@ func TestGroupStillVersionsFailsClosed(t *testing.T) {
 // goes missing the sensor Version still serves the Media, and when the sensor
 // file goes missing the processed still does.
 func TestGroupStillVersionsMissingPartKeepsValidMedia(t *testing.T) {
+	t.Parallel()
 	for _, gone := range []string{"IMG_7.JPG", "IMG_7.CR2"} {
 		t.Run(gone, func(t *testing.T) {
 			st := openSeeded(t)
@@ -225,6 +229,7 @@ func TestGroupStillVersionsMissingPartKeepsValidMedia(t *testing.T) {
 // file keeps its motion Part on the default Version alone, whichever pass ran
 // first.
 func TestGroupedStillTakesMotionPartOnDefaultVersion(t *testing.T) {
+	t.Parallel()
 	for _, groupFirst := range []bool{true, false} {
 		st := openSeeded(t)
 		root := t.TempDir()

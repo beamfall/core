@@ -15,6 +15,7 @@ import (
 )
 
 func TestFetchPluginRegistryKeys(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -87,6 +88,7 @@ func TestFetchPluginRegistryKeys(t *testing.T) {
 }
 
 func TestPluginCatalogDomainErrorsAndAgentTokenDenial(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	inv, err := plugin.OpenInventory(filepath.Join(t.TempDir(), "inventory"), nil)
@@ -140,6 +142,7 @@ func TestPluginCatalogDomainErrorsAndAgentTokenDenial(t *testing.T) {
 }
 
 func TestPluginCatalogInstallSideloadAndApplyStaged(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	inv, err := plugin.OpenInventory(filepath.Join(t.TempDir(), "inventory"), nil)
@@ -175,6 +178,7 @@ func TestPluginCatalogInstallSideloadAndApplyStaged(t *testing.T) {
 }
 
 func TestSetPluginRegistriesPreservesAllowLocalWhenOmitted(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	inv, err := plugin.OpenInventory(filepath.Join(t.TempDir(), "inventory"), nil)

@@ -39,6 +39,7 @@ func getWeb(h http.Handler, path string, hdr map[string]string) *httptest.Respon
 }
 
 func TestWebAssetImmutableCacheControl(t *testing.T) {
+	t.Parallel()
 	h := webAppHandlerFS(webCacheFS(), nil)
 	for path, want := range map[string]string{
 		"/web/assets/index-Ab3dEf9_.js":   immutableCache,
@@ -58,6 +59,7 @@ func TestWebAssetImmutableCacheControl(t *testing.T) {
 }
 
 func TestWebAssetRewrittenBodyIsNotImmutable(t *testing.T) {
+	t.Parallel()
 	base, _ := url.Parse("https://host.test/prefix/")
 	h := webAppHandlerFS(webCacheFS(), base)
 	if got := getWeb(h, "/web/assets/index-Ab3dEf9_.js", nil).Header().Get("Cache-Control"); got != "no-cache" {
@@ -69,6 +71,7 @@ func TestWebAssetRewrittenBodyIsNotImmutable(t *testing.T) {
 }
 
 func TestWebAssetGzip(t *testing.T) {
+	t.Parallel()
 	want := webCacheFS()["assets/index-Ab3dEf9_.js"].Data
 	for _, base := range []*url.URL{nil, {Path: "/prefix/"}} {
 		h := webAppHandlerFS(webCacheFS(), base)
@@ -111,6 +114,7 @@ func TestWebAssetGzip(t *testing.T) {
 }
 
 func TestWebAssetRangeStaysIdentity(t *testing.T) {
+	t.Parallel()
 	h := webAppHandlerFS(webCacheFS(), nil)
 	rec := getWeb(h, "/web/assets/index-Ab3dEf9_.js", map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-9"})
 	if rec.Code != http.StatusPartialContent || rec.Header().Get("Content-Encoding") != "" || rec.Body.Len() != 10 {
@@ -143,6 +147,7 @@ func (c *countingFS) count(name string) int {
 }
 
 func TestWebAssetGzipHitDoesNotReadOriginal(t *testing.T) {
+	t.Parallel()
 	const name = "assets/index-Ab3dEf9_.js"
 	cfs := &countingFS{FS: webCacheFS()}
 	h := webAppHandlerFS(cfs, nil)
@@ -166,6 +171,7 @@ func TestWebAssetGzipHitDoesNotReadOriginal(t *testing.T) {
 // Un-hashed compressible files revalidate (sw.js is no-cache), so each
 // representation carries a strong ETag and a matching If-None-Match gets 304.
 func TestWebAssetETagRevalidation(t *testing.T) {
+	t.Parallel()
 	h := webAppHandlerFS(webCacheFS(), nil)
 	const p = "/web/sw.js"
 	identity := getWeb(h, p, nil)
@@ -231,6 +237,7 @@ func (f *blockingFile) Read(p []byte) (int, error) {
 // A browser's parallel first requests after a restart must not queue behind
 // one another: while one asset's compression is in flight, another completes.
 func TestWebAssetGzipCompressesAssetsConcurrently(t *testing.T) {
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	bfs := &blockingReadFS{FS: webCacheFS(), name: "assets/index-Ab3dEf9_.js", entered: make(chan struct{}), release: make(chan struct{})}
 	h := webAppHandlerFS(bfs, nil)
 	hdr := map[string]string{"Accept-Encoding": "gzip"}
@@ -260,6 +267,7 @@ func TestWebAssetGzipCompressesAssetsConcurrently(t *testing.T) {
 // path is rewritten once, carries a strong validator per representation, and a
 // repeat load is a 304 rather than the whole file again.
 func TestWebAssetRewrittenRevalidates(t *testing.T) {
+	t.Parallel()
 	const name = "assets/app-Ab3dEf9_.js"
 	assets := webCacheFS()
 	assets[name] = &fstest.MapFile{Data: bytes.Repeat([]byte(`fetch("/api/graphql");`+"\n"), 100)}

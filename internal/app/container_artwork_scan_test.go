@@ -126,6 +126,7 @@ func scanContainerArtwork(t *testing.T, root string) *artwork.Service {
 // season folder lands on the season Entity and the show folder's poster on the
 // show Entity, both locked against scraped art.
 func TestScanImportsContainerArtworkThroughIdentification(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeSettledFile(t, root, "Show/Season 01/S01E01.mkv", "video")
 	writeSettledFile(t, root, "Show/season01-poster.jpg", jpegMagic+"season poster")
@@ -147,6 +148,7 @@ func TestScanImportsContainerArtworkThroughIdentification(t *testing.T) {
 // season folder reads no sidecar above its root, so neither container gets a
 // poster.
 func TestScanContainerArtworkStaysInsideRoot(t *testing.T) {
+	t.Parallel()
 	show := t.TempDir()
 	writeSettledFile(t, show, "Season 01/S01E01.mkv", "video")
 	writeSettledFile(t, show, "season01-poster.jpg", jpegMagic+"season poster")

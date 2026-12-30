@@ -17,6 +17,7 @@ var allLib = LibraryFilter{AllLibraries: true, Revealed: true}
 // conformance test: booting the store with SeedProfileAcceptance plants every
 // documented deterministic state the Apple e2e test layers consume.
 func TestAcceptanceSeedYieldsDocumentedStates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedProfile: SeedProfileAcceptance})
 	if err != nil {
@@ -214,6 +215,7 @@ func TestAcceptanceSeedYieldsDocumentedStates(t *testing.T) {
 // admin verifier and a stream inventory are byte-stable across boots (the
 // fixed admin salt + fixed seed clock make the world reproducible).
 func TestAcceptanceSeedIsDeterministic(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	open := func() *Store {
 		st, err := Open(ctx, migratedDataDir(t), Options{SeedProfile: SeedProfileAcceptance})
@@ -247,6 +249,7 @@ func TestAcceptanceSeedIsDeterministic(t *testing.T) {
 // direct play needs each playable file under a root of its Library, so the
 // acceptance seed must register the root its assets are written to.
 func TestAcceptanceSeedRegistersPlayableAssetsUnderLibraryRoots(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := migratedDataDir(t)
 	st, err := Open(ctx, dataDir, Options{SeedProfile: SeedProfileAcceptance})
@@ -278,6 +281,7 @@ func TestAcceptanceSeedRegistersPlayableAssetsUnderLibraryRoots(t *testing.T) {
 }
 
 func TestDemoSeedGivesEachLibraryItsOwnNonOverlappingRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := migratedDataDir(t)
 	st, err := Open(ctx, dataDir, Options{SeedProfile: SeedProfileDemo})

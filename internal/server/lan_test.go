@@ -15,6 +15,7 @@ import (
 // (for example a shipped reverse-proxy container's private bridge peer)
 // satisfied the LAN check for every client of that relay.
 func TestUndeclaredProxyForwardedRequestIsNotLAN(t *testing.T) {
+	t.Parallel()
 	srv := &Server{} // no known proxies declared
 	req := httptest.NewRequest(http.MethodGet, "http://server.test/health", nil)
 	req.RemoteAddr = "172.20.0.3:4000" // private relay-sidecar peer
@@ -33,6 +34,7 @@ func TestUndeclaredProxyForwardedRequestIsNotLAN(t *testing.T) {
 // pairing-gate consequence of the check above: rejectPublicPlainHTTPWebCredentials
 // must refuse the same request rather than accepting it as an on-LAN login.
 func TestUndeclaredProxyForwardedRequestRejectsPlainHTTPCredentials(t *testing.T) {
+	t.Parallel()
 	srv := &Server{}
 	req := httptest.NewRequest(http.MethodGet, "http://server.test/health", nil)
 	req.RemoteAddr = "172.20.0.3:4000"
@@ -51,6 +53,7 @@ func TestUndeclaredProxyForwardedRequestRejectsPlainHTTPCredentials(t *testing.T
 // request that carries no forwarding evidence at all must keep reading as LAN
 // even with no known proxies declared.
 func TestUnforwardedPrivatePeerIsStillLAN(t *testing.T) {
+	t.Parallel()
 	srv := &Server{}
 	req := httptest.NewRequest(http.MethodGet, "http://server.test/health", nil)
 	req.RemoteAddr = "192.168.1.50:4000"
@@ -65,6 +68,7 @@ func TestUnforwardedPrivatePeerIsStillLAN(t *testing.T) {
 // request resolved through a declared, allowlisted proxy, the trusted forwarded
 // scheme must still produce a Secure cookie.
 func TestWebCredentialCookieSecureTracksTrustedForwardedProto(t *testing.T) {
+	t.Parallel()
 	proxies, err := ParseKnownProxies("10.0.0.0/8", false)
 	if err != nil {
 		t.Fatal(err)

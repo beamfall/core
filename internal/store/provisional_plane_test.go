@@ -13,6 +13,7 @@ import (
 // Register converge on one Media for a GUID with surrounding whitespace, and a
 // GUID that differs only by whitespace is a different Media.
 func TestProvisionalMediaGUIDKeyIsExact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	const guid = "  tag:example.com,2026:Ep-é \t"
@@ -45,6 +46,7 @@ func TestProvisionalMediaGUIDKeyIsExact(t *testing.T) {
 // of one entry and then its promotions: registration yields one Media and the
 // fingerprint CAS lets exactly one promotion win.
 func TestConcurrentProvisionalRegistrationAndPromotionConverge(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	p := ProvisionalMedia{LibraryID: "library-local", GUID: "guid-race", Title: "Race", TeePath: "/tmp/race.partial", Class: MediaClassAudio}

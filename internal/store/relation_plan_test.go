@@ -9,6 +9,7 @@ import (
 // renumbering on an index: each runs once per file or per moved row, so a scan
 // of either table makes a large library quadratic.
 func TestRelationWritesSeekTheirRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	for _, statement := range []struct {
 		name, query, index string

@@ -24,6 +24,7 @@ import (
 // wire a usable Host from *store.Store + the 0600 secret store, and that a
 // granted read-catalog reaches the store catalog read through the Reveal filter.
 func TestIntegrationHostDepsBuildsHost(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -116,6 +117,7 @@ func TestIntegrationHostDepsBuildsHost(t *testing.T) {
 }
 
 func TestIntegrationOutboundApprovalPersistsAndSerializes(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	lifecycle := integrationLifecycle(st)
@@ -160,6 +162,7 @@ func TestIntegrationOutboundApprovalPersistsAndSerializes(t *testing.T) {
 }
 
 func TestBuildIntegrationManagerRefusesDeclaredButUnapprovedOutbound(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "fixture"
@@ -228,6 +231,7 @@ func TestBuildIntegrationManagerRefusesDeclaredButUnapprovedOutbound(t *testing.
 }
 
 func TestBuildIntegrationManagerDoesNotRegisterPolicyBeforeArtifactVerification(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "fixture"

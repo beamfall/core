@@ -7,6 +7,7 @@ import (
 )
 
 func TestFeedSettingsDefaultsAndRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Unix(1700, 0).UTC()
@@ -41,6 +42,7 @@ func TestFeedSettingsDefaultsAndRoundTrip(t *testing.T) {
 }
 
 func TestSetFeedSettingsRefusesInvalidDefaults(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	for _, policy := range []SubscriptionPolicy{
@@ -58,6 +60,7 @@ func TestSetFeedSettingsRefusesInvalidDefaults(t *testing.T) {
 }
 
 func TestSubscriptionFollowerCounts(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}

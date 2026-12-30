@@ -54,6 +54,7 @@ func importFromOutside(t *testing.T, st *store.Store, root string, filter store.
 // admitted bytes, not the path: the same bytes imported under two names resolve
 // to one Media, and new bytes at a reused name get a new identity.
 func TestManagedImportIdentityFollowsContent(t *testing.T) {
+	t.Parallel()
 	t.Run("same bytes at a second path are refused", func(t *testing.T) {
 		st, root, filter := importStageHarness(t)
 		first := importFromOutside(t, st, root, filter, "first.mkv", "identical-bytes")
@@ -184,6 +185,7 @@ func TestManagedImportIdentityFollowsContent(t *testing.T) {
 }
 
 func TestManagedReimportMatchingLegacyStatsSkipsFingerprinting(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, root, filter := importStageHarness(t)
 	const name, payload = "legacy.mkv", "legacy content"
@@ -226,6 +228,7 @@ func TestManagedReimportMatchingLegacyStatsSkipsFingerprinting(t *testing.T) {
 }
 
 func TestManagedImportReusesSoftTrashedLegacyIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, root, filter := importStageHarness(t)
 	const name = "legacy.mkv"
@@ -276,6 +279,7 @@ func TestManagedImportReusesSoftTrashedLegacyIdentity(t *testing.T) {
 }
 
 func TestManagedConvertIdentityFollowsContent(t *testing.T) {
+	t.Parallel()
 	st, root, filter := importStageHarness(t)
 	imported := importFromOutside(t, st, root, filter, "clip.mkv", "convert-source")
 	result, err := st.ConvertManagedFile(context.Background(), "library-local", imported.Path, "h264-mp4",

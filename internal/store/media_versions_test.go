@@ -38,6 +38,7 @@ func versionLabels(t *testing.T, st *Store, mediaID MediaID) map[string]string {
 // TestImportMediaFileVersionGroupsFilesOfOneTitle: a 4K file joins the 1080p
 // file's Media as a labelled Version, and a re-scan keeps both slots.
 func TestImportMediaFileVersionGroupsFilesOfOneTitle(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -83,6 +84,7 @@ func TestImportMediaFileVersionGroupsFilesOfOneTitle(t *testing.T) {
 // TestImportMediaFileVersionReplacedInPlace: new bytes at a Version's path
 // retire the old bytes first, so they take the slot the old bytes held.
 func TestImportMediaFileVersionReplacedInPlace(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -118,6 +120,7 @@ func TestImportMediaFileVersionReplacedInPlace(t *testing.T) {
 }
 
 func TestImportsRefusePathOwnedByAnotherLibrary(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"single", "Parts", "Version"} {
 		t.Run(method, func(t *testing.T) {
 			st := openSeeded(t)
@@ -170,6 +173,7 @@ func TestImportsRefusePathOwnedByAnotherLibrary(t *testing.T) {
 }
 
 func TestImportMediaFileRefusesVersionCopiedToAnotherLibrary(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -200,6 +204,7 @@ func TestImportMediaFileRefusesVersionCopiedToAnotherLibrary(t *testing.T) {
 }
 
 func TestImportMediaFileRefusesRetainedFingerprintInAnotherLibrary(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	source := versionImport("library-archive", "/archive/retained.mkv", "Retained")
@@ -243,6 +248,7 @@ func TestImportMediaFileRefusesRetainedFingerprintInAnotherLibrary(t *testing.T)
 // imported first moves out of the default slot when an unlabelled sibling
 // arrives, so the unlabelled file becomes the primary.
 func TestImportMediaFileVersionUnlabelledTakesDefaultSlot(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -289,6 +295,7 @@ func TestImportMediaFileVersionUnlabelledTakesDefaultSlot(t *testing.T) {
 // the known duration; and the first Version still names the row's facts
 // after its file goes missing.
 func TestMediaRowKeepsFirstVersionFacts(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -343,6 +350,7 @@ func TestMediaRowKeepsFirstVersionFacts(t *testing.T) {
 // attached with no probe facts takes the slot's container and codec but does
 // not erase the duration already known for the title.
 func TestImportMediaFileVersionWithoutProbeKeepsDuration(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -376,6 +384,7 @@ func TestImportMediaFileVersionWithoutProbeKeepsDuration(t *testing.T) {
 // first Version's own bytes without a probe keeps the frame size the row holds
 // for it.
 func TestImportMediaFileVersionUnprobedRefreshKeepsFrameSize(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -415,6 +424,7 @@ func TestImportMediaFileVersionUnprobedRefreshKeepsFrameSize(t *testing.T) {
 // another Media, a Media in another Library or a bad label all refuse, and a
 // refusal undoes the anchor relabel.
 func TestImportMediaFileVersionRefusesAndRollsBack(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -470,6 +480,7 @@ func equalLabels(got, want map[string]string) bool {
 // TestMediaFilesInDirectoryListsOnlyDirectChildren: files in a subdirectory or
 // in a directory whose name extends this one are left out.
 func TestMediaFilesInDirectoryListsOnlyDirectChildren(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -494,6 +505,7 @@ func TestMediaFilesInDirectoryListsOnlyDirectChildren(t *testing.T) {
 // recorded size_bytes reaches MediaFilesForMedia callers, and a file scanned
 // before its size was recorded reads as 0.
 func TestMediaFilesForMediaReturnsCatalogSize(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()

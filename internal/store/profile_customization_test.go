@@ -23,6 +23,7 @@ func profileOrder(t *testing.T, st *Store) []ProfileID {
 }
 
 func TestReorderProfilesPersistsAndAppendsNewProfiles(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	before := profileOrder(t, st)
@@ -61,6 +62,7 @@ func TestReorderProfilesPersistsAndAppendsNewProfiles(t *testing.T) {
 }
 
 func TestReorderProfilesRejectsUnknownAndDuplicateIDs(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	before := profileOrder(t, st)
@@ -81,6 +83,7 @@ func TestReorderProfilesRejectsUnknownAndDuplicateIDs(t *testing.T) {
 }
 
 func TestProfilePictureRoundTripAndClear(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
@@ -120,6 +123,7 @@ func TestProfilePictureRoundTripAndClear(t *testing.T) {
 }
 
 func TestProfilePictureVersionSurvivesClearAndReopen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := migratedDataDir(t)
 	st, err := Open(ctx, dir, Options{SeedDevelopmentData: true})
@@ -164,6 +168,7 @@ func TestProfilePictureVersionSurvivesClearAndReopen(t *testing.T) {
 // A replacement in the same millisecond still gets a new version: the version
 // is the picture URL's immutable cache identity.
 func TestSetProfilePictureVersionAlwaysAdvances(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
@@ -185,6 +190,7 @@ func TestSetProfilePictureVersionAlwaysAdvances(t *testing.T) {
 }
 
 func TestSetProfilePictureRejectsUnknownEmptyAndOversized(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now()

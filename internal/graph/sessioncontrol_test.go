@@ -28,6 +28,7 @@ func authorizeManaged(req *http.Request) {
 //
 // feature:cross-device-session-control
 func TestProfileSessionsEnumeratesOwnProfileOnly(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -81,6 +82,7 @@ func TestProfileSessionsEnumeratesOwnProfileOnly(t *testing.T) {
 //
 // feature:cross-device-session-control
 func TestProfileSessionsRevealSuppressesRestrictedMedia(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -138,6 +140,7 @@ func controlSessionPost(t *testing.T, handler *Handler, target, command string, 
 //
 // feature:cross-device-session-control
 func TestControlSessionSameProfileAuthorized(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -207,6 +210,7 @@ func TestControlSessionSameProfileAuthorized(t *testing.T) {
 //
 // feature:cross-device-session-control
 func TestControlSessionRejectsCrossProfile(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -239,6 +243,7 @@ func TestControlSessionRejectsCrossProfile(t *testing.T) {
 //
 // feature:cross-device-session-control
 func TestControlSessionRevealGate(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -309,6 +314,7 @@ func TestControlSessionRevealGate(t *testing.T) {
 // Console liveSessions, while controlSession still reaches (and reveal-guards)
 // a paused playback through GrantedSessions.
 func TestProfileSessionsExcludeIdlePlaybacksButControlReachesThem(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	handler := newTestHandlerWithStore(st)
@@ -355,6 +361,7 @@ func TestProfileSessionsExcludeIdlePlaybacksButControlReachesThem(t *testing.T) 
 }
 
 func TestControlSessionAdultToManagedBoundedCommands(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -394,6 +401,7 @@ func TestControlSessionAdultToManagedBoundedCommands(t *testing.T) {
 }
 
 func TestControlSessionAfterProfileSwitchExcludesPriorProfileMedia(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := t.Context()

@@ -23,6 +23,7 @@ func stacksOfKind(stacks []PhotoStack, kind PhotoStackKind) []PhotoStack {
 // TestGroupPhotoStacksNearDuplicates: hashes within MaxDistance bits stack
 // with the highest-resolution photo as primary; a distinct hash stays alone.
 func TestGroupPhotoStacksNearDuplicates(t *testing.T) {
+	t.Parallel()
 	photos := []PhotoStackCandidate{
 		{MediaID: "m-small", Path: "/p/a-small.jpg", PHash: "f0f0aaaa12345678", Width: 640, Height: 480, SizeBytes: 50},
 		{MediaID: "m-orig", Path: "/p/a.jpg", PHash: "f0f0aaaa12345679", Width: 4032, Height: 3024, SizeBytes: 900},
@@ -50,6 +51,7 @@ func TestGroupPhotoStacksNearDuplicates(t *testing.T) {
 // TestGroupPhotoStacksDistanceThreshold: one bit past MaxDistance is a
 // different photo, and the threshold is configurable.
 func TestGroupPhotoStacksDistanceThreshold(t *testing.T) {
+	t.Parallel()
 	base := uint64(0x0123456789abcdef)
 	photos := []PhotoStackCandidate{
 		{MediaID: "a", PHash: fmt.Sprintf("%016x", base)},
@@ -66,6 +68,7 @@ func TestGroupPhotoStacksDistanceThreshold(t *testing.T) {
 // TestGroupPhotoStacksSpreadBitsStillFound: differing bits spread over every
 // band but one are still caught, since one band always matches exactly.
 func TestGroupPhotoStacksSpreadBitsStillFound(t *testing.T) {
+	t.Parallel()
 	base := uint64(0xdeadbeefcafef00d)
 	// One bit in each of the first four of five bands (bits 0, 13, 26, 39).
 	flipped := base ^ (1 | 1<<13 | 1<<26 | 1<<39)
@@ -100,6 +103,7 @@ func TestGroupPhotoStacksBucketCapBoundsWork(t *testing.T) {
 // a different camera at the same instant and a frame after a long gap stay
 // out, and a 2-frame run is not a burst.
 func TestGroupPhotoStacksBurst(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
 	photos := []PhotoStackCandidate{}
 	for i := range 5 {
@@ -134,6 +138,7 @@ func TestGroupPhotoStacksBurst(t *testing.T) {
 // TestGroupPhotoStacksBurstWindowConfigurable: a wider window takes in the
 // frame a one-second window leaves out.
 func TestGroupPhotoStacksBurstWindowConfigurable(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
 	photos := []PhotoStackCandidate{
 		{MediaID: "a", CapturedAt: t0, Camera: "cam"},
@@ -152,6 +157,7 @@ func TestGroupPhotoStacksBurstWindowConfigurable(t *testing.T) {
 // IMG_0001.JPG in the same directory, not across directories, and not when
 // their capture times disagree.
 func TestGroupPhotoStacksAppleEditedCopy(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
 	photos := []PhotoStackCandidate{
 		{MediaID: "z-orig", Path: "/roll/IMG_0001.JPG", CapturedAt: t0},
@@ -219,6 +225,7 @@ func seedPhoto(t *testing.T, st *Store, path, phash string, captured time.Time, 
 // hashes and fields, trashed and invisible photos stay out, and proposing
 // removes nothing.
 func TestPhotoStacksFromStore(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -309,6 +316,7 @@ func countLiveMedia(t *testing.T, st *Store) int {
 // a duplicate stack and an edited-copy stack sharing a photo are one card,
 // and the total and date histogram count cards (CORE-0308).
 func TestLibraryBrowsePhotoStacksCollapse(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}

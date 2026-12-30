@@ -35,6 +35,7 @@ func postLibraryTrash(t *testing.T, handler http.Handler, body string) (map[stri
 // The deleted-Library fields are served by the dispatcher, behind the Admin
 // Session gate like deleteLibrary, with the shapes the Console asks for.
 func TestLibraryTrashFieldsAreDispatchedAndAdminGated(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 

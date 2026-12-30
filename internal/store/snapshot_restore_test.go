@@ -20,6 +20,7 @@ import (
 // that case Open creates a fresh, empty database, so media rows are
 // absent even though the restore appeared to succeed.
 func TestSnapshotRestorePreservesDataIntegrity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// Open and seed the source store. The backup destination must sit within the
@@ -138,6 +139,7 @@ func TestSnapshotRestorePreservesDataIntegrity(t *testing.T) {
 }
 
 func TestMigrationSessionSnapshotCapturesAllDatabasesBeforeMigrations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	const libraryComponent = "library-secure"
@@ -190,6 +192,7 @@ func TestMigrationSessionSnapshotCapturesAllDatabasesBeforeMigrations(t *testing
 }
 
 func TestMigrationSnapshotSoakPrunesOldestOnlyAfterSuccessfulBoots(t *testing.T) {
+	t.Parallel()
 	dataDir := migratedDataDir(t)
 	backupDir := preMigrationSnapshotDir(dataDir)
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
@@ -252,6 +255,7 @@ func TestMigrationSnapshotSoakPrunesOldestOnlyAfterSuccessfulBoots(t *testing.T)
 }
 
 func TestSnapshotSoakDoesNotAdvanceOnOrdinaryOpenOrFailedOwnerOpen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	st, err := OpenOwner(ctx, dataDir, Options{})
@@ -288,6 +292,7 @@ func TestSnapshotSoakDoesNotAdvanceOnOrdinaryOpenOrFailedOwnerOpen(t *testing.T)
 }
 
 func TestMigrationSessionSnapshotResumesAfterCrashBetweenDatabases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	dbDir := filepath.Join(dataDir, "db")
@@ -339,6 +344,7 @@ func TestMigrationSessionSnapshotResumesAfterCrashBetweenDatabases(t *testing.T)
 }
 
 func TestRollbackMigrationSnapshotRestoresAllDBsWithoutKey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	identityPath := filepath.Join(dataDir, "secrets", "identity.key")

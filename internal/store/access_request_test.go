@@ -21,6 +21,7 @@ var (
 
 // TestAccessRequestCreateAndRead covers the pending-creation happy path.
 func TestAccessRequestCreateAndRead(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 	req, err := st.CreateAccessRequest(ctx, AccessRequestInput{
 		ProfileID: accProfile,
@@ -51,6 +52,7 @@ func TestAccessRequestCreateAndRead(t *testing.T) {
 // TestAccessRequestDedup covers the partial-index dedup: a second tap while
 // pending returns the existing pending row (same id), not a new one.
 func TestAccessRequestDedup(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 	first, err := st.CreateAccessRequest(ctx, AccessRequestInput{
 		ProfileID: accProfile, MediaID: accMedia, Now: accNow,
@@ -71,6 +73,7 @@ func TestAccessRequestDedup(t *testing.T) {
 
 // TestAccessRequestGrantDeny covers grant and deny resolution paths.
 func TestAccessRequestGrantDeny(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 
 	// Grant path.
@@ -112,6 +115,7 @@ func TestAccessRequestGrantDeny(t *testing.T) {
 // two concurrent resolvers — both adult — only the first succeeds; the second
 // gets ErrAccessRequestAlreadyResolved.
 func TestAccessRequestFirstResponderWins(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 	req, err := st.CreateAccessRequest(ctx, AccessRequestInput{
 		ProfileID: accProfile, MediaID: accMedia, Now: accNow,
@@ -132,6 +136,7 @@ func TestAccessRequestFirstResponderWins(t *testing.T) {
 // TestAccessRequestTTLSuppression covers lazy and eager suppression:
 // a read after TTL reports suppressed without a write; GC then materializes it.
 func TestAccessRequestTTLSuppression(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 	req, err := st.CreateAccessRequest(ctx, AccessRequestInput{
 		ProfileID: accProfile, MediaID: accMedia, Now: accNow,
@@ -188,6 +193,7 @@ func TestAccessRequestTTLSuppression(t *testing.T) {
 // TestAccessRequestAskAgainAfterTTL: once a request goes unanswered past its
 // TTL, asking again raises a new request an adult can answer.
 func TestAccessRequestAskAgainAfterTTL(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 	first, err := st.CreateAccessRequest(ctx, AccessRequestInput{
 		ProfileID: accProfile, MediaID: accMedia, Now: accNow,
@@ -220,6 +226,7 @@ func TestAccessRequestAskAgainAfterTTL(t *testing.T) {
 // TestPendingAccessRequestsForProfile covers the adult inbox (all pending) and
 // the managed-Profile self-view (own pending only).
 func TestPendingAccessRequestsForProfile(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 	req, err := st.CreateAccessRequest(ctx, AccessRequestInput{
 		ProfileID: accProfile, MediaID: accMedia, Now: accNow,
@@ -259,6 +266,7 @@ func TestPendingAccessRequestsForProfile(t *testing.T) {
 // TestAccessRequestPayloadPrivacy verifies no content (no title/name) rides
 // the request row — only the opaque ids (invariant #5).
 func TestAccessRequestPayloadPrivacy(t *testing.T) {
+	t.Parallel()
 	st, ctx := accStore(t)
 	req, err := st.CreateAccessRequest(ctx, AccessRequestInput{
 		ProfileID: accProfile, MediaID: accMedia, Now: accNow,

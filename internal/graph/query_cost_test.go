@@ -19,6 +19,7 @@ import (
 // authentication ran first they would fail with HTTP 401 "invalid session",
 // so the observed budget error is itself proof of the pre-auth ordering.
 func TestGraphQLCostBudgetsRejectBeforeAuthAndAudit(t *testing.T) {
+	t.Parallel()
 	overDepth := "serverInfo"
 	for range 65 {
 		overDepth = "child { " + overDepth + " }"

@@ -20,6 +20,7 @@ const (
 // rebuffering again.
 // feature:playback-stall-diagnosis
 func TestPlaybackStallsIgnoreDuplicateReports(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	recorder := stalldiag.NewRecorder(stalldiag.DefaultConfig())
 	handler.stallDiagnosis = recorder
@@ -37,6 +38,7 @@ func TestPlaybackStallsIgnoreDuplicateReports(t *testing.T) {
 
 // feature:playback-stall-diagnosis
 func TestPlaybackStallsFromClientRebufferReports(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	recorder := stalldiag.NewRecorder(stalldiag.DefaultConfig())
@@ -124,6 +126,7 @@ func TestPlaybackStallsFromClientRebufferReports(t *testing.T) {
 
 // feature:playback-stall-diagnosis
 func TestPlaybackStallAnalysisForSessionAtTime(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	recorder := stalldiag.NewRecorder(stalldiag.DefaultConfig())
@@ -155,6 +158,7 @@ func TestPlaybackStallAnalysisForSessionAtTime(t *testing.T) {
 
 // feature:playback-stall-diagnosis
 func TestPlaybackStallsOffReportsNothing(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	cfg := stalldiag.DefaultConfig()

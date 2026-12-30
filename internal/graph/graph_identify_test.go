@@ -10,6 +10,7 @@ import (
 )
 
 func TestFixMatchAssociatesImportRecord(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	recordID, err := st.QueueUnmatchedRecord(t.Context(), store.UnmatchedRecord{
 		Origin:        store.UnmatchedOriginImport,

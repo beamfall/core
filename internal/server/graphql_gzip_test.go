@@ -11,6 +11,7 @@ import (
 )
 
 func TestGraphQLGzipCompressionMiddleware(t *testing.T) {
+	t.Parallel()
 	payload := `{"data":{"ok":true,"padding":"` + strings.Repeat("beamfall-", 32) + `"}}`
 	srv := New(nil, nil, nil, nil, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

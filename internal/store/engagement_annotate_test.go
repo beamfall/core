@@ -26,6 +26,7 @@ func engagementFixture() []SourceItem {
 }
 
 func TestAnnotateEngagementReportsProgressCompletionAndContainerCounts(t *testing.T) {
+	t.Parallel()
 	st := openDemoSeeded(t)
 	items := engagementFixture()
 	if err := st.AnnotateEngagement(context.Background(), "profile-demo-default", LibraryFilter{AllLibraries: true}, items, nil); err != nil {
@@ -50,6 +51,7 @@ func TestAnnotateEngagementReportsProgressCompletionAndContainerCounts(t *testin
 }
 
 func TestAnnotateEngagementWithoutProfileIsNoOp(t *testing.T) {
+	t.Parallel()
 	st := openDemoSeeded(t)
 	items := engagementFixture()
 	if err := st.AnnotateEngagement(context.Background(), "", LibraryFilter{AllLibraries: true}, items, nil); err != nil {
@@ -65,6 +67,7 @@ func TestAnnotateEngagementWithoutProfileIsNoOp(t *testing.T) {
 // A container's counts must only ever include children the scope can see
 // (ADR-0004): a scope without the children's Library gets no counts at all.
 func TestAnnotateEngagementContainerCountsRespectVisibility(t *testing.T) {
+	t.Parallel()
 	st := openDemoSeeded(t)
 	items := []SourceItem{{ID: "entity-demo-sequence", Kind: "entity"}}
 	hidden := LibraryFilter{AllowedIDs: []LibraryID{"library-no-such"}}
@@ -141,6 +144,7 @@ func TestAnnotateEngagementCountsAnEncryptedLibrarysChildren(t *testing.T) {
 // A sub-container that is trashed, or sits in a Library the scope cannot see,
 // contributes none of its children to the parent's counts.
 func TestAnnotateEngagementSkipsHiddenAndTrashedSubContainers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openDemoSeeded(t)
 	for _, entity := range []Entity{
@@ -201,6 +205,7 @@ func TestAnnotateEngagementSkipsHiddenAndTrashedSubContainers(t *testing.T) {
 // A partial play made through a Library Channel is not resumable (resume reads
 // exclude it), so its card shows no progress; a direct partial play does.
 func TestAnnotateEngagementIgnoresPartialChannelPlays(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	media := importChannelMedia(t, st, 2)
@@ -242,6 +247,7 @@ func (nestingRelations) Nests(kind, relation, targetKind string) bool {
 // incoming ones. Reading only the side each root counts keeps a container
 // linked to a large shared Entity cheap (CORE-3064).
 func TestAnnotateEngagementCountsEachRootsOwnSide(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openDemoSeeded(t)
 	for _, entity := range []Entity{

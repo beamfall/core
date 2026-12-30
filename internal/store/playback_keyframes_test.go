@@ -9,6 +9,7 @@ import (
 )
 
 func TestPlaybackKeyframesRoundTripAndGeneration(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const path = "/media/films/long-gop.mkv"
@@ -54,6 +55,7 @@ func TestPlaybackKeyframesRoundTripAndGeneration(t *testing.T) {
 }
 
 func TestPutPlaybackKeyframesValidates(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for name, idx := range map[string]PlaybackKeyframes{

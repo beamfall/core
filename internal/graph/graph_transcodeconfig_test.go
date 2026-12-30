@@ -283,6 +283,7 @@ func TestTranscodeResourceSettingsEnvOverride(t *testing.T) {
 // shares with the resolver: env/flag, then stored, then the automatic cap for
 // the encoder in use — the software cap when the hardware switch is off.
 func TestResolveTranscodeCapPrecedence(t *testing.T) {
+	t.Parallel()
 	hardware := store.TranscodeConfig{HardwareEnabled: true}
 	if got := ResolveTranscodeCap(store.TranscodeConfig{MaxConcurrent: 3}, 5, 1, 2); got != 5 {
 		t.Fatalf("env cap = %d, want 5", got)

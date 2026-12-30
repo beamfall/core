@@ -18,6 +18,7 @@ import (
 )
 
 func TestTLSMuxAndConfigureServerNegotiatesHTTP2(t *testing.T) {
+	// Not parallel: it has a short network deadline.
 	id, err := remoteaccess.LoadOrCreateSelfSigned(filepath.Join(t.TempDir(), "tls"))
 	if err != nil {
 		t.Fatal(err)

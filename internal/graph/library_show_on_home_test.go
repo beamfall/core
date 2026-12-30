@@ -43,6 +43,7 @@ func setShowOnHomeBody(libraryID string, enabled bool) string {
 }
 
 func TestSetLibraryShowOnHomeMutationIsAdminGatedAuditedAndEchoesState(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -102,6 +103,7 @@ func TestSetLibraryShowOnHomeMutationIsAdminGatedAuditedAndEchoesState(t *testin
 }
 
 func TestSourceItemsHomeArgumentSkipsLibrariesHiddenFromHome(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	sourceIDs := func(args string) []string {

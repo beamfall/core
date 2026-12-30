@@ -10,6 +10,7 @@ import (
 )
 
 func TestLibraryHealthIssues(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	lib, err := st.CreateLibrary(ctx, "Issue fixtures", false, "probe-plugin", "profile-default")
@@ -156,6 +157,7 @@ func TestLibraryHealthIssues(t *testing.T) {
 }
 
 func TestLibraryHealthIssuesSplitHeuristic(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	lib, err := st.CreateLibrary(ctx, "Split fixtures", false, "probe-plugin", "profile-default")

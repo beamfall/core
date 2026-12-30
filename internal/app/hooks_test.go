@@ -21,6 +21,7 @@ import (
 )
 
 func TestNewRejectsMultipleHooksBeforeStoreInitialization(t *testing.T) {
+	t.Parallel()
 	dataDir := filepath.Join(t.TempDir(), "not-created")
 	cfg := config.Default()
 	cfg.DataDir = dataDir
@@ -44,6 +45,7 @@ func (countingEnrichmentProvider) EmbedDocument(context.Context, string) ([]floa
 }
 
 func TestNewConstructsEnrichmentProviderOnce(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	hooks := Hooks{EnrichmentProvider: func(bool) EnrichmentProvider {
 		calls++
@@ -68,7 +70,8 @@ func (hookScrobbleAdapter) DeclaredEndpoints() []string                     { re
 func (hookScrobbleAdapter) Submit(context.Context, scrobble.Scrobble) error { return nil }
 
 func TestKnownInactiveScrobbleServiceIsIgnoredWithoutMaskingUnknown(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	st, err := store.Open(t.Context(), cfg.DataDir, store.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +106,7 @@ func TestKnownInactiveScrobbleServiceIsIgnoredWithoutMaskingUnknown(t *testing.T
 }
 
 func TestHookPluginActiveChecksRegistry(t *testing.T) {
+	t.Parallel()
 	bundle := plugintest.Compatible(plugin.Bundle{
 		ID:          "active-plug",
 		Version:     "1.0.0",
@@ -162,6 +166,7 @@ func (hookStubSkipDetector) Detect(context.Context, store.Media, string) ([]skip
 }
 
 func TestAppNewWiresPluggableHooks(t *testing.T) {
+	t.Parallel()
 	imageCalls := 0
 	sonicCalls := 0
 	inactiveEmbedCalls := 0
@@ -190,7 +195,7 @@ func TestAppNewWiresPluggableHooks(t *testing.T) {
 		}}},
 	}
 
-	app, err := New(t.Context(), testConfig(t), nil, nil, hooks)
+	app, err := New(t.Context(), migratedTestConfig(t), nil, nil, hooks)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 // restore does leaves a persisted plan. Owner recovery reads the catalog
 // batch: pending reverses the moves, undone keeps them (CORE-3752).
 func TestVersionMergeUndoQueuePlanSettlesAtRestart(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		catalogCommit bool
@@ -113,6 +114,7 @@ func TestVersionMergeUndoQueuePlanSettlesAtRestart(t *testing.T) {
 
 // Erasing a Profile, or one Media from it, drops that Profile's pending moves.
 func TestPrivacyDeleteRemovesPendingVersionMergeUndoMoves(t *testing.T) {
+	t.Parallel()
 	for _, scope := range []MyDataDeleteScope{MyDataDeleteAll, MyDataDeleteMedia} {
 		t.Run(string(scope), func(t *testing.T) {
 			st := openSeeded(t)

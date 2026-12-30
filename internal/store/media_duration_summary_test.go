@@ -3,6 +3,7 @@ package store
 import "testing"
 
 func TestMediaDurationSummary(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		seconds int
 		want    string

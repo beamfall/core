@@ -56,6 +56,7 @@ func TestGraphFailMessageServerSideCancelStaysError(t *testing.T) {
 // Once dispatch has run, a client disconnect must not drop the finished
 // audit entry: the trail would keep an attempt with no outcome.
 func TestMutationFinishedAuditSurvivesClientDisconnect(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	reqCtx, disconnect := context.WithCancel(context.Background())
@@ -102,6 +103,7 @@ func (c *countingArtworkLocator) ArtworkVersion(id store.MediaID, slot string) (
 }
 
 func TestSourceItemResolvesEachArtworkSlotOnce(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	locator := &countingArtworkLocator{
 		fakeArtworkLocator: fakeArtworkLocator{media: map[store.MediaID]map[string]bool{

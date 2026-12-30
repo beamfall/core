@@ -144,6 +144,7 @@ func testTIFFRawBytes(order binary.ByteOrder, magic uint16, width, height uint32
 }
 
 func TestBackupImageTypeInspectable(t *testing.T) {
+	t.Parallel()
 	accepted := []string{
 		"image/jpeg",
 		"image/png",
@@ -180,6 +181,7 @@ func TestBackupImageTypeInspectable(t *testing.T) {
 }
 
 func TestValidateBackupImagePrefixAcceptsHEICHEIFAndRAW(t *testing.T) {
+	t.Parallel()
 	realHEIC, err := os.ReadFile(filepath.Join("..", "ffmpeg", "testdata", "display-p3.heic"))
 	if err != nil {
 		t.Fatalf("read display-p3.heic: %v", err)
@@ -202,6 +204,7 @@ func TestValidateBackupImagePrefixAcceptsHEICHEIFAndRAW(t *testing.T) {
 }
 
 func TestValidateBackupImagePrefixRejectsHostileImages(t *testing.T) {
+	t.Parallel()
 	// HEIC with truncated meta box
 	truncatedHEIC := testISOBox("ftyp", []byte("heic\x00\x00\x00\x00heic"))
 

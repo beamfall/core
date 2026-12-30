@@ -119,6 +119,7 @@ func countLibraries(t *testing.T, st *store.Store) int {
 const libraryTypesQuery = `{ libraryTypes { pluginID id displayName icon group setup { kind folders { min max } fields { name type secret default advanced } } } }`
 
 func TestLibraryTypesListsDeclaredAndFallbackTypes(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	h := newLibraryTypesTestHandler(t, st)
@@ -148,6 +149,7 @@ func TestLibraryTypesListsDeclaredAndFallbackTypes(t *testing.T) {
 }
 
 func TestLibraryTypesOmitsSuppressedAndStoreSensitivePlugins(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newLibraryTypesTestHandler(t, st)
 	h.SetSuppressedPlugins([]plugin.ID{typesFeedPluginID})
@@ -168,6 +170,7 @@ const createTypedLibrary = `mutation C($title: String!, $pluginID: String, $root
 }`
 
 func TestCreateLibraryTypeRefusals(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		vars map[string]any
@@ -209,6 +212,7 @@ func TestCreateLibraryTypeRefusals(t *testing.T) {
 }
 
 func TestCreateFeedLibraryGetsServerFolderAndReportsFailedFollows(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	h := newLibraryTypesTestHandler(t, st)
@@ -261,6 +265,7 @@ func TestCreateFeedLibraryGetsServerFolderAndReportsFailedFollows(t *testing.T) 
 }
 
 func TestLibrarySetupPlanRedacts(t *testing.T) {
+	t.Parallel()
 	plan := &librarySetupPlan{
 		liveSource: &LiveSourceConfig{PlaylistURL: "https://x.example/" + typesSecretWord},
 		feeds:      []librarySetupFeed{{field: "feeds", url: "https://x.example/" + typesSecretWord}},
@@ -276,6 +281,7 @@ func TestLibrarySetupPlanRedacts(t *testing.T) {
 // A store-sensitive plugin is refused on a store surface even without a
 // libraryType (CORE-4043).
 func TestCreateLibraryRefusesStoreSensitivePluginWithoutTypeOnStoreSurface(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newLibraryTypesTestHandler(t, st)
 	before := countLibraries(t, st)

@@ -34,6 +34,7 @@ func uniformVector(n int, v float32) []float32 {
 // --- SanitizeEmbeddingInput -------------------------------------------------
 
 func TestSanitizeEmbeddingInputOK(t *testing.T) {
+	t.Parallel()
 	out, err := SanitizeEmbeddingInput("  hello   world  ")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -44,12 +45,14 @@ func TestSanitizeEmbeddingInputOK(t *testing.T) {
 }
 
 func TestSanitizeEmbeddingInputEmpty(t *testing.T) {
+	t.Parallel()
 	if _, err := SanitizeEmbeddingInput("   "); err == nil {
 		t.Fatal("accepted blank input")
 	}
 }
 
 func TestSanitizeEmbeddingInputTooLong(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", MaxEmbeddingInputBytes+1)
 	if _, err := SanitizeEmbeddingInput(long); err == nil {
 		t.Fatal("accepted oversized input")
@@ -59,6 +62,7 @@ func TestSanitizeEmbeddingInputTooLong(t *testing.T) {
 // --- UpsertEmbedding validation ----------------------------------------------
 
 func TestUpsertEmbeddingValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	vec := uniformVector(4, 1.0)
@@ -77,6 +81,7 @@ func TestUpsertEmbeddingValidation(t *testing.T) {
 }
 
 func TestUpsertEmbeddingRejectsDimensionalityChangeForSameKey(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const fp = "sha256:stable-dims"
@@ -99,6 +104,7 @@ func TestUpsertEmbeddingRejectsDimensionalityChangeForSameKey(t *testing.T) {
 // --- UpsertEmbedding round-trip via SemanticSearch --------------------------
 
 func TestSemanticSearchFindsUpsertedEmbedding(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const kind = EmbeddingKind("text-v1")
@@ -162,6 +168,7 @@ func TestSemanticSearchFindsUpsertedEmbedding(t *testing.T) {
 // sees media-alpha.
 
 func TestSemanticRevealContract(t *testing.T) {
+	t.Parallel()
 	st := openConformanceSeed(t)
 	ctx := context.Background()
 	const kind = EmbeddingKind("text-v1")
@@ -303,6 +310,7 @@ func TestSemanticSearchHidesSealedEncryptedLibrary(t *testing.T) {
 // dimensionality, and assert only the matching-dim row is returned.
 
 func TestSemanticSearchExcludesMismatchedDimension(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const kind = EmbeddingKind("text-v1")
@@ -361,6 +369,7 @@ func TestSemanticSearchExcludesMismatchedDimension(t *testing.T) {
 }
 
 func TestSemanticSearchCapsCandidateScanAt100KScale(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const (
@@ -468,6 +477,7 @@ func TestSemanticSearchCapsCandidateScanAt100KScale(t *testing.T) {
 }
 
 func TestPurgeTrashedBeforeDeletesEmbeddingForPurgedFingerprint(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}
@@ -509,6 +519,7 @@ func TestPurgeTrashedBeforeDeletesEmbeddingForPurgedFingerprint(t *testing.T) {
 }
 
 func TestCosineSimilarityMismatchedDimension(t *testing.T) {
+	t.Parallel()
 	if s := cosineSimilarity([]float32{1, 2, 3}, []float32{1, 2}); s != cosineSimilarityMismatch {
 		t.Fatalf("mismatched dims: score = %v, want sentinel %v", s, cosineSimilarityMismatch)
 	}
@@ -517,6 +528,7 @@ func TestCosineSimilarityMismatchedDimension(t *testing.T) {
 // --- MediaEmbeddingCandidates (ENR-1 write-path enumeration) ----------------
 
 func TestMediaEmbeddingCandidatesRespectsAIIndexingAndIndexedState(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const kind = EmbeddingKind("text-v1")
@@ -572,6 +584,7 @@ func TestMediaEmbeddingCandidatesRespectsAIIndexingAndIndexedState(t *testing.T)
 }
 
 func TestMediaEmbeddingCandidatesIncludesDescriptionAndTextMetadata(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const kind = EmbeddingKind("text-v1")
@@ -608,6 +621,7 @@ func TestMediaEmbeddingCandidatesIncludesDescriptionAndTextMetadata(t *testing.T
 // --- RetryCapEnforcement via RecordEnrichmentFailure ------------------------
 
 func TestEnrichmentRetryCapBlocks(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const kind = EmbeddingKind("text-v1")
@@ -640,6 +654,7 @@ func TestEnrichmentRetryCapBlocks(t *testing.T) {
 // --- PendingAITag lifecycle -------------------------------------------------
 
 func TestPendingAITagLifecycle(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -676,6 +691,7 @@ func TestPendingAITagLifecycle(t *testing.T) {
 }
 
 func TestPendingAITagRevealContract(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -711,6 +727,7 @@ func TestPendingAITagRevealContract(t *testing.T) {
 }
 
 func TestPendingAITagValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -748,6 +765,7 @@ func TestPendingAITagValidation(t *testing.T) {
 // --- vector encoding round-trip ---------------------------------------------
 
 func TestVectorBlobRoundTrip(t *testing.T) {
+	t.Parallel()
 	orig := []float32{1.0, -0.5, 0.0, 3.14}
 	blob := float32SliceToBlob(orig)
 	back, err := blobToFloat32Slice(blob)
@@ -765,6 +783,7 @@ func TestVectorBlobRoundTrip(t *testing.T) {
 }
 
 func TestCosineSimilarityIdentical(t *testing.T) {
+	t.Parallel()
 	v := []float32{1, 2, 3}
 	if s := cosineSimilarity(v, v); s < 0.999 {
 		t.Fatalf("identical vectors: score = %v, want ≈1.0", s)
@@ -772,6 +791,7 @@ func TestCosineSimilarityIdentical(t *testing.T) {
 }
 
 func TestCosineSimilarityZeroVector(t *testing.T) {
+	t.Parallel()
 	z := []float32{0, 0, 0}
 	v := []float32{1, 2, 3}
 	if s := cosineSimilarity(z, v); s != 0 {
@@ -785,6 +805,7 @@ func TestCosineSimilarityZeroVector(t *testing.T) {
 // promote writes the staged value as a media_field, stamps machine-derived
 // provenance, flips the proposal to approved, and refuses replay.
 func TestPromotePendingAITagGate(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.ProposePendingAITag(ctx, PendingAITag{
@@ -830,6 +851,7 @@ func TestPromotePendingAITagGate(t *testing.T) {
 }
 
 func TestLegacyAISourceReadsAsMachineDerived(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media SET mutated_by = 'ai' WHERE id = ?`, "media-alpha"); err != nil {
@@ -845,6 +867,7 @@ func TestLegacyAISourceReadsAsMachineDerived(t *testing.T) {
 }
 
 func TestPendingAITagRunIDIsDurableAndPromoteUsesIt(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -885,6 +908,7 @@ func TestPendingAITagRunIDIsDurableAndPromoteUsesIt(t *testing.T) {
 }
 
 func TestEnrichmentRunRevertTombstonesAndSecondRunSkips(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -938,6 +962,7 @@ func TestEnrichmentRunRevertTombstonesAndSecondRunSkips(t *testing.T) {
 }
 
 func TestPromotePendingAITagDoesNotOverwriteAuthoredField(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -969,6 +994,7 @@ func TestPromotePendingAITagDoesNotOverwriteAuthoredField(t *testing.T) {
 // promote a proposal on restricted Media — the value stays staged, never
 // canonical, and the call errors without confirming the proposal's existence.
 func TestPromotePendingAITagRevealGated(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.ProposePendingAITag(ctx, PendingAITag{
@@ -991,6 +1017,7 @@ func TestPromotePendingAITagRevealGated(t *testing.T) {
 // TestPendingAITagQueueRevealScoped confirms the operator review queue excludes
 // proposals on restricted Media from an unrevealed caller.
 func TestPendingAITagQueueRevealScoped(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	mustPropose := func(id, media string) {
@@ -1024,6 +1051,7 @@ func TestPendingAITagQueueRevealScoped(t *testing.T) {
 // TestLibraryIndexStatusesCounts confirms per-Library indexed/total counts and
 // the derived state label, and that the opt-out flag overrides to "off".
 func TestLibraryIndexStatusesCounts(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const kind = EmbeddingKind("text-v1")

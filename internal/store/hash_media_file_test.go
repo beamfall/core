@@ -22,6 +22,7 @@ func (f *cancelOnReadFile) Read(buffer []byte) (int, error) {
 }
 
 func TestHashMediaFileContentReaderStopsOnCancellation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	const size = 2 * 1024 * 1024

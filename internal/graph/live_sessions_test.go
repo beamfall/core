@@ -32,6 +32,7 @@ func recordActive(t *testing.T, st *store.Store, session store.SessionID, profil
 //
 // feature:live-sessions
 func TestLiveSessionsDashboard(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -164,6 +165,7 @@ func TestLiveSessionsDashboard(t *testing.T) {
 //
 // feature:live-sessions
 func TestLiveSessionsRevealFiltersMedia(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	// Admin Session authorizes the Console read; it does NOT imply Reveal, so the
@@ -224,6 +226,7 @@ func liveSessionIDs(t *testing.T, handler *Handler) []string {
 //
 // feature:live-sessions
 func TestLiveSessionsDropIdlePlaybacksAndEndPlayback(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	st := storetest.OpenAt(t, dataDir)
 	handler := newTestHandlerWithStore(st)

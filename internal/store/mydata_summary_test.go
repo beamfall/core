@@ -40,6 +40,7 @@ func writePlayAt(t *testing.T, st *Store, profile ProfileID, media MediaID, at t
 
 // TestMyDataSummaryAndEventLog is the ADR-0036 §2.2 layers 1 & 2 store test.
 func TestMyDataSummaryAndEventLog(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	st := openSeeded(t)
 	ctx := context.Background()

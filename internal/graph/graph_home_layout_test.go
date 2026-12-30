@@ -33,6 +33,7 @@ func postViewerHomeLayout(t *testing.T, handler http.Handler, query string, vari
 const homeLayoutSelection = `{ customized sections { id kind hidden title } }`
 
 func TestHomeLayoutGraphRoundTrip(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandlerWithStore(storetest.Open(t))
 
 	read := postViewerHomeLayout(t, handler, `query { homeLayout `+homeLayoutSelection+` }`, nil)
@@ -63,6 +64,7 @@ func TestHomeLayoutGraphRoundTrip(t *testing.T) {
 }
 
 func TestSetHomeLayoutRefusesBadInput(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandlerWithStore(storetest.Open(t))
 	tooMany := make([]string, 501)
 	for i := range tooMany {

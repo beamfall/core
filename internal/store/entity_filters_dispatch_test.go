@@ -31,6 +31,7 @@ func gadgetDispatchFilters() []EntityField {
 }
 
 func TestEntityItemsDispatchFiltersBeforeLimit(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerGadgetTwoTextFilters(t, st)
 	seedFilterDispatchGadget(t, st, "library-local", "gadget-alpha", "Alpha", "red", "wood")
@@ -49,6 +50,7 @@ func TestEntityItemsDispatchFiltersBeforeLimit(t *testing.T) {
 }
 
 func TestEntityItemsDispatchMatchesCursorFiltered(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	registerGadgetTwoTextFilters(t, st)
@@ -85,6 +87,7 @@ func TestEntityItemsDispatchMatchesCursorFiltered(t *testing.T) {
 }
 
 func TestEntityItemsDispatchRejectsInvalidFilter(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerGadgetTwoTextFilters(t, st)
 
@@ -101,6 +104,7 @@ func TestEntityItemsDispatchRejectsInvalidFilter(t *testing.T) {
 }
 
 func TestEntityItemsDispatchDoesNotExposeFilterSchemaWithoutVisibleLibraries(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerGadgetTwoTextFilters(t, st)
 
@@ -120,6 +124,7 @@ func TestEntityItemsDispatchDoesNotExposeFilterSchemaWithoutVisibleLibraries(t *
 }
 
 func TestEntityItemsDispatchWithoutFiltersKeepsExistingBehavior(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerGadgetTwoTextFilters(t, st)
 	seedFilterDispatchGadget(t, st, "library-local", "gadget-alpha", "Alpha", "red", "wood")
@@ -137,6 +142,7 @@ func TestEntityItemsDispatchWithoutFiltersKeepsExistingBehavior(t *testing.T) {
 }
 
 func TestEntityItemsDispatchFiltersAcrossVisibleLibraries(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerGadgetTwoTextFilters(t, st)
 	insertPluginLibrary(t, st, "library-second", "demo")

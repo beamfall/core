@@ -13,6 +13,7 @@ func trackTypes(context.Context, LibraryID) (map[string]EntityFieldType, error) 
 }
 
 func TestTrackFieldAndOperatorOrdinalStayInSync(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	m := importBatchMedia(t, st, 2)

@@ -9,6 +9,7 @@ import (
 )
 
 func TestRetentionRuleSweepGraceKeepAndActivity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	library := createRetentionLibrary(t, st, "Retention Keep")
@@ -67,6 +68,7 @@ func TestRetentionRuleSweepGraceKeepAndActivity(t *testing.T) {
 }
 
 func TestRetentionRuleCandidateResetsWhenLeavingSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	library := createRetentionLibrary(t, st, "Retention Reset")
@@ -105,6 +107,7 @@ func TestRetentionRuleCandidateResetsWhenLeavingSource(t *testing.T) {
 }
 
 func TestRetentionRuleTrashDisabledRequiresConfirmation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, TrashDisabled: true})
 	if err != nil {
@@ -133,6 +136,7 @@ func TestRetentionRuleTrashDisabledRequiresConfirmation(t *testing.T) {
 }
 
 func TestRetentionRulePagesFullSourceMembership(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	library := createRetentionLibrary(t, st, "Retention Page")
@@ -175,6 +179,7 @@ func TestRetentionRulePagesFullSourceMembership(t *testing.T) {
 // "unknown-rule hold err = <nil>, want ErrSmartCollectionNotFound";
 // the guards were then restored and the test passed.
 func TestRetentionCandidateHoldObjectAuthorization(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	library := createRetentionLibrary(t, st, "Retention Hold Auth")
@@ -291,6 +296,7 @@ func TestRetentionCandidateHoldObjectAuthorization(t *testing.T) {
 // "kept ApplyRetentionRules trashed=1 skipped=false err=<nil>"; the exemption
 // was then restored and the test passed.
 func TestRetentionKeepPerProfileIndependenceAndMyDataDelete(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	library := createRetentionLibrary(t, st, "Retention Keep Profiles")
@@ -366,6 +372,7 @@ func TestRetentionKeepPerProfileIndependenceAndMyDataDelete(t *testing.T) {
 // kept media, this test failed with "TrashMedia over keep: media is kept"; the
 // override was then restored and the test passed.
 func TestRetentionKeepDoesNotBlockManagerTrash(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	library := createRetentionLibrary(t, st, "Retention Keep Override")
@@ -386,6 +393,7 @@ func TestRetentionKeepDoesNotBlockManagerTrash(t *testing.T) {
 // A rule whose Library has been purged can no longer run. It must not stop the
 // household's other rules.
 func TestRetentionRuleFailureDoesNotStopLaterRules(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC)
@@ -451,6 +459,7 @@ func strPtr(value string) *string {
 // A rule created disabled must stay disabled: it may not trash anything until an
 // admin enables it.
 func TestRetentionRuleCreatedDisabledDoesNotRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC)

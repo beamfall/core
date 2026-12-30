@@ -23,6 +23,7 @@ import (
 // credited Entity's artwork, and credits come in relation sort order (the
 // provider's credit order) rather than by title.
 func TestMediaCreditsCarryAttributesArtworkAndBillingOrder(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:          "reels",

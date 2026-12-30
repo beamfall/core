@@ -12,6 +12,7 @@ import (
 // status names a missing provider credential by the plugin's display name
 // and the credential's label, never by the internal scoped ref.
 func TestScanIdentifierLabelsMissingCredentialByPluginName(t *testing.T) {
+	t.Parallel()
 	const pluginID = "label-fixture"
 	bundle := testBundle(pluginID)
 	bundle.DisplayName = plugin.L("Synthetic Catalog")

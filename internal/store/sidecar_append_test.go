@@ -10,6 +10,7 @@ import (
 )
 
 func TestAddMediaFileSidecarCaptionUpsertsByPath(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const fp = "fp-subtitle-append"
@@ -38,6 +39,7 @@ func TestAddMediaFileSidecarCaptionUpsertsByPath(t *testing.T) {
 }
 
 func TestAddMediaFileSidecarCaptionRejectsPathsOutsideTheFolder(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	for _, rel := range []string{"", "../x.srt", "sub/x.srt", `a\b.srt`} {

@@ -149,6 +149,7 @@ func TestPartySessionGraphOperations(t *testing.T) {
 }
 
 func TestPartyBasePathOf(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]string{
 		"":                                "",
 		"https://media.example.test":      "",

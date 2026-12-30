@@ -11,6 +11,7 @@ import (
 // TestCappedWriterBoundsProfileMemory: the writer keeps at most its limit and
 // fails the write that crosses it, so a profile stops formatting at the cap.
 func TestCappedWriterBoundsProfileMemory(t *testing.T) {
+	t.Parallel()
 	w := &cappedWriter{limit: 10}
 	if n, err := w.Write([]byte("12345")); n != 5 || err != nil {
 		t.Fatalf("first write = %d, %v", n, err)
@@ -26,6 +27,7 @@ func TestCappedWriterBoundsProfileMemory(t *testing.T) {
 // TestGoroutineProfileStaysWithinCap: a goroutine dump larger than the cap is
 // truncated to it and flagged.
 func TestGoroutineProfileStaysWithinCap(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	defer close(release)
 	for range 3000 {

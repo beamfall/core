@@ -13,6 +13,7 @@ import (
 // shape (CORE-1945) in step with the body the handler decodes and the response
 // it writes: every JSON member appears once, in declaration order.
 func TestCompatHandshakeContractMatchesItsTypes(t *testing.T) {
+	t.Parallel()
 	var route *ManagementRouteContract
 	for _, candidate := range ManagementRouteContracts() {
 		if candidate.Method == http.MethodPost && candidate.Pattern == compatHandshakePath {

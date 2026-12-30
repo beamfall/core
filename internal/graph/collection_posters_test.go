@@ -18,6 +18,7 @@ import (
 // sourceItems(kind: "collection") field per Collection, each with its own value
 // variable and limit, answered under its alias.
 func TestCollectionFeedAnswersAliasedBatch(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	ctx := context.Background()
 	now := time.Now().UTC()

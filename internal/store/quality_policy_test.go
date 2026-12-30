@@ -21,6 +21,7 @@ import (
 // current is at-or-above cutoff the loop stops, even for a technically-better
 // candidate (no churn past "good enough").
 func TestQualityPolicyRankingAndCutoff(t *testing.T) {
+	t.Parallel()
 	// Best-first ranking, cutoff at 1080p: SD/720p are below cutoff, 1080p/UHD
 	// are good enough.
 	policy := QualityPolicy{
@@ -60,6 +61,7 @@ func TestQualityPolicyRankingAndCutoff(t *testing.T) {
 }
 
 func TestQualityTierForHeight(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		height int
 		want   string
@@ -83,6 +85,7 @@ func TestQualityTierForHeight(t *testing.T) {
 // back; an un-set Library falls back to the default. Validation rejects unknown
 // tiers and a cutoff outside the order.
 func TestQualityPolicyPersistenceRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -164,6 +167,7 @@ func importHeightMedia(t *testing.T, st *Store, libraryID LibraryID, path, title
 // Version and the prior encode is KEPT as a non-default Version — both files
 // survive (non-destructive, invariant #6), the Media row is untouched.
 func TestMergeKeepAsVersionPromotesPreferredEncodeNonDestructively(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -238,6 +242,7 @@ func TestMergeKeepAsVersionPromotesPreferredEncodeNonDestructively(t *testing.T)
 // SAME Media as a sibling Version (not a separate Media), but the current active
 // encode stays active.
 func TestMergeKeepAsVersionFoldsWorseCandidateWithoutPromoting(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()

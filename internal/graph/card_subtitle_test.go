@@ -17,6 +17,7 @@ import (
 // plugin's MediaSubtitle rendered per declared locale, dropping a segment
 // whose value is missing; core never reads the template's words.
 func TestMediaCardsCarryThePluginSubtitleAndOrdinals(t *testing.T) {
+	t.Parallel()
 	bundle := plugin.Bundle{
 		ID:          "volumekit",
 		Version:     "0.1.0",
@@ -127,6 +128,7 @@ func TestMediaCardsCarryThePluginSubtitleAndOrdinals(t *testing.T) {
 // item's class and the probed frame size; an item without the title field has
 // no headline.
 func TestMediaReadCarriesOrdinalsHeadlineAndClassLabel(t *testing.T) {
+	t.Parallel()
 	bundle := plugin.Bundle{
 		ID:               "volumekit",
 		Version:          "0.1.0",

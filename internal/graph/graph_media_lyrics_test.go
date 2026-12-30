@@ -52,6 +52,7 @@ func importLyricsMedia(t *testing.T, st *store.Store, path string, class store.M
 // CORE-1638: mediaLyrics prefers a synced .lrc sidecar, falls back to the
 // plugin's lyrics field, and answers no lines for non-audio items.
 func TestMediaLyricsResolvesLocalSources(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	handler := newTestHandlerWithStore(st)
@@ -95,6 +96,7 @@ func TestMediaLyricsResolvesLocalSources(t *testing.T) {
 }
 
 func TestMediaLyricsUnknownMedia(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	resp := queryMediaLyrics(t, newTestHandlerWithStore(st), "media-missing")
 	if len(resp.Errors) != 1 || resp.Errors[0].Message != "unknown media" || len(resp.Data.MediaLyrics.Lines) != 0 {
@@ -105,6 +107,7 @@ func TestMediaLyricsUnknownMedia(t *testing.T) {
 // CORE-2965: a stored transcript document answers mediaLyrics for any class
 // with source "document", and markers shows only the best chapter source.
 func TestMediaLyricsServesStoredTranscriptAndPreferredChapters(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	handler := newTestHandlerWithStore(st)
@@ -153,6 +156,7 @@ func (p graphStubLyricsProvider) ResolveLyrics(_ context.Context, primaryPath, _
 }
 
 func TestMediaLyricsUsesRegisteredLyricsProviders(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	handler.SetLyricsProviders(graphStubLyricsProvider{text: "Timed line", ms: 2400})

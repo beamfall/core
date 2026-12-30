@@ -9,6 +9,7 @@ import (
 // The drill's Layer-1 suite passes on an untouched restore and names the
 // table whose rows no longer match the snapshot (ADR-0192 §5 L1).
 func TestVerifyRestoredAgainstBackupDetectsRowDrift(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st := seedBackupStore(t, dest)

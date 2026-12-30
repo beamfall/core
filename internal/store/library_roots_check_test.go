@@ -9,6 +9,7 @@ import (
 )
 
 func TestCheckLibraryRoots(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := CheckLibraryRoots([]string{dir, "  " + dir + "  "}); err != nil {
 		t.Fatalf("readable folder refused: %v", err)

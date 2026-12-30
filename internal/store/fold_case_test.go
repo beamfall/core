@@ -9,6 +9,7 @@ import (
 // foldCase gives every case variant of a character one spelling, and never
 // joins characters that strings.EqualFold keeps apart.
 func TestFoldCaseAgreesWithEqualFold(t *testing.T) {
+	t.Parallel()
 	for r := rune(1); r <= unicode.MaxRune; r++ {
 		if r >= 0xD800 && r <= 0xDFFF {
 			continue

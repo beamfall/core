@@ -11,6 +11,7 @@ import (
 )
 
 func TestFolderTreeListsConfiguredRootsAndChildren(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -50,6 +51,7 @@ func TestFolderTreeListsConfiguredRootsAndChildren(t *testing.T) {
 }
 
 func TestFolderTreeRejectsRootOutsideLibraryRoots(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()
@@ -64,6 +66,7 @@ func TestFolderTreeRejectsRootOutsideLibraryRoots(t *testing.T) {
 }
 
 func TestFolderTreeDoesNotFollowChildSymlinks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root := t.TempDir()

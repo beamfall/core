@@ -35,6 +35,7 @@ func pickerOrder(t *testing.T, handler *Handler) []string {
 // TestReorderProfilesSetsPickerOrder covers CORE-2477: an Admin Session sets
 // the order, the mutation returns it and the profiles query follows it.
 func TestReorderProfilesSetsPickerOrder(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -71,6 +72,7 @@ func TestReorderProfilesSetsPickerOrder(t *testing.T) {
 // half: an Admin sets another Profile's avatar token, and a stored picture
 // surfaces as a versioned pictureURL.
 func TestSetProfileAvatarAndPictureURL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -113,6 +115,7 @@ func TestSetProfileAvatarAndPictureURL(t *testing.T) {
 
 // Both mutations need an Admin Session; nothing changes when refused.
 func TestProfileCustomizationRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	before, err := st.Profiles(context.Background())

@@ -11,6 +11,7 @@ import (
 // with: an absent Entity reports absent, an existing one reports exactly its
 // entity targets of the asked relation.
 func TestEntityRelationTargets(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []EntityID{"entity-box", "entity-maker-a", "entity-maker-b"} {
@@ -58,6 +59,7 @@ func TestEntityRelationTargets(t *testing.T) {
 // one scope and another plugin's Entities are untouched; and a second run
 // changes nothing, even for an Entity that became ambiguous afterwards.
 func TestSplitAmbiguousEntityScopesRequeuesMembersOnce(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	lib, err := st.CreateLibrary(ctx, "Shelf", false, "shelf", "profile-default")

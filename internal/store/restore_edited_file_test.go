@@ -12,6 +12,7 @@ import (
 // trash brings back the row the deletion hid, not the superseded one, and not
 // a file that was already gone when its folder was deleted.
 func TestRestoreManagedPathAfterAnEdit(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"file", "folder"} {
 		t.Run(kind, func(t *testing.T) {
 			st := openSeeded(t)

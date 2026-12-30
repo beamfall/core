@@ -114,6 +114,7 @@ func (fx managedScanRaceFixture) liveRows(t *testing.T) map[string]MediaFile {
 }
 
 func TestManagedImportScanInWindowCannotBypassDuplicateRefusal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fx := newManagedScanRaceFixture(t)
 	first := filepath.Join(fx.root, "first.mkv")
@@ -155,6 +156,7 @@ func TestManagedImportScanInWindowCannotBypassDuplicateRefusal(t *testing.T) {
 }
 
 func TestManagedImportScanInWindowSkipsAndManagedAdmissionCatalogs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fx := newManagedScanRaceFixture(t)
 	target := filepath.Join(fx.root, "fresh.mkv")
@@ -197,6 +199,7 @@ func TestManagedImportScanInWindowSkipsAndManagedAdmissionCatalogs(t *testing.T)
 }
 
 func TestManagedImportFailureCleanupKeepsFileAnotherAdmissionCataloged(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	fx := newManagedScanRaceFixture(t)
@@ -237,6 +240,7 @@ func TestManagedImportFailureCleanupKeepsFileAnotherAdmissionCataloged(t *testin
 }
 
 func TestManagedImportFailureCleanupRemovesUncatalogedFile(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	fx := newManagedScanRaceFixture(t)

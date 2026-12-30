@@ -71,6 +71,7 @@ func (c *fakeGrantClock) advance(d time.Duration) {
 }
 
 func TestBackupUploadCreateAndGetMintASessionGrant(t *testing.T) {
+	t.Parallel()
 	srv, fake, key := backupUploadServer(t)
 	body := []byte(`{"sha256":"` + strings.Repeat("a", 64) + `","size":20,"contentType":"video/mp4"}`)
 	for name, rec := range map[string]*httptest.ResponseRecorder{
@@ -101,6 +102,7 @@ func TestBackupUploadCreateAndGetMintASessionGrant(t *testing.T) {
 }
 
 func TestBackupUploadGrantIsBoundToItsSession(t *testing.T) {
+	t.Parallel()
 	srv, fake, key := backupUploadServer(t)
 	grant := backupUploadGrant(t, srv, fake, key)
 
@@ -133,6 +135,7 @@ func TestBackupUploadGrantIsBoundToItsSession(t *testing.T) {
 }
 
 func TestBackupUploadChunkAndFinalizeRefuseTheScopedKey(t *testing.T) {
+	t.Parallel()
 	srv, fake, key := backupUploadServer(t)
 	if rec := backupUploadRequest(t, srv, http.MethodPut, backupUploadPath, key, []byte("hello"), backupUploadChunkHeaders); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("PUT with scoped key = %d, want 401: %s", rec.Code, rec.Body.String())
@@ -146,6 +149,7 @@ func TestBackupUploadChunkAndFinalizeRefuseTheScopedKey(t *testing.T) {
 }
 
 func TestBackupUploadGrantExpires(t *testing.T) {
+	t.Parallel()
 	srv, fake, key := backupUploadServer(t)
 	clock := &fakeGrantClock{now: time.Now().UTC()}
 	srv.uploadGrants.now = clock.Now
@@ -177,6 +181,7 @@ func TestBackupUploadGrantExpires(t *testing.T) {
 }
 
 func TestBackupUploadGrantDiesWithItsKey(t *testing.T) {
+	t.Parallel()
 	srv, fake, key := backupUploadServer(t)
 	grant := backupUploadGrant(t, srv, fake, key)
 	keys, err := fake.ScopedAPIKeys(context.Background())
@@ -203,6 +208,7 @@ func TestBackupUploadGrantDiesWithItsKey(t *testing.T) {
 // Profile. Revoking one device's key kills that device's grant while another
 // device of the same Profile, minting for the same session, keeps working.
 func TestBackupUploadGrantIsBoundToItsMintingDevice(t *testing.T) {
+	t.Parallel()
 	srv, fake, deviceA := backupUploadServer(t)
 	deviceB := mintKey(t, fake.Store, "backup-second-device", "profile-default", store.ScopeBackup)
 	grantA := backupUploadGrant(t, srv, fake, deviceA)
@@ -249,6 +255,7 @@ func TestBackupUploadGrantIsBoundToItsMintingDevice(t *testing.T) {
 // every other backup and catalog route: the grant opens none of them, and
 // after finalize it no longer opens its own session either.
 func TestBackupUploadRedirectReplayCarriesNoReusableCredential(t *testing.T) {
+	t.Parallel()
 	srv, fake, key := backupUploadServer(t)
 	grant := backupUploadGrant(t, srv, fake, key)
 	sent := withUploadGrant(grant, backupUploadChunkHeaders)
@@ -296,6 +303,7 @@ func TestBackupUploadRedirectReplayCarriesNoReusableCredential(t *testing.T) {
 // in the non-canonical spellings the mux would otherwise 301 to their clean
 // form, with each credential a client holds: no response is a 3xx.
 func TestBackupUploadRoutesNeverRedirect(t *testing.T) {
+	t.Parallel()
 	srv, fake, key := backupUploadServer(t)
 	grant := backupUploadGrant(t, srv, fake, key)
 	variants := func(p string) []string {
@@ -379,6 +387,7 @@ func TestBackupUploadGrantIsNeverLogged(t *testing.T) {
 }
 
 func TestBackupUploadGrantRegistryIsBounded(t *testing.T) {
+	t.Parallel()
 	grants := newBackupUploadGrants(time.Now)
 	binding := backupUploadGrantBinding{libraryID: "library-local", profileID: "profile-default", uploadID: testBackupUploadID, apiKeyID: "key"}
 	var tokens []string

@@ -10,6 +10,7 @@ import (
 // CORE-1601: every new admin password has at least MinAdminPasswordLength code
 // points, with one client-safe message; verify never applies the rule.
 func TestSetAdminPasswordEnforcesMinimumLength(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 
@@ -33,6 +34,7 @@ func TestSetAdminPasswordEnforcesMinimumLength(t *testing.T) {
 }
 
 func TestCreateFirstAdminPasswordRefusesShortPassword(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	now := time.Now().UTC()
 	ok, err := store.CreateFirstAdminPassword(context.Background(), "session-manager", "profile-default", "short", now, now.Add(time.Hour))
@@ -42,6 +44,7 @@ func TestCreateFirstAdminPasswordRefusesShortPassword(t *testing.T) {
 }
 
 func TestVerifyAdminPasswordAcceptsExistingShortPassword(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	salt := []byte("0123456789abcdef")

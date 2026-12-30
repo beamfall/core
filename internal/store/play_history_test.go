@@ -74,6 +74,7 @@ func progressEvent(t *testing.T, st *Store, profile ProfileID, media MediaID, at
 
 // feature:play-history
 func TestPlayHistoryDerivesPlaysAndFilters(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllLibraries: true}
@@ -167,6 +168,7 @@ func TestPlayHistoryDerivesPlaysAndFilters(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryDatesDelayedReportsByWhenTheyWerePlayed(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllLibraries: true}
@@ -215,6 +217,7 @@ func TestPlayHistoryDatesDelayedReportsByWhenTheyWerePlayed(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryOpenEndedReadMatchesTheWholeLog(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllLibraries: true}
@@ -259,6 +262,7 @@ func TestPlayHistoryOpenEndedReadMatchesTheWholeLog(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryWindowKeepsPlaysWhole(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllLibraries: true}
@@ -313,6 +317,7 @@ func TestPlayHistoryWindowKeepsPlaysWhole(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryLibraryFilterIsNotCrowdedOut(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllLibraries: true, Revealed: true}
@@ -368,6 +373,7 @@ func TestPlayHistoryLibraryFilterIsNotCrowdedOut(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryCountsOnlyRealPlaysAndFinishesNearTheEnd(t *testing.T) {
+	t.Parallel()
 	// CORE-2316: opening an item for a moment is not a play, and a watched
 	// flag reported far from the end is not a finish.
 	st := openSeeded(t)
@@ -421,6 +427,7 @@ func TestPlayHistoryCountsOnlyRealPlaysAndFinishesNearTheEnd(t *testing.T) {
 }
 
 func TestPlayHistoryDoesNotCountPauses(t *testing.T) {
+	t.Parallel()
 	// CORE-1307: a pause adds nothing to watched time, whether the client
 	// stays silent while paused or keeps reporting the same position.
 	st := openSeeded(t)

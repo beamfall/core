@@ -19,6 +19,7 @@ import (
 )
 
 func TestSecretFilesReadsMode0600Secret(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "tmdb-api-key"), []byte("s3cret\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -34,6 +35,7 @@ func TestSecretFilesReadsMode0600Secret(t *testing.T) {
 }
 
 func TestSecretFilesRefusesBroadPermissions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "tmdb-api-key"), []byte("s3cret"), 0o644); err != nil { // #nosec G306 -- test deliberately writes a group/other-readable secret to assert the refusal
 		t.Fatal(err)
@@ -52,6 +54,7 @@ func TestSecretFilesRefusesBroadPermissions(t *testing.T) {
 }
 
 func TestSecretFilesMissingSecretIsCleanError(t *testing.T) {
+	t.Parallel()
 	source := secretFiles{dir: t.TempDir()}
 	if _, err := source.Secret("tmdb-api-key"); err == nil || !strings.Contains(err.Error(), "unavailable") || !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("err = %v, want unavailable", err)
@@ -59,6 +62,7 @@ func TestSecretFilesMissingSecretIsCleanError(t *testing.T) {
 }
 
 func TestSecretStoreAbsenceContract(t *testing.T) {
+	t.Parallel()
 	t.Run("secret-files", func(t *testing.T) {
 		secretstoretest.AssertAbsence(t, secretFiles{dir: t.TempDir()})
 	})
@@ -68,6 +72,7 @@ func TestSecretStoreAbsenceContract(t *testing.T) {
 }
 
 func TestSecretFilesRejectsEscapingRefs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	source := secretFiles{dir: dir}
 	for _, ref := range []string{"", "../outside", "a/b", ".", "..", ".hidden"} {
@@ -78,6 +83,7 @@ func TestSecretFilesRejectsEscapingRefs(t *testing.T) {
 }
 
 func TestSecretFilesRefusesEmptySecret(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "blank"), []byte("  \n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -92,6 +98,7 @@ func TestSecretFilesRefusesEmptySecret(t *testing.T) {
 // Console's setQBittorrentIngest password write lands in a 0600 file and reads
 // back, and clearing it removes the file.
 func TestSecretFilesSetSecretRoundTripsAt0600(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	source := secretFiles{dir: dir}
 
@@ -126,6 +133,7 @@ func TestSecretFilesSetSecretRoundTripsAt0600(t *testing.T) {
 }
 
 func TestSecretFilesMoveSecretPublishesVerifiesThenDeletes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	store := secretFiles{dir: dir}
 	if err := store.SetSecret("libenc-bundle-legacy", "old"); err != nil {
@@ -166,6 +174,7 @@ func TestSecretFilesMoveSecretPublishesVerifiesThenDeletes(t *testing.T) {
 }
 
 func TestSecretFilesMoveSecretRejectsSymlinkSource(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
 	if err := os.WriteFile(target, []byte("secret"), 0o600); err != nil {
@@ -188,6 +197,7 @@ func TestSecretFilesMoveSecretRejectsSymlinkSource(t *testing.T) {
 // TestSecretFilesDurableWriteLeavesNoTempLeak checks the durable write (temp +
 // rename) round-trips an overwrite and leaves no staging temp behind.
 func TestSecretFilesDurableWriteLeavesNoTempLeak(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	source := secretFiles{dir: dir}
 
@@ -214,6 +224,7 @@ func TestSecretFilesDurableWriteLeavesNoTempLeak(t *testing.T) {
 // idempotent for an absent secret and never creates or fsyncs a missing secrets
 // directory (Gate A MED — ENCPRIV-6).
 func TestSecretFilesClearMissingDoesNotCreateDir(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	source := secretFiles{dir: filepath.Join(dir, "never")}
 
@@ -226,6 +237,7 @@ func TestSecretFilesClearMissingDoesNotCreateDir(t *testing.T) {
 }
 
 func TestSecretFilesReportsSameVolumeKeyLocus(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	source := secretFiles{dir: filepath.Join(dataDir, "secrets"), dataDir: dataDir}
 	if err := source.SetSecret("libenc-kek-library-local", "secret"); err != nil {
@@ -241,6 +253,7 @@ func TestSecretFilesReportsSameVolumeKeyLocus(t *testing.T) {
 }
 
 func TestBootstrapSetupTokenInstallsToken(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(context.Background(), t.TempDir(), store.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -266,6 +279,7 @@ func TestBootstrapSetupTokenInstallsToken(t *testing.T) {
 // must still issue a setup token, complete setup through the normal route
 // without duplicating the owner, and never issue a token again afterwards.
 func TestAuditBootstrapRestartsAfterPartialOwnerWrite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	st, err := store.Open(ctx, dataDir, store.Options{})
@@ -344,6 +358,7 @@ func TestAuditBootstrapRestartsAfterPartialOwnerWrite(t *testing.T) {
 }
 
 func TestFirstRunSetupURL(t *testing.T) {
+	t.Parallel()
 	got := firstRunSetupURL("http", "[::]:0", "a token")
 	want := "http://127.0.0.1:0/web/setup?token=a+token"
 	if got != want {
@@ -377,6 +392,7 @@ func TestWriteFirstRunSetupBlock(t *testing.T) {
 // the slog record must match what Serve emits — the redacted URL — and must not
 // contain the secret anywhere in its serialized form.
 func TestFirstRunSetupLogRedactsToken(t *testing.T) {
+	t.Parallel()
 	const token = "deadbeefcafef00d1234567890abcdef"
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
@@ -399,6 +415,7 @@ func TestFirstRunSetupLogRedactsToken(t *testing.T) {
 // that changed since the caller read it, an unreadable destination, and a
 // move that already completed (source gone, destination matching).
 func TestSecretFilesMoveSecretRefusesUnsafeOrDriftedState(t *testing.T) {
+	t.Parallel()
 	const src, dst = "libenc-bundle-legacy", "libenc-v2-owner-bundle"
 
 	t.Run("invalid refs", func(t *testing.T) {

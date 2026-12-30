@@ -18,6 +18,7 @@ import (
 // address is the connection's own local address, and only when the browser
 // sits on that interface's subnet.
 func TestLANURLsForOffersOnlyTheReachableListener(t *testing.T) {
+	t.Parallel()
 	_, home, _ := net.ParseCIDR("192.168.1.0/24")
 	_, bridge, _ := net.ParseCIDR("172.17.0.0/16")
 	_, loop, _ := net.ParseCIDR("127.0.0.0/8")
@@ -71,6 +72,7 @@ func withLocalAddr(req *http.Request, local string) *http.Request {
 // still happens for a rebindable Host and now explains itself to LAN browsers
 // with a stable code and the server's own address, never to public sources.
 func TestRebindableAdminSignInRefusalCarriesLANCode(t *testing.T) {
+	t.Parallel()
 	srv, _ := newAdminSignInServer(t, "correct horse battery")
 	body := `{"password":"correct horse battery","deviceName":"Laptop"}`
 
@@ -154,6 +156,7 @@ func TestRebindableAdminSignInRefusalCarriesLANCode(t *testing.T) {
 // because it addressed a hostname, absent for public sources and once a LAN
 // claim is possible.
 func TestSetupProbeOffersLANURLsOnlyToLANBrowsers(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.pairing.SetBootstrapToken("first-run-token")
 	probe := func(remoteAddr, host string) map[string]json.RawMessage {
@@ -182,6 +185,7 @@ func TestSetupProbeOffersLANURLsOnlyToLANBrowsers(t *testing.T) {
 }
 
 func TestSetupMissingTokenRefusalOmitsLANHint(t *testing.T) {
+	t.Parallel()
 	post := func(srv *Server, remoteAddr, host, body string, overTLS bool) *httptest.ResponseRecorder {
 		t.Helper()
 		req := newJSONRequest(http.MethodPost, "/api/setup", strings.NewReader(body))

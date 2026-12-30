@@ -21,6 +21,7 @@ import (
 // Library whose plugin has no scraper reports no-scraper instead, omits the
 // dimensions that cannot apply and refuses rescans as not applicable.
 func TestLibraryHealthFollowsPluginScraper(t *testing.T) {
+	// Not parallel: admin password checks share two process-wide slots.
 	st := storetest.Open(t)
 	ctx := context.Background()
 	registry, err := newTestPluginRegistry([]plugin.Bundle{
@@ -162,6 +163,7 @@ func (s stubGraphCustomMetadata) FetchMetadata(context.Context, store.LibraryID,
 }
 
 func TestFixMatchSourcesIncludesWASMCustomMetadataProvider(t *testing.T) {
+	// Not parallel: admin password checks share two process-wide slots.
 	st := storetest.Open(t)
 	ctx := context.Background()
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
@@ -230,6 +232,7 @@ func (s stubSearchCustomMetadata) SearchMetadata(context.Context, store.LibraryI
 }
 
 func TestFixMatchCandidatesPassesLibraryAndProfileToScorer(t *testing.T) {
+	// Not parallel: admin password checks share two process-wide slots.
 	st := storetest.Open(t)
 	ctx := context.Background()
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{

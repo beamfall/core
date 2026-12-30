@@ -70,6 +70,7 @@ func leadReport(t *testing.T, h *Handler, partyID string, positionMS, atMS, rate
 
 // feature:watch-party
 func TestLeadPartyStallReachesEveryFollowerProfile(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -108,6 +109,7 @@ func TestLeadPartyStallReachesEveryFollowerProfile(t *testing.T) {
 
 // feature:watch-party
 func TestLeadPartyOnlyTheLeadMovesIt(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -131,6 +133,7 @@ func TestLeadPartyOnlyTheLeadMovesIt(t *testing.T) {
 
 // feature:watch-party
 func TestLeadPartyEndsWhenTheLeadLeavesAndFollowersRejoin(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -166,6 +169,7 @@ func TestLeadPartyEndsWhenTheLeadLeavesAndFollowersRejoin(t *testing.T) {
 
 // feature:watch-party
 func TestLeadPartyRosterTellsAJoiningScreenItFollows(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)
@@ -184,6 +188,7 @@ func TestLeadPartyRosterTellsAJoiningScreenItFollows(t *testing.T) {
 
 // feature:watch-party
 func TestLeadPartyRefusesAmbientMovesAndEmptyReports(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, time.Unix(1_700_000_000, 0).UTC())
 	partyID := formLeadParty(t, h)
@@ -207,6 +212,7 @@ func TestLeadPartyRefusesAmbientMovesAndEmptyReports(t *testing.T) {
 
 // feature:watch-party
 func TestLeadPartyIsHeldForEveryProfileWhenTheLeadFallsSilent(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -259,6 +265,7 @@ func TestLeadPartyIsHeldForEveryProfileWhenTheLeadFallsSilent(t *testing.T) {
 //
 // feature:watch-party
 func TestAutoSkipByTheLeadResumesAHeldLeadParty(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)

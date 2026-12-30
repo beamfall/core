@@ -27,6 +27,7 @@ func importAutomationMedia(t *testing.T, st *Store, library LibraryID, path stri
 }
 
 func TestMediaIDsByFilePathMatchesPresentFiles(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	id := importAutomationMedia(t, st, "library-local", "/media/local/show/one.mkv")
@@ -53,6 +54,7 @@ func TestMediaIDsByFilePathMatchesPresentFiles(t *testing.T) {
 }
 
 func TestMediaIDsByMetadataCandidateMatchesScraperAndCandidate(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	first := importAutomationMedia(t, st, "library-local", "/media/local/c/1.mkv")
@@ -85,6 +87,7 @@ func TestMediaIDsByMetadataCandidateMatchesScraperAndCandidate(t *testing.T) {
 }
 
 func TestVisibleMediaTrashStateAdmitsTrashedHidesOthers(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	all := LibraryFilter{AllLibraries: true, Revealed: true}

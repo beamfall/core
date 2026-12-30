@@ -7,6 +7,7 @@ import (
 )
 
 func TestPreviewMediaStaysOutOfListingsAndExpires(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}

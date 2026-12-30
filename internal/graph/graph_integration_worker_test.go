@@ -26,6 +26,7 @@ import (
 // action ids) — never downloaded plugin UI. The client gets data; the wire
 // carries no JS/HTML/views.
 func TestPluginWorkerSurfaceDescriptorsServerDeclared(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -52,6 +53,7 @@ func TestPluginWorkerSurfaceDescriptorsServerDeclared(t *testing.T) {
 }
 
 func TestAdvertisedLifecycleActionsDispatchAndExecute(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	installVerifiedGraphWorker(t, st, handler, "demo")
@@ -150,6 +152,7 @@ func (r *recordingIntegrationLifecycle) ApplyUpdate(_ context.Context, pluginID 
 // TestApprovePluginPermissionGatesHighRisk proves the Console approval mutation
 // persists a grant and that a conflicting Reveal-scope binding is refused.
 func TestApprovePluginPermission(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	installVerifiedGraphWorker(t, st, handler, "demo")
@@ -187,6 +190,7 @@ func TestApprovePluginPermission(t *testing.T) {
 }
 
 func TestApprovePluginPermissionRejectsKnownButUndeclaredPermission(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	// The mutable registry declares read-catalog, but the verified active
@@ -210,6 +214,7 @@ func TestApprovePluginPermissionRejectsKnownButUndeclaredPermission(t *testing.T
 }
 
 func TestIntegrationMutationAuditFailureLeavesStateIneffective(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	installVerifiedGraphWorker(t, st, handler, "demo")
@@ -246,6 +251,7 @@ func TestIntegrationMutationAuditFailureLeavesStateIneffective(t *testing.T) {
 // reads back, and that an invalid kind/pin vocabulary is refused (ADR-0058: an
 // operator-configured source pinned by hash or signing key, not a marketplace).
 func TestSetPluginUpdateSource(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -274,6 +280,7 @@ func TestSetPluginUpdateSource(t *testing.T) {
 // TestRunPluginLifecycleActionClosed proves an unknown lifecycle action is
 // refused — a Manager cannot invent server actions.
 func TestRunPluginLifecycleActionClosed(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -287,6 +294,7 @@ func TestRunPluginLifecycleActionClosed(t *testing.T) {
 }
 
 func TestRunPluginDescriptorActionRequiresApprovedPermission(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	installVerifiedGraphWorker(t, st, handler, "demo")
@@ -408,6 +416,7 @@ func (f *fakeActionRunner) RestartWorker(_ context.Context, pluginID string) err
 }
 
 func TestDeclaredDormantLifecycleActionsFailExplicitly(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -441,6 +450,7 @@ func (f *fakeWASMActionRunner) RunActionWithInputs(_ context.Context, pluginID, 
 }
 
 func TestWASMBundleDescriptorActionAndInputValidation(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	minCount := 1.0
 	maxCount := 10.0
@@ -564,6 +574,7 @@ func (r *recordingLocalOutboundLifecycle) RevokeLocalOutboundOrigin(_ context.Co
 }
 
 func TestSetPluginLocalOutboundOrigin(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	installVerifiedGraphWorker(t, st, handler, "demo")

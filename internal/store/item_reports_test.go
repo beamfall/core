@@ -8,6 +8,7 @@ import (
 )
 
 func TestItemReportValidation(t *testing.T) {
+	t.Parallel()
 	st := openConformanceSeed(t)
 	ctx := context.Background()
 	all := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -36,6 +37,7 @@ func TestItemReportValidation(t *testing.T) {
 }
 
 func TestItemReportLifecycle(t *testing.T) {
+	t.Parallel()
 	st := openConformanceSeed(t)
 	ctx := context.Background()
 	all := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -80,6 +82,7 @@ func TestItemReportLifecycle(t *testing.T) {
 // in a restricted Library is absent for an unrevealed caller from the list, the
 // single read and every admin write.
 func TestItemReportRevealContract(t *testing.T) {
+	t.Parallel()
 	st := openConformanceSeed(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -125,6 +128,7 @@ func TestItemReportRevealContract(t *testing.T) {
 }
 
 func TestItemReportRecipientGating(t *testing.T) {
+	t.Parallel()
 	st := openConformanceSeed(t)
 	ctx := context.Background()
 	all := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -170,6 +174,7 @@ func TestItemReportRefusesEncryptedLibraryItem(t *testing.T) {
 }
 
 func TestItemReportFollowsTrashedItem(t *testing.T) {
+	t.Parallel()
 	st := openConformanceSeed(t)
 	ctx := context.Background()
 	all := LibraryFilter{Revealed: true, AllLibraries: true}

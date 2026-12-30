@@ -12,6 +12,7 @@ import (
 // client can read the pitch shift and tempo ranges playback info accepts
 // before offering the controls.
 func TestServerInfoAdvertisesPlaybackAdjustmentRanges(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := []byte(`{"query":"query { serverInfo { playbackAdjustments { pitchShiftSemitonesMin pitchShiftSemitonesMax tempoMin tempoMax } } }"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))

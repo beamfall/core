@@ -13,6 +13,7 @@ import (
 // session was terminated (sign-out) is no longer signed in, though it is not
 // revoked; an expired session still counts because the device can renew it.
 func TestSignedInDeviceIDsDropsSignedOutDevices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC()
@@ -44,6 +45,7 @@ func TestSignedInDeviceIDsDropsSignedOutDevices(t *testing.T) {
 }
 
 func TestDeviceTranscodeSessionIDs(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	const device DeviceID = "device-transcode-ids"
@@ -85,6 +87,7 @@ func TestDeviceTranscodeSessionIDs(t *testing.T) {
 }
 
 func TestDeviceTranscodeSessionIDsUseCoveringIndexes(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	for _, lookup := range []struct {
 		table, query, index string

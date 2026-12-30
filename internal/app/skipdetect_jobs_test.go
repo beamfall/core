@@ -29,6 +29,7 @@ import (
 )
 
 func TestAudioAdArtifactToReceiptAndMarkerJourney(t *testing.T) {
+	t.Parallel()
 	if audioAdModelDirectory != "podcast-ad-audio" {
 		t.Fatalf("model directory = %q", audioAdModelDirectory)
 	}
@@ -101,6 +102,7 @@ func TestAudioAdArtifactToReceiptAndMarkerJourney(t *testing.T) {
 }
 
 func TestConfigureSkipDetectionJobsRejectsMissingInvalidAndIncompatibleModelsBeforeFanout(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		setup func(*testing.T, string)
@@ -144,6 +146,7 @@ func TestConfigureSkipDetectionJobsRejectsMissingInvalidAndIncompatibleModelsBef
 // A fresh install has no podcast ad model: that is the default, not a fault,
 // so it logs at INFO and never WARN (CORE-1100).
 func TestAbsentAudioAdModelLogsInfoNotWarn(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	st := storetest.Open(t)
@@ -171,6 +174,7 @@ func TestAbsentAudioAdModelLogsInfoNotWarn(t *testing.T) {
 // so an absent model directory classifies as model-absent (INFO), while a
 // directory that exists but holds no valid artifact stays model-rejected (WARN).
 func TestAudioAdModelLoadClassifiesAbsentVersusInvalid(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		setup      func(*testing.T, string)
@@ -238,6 +242,7 @@ func TestAudioAdModelLoadClassifiesAbsentVersusInvalid(t *testing.T) {
 }
 
 func TestConfiguredAudioAdArmAndChildAreTranscodePreempted(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	writeAudioAdModelFixture(t, dataDir, "1.0.0")
 	st := storetest.Open(t)

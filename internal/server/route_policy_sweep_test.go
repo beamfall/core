@@ -54,6 +54,7 @@ var tokenByteCrossOriginRoutes = map[string]bool{
 // handler runs, so no route's handler is dispatched; the cases the policy
 // admits are checked at the policy layer for the same reason.
 func TestEveryMountedRouteEnforcesItsAccessPolicy(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	const host, foreign = "beamfall.test", "https://evil.test"
 

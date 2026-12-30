@@ -31,7 +31,7 @@ func TestAppSourceHealthScanStartAndRecovery(t *testing.T) {
 		})
 	}
 
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(ctx, cfg, nil, nil)
 	if err != nil {

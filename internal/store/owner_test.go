@@ -11,6 +11,7 @@ import (
 // Profile holds the owner flag, designation is movable, and only an adult
 // Profile may own. feature:admin-session
 func TestSetProfileOwnerSingleInvariantAndMovable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	open := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -86,6 +87,7 @@ func TestSetProfileOwnerSingleInvariantAndMovable(t *testing.T) {
 // session already bound to the new owner keeps its window.
 // feature:admin-session
 func TestSetProfileOwnerTransferEndsOutgoingOwnerAdminSessions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	until := time.Now().Add(15 * time.Minute)
@@ -131,6 +133,7 @@ func TestSetProfileOwnerTransferEndsOutgoingOwnerAdminSessions(t *testing.T) {
 // admin gate checks ownership, an ownership transfer commits, and only then is
 // the window written. The write must re-check ownership and grant nothing.
 func TestGrantAdminWindowRechecksOwnership(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	until := time.Now().Add(15 * time.Minute)
@@ -185,6 +188,7 @@ func TestGrantAdminWindowRechecksOwnership(t *testing.T) {
 // lapse); a non-owner Profile disables normally, and the owner can be disabled
 // after ownership is transferred away. feature:admin-session
 func TestCannotDisableOwnerProfile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	open := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -227,6 +231,7 @@ func TestCannotDisableOwnerProfile(t *testing.T) {
 // TestCreateProfileRecordsCreatedAt pins ADR-0036 §2.7: a newly minted Profile
 // carries a non-zero creation timestamp that survives a re-read.
 func TestCreateProfileRecordsCreatedAt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	p, err := st.CreateProfile(ctx, "Timestamped", ProfileAdult, LibraryFilter{Revealed: true, AllLibraries: true})
@@ -248,6 +253,7 @@ func TestCreateProfileRecordsCreatedAt(t *testing.T) {
 // TestCreateFirstAdminPassword pins CORE-1132: the first password is written
 // only for a qualifying caller, only when none exists, and never replaces one.
 func TestCreateFirstAdminPassword(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now()

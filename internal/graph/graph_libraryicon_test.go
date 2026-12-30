@@ -62,6 +62,7 @@ func listedLibraryIcon(t *testing.T, handler http.Handler, id string) LibraryInf
 // fixed vocabulary and is audited against the Library, and the Libraries query
 // reports the effective icon, the stored choice and the media-class default.
 func TestSetLibraryIcon(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
@@ -236,6 +237,7 @@ func TestSetLibraryIcon(t *testing.T) {
 // active-bundle lookup the scan uses: a Plugin that is shipped but inactive
 // declares no Media classes and keeps the default rule (CORE-2366).
 func TestPluginImageRuleIgnoresInactivePlugin(t *testing.T) {
+	t.Parallel()
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:           "video-test",
 		Version:      "0.0.1",
