@@ -59,64 +59,14 @@ Manager Device's Session SHALL be bound to it.
 - **THEN** the store holds the same number of Profiles as before, that Profile is the only owner,
   and exactly one Device, with the Manager role, is enrolled for it
 
-### Requirement: A local-network request may complete setup without the token
-
-While first-run setup is pending, the server SHALL accept a setup request with no setup token when
-the request arrived on the local network (the server's LAN test: loopback, private or link-local
-source, not relayed, not forwarded except through a declared proxy) and passes the host rule below.
-Any other setup request SHALL
-present the valid token. A presented token SHALL be checked wherever the request came from, and after
-setup completes every setup request SHALL be refused.
-
-#### Scenario: Local-network setup without a token
-
-- **WHEN** setup is pending and a request from a private address submits setup with no token
-- **THEN** the owner and the first Manager Device are created and the setup token is consumed
-
-#### Scenario: Remote setup without a token
-
-- **WHEN** setup is pending and a request from a public address submits setup with no token
-- **THEN** setup is refused and nothing is created
-
-#### Scenario: Forwarded request through an undeclared proxy
-
-- **WHEN** setup is pending and a request that carries forwarding headers but did not come through
-  a declared proxy submits setup with no token
-- **THEN** setup is refused and nothing is created
-
-#### Scenario: Wrong token on the local network
-
-- **WHEN** setup is pending and a local-network request submits a wrong token
-- **THEN** setup is refused as an invalid token
-
-#### Scenario: Local-network request after setup
-
-- **WHEN** setup has completed and a local-network request submits setup with no token
-- **THEN** setup is refused and nothing is created
-
-### Requirement: A tokenless setup claim names a host that cannot be rebound
-
-A setup request without a token SHALL be accepted only when the host the client addressed is an IP
-literal, `localhost` or an mDNS `.local` name, so a public website cannot use DNS rebinding to claim
-the server through a local browser.
-
-#### Scenario: Local-network request addressed by a public host name
-
-- **WHEN** setup is pending and a request from a private address whose Host is a public DNS name
-  submits setup with no token
-- **THEN** setup is refused and nothing is created, so a DNS-rebinding page cannot claim the server
-
 ### Requirement: Setup status reports whether the token is needed
 
-The setup status read SHALL report, alongside whether setup is pending, whether the requesting
-client would need the setup token. The web setup wizard SHALL skip its token step when the token is
-not needed.
+The setup status read SHALL report the token as required whenever first-run setup is pending, and SHALL NOT disclose the token. The pending web wizard SHALL show the token step and may prefill it from the operator's setup link.
 
 #### Scenario: Wizard opened from the local network
 
-- **WHEN** setup is pending and the wizard is opened from a local-network browser without a token
-  in its address
-- **THEN** the wizard starts at the admin-password step
+- **WHEN** setup is pending and the wizard is opened from a local-network browser
+- **THEN** the wizard asks for the setup token from the operator before setup can proceed
 
 ### Requirement: The printed setup address is reachable
 
@@ -212,9 +162,7 @@ creating a second Library.
 
 ### Requirement: The wizard is consistent across a reload
 
-The wizard SHALL show the same number of steps whether the token step is shown, skipped on the LAN or
-resumed after a reload, and a reload SHALL return to the step in progress with the plugin and Library
-choices the server has saved.
+The wizard SHALL show the same number of steps whether first-run setup is pending or resumed after a reload, and a reload SHALL return to the step in progress with the plugin and Library choices the server has saved.
 
 #### Scenario: Reload after choosing plugins
 
@@ -224,8 +172,7 @@ choices the server has saved.
 #### Scenario: Saved choices cannot be read after a reload
 
 - **WHEN** the reloaded wizard cannot read the saved plugin choices
-- **THEN** the Plugins step shows an error with a Retry control and cannot save until the saved
-  choices have loaded
+- **THEN** the Plugins step shows an error with a Retry control and cannot save until the saved choices have loaded
 
 ### Requirement: First-run startup output ends with one setup block
 
@@ -260,3 +207,17 @@ then load the saved choices and continue.
 - **WHEN** the owner enters a password the server does not accept
 - **THEN** the step says the admin password was not accepted, clears the field, and keeps the
   saved choices locked
+
+### Requirement: A pending setup claim requires the one-time token
+
+The server SHALL verify the one-time setup token for every first-run wizard claim from any network source. A missing or invalid token SHALL leave the owner, Manager Device, Session, and token unchanged. After setup completes, all further wizard claims SHALL be refused.
+
+#### Scenario: Missing or invalid token during pending setup
+
+- **WHEN** first-run setup is pending and the request arrives without the token or with an invalid token
+- **THEN** the request is refused and the valid token remains available for the operator
+
+#### Scenario: Successful claim consumes the token
+
+- **WHEN** the pending setup request presents the valid token and setup commits successfully
+- **THEN** the owner, first Manager Device, and Session are created and the setup token is consumed
