@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +18,17 @@ type completedFile struct {
 	fingerprint string
 	done        chan struct{}
 	err         error
+}
+
+// recordTextReread records that an imported file's damaged tag text was read
+// again. Without the record a later scan reads the file once more.
+func (s *scanWalkState) recordTextReread(path string, mediaID store.MediaID, fingerprint string) {
+	if _, reread := s.rereadTextPaths[path]; !reread {
+		return
+	}
+	if err := s.st.MarkDamagedTextReread(s.ctx, mediaID, fingerprint); err != nil {
+		slog.Warn("scan: could not record a repeated tag read", "path", path, "error", err)
+	}
 }
 
 func (s *scanWalkState) completeFirst() error {
@@ -38,6 +50,7 @@ func (s *scanWalkState) completeFirst() error {
 		}
 		s.completedFingerprints[completed.fingerprint] = completed.mediaID
 	}
+	s.recordTextReread(completed.path, completed.mediaID, completed.fingerprint)
 	s.result.FilesSeen++
 	tally := s.applyTally(completed.path)
 	s.result.Files = append(s.result.Files, ImportedFile{
