@@ -145,7 +145,7 @@ def check_registry_structure(text):
     """Refuse registry shapes featurecheck rejects (or silently skips) before a writer mutates.
 
     Mirrors parseRegistryWithMeta: required feature fields, allowed status, unique non-empty
-    applies, one column-0 schemaVersion, and decision headers written with a space before the
+    applies, bracketed unique graphql fields, one column-0 schemaVersion, and decision headers written with a space before the
     colon, which featurecheck skips so their links and owner decisions would go unchecked.
     """
     versions, features, cur, block, block_indent = 0, 0, None, None, 0
@@ -201,6 +201,13 @@ def check_registry_structure(text):
         for key in ("adr", "applies"):
             if trimmed.startswith(key + ":"):
                 cur[key] = _flow_items(trimmed[len(key) + 1:])
+        if trimmed.startswith("graphql:"):
+            value = _strip_comment(trimmed[len("graphql:"):])
+            if not (value.startswith("[") and value.endswith("]")):
+                raise ValueError(f"feature {cur['id']!r} graphql must be a one-line flow list `[field, ...]`, got {value!r}")
+            fields = _flow_items(value)
+            if len(set(fields)) != len(fields):
+                raise ValueError(f"feature {cur['id']!r} has a duplicate graphql field")
     flush()
     if not features:
         raise ValueError("registry has no features")

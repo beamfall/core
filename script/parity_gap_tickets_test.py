@@ -22,6 +22,8 @@ MALFORMED_REGISTRIES = (
     ("duplicate applies", lambda t: re.sub(r"    applies: \[(\w+)", r"    applies: [\1, \1", t, count=1), "duplicate applies"),
     ("duplicate schemaVersion", lambda t: t.replace("schemaVersion: 1\n", "schemaVersion: 1\nschemaVersion: 1\n", 1), "schemaVersion"),
     ("indented schemaVersion", lambda t: t.replace("features:\n", "features:\n  schemaVersion: 2\n", 1), "schemaVersion"),
+    ("duplicate graphql field", lambda t: t.replace("    status: planned\n", "    status: planned\n    graphql: [switchProfile, switchProfile]\n", 1), "duplicate graphql field"),
+    ("unbracketed graphql", lambda t: t.replace("    status: planned\n", "    status: planned\n    graphql: switchProfile\n", 1), "graphql must be a one-line flow list"),
     ("spaced tickets header", lambda t: t.replace("    status: planned\n", "    status: planned\n    tickets :\n      web: CORE-1\n", 1), "no space before the colon"),
     ("spaced unsupported header", lambda t: t.replace("    status: planned\n", "    status: planned\n    unsupported :\n      web: Reason\n", 1), "no space before the colon"),
 )
@@ -341,6 +343,11 @@ class ScannerTargetTest(unittest.TestCase):
                 self.assertIn(want, str(err))
                 ensure.assert_not_called()
                 self.assertTrue(unchanged)
+
+    def test_valid_graphql_with_inline_comment_accepted(self):
+        text = REGISTRY.replace("    status: planned\n", "    status: planned\n    graphql: [switchProfile, listProfiles] # fields\n", 1)
+        err, _, _ = self.run_cli(text)
+        self.assertIsNone(err)
 
     def test_embedded_separator_refused_before_any_ticket_or_write(self):
         for name, sep in (("CR", "\r"), ("VT", "\x0b"), ("NEL", "\x85"), ("PS", "\u2029")):
