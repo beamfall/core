@@ -29,6 +29,9 @@ MALFORMED_REGISTRIES = (
 )
 
 
+LEADING_UNICODE_SPACES = ("\u00a0", "\u3000", "\u2003", "\u202f")
+
+
 GAPS = """\
 PER-SURFACE DECISIONS:
   web: supported=1 planned=2 unsupported=0 undecided=0 unticketed=2
@@ -367,10 +370,26 @@ class ScannerTargetTest(unittest.TestCase):
                 self.assertTrue(unchanged)
         for name, entry in (("plain", "      tvos: Later (owner 2026-12-29) # note"),
                             ("quoted", '      tvos: "Later (owner 2026-12-29)" # note'),
-                            ("leading unicode space", "      \u00a0tvos:\u00a0Later (owner 2026-12-29)")):
+                            ("unicode space in value", "      tvos:\u00a0Later (owner 2026-12-29)")):
             with self.subTest(accepted=name):
                 err, _, _ = self.run_cli(registry(entry))
                 self.assertIsNone(err, name)
+
+    def test_leading_unicode_space_on_a_structural_line_refused(self):
+        parity = REGISTRY.replace("targets: [server, web, tvos, ipad, windows]\n",
+                                  "targets: [server, web, tvos, ipad, windows]\nfullParity: [tvos]\n", 1)
+        for space in LEADING_UNICODE_SPACES:
+            for name, text in (
+                ("decision header", parity.replace("    status: planned\n", f"    status: planned\n    {space}unsupported:\n      tvos: Later\n", 1)),
+                ("status", parity.replace("    status: planned", f"    {space}status: typo", 1)),
+                ("block entry", parity.replace("    status: planned\n", f"    status: planned\n    unsupported:\n    {space}  tvos: Later\n", 1)),
+            ):
+                with self.subTest(space=hex(ord(space)), line=name):
+                    err, ensure, unchanged = self.run_cli(text, "--apply")
+                    self.assertIsNotNone(err)
+                    self.assertIn("non-canonical leading whitespace", str(err))
+                    ensure.assert_not_called()
+                    self.assertTrue(unchanged)
 
     def test_embedded_separator_refused_before_any_ticket_or_write(self):
         for name, sep in (("CR", "\r"), ("VT", "\x0b"), ("NEL", "\x85"), ("PS", "\u2029")):

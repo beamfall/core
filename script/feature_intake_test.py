@@ -57,6 +57,9 @@ MALFORMED_REGISTRIES = (
 )
 
 
+LEADING_UNICODE_SPACES = ("\u00a0", "\u3000", "\u2003", "\u202f")
+
+
 class FakeTasks:
     """In-memory mock of fi.Tasks covering ensure, create fallback, and release membership."""
 
@@ -511,11 +514,32 @@ class YamlAndCliTest(unittest.TestCase):
                 self.mock_sync.assert_not_called()
         for name, entry in (("plain", "      macos: Later (owner 2026-12-29) # note"),
                             ("quoted", '      macos: "Later (owner 2026-12-29)" # note'),
-                            ("leading unicode space", "      \u00a0macos:\u00a0Later (owner 2026-12-29)")):
+                            ("unicode space in value", "      macos:\u00a0Later (owner 2026-12-29)")):
             with self.subTest(accepted=name):
                 self.reg.write_text(registry(entry))
                 code, _, err = self.run_cli(args, FakeTasks())
                 self.assertEqual(code, 0, err)
+
+    def test_leading_unicode_space_on_a_structural_line_refused(self):
+        args = ["--id", "lead-new", "--area", "api", "--summary", "Lead.", "--apply"]
+        for space in LEADING_UNICODE_SPACES:
+            for name, text in (
+                ("decision header", REGISTRY.replace("    status: planned\n", f"    status: planned\n    {space}unsupported:\n      macos: Later\n", 1)),
+                ("tickets header", REGISTRY.replace("    status: planned\n", f"    status: planned\n    {space}tickets:\n      web: CORE-1\n", 1)),
+                ("status", REGISTRY.replace("    status: planned", f"    {space}status: typo", 1)),
+                ("applies", REGISTRY.replace("    applies: [server, web]", f"    {space}applies: [server, web]", 1)),
+                ("block entry", REGISTRY.replace("    status: planned\n", f"    status: planned\n    unsupported:\n    {space}  macos: Later\n", 1)),
+            ):
+                with self.subTest(space=hex(ord(space)), line=name):
+                    self.reg.write_text(text)
+                    self.mock_sync.reset_mock()
+                    tasks = FakeTasks()
+                    code, _, err = self.run_cli(args, tasks)
+                    self.assertEqual(code, 2)
+                    self.assertIn("non-canonical leading whitespace", err)
+                    self.assertEqual(self.reg.read_text(), text)
+                    self.assertFalse(tasks.ensures or tasks.creates or tasks.release_adds)
+                    self.mock_sync.assert_not_called()
 
     def test_embedded_separator_refused_before_any_write(self):
         args = ["--id", "sep-new", "--area", "api", "--summary", "Sep.", "--apply"]

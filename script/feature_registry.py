@@ -138,6 +138,9 @@ _SPACED_DECISION_HEADER = re.compile(r"(?:unsupported|tickets|release|distributi
 _GO_SPACE = "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 
 
+_GO_SPACE_NON_ASCII = tuple(_GO_SPACE.replace(" ", "").replace("\t", ""))
+
+
 def _go_trim(value):
     return value.strip(_GO_SPACE)
 
@@ -176,6 +179,10 @@ def check_registry_structure(text):
         if not trimmed or trimmed.startswith("#"):
             continue
         indent = len(line) - len(line.lstrip(" \t"))
+        # featurecheck trims every Unicode space before matching a key, so a structural
+        # line indented with one (NBSP, U+3000, ...) is read differently by each side.
+        if line.lstrip(" \t")[:1] in _GO_SPACE_NON_ASCII and not trimmed.startswith("#"):
+            raise ValueError(f"registry line {number}: structural line has non-canonical leading whitespace")
         if block is not None:
             if indent > block_indent:
                 continue
