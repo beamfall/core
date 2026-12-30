@@ -416,14 +416,14 @@ func TestSetupRequiredProbe(t *testing.T) {
 
 	// Fresh server with the bootstrap token installed: setup is required. The
 	// probe must answer without any session or CSRF header (unenrolled browser).
-	// An off-LAN browser needs the token; a LAN browser does not (CORE-1105).
+	// Every browser needs the token while setup is pending (ADR-0265).
 	srv := newTestServer(t)
 	srv.pairing.SetBootstrapToken("first-run-token")
 	if body := probe(srv, "203.0.113.9:51000"); !body["required"] || !body["tokenRequired"] {
 		t.Fatalf("public probe = %#v, want required and tokenRequired", body)
 	}
-	if body := probe(srv, "192.168.4.20:51000"); !body["required"] || body["tokenRequired"] {
-		t.Fatalf("LAN probe = %#v, want required without tokenRequired", body)
+	if body := probe(srv, "192.168.4.20:51000"); !body["required"] || !body["tokenRequired"] {
+		t.Fatalf("LAN probe = %#v, want required and tokenRequired", body)
 	}
 	rebound := httptest.NewRequest(http.MethodGet, "/api/setup", nil)
 	rebound.Host = "attacker.example:8800"

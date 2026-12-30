@@ -3162,8 +3162,8 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 			scheme = "https"
 		}
 		listenAddr := listener.Addr().String()
-		// A browser on the local network needs no token (CORE-1105), so name the
-		// addresses it can open; the loopback URL does not work remotely.
+		// List the setup addresses that an operator can reach from another
+		// device. The console is still the source of the one-time token.
 		interfaceAddrs, _ := net.InterfaceAddrs()
 		lanURLs := lanSetupURLs(scheme, listenAddr, interfaceAddrs)
 		// SEC-LOG-1: the one-time bootstrap token is a secret (like a pairing

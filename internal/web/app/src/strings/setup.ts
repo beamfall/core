@@ -9,12 +9,12 @@ export const setupStrings = {
     setupStepCount: "Step {n} of {total}",
     setupTokenTitle: "Unlock with the setup token",
     setupTokenLead:
-      "Paste the one-time code from the server's startup output (for containers, docker logs <container>). It proves you can reach the server before anyone sets an admin password.",
+      "Paste the one-time code from the server's startup output (for containers, docker logs <container>).",
     setupToken: "Setup token",
     setupTokenRequired: "Paste the setup token from the server's startup output to continue.",
     setupTokenInvalid:
       "That setup token didn't work. It may be mistyped or already used; restarting the server prints a new one in its startup output.",
-    setupTokenLanLink: "On the same network as the server? Open {url} to skip the token.",
+    setupTokenLanLink: "On the same network as the server? Open {url} to reach setup.",
     setupTokenAgain:
       "The setup token is cleared after each attempt. Paste it again to finish claiming the server.",
     setupNeedsSecure:
@@ -53,13 +53,14 @@ export const setupStrings = {
     setupStepCount: "Étape {n} sur {total}",
     setupTokenTitle: "Déverrouiller avec le jeton de configuration",
     setupTokenLead:
-      "Collez le code à usage unique affiché au démarrage du serveur (pour les conteneurs, docker logs <container>). Il prouve que vous pouvez joindre le serveur avant que quiconque définisse un mot de passe admin.",
+      "Collez le code à usage unique affiché au démarrage du serveur (pour les conteneurs, docker logs <container>).",
     setupToken: "Jeton de configuration",
     setupTokenRequired:
       "Collez le jeton de configuration affiché au démarrage du serveur pour continuer.",
     setupTokenInvalid:
       "Ce jeton de configuration n’a pas fonctionné. Il est peut-être mal saisi ou déjà utilisé ; redémarrer le serveur en affiche un nouveau au démarrage.",
-    setupTokenLanLink: "Sur le même réseau que le serveur ? Ouvrez {url} pour ignorer le jeton.",
+    setupTokenLanLink:
+      "Sur le même réseau que le serveur ? Ouvrez {url} pour accéder à la configuration.",
     setupTokenAgain:
       "Le jeton de configuration est effacé après chaque essai. Collez-le à nouveau pour finir de réclamer le serveur.",
     setupNeedsSecure:
@@ -100,14 +101,14 @@ export const setupStrings = {
     setupStepCount: "Schritt {n} von {total}",
     setupTokenTitle: "Mit dem Einrichtungs-Token entsperren",
     setupTokenLead:
-      "Füge den einmaligen Code aus der Startausgabe des Servers ein (bei Containern docker logs <container>). Er beweist, dass du den Server erreichen kannst, bevor jemand ein Admin-Passwort festlegt.",
+      "Füge den einmaligen Code aus der Startausgabe des Servers ein (bei Containern docker logs <container>).",
     setupToken: "Einrichtungs-Token",
     setupTokenRequired:
       "Füge zum Fortfahren das Einrichtungs-Token aus der Startausgabe des Servers ein.",
     setupTokenInvalid:
       "Dieses Einrichtungs-Token hat nicht funktioniert. Vielleicht ist es falsch getippt oder schon benutzt; beim Neustart gibt der Server in seiner Startausgabe ein neues aus.",
     setupTokenLanLink:
-      "Im selben Netzwerk wie der Server? Öffne {url}, um das Token zu überspringen.",
+      "Im selben Netzwerk wie der Server? Öffne {url}, um die Einrichtung zu öffnen.",
     setupTokenAgain:
       "Das Einrichtungs-Token wird nach jedem Versuch gelöscht. Füge es erneut ein, um die Übernahme des Servers abzuschließen.",
     setupNeedsSecure:
@@ -148,13 +149,14 @@ export const setupStrings = {
     setupStepCount: "Paso {n} de {total}",
     setupTokenTitle: "Desbloquear con el token de configuración",
     setupTokenLead:
-      "Pega el código de un solo uso que aparece al arrancar el servidor (en contenedores, docker logs <container>). Demuestra que puedes llegar al servidor antes de que alguien defina una contraseña de admin.",
+      "Pega el código de un solo uso que aparece al arrancar el servidor (en contenedores, docker logs <container>).",
     setupToken: "Token de configuración",
     setupTokenRequired:
       "Pega el token de configuración que aparece al arrancar el servidor para continuar.",
     setupTokenInvalid:
       "Ese token de configuración no funcionó. Puede que esté mal escrito o ya usado; al reiniciar el servidor se muestra uno nuevo al arrancar.",
-    setupTokenLanLink: "¿Estás en la misma red que el servidor? Abre {url} para omitir el token.",
+    setupTokenLanLink:
+      "¿Estás en la misma red que el servidor? Abre {url} para acceder a la configuración.",
     setupTokenAgain:
       "El token de configuración se borra tras cada intento. Pégalo de nuevo para terminar de reclamar el servidor.",
     setupNeedsSecure:
@@ -195,13 +197,13 @@ export const setupStrings = {
     setupStepCount: "Etapa {n} de {total}",
     setupTokenTitle: "Desbloquear com o token de configuração",
     setupTokenLead:
-      "Cole o código de uso único exibido na inicialização do servidor (em contêineres, docker logs <container>). Ele prova que você consegue acessar o servidor antes de alguém definir uma senha de admin.",
+      "Cole o código de uso único exibido na inicialização do servidor (em contêineres, docker logs <container>).",
     setupToken: "Token de configuração",
     setupTokenRequired:
       "Cole o token de configuração exibido na inicialização do servidor para continuar.",
     setupTokenInvalid:
       "Esse token de configuração não funcionou. Ele pode estar digitado errado ou já ter sido usado; reiniciar o servidor mostra um novo na inicialização.",
-    setupTokenLanLink: "Está na mesma rede do servidor? Abra {url} para pular o token.",
+    setupTokenLanLink: "Está na mesma rede do servidor? Abra {url} para acessar a configuração.",
     setupTokenAgain:
       "O token de configuração é apagado a cada tentativa. Cole-o novamente para terminar de reivindicar o servidor.",
     setupNeedsSecure:

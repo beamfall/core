@@ -58,7 +58,7 @@ import {
 
 // The steps the progress bar counts. The token step (index 0) is a gate in
 // front of them, not one of them, so the total is the same whether a browser
-// sees it, skips it on the LAN, or resumes after a reload (CORE-1604).
+// is on the token step or resumes after a reload (CORE-1604).
 const RAIL_KEYS: StringKey[] = ["setupRailAdminPassword", "setupRailLibrary", "setupRailScan"];
 
 // Step indices, named so the step-boundary logic in onNext/render reads
@@ -135,11 +135,7 @@ export function SetupWizard() {
   // When the token POST returns 401, we bounce the user back to step 1 and show
   // the invalid-token message inline there.
   const [tokenError, setTokenError] = useState<string | null>(null);
-  // True when the server says this browser needs no setup token (a LAN browser
-  // while setup is pending, CORE-1105): the wizard starts at the admin step.
-  const [tokenStepSkipped, setTokenStepSkipped] = useState(false);
-  const firstStep = tokenStepSkipped ? STEP_ACCOUNT : 0;
-  // A same-network address that needs no token, offered on the token step.
+  // A same-network setup address, offered when the server provides one.
   const [lanUrl, setLanUrl] = useState<string | null>(null);
 
   const errorRef = useRef<HTMLDivElement>(null);
@@ -171,12 +167,6 @@ export function SetupWizard() {
       .then((resume) => {
         if (cancelled) return;
         if (!resume.alreadyBootstrapped) {
-          // Fresh server: run the wizard from the token step, or from the admin
-          // step when this browser needs no token and none was handed to it.
-          if (resume.tokenRequired === false && !initialTokenRef.current) {
-            setTokenStepSkipped(true);
-            setStep(STEP_ACCOUNT);
-          }
           setLanUrl(resume.lanUrls?.[0] ?? null);
           setProbing(false);
           return;
@@ -353,7 +343,6 @@ export function SetupWizard() {
         // Wrong/consumed token: bounce to step 1 with the inline message and
         // do NOT advance.
         setTokenError(t("setupTokenInvalid"));
-        setTokenStepSkipped(false);
         setStep(0);
         focusTokenField();
         return false;
@@ -430,9 +419,7 @@ export function SetupWizard() {
   function validate(current: number): { message: string; field: string } | null {
     switch (current) {
       case 0:
-        return token.trim() || tokenStepSkipped
-          ? null
-          : { message: t("setupTokenRequired"), field: tokenID };
+        return token.trim() ? null : { message: t("setupTokenRequired"), field: tokenID };
       case STEP_ACCOUNT:
         if (!adminPassword.trim()) {
           return { message: t("setupAdminPasswordRequired"), field: adminID };
@@ -476,7 +463,7 @@ export function SetupWizard() {
     if (step === STEP_ACCOUNT && !bootstrapped) {
       // Every attempt consumes the in-memory token; after a failed one, ask for
       // it again on its own step instead of posting an empty token.
-      if (!tokenStepSkipped && !token.trim()) {
+      if (!token.trim()) {
         setTokenError(t("setupTokenAgain"));
         setStep(0);
         focusTokenField();
@@ -503,7 +490,7 @@ export function SetupWizard() {
   function onBack() {
     if (busy) return;
     setError(null);
-    setStep((s) => Math.max(s - 1, firstStep));
+    setStep((s) => Math.max(s - 1, 0));
   }
 
   // Load a directory into the picker. An undefined path lists the filesystem
@@ -869,7 +856,7 @@ export function SetupWizard() {
             </InlineAlert>
           )}
           <div className="mt-6 flex items-center gap-2">
-            {step > firstStep && !bootstrapped && (
+            {step > 0 && !bootstrapped && (
               <SecondaryAction onClick={onBack} disabled={busy}>
                 {t("setupBack")}
               </SecondaryAction>

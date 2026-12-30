@@ -109,20 +109,24 @@ func bootstrapSetupToken(ctx context.Context, st *store.Store, svc *pairing.Serv
 }
 
 // writeFirstRunSetupBlock prints the first-run setup addresses to the operator
-// console, set apart by blank lines (CORE-1603). The token-free LAN addresses
+// console, set apart by blank lines (CORE-1603). The LAN addresses
 // come first because they are what an owner on another device opens; the
 // tokened loopback URL only works on the server itself. SEC-LOG-1: w is the
 // console (stdout), never a structured log, since the URL carries the token.
 func writeFirstRunSetupBlock(w io.Writer, scheme, listenAddr, token string, lanURLs []string) {
 	_, _ = fmt.Fprint(w, "\nBeamfall first-run setup\n")
 	for _, lanURL := range lanURLs {
-		_, _ = fmt.Fprintf(w, "  From this network (no token needed): %s\n", lanURL)
+		_, _ = fmt.Fprintf(w, "  From this network: %s\n", lanURL)
 	}
 	// A bridged container's interface addresses are not the host's, so also
 	// say which address to use from another device, or that a loopback bind
 	// in a container cannot be reached from it at all (CORE-1097).
-	if hint := remoteSetupHint(scheme, listenAddr); hint != "" {
+	hint := remoteSetupHint(scheme, listenAddr)
+	if hint != "" {
 		_, _ = fmt.Fprintf(w, "  From another device: %s\n", hint)
+	}
+	if len(lanURLs) > 0 || hint != "" {
+		_, _ = fmt.Fprint(w, "  Enter the token from the setup link below.\n")
 	}
 	_, _ = fmt.Fprintf(w, "  On this machine: %s\n\n", firstRunSetupURL(scheme, listenAddr, token))
 }
@@ -155,8 +159,8 @@ func setupURLHost(listenAddr string) string {
 	return net.JoinHostPort(host, port)
 }
 
-// lanSetupURLs lists the token-free /web/ address a browser on the local
-// network can open to finish first-run setup (CORE-1105, CORE-1097). It returns
+// lanSetupURLs lists the /web/ addresses a browser on the local
+// network can open to reach first-run setup (CORE-1097). It returns
 // nothing unless the server listens on every interface; addrs are the machine's
 // interface addresses, and only non-loopback, non-link-local IPv4 ones are used.
 // Inside a container those addresses are the container's own, which a LAN
@@ -185,7 +189,7 @@ func lanSetupURLs(scheme, listenAddr string, addrs []net.Addr) []string {
 // remoteSetupHint says how to reach first-run setup from another device
 // (CORE-1097), or is empty when there is nothing to add. Interface addresses
 // can be unreachable from the LAN, as in a bridged container, so a wildcard
-// bind names the token-free pattern with the host's address to substitute; in
+// bind names the address pattern with the host's address to substitute; in
 // a container that is the Docker host's address and published port. A loopback
 // bind inside a container cannot be reached from outside it at all, so the
 // hint says so and how to fix it. No hint carries the setup token.
@@ -198,9 +202,9 @@ func remoteSetupHint(scheme, listenAddr string) string {
 	ip := net.ParseIP(host)
 	switch {
 	case wildcardHost(host) && contained:
-		return fmt.Sprintf("open %s://<docker-host-address>:<published-port>/web/ (no token needed; use the host port published for container port %s)", scheme, port)
+		return fmt.Sprintf("open %s://<docker-host-address>:<published-port>/web/ (use the host port published for container port %s)", scheme, port)
 	case wildcardHost(host):
-		return fmt.Sprintf("open %s://<this server's address>:%s/web/ (no token needed)", scheme, port)
+		return fmt.Sprintf("open %s://<this server's address>:%s/web/", scheme, port)
 	case contained && ip != nil && ip.IsLoopback():
 		return fmt.Sprintf("unreachable: the server listens on %s inside a container; set BEAMFALL_ADDR=0.0.0.0:%s and publish the port, then open %s://<docker-host-address>:<published-port>/web/", listenAddr, port, scheme)
 	}

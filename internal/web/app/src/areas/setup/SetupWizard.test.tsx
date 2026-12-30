@@ -680,7 +680,7 @@ describe("SetupWizard setup URL", () => {
   });
 });
 
-describe("SetupWizard LAN claim (CORE-1105)", () => {
+describe("SetupWizard pending claim (CORE-5300)", () => {
   beforeEach(() => {
     window.history.replaceState(null, "", "/web/setup");
     mocks.fetchPlugins.mockResolvedValue([]);
@@ -691,7 +691,7 @@ describe("SetupWizard LAN claim (CORE-1105)", () => {
     vi.clearAllMocks();
   });
 
-  it("starts at the admin step and bootstraps without a token on the local network", async () => {
+  it("requires a token even when the setup probe reports it as optional", async () => {
     const user = userEvent.setup();
     mocks.bootstrapResume.mockResolvedValue({
       alreadyBootstrapped: false,
@@ -701,11 +701,15 @@ describe("SetupWizard LAN claim (CORE-1105)", () => {
     mocks.bootstrapSetup.mockResolvedValue(undefined);
     renderSetupWizard();
 
-    expect(
-      await screen.findByRole("heading", { name: "Create the owner account" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByLabelText("Setup token")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+    const token = await screen.findByLabelText("Setup token");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Paste the setup token from the server's startup output to continue.",
+    );
+    expect(screen.queryByLabelText("Admin password")).not.toBeInTheDocument();
+    expect(mocks.bootstrapSetup).not.toHaveBeenCalled();
+    await user.type(token, "setup-token");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
 
     await user.type(screen.getByLabelText("Admin password"), "correct horse battery staple");
     await user.type(screen.getByLabelText("Confirm password"), "correct horse battery staple");
@@ -715,7 +719,7 @@ describe("SetupWizard LAN claim (CORE-1105)", () => {
       await screen.findByRole("heading", { name: "Create your first Library" }),
     ).toBeInTheDocument();
     expect(mocks.bootstrapSetup).toHaveBeenCalledWith(
-      expect.objectContaining({ token: "", securityMode: "home" }),
+      expect.objectContaining({ token: "setup-token", securityMode: "home" }),
     );
   });
 
@@ -735,6 +739,9 @@ describe("SetupWizard LAN claim (CORE-1105)", () => {
     });
     mocks.fetchJobs.mockResolvedValue([{ id: "job-scan-1", kind: "scan", status: "running" }]);
     renderSetupWizard();
+
+    await user.type(await screen.findByLabelText("Setup token"), "setup-token");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
 
     await user.type(await screen.findByLabelText("Admin password"), "correct horse battery staple");
     await user.type(screen.getByLabelText("Confirm password"), "correct horse battery staple");
@@ -844,7 +851,7 @@ describe("SetupWizard first-run steps (CORE-1601, CORE-1610, CORE-1600)", () => 
     renderSetupWizard();
 
     const link = await screen.findByRole("link", {
-      name: "On the same network as the server? Open http://192.168.1.10:8800/web/setup to skip the token.",
+      name: "On the same network as the server? Open http://192.168.1.10:8800/web/setup to reach setup.",
     });
     expect(link).toHaveAttribute("href", "http://192.168.1.10:8800/web/setup");
   });
@@ -852,6 +859,9 @@ describe("SetupWizard first-run steps (CORE-1601, CORE-1610, CORE-1600)", () => 
   it("shows the 8-character rule, refuses a shorter password and toggles visibility", async () => {
     const user = userEvent.setup();
     renderSetupWizard();
+
+    await user.type(await screen.findByLabelText("Setup token"), "setup-token");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
 
     const password = await screen.findByLabelText("Admin password");
     expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
@@ -883,6 +893,9 @@ describe("SetupWizard first-run steps (CORE-1601, CORE-1610, CORE-1600)", () => 
     );
     const user = userEvent.setup();
     renderSetupWizard();
+
+    await user.type(await screen.findByLabelText("Setup token"), "setup-token");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
 
     await user.type(await screen.findByLabelText("Admin password"), "correct horse battery staple");
     await user.type(screen.getByLabelText("Confirm password"), "correct horse battery staple");

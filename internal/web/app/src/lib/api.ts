@@ -647,8 +647,8 @@ export type SignInSecurityMode = "home" | "strict";
 
 /**
  * GET /api/setup in full: whether setup is pending, whether this browser
- * would need the one-time setup token (false on the local network while setup
- * is pending, CORE-1105) and the sign-in security mode (CORE-1110). Errors
+ * requires the one-time setup token, and the sign-in security mode (CORE-1110).
+ * Errors
  * resolve to `{required:false, tokenRequired:true, securityMode:null}`: a failed
  * read leaves the mode unknown, never Home.
  */
@@ -656,7 +656,7 @@ export async function fetchSetupStatus(): Promise<{
   required: boolean;
   tokenRequired: boolean;
   securityMode: SignInSecurityMode | null;
-  /** Server addresses on this browser's network that need no setup token (CORE-1600). */
+  /** Setup addresses on this browser's network (CORE-1600). */
   lanUrls?: string[];
 }> {
   try {

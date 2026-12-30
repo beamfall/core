@@ -145,21 +145,27 @@ func postSetupFrom(srv *Server, remoteAddr, body string, header map[string]strin
 	return rec
 }
 
-// TestWebSetupLANClaimWithoutToken covers CORE-1105: while setup is pending a
-// LAN browser completes setup with no token, and setup cannot run again after.
-func TestWebSetupLANClaimWithoutToken(t *testing.T) {
+func TestWebSetupRequiresTokenOnLAN(t *testing.T) {
 	for _, addr := range []string{"192.168.4.20:51000", "127.0.0.1:51000", "[fe80::1%en0]:51000"} {
 		t.Run(addr, func(t *testing.T) {
 			srv := newTestServer(t)
 			srv.pairing.SetBootstrapToken("setup-tok-1")
-			rec := postSetupFrom(srv, addr, `{"deviceName":"Setup Browser","profileName":"Owner"}`, nil)
+			missing := postSetupFrom(srv, addr, `{"deviceName":"Unclaimed Browser","profileName":"Unclaimed"}`, nil)
+			if missing.Code != http.StatusBadRequest || !strings.Contains(missing.Body.String(), "setup token required") {
+				t.Fatalf("missing token status = %d, want 400 with token guidance: %s", missing.Code, missing.Body.String())
+			}
+			if !srv.pairing.SetupRequired() || len(missing.Result().Cookies()) != 0 {
+				t.Fatal("tokenless setup consumed the token or issued credentials")
+			}
+			const valid = `{"token":"setup-tok-1","deviceName":"Setup Browser","profileName":"Owner"}`
+			rec := postSetupFrom(srv, addr, valid, nil)
 			if rec.Code != http.StatusCreated {
 				t.Fatalf("LAN setup status = %d, want 201: %s", rec.Code, rec.Body.String())
 			}
 			if srv.pairing.SetupRequired() {
-				t.Fatal("setup still pending after a LAN claim")
+				t.Fatal("setup still pending after a successful claim")
 			}
-			again := postSetupFrom(srv, addr, `{"deviceName":"Second Browser"}`, nil)
+			again := postSetupFrom(srv, addr, valid, nil)
 			if again.Code != http.StatusUnauthorized {
 				t.Fatalf("LAN setup after completion status = %d, want 401: %s", again.Code, again.Body.String())
 			}

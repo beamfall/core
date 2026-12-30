@@ -69,9 +69,8 @@ For volume ownership and scratch, see [container paths](linux.md#data-and-media-
 
 Try `http://localhost:2326/` from Windows. Read the Linux process output or
 `docker logs beamfall`: setup URLs and the one-time token are the last startup lines once
-listening. While setup is unfinished, restarting prints a new token. A browser the server
-classifies as on the local network needs no token; WSL2 and Docker Desktop relay requests
-through a virtual network, so if setup asks for a token, open the printed token URL.
+listening. Enter the one-time token in the wizard, or open the printed link if it is reachable
+from the browser. While setup is unfinished, restarting prints a new token.
 
 Untested: WSL2 NAT prevents direct LAN access to the distro without port forwarding or mirrored
 networking and appropriate firewall rules. mDNS discovery does not cross that NAT; enter the

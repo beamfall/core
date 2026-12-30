@@ -125,10 +125,11 @@ Skip it and a plain `go build` serves only the placeholder page committed in
 
 ### Finish setup in your browser
 
-Open `http://<server-address>:2326/web/` from a browser on your home network. No token is needed
-there. The server also prints a one-time setup link for the machine it runs on: use
-`docker logs beamfall` to see it. Setup asks for an admin password, the kinds of media you have,
-and the folders that hold them, then scans them.
+Open `http://<server-address>:2326/web/` from a browser on your home network and enter the
+one-time token from the setup link in the server's startup output. For Docker, use
+`docker logs beamfall` to see the link. On the server itself, you can open the setup link directly.
+Setup asks for an admin password, the kinds of media you have, and the folders that hold them,
+then scans them.
 
 For a platform walkthrough, see the [install guides](docs/operations/install/README.md) for Linux,
 macOS, Unraid, and Windows through WSL2. For local development, `make dev-run`

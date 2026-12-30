@@ -181,12 +181,7 @@ func TestSetupProbeOffersLANURLsOnlyToLANBrowsers(t *testing.T) {
 	}
 }
 
-// TestSetupRefusedByHostnameRuleCarriesLANCode covers CORE-1600 on POST
-// /api/setup: a LAN browser whose only fault is the missing setup token (it
-// addressed a rebindable hostname, so it has no LAN claim) gets the probe's
-// code and addresses. The status stays 400 and nothing is created; any other
-// fault, a public source or a finished setup keeps the plain refusal.
-func TestSetupRefusedByHostnameRuleCarriesLANCode(t *testing.T) {
+func TestSetupMissingTokenRefusalOmitsLANHint(t *testing.T) {
 	post := func(srv *Server, remoteAddr, host, body string, overTLS bool) *httptest.ResponseRecorder {
 		t.Helper()
 		req := newJSONRequest(http.MethodPost, "/api/setup", strings.NewReader(body))
@@ -216,22 +211,13 @@ func TestSetupRefusedByHostnameRuleCarriesLANCode(t *testing.T) {
 	}
 	const noToken = `{"deviceName":"Laptop","profileName":"Owner"}` // #nosec G101 -- a setup body with no token, not a credential
 
-	t.Run("LAN source at a hostname gets the code and the listener", func(t *testing.T) {
+	t.Run("LAN source at a hostname must supply the token", func(t *testing.T) {
 		srv := newTestServer(t)
 		srv.pairing.SetBootstrapToken("first-run-token")
 		rec := post(srv, "127.0.0.1:51000", "beamfall.example:8800", noToken, false)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
-		}
-		raw := decodeBody(t, rec)
-		if string(raw["code"]) != `"lan_hostname_not_allowed"` || string(raw["lanUrls"]) != `["http://127.0.0.1:8800/web/"]` {
-			t.Fatalf("body = %s, want the code with the loopback lanUrls", rec.Body.String())
-		}
-		if len(rec.Result().Cookies()) != 0 {
-			t.Fatalf("refusal set cookies: %v", rec.Result().Cookies())
-		}
-		if !srv.pairing.SetupRequired() {
-			t.Fatal("refused setup consumed the setup token")
+		plainRefusal(t, rec)
+		if !strings.Contains(rec.Body.String(), "setup token required") {
+			t.Fatalf("missing token response = %s", rec.Body.String())
 		}
 	})
 

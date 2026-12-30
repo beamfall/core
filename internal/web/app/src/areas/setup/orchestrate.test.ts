@@ -339,7 +339,7 @@ describe("bootstrapResume", () => {
     expect(resume.lanUrls).toEqual(["http://192.168.1.10:8800/web/setup"]);
   });
 
-  it("reports that a LAN browser needs no setup token", async () => {
+  it("passes through the reported token requirement", async () => {
     respond = () => ({ status: 200, json: { required: true, tokenRequired: false } });
 
     const resume = await bootstrapResume();

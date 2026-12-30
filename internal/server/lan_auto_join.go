@@ -17,7 +17,7 @@ import (
 //     private, ULA or link-local. Forwarded headers count only when the
 //     declared known-proxies list resolved them to a single address, and a
 //     declared proxy that forwarded no address does not count at all.
-//   - the Host is one a public website cannot rebind (lanSetupClaim, the
+//   - the Host is one a public website cannot rebind (requestIsRebindSafeLAN, the
 //     first-run LAN-claim rule), so a page in a LAN browser cannot enroll its
 //     own origin through DNS rebinding.
 //   - the client is not loopback and not one of this host's own addresses: a
@@ -48,7 +48,7 @@ func (s *Server) lanAutoJoinOrigin(r *http.Request) bool {
 }
 
 func (env lanAutoJoinEnv) origin(r *http.Request) bool {
-	if !lanSetupClaim(r) {
+	if !requestIsRebindSafeLAN(r) {
 		return false
 	}
 	// A declared proxy that sent no usable forwarded address leaves its own

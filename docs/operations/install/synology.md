@@ -52,7 +52,7 @@ services:
 
 The setup port is plaintext, so it binds to loopback. From a workstation run
 `ssh -N -L 2326:127.0.0.1:2326 user@nas-host` and open `http://127.0.0.1:2326/web/setup`; read
-the setup token with `docker logs beamfall` if prompted. To reach it from the LAN or the
+the setup token with `docker logs beamfall` and enter it in the wizard. To reach it from the LAN or the
 internet, put DSM's reverse proxy (**Login Portal > Advanced > Reverse Proxy**) with a DSM
 certificate in front, and set `BEAMFALL_KNOWN_PROXIES` to the proxy address as described in the
 [deploy runbook](../../security/runbooks/deploy.md).

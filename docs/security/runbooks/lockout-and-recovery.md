@@ -62,15 +62,10 @@ setup` block to stdout as the last startup output; its `On this machine: <url>` 
 structured log carries the same URL with the token as `REDACTED`, so read the token from the console
 or supervisor stdout, not from shipped logs. To recover a lost or already-used token
 (`setup_token_invalid`), restart the server and use the newly printed URL; the previous token stops
-working. A browser on the server's local network does not need the token: open
-`http://<server-ip>:2326/web/` (when bound to all interfaces the block lists `From this network (no token needed): <url>` for
-each LAN address first) and finish setup there.
-Requests that reach the server from outside the local network, through the relay, or through a
-proxy that is not declared as trusted still need the token, and so does a LAN browser that opens
-the server by a DNS name other than `localhost` or a `.local` name: use the server's IP address.
-Once setup has completed no token is
-generated again and the local-network path closes too. No command re-arms first-run on a set-up
-server. To get a browser back in, use *Sign in again after setup* below. To start over, use a
+working. Every first-run claim requires the token. From the local network, open
+`http://<server-ip>:2326/web/` and enter the token from the startup output. When the server
+binds to all interfaces, the setup block lists reachable addresses as `From this network: <url>`.
+Once setup has completed, the server stops issuing tokens and refuses further first-run claims. To get a browser back in, use *Sign in again after setup* below. To start over, use a
 fresh data directory or restore a backup taken before setup (see [backup-restore](backup-restore.md)).
 
 ## Sign in again after setup

@@ -143,9 +143,9 @@ duration in RAM until the session ends, and it counts against the container's me
 Open `http://127.0.0.1:2326/` on the host. For LAN access, change the service's `BEAMFALL_ADDR`
 to `0.0.0.0:2326` and restart it; the equivalent foreground flag is `-addr 0.0.0.0:2326`.
 Only expose an unclaimed instance on a trusted LAN. After listening, the server prints setup
-URLs as its last startup lines, including a one-time token. A LAN browser using the host's IP
-needs no token; while setup remains unfinished, every restart produces a new token. For a
-container, read `docker logs beamfall` and use the host's address, not the printed bridge IP.
+URLs as its last startup lines, including a one-time token. Enter that token in the wizard.
+While setup remains unfinished, every restart produces a new token. For a container, read
+`docker logs beamfall` and open the host's address and published port.
 For public access, use the [deploy procedure](../../security/runbooks/deploy.md).
 
 To sign a browser back in with an owner pairing code, **stop the server first**, then run as

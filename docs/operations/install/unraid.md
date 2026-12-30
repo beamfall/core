@@ -62,9 +62,8 @@ described in the [deploy runbook](../../security/runbooks/deploy.md).
 
 Open `http://<unraid-ip>:2326/web/setup` on a trusted LAN, substituting the host's IP. Read the
 container log in Unraid: the setup URLs and one-time setup token are the last startup lines
-once listening. A browser on the local network needs no token; every restart while setup is
-pending prints a new token. Printed bridge addresses belong to the container, so use the
-Unraid host's address instead. The template listens on `0.0.0.0:2326` inside the container.
+once listening. Enter that token in the wizard. Every restart while setup is pending prints
+a new token. Printed bridge addresses belong to the container. Use the Unraid host's address. The template listens on `0.0.0.0:2326` inside the container.
 
 For an owner pairing code, stop the container and run the offline command with the same data
 mount and user (adjust the host path if changed):

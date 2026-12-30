@@ -108,9 +108,9 @@ read-only media mounts; see [container paths and permissions](linux.md#data-and-
 
 Open `http://127.0.0.1:2326/`. For LAN access, change `-addr` to `0.0.0.0:2326` in the foreground
 command or plist and restart. Use a trusted LAN for first claim. Setup URLs, including the
-one-time token, are the last startup lines once listening; a LAN browser using the Mac's IP
-needs no token. Each restart while setup is pending prints a new token. For Docker, read
-`docker logs beamfall` and use the host's published port rather than the container IP.
+one-time token, are the last startup lines once listening. Enter that token in the wizard.
+Each restart while setup is pending prints a new token. For Docker, read `docker logs beamfall`
+and open the host's address and published port.
 
 For an owner pairing code, unload the LaunchAgent or stop the foreground server, then run:
 
