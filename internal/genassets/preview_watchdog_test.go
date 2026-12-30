@@ -42,7 +42,7 @@ case " $* " in
 esac
 echo complete > "$dst"
 `
-	if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte(script), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte(script), 0o700); err != nil { // #nosec G306 -- private t.TempDir encoder fixture must execute
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -59,7 +59,7 @@ echo complete > "$dst"
 	if err := svc.GeneratePreviewClip(ctx, "media-alpha"); !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		t.Fatalf("stalled encoder result %v, outer context %v", err, ctx.Err())
 	}
-	if got, err := os.ReadFile(probe); err != nil || string(got) != "started\n" {
+	if got, err := os.ReadFile(filepath.Clean(probe)); err != nil || string(got) != "started\n" {
 		t.Fatalf("encoder did not start: %q, %v", got, err)
 	}
 	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
@@ -69,7 +69,7 @@ echo complete > "$dst"
 	if err := svc.GeneratePreviewClip(ctx, "media-alpha"); err != nil {
 		t.Fatalf("progressing retry: %v", err)
 	}
-	if got, err := os.ReadFile(dst); err != nil || strings.TrimSpace(string(got)) != "complete" {
+	if got, err := os.ReadFile(filepath.Clean(dst)); err != nil || strings.TrimSpace(string(got)) != "complete" {
 		t.Fatalf("published clip %q, %v", got, err)
 	}
 }
