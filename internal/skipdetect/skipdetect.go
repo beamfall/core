@@ -551,11 +551,17 @@ func (s *Service) lateOpening(ctx context.Context, spectral spectralFingerprinte
 	var readErr error
 	seen := map[string]bool{path: true}
 	// OrderedSiblingMedia already gives distinct, stably sorted IDs.
-	for _, id := range siblings[:min(len(siblings), maxPeers)] {
+	for _, id := range siblings {
+		if len(seen)-1 >= maxPeers {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return segment{}, false, err
 		}
 		file, err := s.store.PrimaryMediaFile(ctx, id, serverFilter)
+		if errors.Is(err, store.ErrNoPrimaryMediaFile) {
+			continue
+		}
 		if err != nil {
 			readErr = err
 			continue

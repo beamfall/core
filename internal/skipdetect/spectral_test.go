@@ -756,3 +756,26 @@ func TestLateOpeningRejectsUncertainBoundaries(t *testing.T) {
 	a.frames = join(noise(80, 390), theme, noise(81, 1362))
 	wantNoSegment(t, detectSpectral(t, 0, a, b, c), "intro")
 }
+
+func TestMissingLateOpeningPeerPreservesCredits(t *testing.T) {
+	st := storetest.Open(t)
+	enable(t, st, "library-local")
+	a, pa := seedVideo(t, st, "library-local", "current", 1800)
+	b, pb := seedVideo(t, st, "library-local", "available", 1800)
+	c, pc := seedVideo(t, st, "library-local", "missing", 1800)
+	linkOrderedContainer(t, st, "library-local", "mixed", a.ID, b.ID, c.ID)
+	if err := st.MarkMediaFileMissing(t.Context(), "library-local", pc); err != nil {
+		t.Fatal(err)
+	}
+	tail := noise(90, 60)
+	det := &fakeDetector{framesByPath: map[string][]uint32{
+		pa: join(noise(91, 1740), tail),
+		pb: join(noise(92, 1740), tail),
+	}}
+	if err := NewService(st, det).DetectForMedia(t.Context(), a.ID); err != nil {
+		t.Fatal(err)
+	}
+	markers := markersOf(t, st, a.ID)
+	wantNoSegment(t, markers, "intro")
+	wantSegment(t, markers, "credits", 1740, 1800)
+}
