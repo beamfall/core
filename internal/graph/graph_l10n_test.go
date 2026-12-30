@@ -21,6 +21,7 @@ import (
 // CORE-2102: the folder-check refusal is rendered in the request locale, and
 // its code stays INVALID.
 func TestLibraryRootRefusalIsLocalized(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -50,6 +51,7 @@ func TestLibraryRootRefusalIsLocalized(t *testing.T) {
 // The store's English refusal text and the source catalog must say the same
 // thing, since logs and the source locale use the former.
 func TestLibraryRootRefusalTextMatchesSourceCatalog(t *testing.T) {
+	t.Parallel()
 	for reason, key := range libraryRootKeys {
 		err := localizeLibraryRootError(&store.LibraryRootError{Reason: reason, Path: "/media/x"})
 		var le *l10n.Error
@@ -65,6 +67,7 @@ func TestLibraryRootRefusalTextMatchesSourceCatalog(t *testing.T) {
 // CORE-2102: inbox titles render in the request locale from the kind; a kind
 // with no catalog entry keeps its stored title.
 func TestNotificationTitlesAreLocalized(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -103,6 +106,7 @@ func TestNotificationTitlesAreLocalized(t *testing.T) {
 }
 
 func TestEveryCreatedNotificationKindHasATitle(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []store.NotificationKind{
 		store.NotificationAccessRequest,
 		store.NotificationExtensionRequest,
@@ -119,6 +123,7 @@ func TestEveryCreatedNotificationKindHasATitle(t *testing.T) {
 }
 
 func TestSearchFeedsThrottleIsLocalized(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	handler.SetFeedSearcher(feedSearchFunc(func(context.Context, string) ([]FeedSearchResult, error) {
 		return nil, ErrFeedSearchThrottled
@@ -144,6 +149,7 @@ func TestSearchFeedsThrottleIsLocalized(t *testing.T) {
 }
 
 func TestSearchFeedsInvalidURLIsLocalized(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	handler.SetFeedSearcher(feedSearchFunc(func(context.Context, string) ([]FeedSearchResult, error) {
 		return nil, ErrFeedSearchInvalidURL
@@ -169,6 +175,7 @@ func TestSearchFeedsInvalidURLIsLocalized(t *testing.T) {
 }
 
 func TestSubscriptionNotificationQuietHoursErrorIsLocalized(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t)
 	body := `{"query":"mutation { setSubscriptionNotificationSettings(enabled: true, quietStart: \"22:00\") { enabled } }"}`
 	for _, locale := range l10n.Shipped() {
@@ -188,6 +195,7 @@ func TestSubscriptionNotificationQuietHoursErrorIsLocalized(t *testing.T) {
 // CORE-2124: the Profile's stored interface language outranks the request's
 // Accept-Language for server-rendered text, and the response varies on it.
 func TestProfileLanguagePreferenceOutranksAcceptLanguage(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := context.Background()
@@ -218,6 +226,7 @@ func TestProfileLanguagePreferenceOutranksAcceptLanguage(t *testing.T) {
 }
 
 func TestNotificationSenderLabelsFollowReader(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind           store.NotificationKind
 		source, en, de string

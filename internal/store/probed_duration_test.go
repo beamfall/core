@@ -9,6 +9,7 @@ import (
 )
 
 func TestSetProbedMediaDurationKeepsScannedRuntime(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	imported := versionImport("library-local", "/scan/source.mkv", "Scanned source")
@@ -30,6 +31,7 @@ func TestSetProbedMediaDurationKeepsScannedRuntime(t *testing.T) {
 }
 
 func TestSetProbedMediaDurationSkipsAlternateVersionsAndParts(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const libraryID = "library-local"
@@ -128,6 +130,7 @@ func TestSetProbedMediaDurationUsesUnlockedEncryptedCatalog(t *testing.T) {
 // (rebuilt next scan), never a stale one. Other methods and an unchanged
 // membership keep their Markers.
 func TestImportMediaFilePartsResettingMarkersClearsOnRegroup(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const libraryID = "library-local"
@@ -197,6 +200,7 @@ func TestImportMediaFilePartsResettingMarkersClearsOnRegroup(t *testing.T) {
 // CORE-3655: a scan in one Library never resets or moves another Library's
 // timeline; a Part matching content owned there is refused.
 func TestImportMediaFilePartsResettingMarkersStaysInLibrary(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	reset := []string{"part-boundary"}

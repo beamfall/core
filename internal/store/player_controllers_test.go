@@ -8,6 +8,7 @@ import (
 )
 
 func TestPlayerControllersMembershipAndLiveEvaluation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	all := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -131,6 +132,7 @@ func TestPlayerControllersMembershipAndLiveEvaluation(t *testing.T) {
 }
 
 func TestPlayerControlCommitGuardDetectsRebindAndRemoval(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)

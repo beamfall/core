@@ -42,6 +42,7 @@ func TestQuickCheckTimeoutIsNotCorruption(t *testing.T) {
 // refused, and the damaged file must stay in place with restore guidance that
 // names the newest local backup (CORE-0483).
 func TestRuntimeCorruptionLatchesHealthAndRefusesWrites(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	st, err := Open(ctx, dataDir, Options{})

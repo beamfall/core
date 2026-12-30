@@ -33,6 +33,7 @@ func layoutQueryPlan(t *testing.T, db *sql.DB, statement string, args ...any) st
 }
 
 func TestLayoutTitleMergeUsesIndexAcrossLibraries(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	second, err := st.CreateLibrary(ctx, "Second", false, "", "profile-default")
@@ -58,6 +59,7 @@ func TestLayoutTitleMergeUsesIndexAcrossLibraries(t *testing.T) {
 }
 
 func TestLayoutTitleMergeFollowsNocaseOnNUL(t *testing.T) {
+	t.Parallel()
 	// Two cursors stay open at once, so they need a shared database.
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "titles.db"))
 	if err != nil {

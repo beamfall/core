@@ -8,6 +8,7 @@ import (
 // The manual ordinal keeps the parent row an operator chose (CORE-3814), so a
 // refresh looks up the same release, and the catalog export carries it.
 func TestMediaOperatorOrdinalParentRoundTripsAndExports(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	const id = MediaID("media-alpha")

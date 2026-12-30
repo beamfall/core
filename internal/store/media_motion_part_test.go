@@ -63,6 +63,7 @@ func pairOnce(t *testing.T, st *Store) []MotionPairing {
 // refuses an unknown role, and one Version holds at most one live motion Part,
 // on both catalog planes.
 func TestPartRoleDefaultsAndConstraints(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -105,6 +106,7 @@ func TestPartRoleDefaultsAndConstraints(t *testing.T) {
 // stem fallback pairs a short .mov; the clip's Media goes to Trash and cannot
 // be restored alone, and Media-level trash moves both Parts together.
 func TestPairMotionPartsByKeyThenStem(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -156,6 +158,7 @@ func TestPairMotionPartsByKeyThenStem(t *testing.T) {
 // TestPairMotionPartsFailsClosed: differing keys, long or unknown-length
 // clips, other containers, collisions and user-authored clips stay unpaired.
 func TestPairMotionPartsFailsClosed(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -202,6 +205,7 @@ func TestPairMotionPartsFailsClosed(t *testing.T) {
 }
 
 func TestMatchMotionCandidatesKeyCollisionSkipsFallback(t *testing.T) {
+	t.Parallel()
 	candidates := []motionCandidate{
 		{media: "s1", path: "/d/A.HEIC", still: true, key: "cid:x"},
 		{media: "s2", path: "/d/B.HEIC", still: true, key: "cid:x"},
@@ -224,6 +228,7 @@ func TestMatchMotionCandidatesKeyCollisionSkipsFallback(t *testing.T) {
 // primary-file reader (byte route, derivation, lease) serves the clip as the
 // still (ADR-0045 A.2 §3).
 func TestPrimaryMediaFileIsNeverTheMotionPart(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()

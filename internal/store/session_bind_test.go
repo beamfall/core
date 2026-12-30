@@ -7,6 +7,7 @@ import (
 )
 
 func TestRunWhileSessionBoundRefusesAnotherProfile(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	if err := st.SetSessionProfile(ctx, "session-default", "profile-managed"); err != nil {

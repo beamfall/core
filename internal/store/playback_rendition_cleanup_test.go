@@ -65,6 +65,7 @@ func evictedReasons(evicted []EvictedPlaybackRendition) map[PlaybackRenditionID]
 }
 
 func TestCleanPlaybackRenditionCacheRemovesOrphansSupersededAndIdle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	srcs := seededSources(t, st, 5)
@@ -128,6 +129,7 @@ func TestCleanPlaybackRenditionCacheRemovesOrphansSupersededAndIdle(t *testing.T
 }
 
 func TestCleanPlaybackRenditionCacheKeepsSourceDuringMissingGrace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	src := seededSources(t, st, 1)[0]
@@ -148,6 +150,7 @@ func TestCleanPlaybackRenditionCacheKeepsSourceDuringMissingGrace(t *testing.T) 
 }
 
 func TestCleanPlaybackRenditionCacheEvictsByValueOverBudget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	srcs := seededSources(t, st, 3)
@@ -175,6 +178,7 @@ func TestCleanPlaybackRenditionCacheEvictsByValueOverBudget(t *testing.T) {
 }
 
 func TestCleanPlaybackRenditionCacheRejectsNegativeDurations(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	if _, err := st.CleanPlaybackRenditionCache(context.Background(), PlaybackRenditionCleanupPolicy{IdleAfter: -time.Second, Now: time.Now()}); err == nil {
 		t.Fatal("negative IdleAfter accepted")
@@ -191,6 +195,7 @@ func addTestProfile(t *testing.T, st *Store, id ProfileID) {
 // A rendition of watched Media is dropped only once no Profile has it in
 // progress, and dropping it again is a no-op.
 func TestEvictWatchedPlaybackRenditionsWaitsForEveryProfile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	addTestProfile(t, st, "profile-second")
@@ -233,6 +238,7 @@ func TestEvictWatchedPlaybackRenditionsWaitsForEveryProfile(t *testing.T) {
 // The hourly pass is the backstop for a missed watched event, and still
 // spares a rendition served within the in-use grace.
 func TestCleanPlaybackRenditionCacheDropsWatchedOutsideInUseGrace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	srcs := seededSources(t, st, 2)
@@ -256,6 +262,7 @@ func TestCleanPlaybackRenditionCacheDropsWatchedOutsideInUseGrace(t *testing.T) 
 
 // A rendition being served keeps its bytes even when the budget is zero.
 func TestCleanPlaybackRenditionCacheBudgetSparesInUse(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	srcs := seededSources(t, st, 2)

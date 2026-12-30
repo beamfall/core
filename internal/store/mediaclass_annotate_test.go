@@ -9,6 +9,7 @@ import (
 // year; the demo sequence Entity takes the class its video Media share
 // (CORE-2362). Entity years are derived by the scoped Source read.
 func TestAnnotateMediaClassSetsMediaClasses(t *testing.T) {
+	t.Parallel()
 	st := openDemoSeeded(t)
 	ctx := context.Background()
 	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media SET media_class = 'audio' WHERE id = 'media-demo-bunny'`); err != nil {
@@ -46,6 +47,7 @@ func TestAnnotateMediaClassSetsMediaClasses(t *testing.T) {
 }
 
 func TestSectionSourceEntityYears(t *testing.T) {
+	t.Parallel()
 	st, lib, hidden, media := libraryEntitiesFixture(t)
 	ctx := context.Background()
 	for name, year := range map[string]int{"a": 2023, "b": 2015, "c": 2001, "d": 2019} {

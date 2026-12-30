@@ -9,6 +9,7 @@ import (
 )
 
 func TestExportCatalogChunksMediaCuration(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const count = catalogExportMediaBatchSize + 1

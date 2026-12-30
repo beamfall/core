@@ -9,6 +9,7 @@ import (
 )
 
 func TestThemeSaveListSelectDelete(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
@@ -73,6 +74,7 @@ func TestThemeSaveListSelectDelete(t *testing.T) {
 }
 
 func TestThemeRejectsInvalidDocuments(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for doc, want := range map[string]string{
@@ -94,6 +96,7 @@ func TestThemeRejectsInvalidDocuments(t *testing.T) {
 }
 
 func TestThemeLimits(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now()
@@ -130,6 +133,7 @@ func TestThemeLimits(t *testing.T) {
 }
 
 func TestServerDefaultThemeSetAndClear(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
@@ -155,6 +159,7 @@ func TestServerDefaultThemeSetAndClear(t *testing.T) {
 }
 
 func TestThemesSurviveBackupRestore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backupDir := t.TempDir()
 	source, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})

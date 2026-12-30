@@ -35,6 +35,7 @@ func collisionFixture(t *testing.T) (*Store, Subscription, MediaID, time.Time) {
 // TestSubscriptionEntryGUIDRoundTripsExactly keeps the feed GUID byte for
 // byte: an association names the poller's receipt, never a trimmed sibling.
 func TestSubscriptionEntryGUIDRoundTripsExactly(t *testing.T) {
+	t.Parallel()
 	st, sub, mediaID, now := collisionFixture(t)
 	ctx := context.Background()
 	const guid = "  tag:example.com,2026:Ep-é \t"
@@ -61,6 +62,7 @@ func TestSubscriptionEntryGUIDRoundTripsExactly(t *testing.T) {
 // different-file offer as one review row that counts repeats, and leaves the
 // existing binding untouched.
 func TestSubscriptionEntryCollisionIsDurableReview(t *testing.T) {
+	t.Parallel()
 	st, sub, mediaID, now := collisionFixture(t)
 	ctx := context.Background()
 	const bound = "/media/local/exact/original.mp3"
@@ -95,6 +97,7 @@ func TestSubscriptionEntryCollisionIsDurableReview(t *testing.T) {
 // TestItemStateImportGUIDIsExact replays an imported item state only through
 // the receipt of its exact GUID: a whitespace sibling never applies it.
 func TestItemStateImportGUIDIsExact(t *testing.T) {
+	t.Parallel()
 	st, sub, mediaID, now := collisionFixture(t)
 	ctx := context.Background()
 	const guid = " item-exact\t"
@@ -119,6 +122,7 @@ func TestItemStateImportGUIDIsExact(t *testing.T) {
 // TestFeedExternalIDsRoundTripExactly stores and finds a feed GUID External ID
 // byte for byte, while plugin identifiers keep their trimmed form.
 func TestFeedExternalIDsRoundTripExactly(t *testing.T) {
+	t.Parallel()
 	st, _, mediaID, _ := collisionFixture(t)
 	ctx := context.Background()
 	const guid = " guid-exact\t"

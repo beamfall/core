@@ -126,6 +126,7 @@ func newContainerLibrary(t *testing.T) (*Handler, store.LibraryID, map[string]st
 // the outermost container reached through the plugin's declared container
 // relations; a non-holding relation and a container-less item name none.
 func TestMediaCardsNameTheirOutermostContainer(t *testing.T) {
+	t.Parallel()
 	handler, libraryID, media := newContainerLibrary(t)
 	var page LibraryItemsResponse
 	execGraph(t, handler, authorizeViewer,
@@ -155,6 +156,7 @@ func TestMediaCardsNameTheirOutermostContainer(t *testing.T) {
 // a container's title returns the container first, then the items found
 // through it in ordinal order; an item matching on its own title ranks by it.
 func TestKeywordSearchGroupsItemsUnderTheirContainer(t *testing.T) {
+	t.Parallel()
 	handler, _, media := newContainerLibrary(t)
 	var search SearchResultResponse
 	execGraph(t, handler, authorizeViewer,
@@ -182,6 +184,7 @@ func TestKeywordSearchGroupsItemsUnderTheirContainer(t *testing.T) {
 // container with more matching items than the cut still lists its first
 // items, whatever their titles.
 func TestKeywordSearchKeepsAContainersFirstItemsPastTheCut(t *testing.T) {
+	t.Parallel()
 	handler, libraryID, _ := newContainerLibrary(t)
 	ctx := context.Background()
 	var first store.MediaID
@@ -228,6 +231,7 @@ func TestKeywordSearchKeepsAContainersFirstItemsPastTheCut(t *testing.T) {
 // container's lifts the whole group to that rank, so the container still leads
 // its items in ordinal order rather than trailing the item that matched best.
 func TestKeywordSearchKeepsAContainerGroupWholeAtItsBestRank(t *testing.T) {
+	t.Parallel()
 	handler, libraryID, media := newContainerLibrary(t)
 	ctx := context.Background()
 	if err := handler.store.UpsertEntity(ctx, store.Entity{ID: "entity-vol-a", LibraryID: libraryID, Kind: "volume", Title: "Harbours"}); err != nil {
@@ -277,6 +281,7 @@ func TestKeywordSearchKeepsAContainerGroupWholeAtItsBestRank(t *testing.T) {
 // ranks as its best row, but the 50-hit cut still keeps the row whose own
 // title matched, even when it sits past the cut in ordinal order.
 func TestKeywordSearchKeepsAnExactTitleMatchPastTheCut(t *testing.T) {
+	t.Parallel()
 	handler, libraryID, _ := newContainerLibrary(t)
 	ctx := context.Background()
 	if err := handler.store.UpsertEntity(ctx, store.Entity{ID: "entity-vol-a", LibraryID: libraryID, Kind: "volume", Title: "Harbours"}); err != nil {
@@ -327,6 +332,7 @@ func TestKeywordSearchKeepsAnExactTitleMatchPastTheCut(t *testing.T) {
 
 // CORE-2321: pages are disjoint and reach matches beyond the old fifty-row cap.
 func TestKeywordSearchPagesBeyondFifty(t *testing.T) {
+	t.Parallel()
 	h, library, _ := newContainerLibrary(t)
 	ctx := context.Background()
 	for i := 0; i < 65; i++ {

@@ -9,6 +9,7 @@ import (
 )
 
 func TestJobPersistsAcrossReopen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	now := time.Unix(100, 0).UTC()
@@ -52,6 +53,7 @@ func TestJobPersistsAcrossReopen(t *testing.T) {
 }
 
 func TestJobDedupeReturnsActiveAndAllowsAfterTerminal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -90,6 +92,7 @@ func TestJobDedupeReturnsActiveAndAllowsAfterTerminal(t *testing.T) {
 }
 
 func TestClaimHonorsClassPriorityAndCancellation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -122,6 +125,7 @@ func TestClaimHonorsClassPriorityAndCancellation(t *testing.T) {
 }
 
 func TestYieldedJobKeepsCheckpointAndRunsAgain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -170,6 +174,7 @@ func TestYieldedJobKeepsCheckpointAndRunsAgain(t *testing.T) {
 }
 
 func TestResumeInterruptedJobsYieldsRunningJobs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -200,6 +205,7 @@ func TestResumeInterruptedJobsYieldsRunningJobs(t *testing.T) {
 }
 
 func TestStaleWorkerCannotFinishReclaimedJob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -233,6 +239,7 @@ func TestStaleWorkerCannotFinishReclaimedJob(t *testing.T) {
 }
 
 func TestJobProgressWritesCheckpointEventsAndOutbox(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -285,6 +292,7 @@ func TestJobProgressWritesCheckpointEventsAndOutbox(t *testing.T) {
 }
 
 func TestJobRetryRequeuesTerminalJobWithCheckpointAndEventsAreReadable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -334,6 +342,7 @@ func TestJobRetryRequeuesTerminalJobWithCheckpointAndEventsAreReadable(t *testin
 }
 
 func TestJobStatsGroupsByClassAndStatus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -388,6 +397,7 @@ func leaseTestStore(t *testing.T, id JobID) (*Store, time.Time) {
 // the fencing token can tell them apart. Every conditional mutation must refuse
 // the first-generation token while accepting the second.
 func TestLeaseTokenFencesTheSameWorkersEarlierGeneration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, now := leaseTestStore(t, "job-aba")
 
@@ -446,6 +456,7 @@ func TestLeaseTokenFencesTheSameWorkersEarlierGeneration(t *testing.T) {
 // finalize the job. Nothing here runs the sweep — expiry alone must refuse the
 // write.
 func TestExpiredLeaseCannotWriteBeforeTheSweepRuns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, now := leaseTestStore(t, "job-expired")
 
@@ -483,6 +494,7 @@ func TestExpiredLeaseCannotWriteBeforeTheSweepRuns(t *testing.T) {
 // what lets work outlive the fixed TTL: after a renewal the sweep no longer
 // treats the job as abandoned, and the holder can still finalize it.
 func TestRenewJobLeaseKeepsALongRunningJobAliveAndOutOfTheSweep(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, now := leaseTestStore(t, "job-renew")
 
@@ -526,6 +538,7 @@ func TestRenewJobLeaseKeepsALongRunningJobAliveAndOutOfTheSweep(t *testing.T) {
 // lease and its fencing token are durable, a restart does not silently hand the
 // job to a new worker, and the sweep after the deadline is still what frees it.
 func TestLeaseSurvivesReopenAndStaysRecoverable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	now := time.Now().UTC()
@@ -581,6 +594,7 @@ func TestLeaseSurvivesReopenAndStaysRecoverable(t *testing.T) {
 // one, and a worker naming a long-past time cannot slip a write in behind an
 // expired deadline. Only the store's clock moves the lease timeline.
 func TestLeaseDeadlineIgnoresCallerSuppliedTime(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, now := leaseTestStore(t, "job-clock")
 
@@ -612,6 +626,7 @@ func TestLeaseDeadlineIgnoresCallerSuppliedTime(t *testing.T) {
 // has waited since before the yield runs first, and the yielded job gets its
 // next turn after it (CORE-2285).
 func TestYieldedJobWaitsBehindOlderQueuedWork(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -657,6 +672,7 @@ func TestYieldedJobWaitsBehindOlderQueuedWork(t *testing.T) {
 // to re-sort at its claim time and win every claim against work queued while it
 // ran. The yield must take the job's latest activity instead.
 func TestYieldAfterLongRunQueuesBehindWorkQueuedDuringIt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -710,6 +726,7 @@ func TestYieldAfterLongRunQueuesBehindWorkQueuedDuringIt(t *testing.T) {
 // latest progress event (the outbox still carries every update), and the event
 // log reads in bounded pages, newest page first, each page in time order.
 func TestJobProgressEventsCoalesceAndPage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -784,6 +801,7 @@ func TestJobProgressEventsCoalesceAndPage(t *testing.T) {
 }
 
 func TestHasRunnableJob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -828,8 +846,9 @@ func TestHasRunnableJob(t *testing.T) {
 }
 
 func TestRefuseJobDropsClaimEventAndAttemptCount(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{})
+	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

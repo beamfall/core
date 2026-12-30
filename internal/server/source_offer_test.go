@@ -7,6 +7,7 @@ import (
 )
 
 func TestSourceOfferIsPublicAndUsesReleaseInjectedHTTPSURL(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.SetSourceOfferURL("https://source.beamfall.example/releases/v1.2.3/corresponding-source")
 	rec := httptest.NewRecorder()
@@ -24,6 +25,7 @@ func TestSourceOfferIsPublicAndUsesReleaseInjectedHTTPSURL(t *testing.T) {
 }
 
 func TestSourceOfferFailsClosedWithoutValidReleaseURL(t *testing.T) {
+	t.Parallel()
 	for _, offerURL := range []string{"", "http://source.example/archive", "https://user@example.com/archive", "://bad"} {
 		t.Run(offerURL, func(t *testing.T) {
 			srv := newTestServer(t)

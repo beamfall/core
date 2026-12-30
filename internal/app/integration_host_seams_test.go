@@ -18,6 +18,7 @@ import (
 )
 
 func TestIntegrationHostPromotedMutationSeams(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	const pluginID = "ext-worker"

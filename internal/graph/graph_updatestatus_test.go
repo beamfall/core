@@ -42,6 +42,7 @@ func (f *fakeUpdateChecker) Check(_ context.Context, enabled bool, channel, curr
 // TestUpdateStatusAdminGate proves the updateStatus field is Admin-Session-gated
 // (ADR-0013 §7 Console operation class): a non-admin session is refused.
 func TestUpdateStatusAdminGate(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	handler.SetUpdateChecker(&fakeUpdateChecker{}, "1.0.0")
@@ -56,6 +57,7 @@ func TestUpdateStatusAdminGate(t *testing.T) {
 // stored, the resolver reports enabled=false and NEVER calls the checker (no
 // outbound request; invariant #5).
 func TestUpdateStatusDefaultOff(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	checker := &fakeUpdateChecker{}
@@ -94,6 +96,7 @@ func TestUpdateStatusDefaultOff(t *testing.T) {
 // in the existing console config — no schema migration), the resolver delegates
 // to the checker and surfaces the update-available signal on the chosen channel.
 func TestUpdateStatusEnabledDelegates(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	checker := &fakeUpdateChecker{state: UpdateStateUpdateAvailable}
@@ -164,6 +167,7 @@ func queryUpdateState(t *testing.T, handler *Handler) UpdateStatusInfo {
 // distinct from the up-to-date one. Before the state field, that failure was
 // indistinguishable on the wire from a current server.
 func TestUpdateStatusFetchFailureIsUnavailable(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	checker := &fakeUpdateChecker{err: errors.New("manifest host unreachable")}
@@ -190,6 +194,7 @@ func TestUpdateStatusFetchFailureIsUnavailable(t *testing.T) {
 // normalization: a checker that omits the state does not get its result read as
 // a reassuring answer.
 func TestUpdateStatusEmptyStateIsUnavailable(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	handler.SetUpdateChecker(&fakeUpdateChecker{state: ""}, "1.0.0")
@@ -204,6 +209,7 @@ func TestUpdateStatusEmptyStateIsUnavailable(t *testing.T) {
 // TestUpdateStatusNoCheckerIsUnavailable proves an opted-in server with no
 // checker wired reports the no-answer state rather than a version claim.
 func TestUpdateStatusNoCheckerIsUnavailable(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -221,6 +227,7 @@ func TestUpdateStatusNoCheckerIsUnavailable(t *testing.T) {
 // TestUpdateStatusUpToDateIsDistinct pins the up-to-date token to its own
 // value, so the two answers this ticket separates cannot collapse back into one.
 func TestUpdateStatusUpToDateIsDistinct(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	handler.SetUpdateChecker(&fakeUpdateChecker{state: UpdateStateUpToDate}, "1.0.0")

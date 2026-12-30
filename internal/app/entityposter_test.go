@@ -11,6 +11,7 @@ import (
 // plugin's rules and rules naming an undeclared kind or relation are dropped,
 // and the rest keep their declared order.
 func TestActiveEntityPosterRulesKeepsOnlyDeclaredRules(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testHydrationBundle()})
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +45,7 @@ func TestActiveEntityPosterRulesKeepsOnlyDeclaredRules(t *testing.T) {
 // groups; a declared rule for the kind suppresses the derived one, and
 // other archetypes get none.
 func TestCategoryKindsDeriveMosaicPosterRules(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testHydrationBundle()})
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +70,7 @@ func TestCategoryKindsDeriveMosaicPosterRules(t *testing.T) {
 // Only folder owner rules an activated bundle backs with a container kind's
 // relation to another Entity kind reach identification (CORE-4264).
 func TestActiveFolderOwnerRulesKeepsOnlyDeclaredRules(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testHydrationBundle()})
 	if err != nil {
 		t.Fatal(err)

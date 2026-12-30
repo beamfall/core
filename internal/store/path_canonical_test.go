@@ -9,6 +9,7 @@ import (
 // A parent the service can traverse (x) but not list (r) still resolves, so a
 // symlink into it and the directory itself are one root (CORE-3268).
 func TestLibraryRootsOverlapThroughUnlistableParent(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}

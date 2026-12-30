@@ -17,6 +17,7 @@ import (
 // only by the user the server runs as. A mode that let group or other read it
 // would hand the credential to every account on the host.
 func TestMetricsScrapeTokenIsMintedIntoA0600File(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	path := filepath.Join(dataDir, "secrets", metricsScrapeSecretRef)
 
@@ -49,6 +50,7 @@ func TestMetricsScrapeTokenIsMintedIntoA0600File(t *testing.T) {
 // appending to it, so a scraper that cached the old value is refused and the
 // file never accumulates superseded credentials that would each still work.
 func TestMetricsScrapeTokenRotatesAndRewrites(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	path := filepath.Join(dataDir, "secrets", metricsScrapeSecretRef)
 
@@ -81,6 +83,7 @@ func TestMetricsScrapeTokenRotatesAndRewrites(t *testing.T) {
 // leaves the server with none — and a server with no credential refuses every
 // bearer, closing /metrics entirely rather than opening it.
 func TestMetricsScrapeTokenProvisioningFailsClosed(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	// A regular file where the secrets directory belongs: MkdirAll cannot
 	// create the directory, so the write cannot succeed.
@@ -107,6 +110,7 @@ func TestMetricsScrapeTokenProvisioningFailsClosed(t *testing.T) {
 // 403 until it reads <DataDir>/secrets/metrics-scrape-token and presents it.
 // That is what a scraper surviving the upgrade actually has to do.
 func TestBootInstallsTheMetricsScrapeCredential(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testConfig(t)
 	beamfall, err := New(ctx, cfg, nil, nil)

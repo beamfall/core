@@ -44,6 +44,7 @@ func fixtureHistoryTokenChecksum(ctx context.Context, t *testing.T, fixtureDir s
 // compares (CORE-3628). A corpus recorded with the old full-row hash fails the
 // release-mode drill before migration (CORE-4488).
 func TestBackupFixtureCorporaRecordProjectedHistoryToken(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	descriptors, err := filepath.Glob(filepath.Join("..", "..", "testing", "backup-fixtures", "*", "fixture.json"))
 	if err != nil {

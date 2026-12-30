@@ -42,6 +42,7 @@ func activityCount(t *testing.T, st *store.Store, action string) int {
 }
 
 func TestNativeAdminSignInEnrollsManagerDevice(t *testing.T) {
+	// Not parallel: admin password checks share two process-wide slots.
 	srv, st := newAdminSignInServer(t, "correct horse")
 	rec := postNativeAdminSignIn(srv, "192.168.4.20:51000", lanHost, `{"password":"correct horse","deviceName":"Living Room TV","distributionClass":"appStore"}`)
 	if rec.Code != http.StatusCreated {
@@ -75,6 +76,7 @@ func TestNativeAdminSignInEnrollsManagerDevice(t *testing.T) {
 }
 
 func TestNativeAdminSignInRefusals(t *testing.T) {
+	// Not parallel: admin password checks share two process-wide slots.
 	tests := []struct {
 		name     string
 		password string // stored admin password; empty means none set
@@ -124,6 +126,7 @@ func TestNativeAdminSignInRefusals(t *testing.T) {
 // admin sign-in throttle lanes as /api/web/admin-signin: failures on one lock
 // the other, and the right password is refused while locked.
 func TestNativeAdminSignInSharesWebLockout(t *testing.T) {
+	// Not parallel: the lockout runs on the wall clock.
 	srv, _ := newAdminSignInServer(t, "correct horse")
 	const addr = "192.168.4.20:51000"
 	for attempt := 1; attempt <= 20; attempt++ {
@@ -157,6 +160,7 @@ func TestNativeAdminSignInSharesWebLockout(t *testing.T) {
 // free of the device secret and the SPKI pin now that the shared sign-in
 // returns both for native clients.
 func TestWebAdminSignInStillWithholdsDeviceSecret(t *testing.T) {
+	// Not parallel: admin password checks share two process-wide slots.
 	srv, _ := newAdminSignInServer(t, "correct horse")
 	rec := postAdminSignIn(srv, "192.168.4.20:51000", lanHost, `{"password":"correct horse","deviceName":"Laptop"}`)
 	if rec.Code != http.StatusCreated {
@@ -172,6 +176,7 @@ func TestWebAdminSignInStillWithholdsDeviceSecret(t *testing.T) {
 // header is a browser's, and is refused before the password is checked, so it
 // neither returns credentials nor spends a sign-in attempt.
 func TestNativeAdminSignInRefusesBrowsers(t *testing.T) {
+	t.Parallel()
 	for _, header := range []struct{ name, value string }{
 		{auth.CSRFHeader, "1"},
 		{"Origin", "http://" + lanHost},

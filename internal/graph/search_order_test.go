@@ -16,6 +16,7 @@ import (
 // ordered containers sit under one container root are listed together at the
 // first one's position, by sequence then index, while other rows keep rank.
 func TestSearchKeepsOrderedItemsTogetherInOrder(t *testing.T) {
+	t.Parallel()
 	bundle := plugin.Bundle{
 		ID:          "boxkit",
 		Version:     "0.1.0",

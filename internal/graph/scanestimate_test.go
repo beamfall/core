@@ -34,6 +34,7 @@ func writeMediaFile(t *testing.T, root, name string) {
 // TestConsoleFieldsRequireAdminSession enforces this for every adminFields
 // entry too; this is the explicit OPS-4 acceptance check.)
 func TestScanEstimateOperatorGated(t *testing.T) {
+	t.Parallel()
 	// feature:first-scan-estimate
 	handler := newTestHandler(t)
 	_, errs := post(t, handler,
@@ -50,6 +51,7 @@ func TestScanEstimateOperatorGated(t *testing.T) {
 // ("play now; sprites overnight"), and the deferrable counts scale with the
 // file class split.
 func TestScanEstimateSplitsInlineFromDeferrable(t *testing.T) {
+	t.Parallel()
 	// feature:first-scan-estimate
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -92,6 +94,7 @@ func TestScanEstimateSplitsInlineFromDeferrable(t *testing.T) {
 // TestScanEstimateRequiresRootOrLibrary asserts the estimate refuses a request
 // with neither a root path nor a libraryID — there is nothing to walk.
 func TestScanEstimateRequiresRootOrLibrary(t *testing.T) {
+	t.Parallel()
 	// feature:first-scan-estimate
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)

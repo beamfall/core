@@ -12,6 +12,7 @@ import (
 // filter or smart collection is still not-found, while any other database
 // failure reaches the caller instead of being reported as not-found.
 func TestSavedFilterReadsReportNotFoundOnlyForMissingRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -56,6 +57,7 @@ func TestSavedFilterReadsReportNotFoundOnlyForMissingRows(t *testing.T) {
 // TestAnnotateRestrictedPropagatesLookupFailure proves a failed library lookup
 // fails the read instead of leaving the items marked unrestricted.
 func TestAnnotateRestrictedPropagatesLookupFailure(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "catalog.db"))
 	if err != nil {
 		t.Fatal(err)

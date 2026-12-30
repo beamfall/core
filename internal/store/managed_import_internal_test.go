@@ -13,6 +13,7 @@ import (
 // left beside it. This closes the create-after-check race the staging design
 // guards against.
 func TestAdmitStagedFileNoReplaceRejectsCreateAfterCheck(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	staging := filepath.Join(dir, "staging.tmp")
 	if err := os.WriteFile(staging, []byte("NEW"), 0o600); err != nil {
@@ -48,6 +49,7 @@ func TestAdmitStagedFileNoReplaceRejectsCreateAfterCheck(t *testing.T) {
 // dst with the staged bytes and removes both the staging source and the sibling
 // temp (no orphan partial).
 func TestAdmitStagedFileNoReplaceSucceedsNoOrphan(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	staging := filepath.Join(dir, "staging.tmp")
 	if err := os.WriteFile(staging, []byte("BYTES"), 0o600); err != nil {

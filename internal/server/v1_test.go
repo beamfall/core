@@ -79,6 +79,7 @@ func v1Post(t *testing.T, srv *Server, path, key, body string) *httptest.Respons
 // hit the scan trigger but not the catalog. A session credential (no API
 // scopes) is rejected from every /v1/ route.
 func TestV1RequiresMatchingScope(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 
 	catalogKey := mintKey(t, st, "catalog", "", store.ScopeReadCatalog)
@@ -153,6 +154,7 @@ func TestV1RequiresMatchingScope(t *testing.T) {
 }
 
 func TestV1ScanRequiresPersistedLibraryRoot(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	scanRoot := filepath.Join(t.TempDir(), "scan-root")
 	if err := os.MkdirAll(scanRoot, 0o750); err != nil {
@@ -177,6 +179,7 @@ func TestV1ScanRequiresPersistedLibraryRoot(t *testing.T) {
 // part-way through a Library's roots still answers 500, but names the jobs
 // already queued so the caller is not left blind to them.
 func TestV1ScanPartialEnqueueReportsQueuedJobs(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	first := filepath.Join(t.TempDir(), "first")
 	second := filepath.Join(t.TempDir(), "second")
@@ -257,6 +260,7 @@ func TestV1EventsRequiresEventsSubscribeScopedKey(t *testing.T) {
 // library-local, so the restricted library-archive never appears, and a Media
 // in it resolves to 404.
 func TestV1CatalogIsRevealFiltered(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 
 	// profile-managed: granted only library-local (development seed).
@@ -300,6 +304,7 @@ func TestV1CatalogIsRevealFiltered(t *testing.T) {
 }
 
 func TestV1SessionsCursorPagination(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	future := time.Now().UTC().Add(time.Hour)
@@ -344,6 +349,7 @@ func TestV1SessionsCursorPagination(t *testing.T) {
 // TestV1SessionsProfileBound pins that a Profile-bound read-sessions key sees
 // only its own Profile's active sessions, while an admin-scoped key sees all.
 func TestV1SessionsProfileBound(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	future := time.Now().UTC().Add(time.Hour)
@@ -450,6 +456,7 @@ func TestV1AmbientRemoteProfileScopedAttachControlAndAuthorityLoss(t *testing.T)
 }
 
 func TestV1PlaybackControlRequiresScopeAndCredential(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	catalogKey := mintKey(t, st, "catalog", "profile-default", store.ScopeReadCatalog)
 	body := `{"sessionID":"session-default","command":"pause"}`
@@ -463,6 +470,7 @@ func TestV1PlaybackControlRequiresScopeAndCredential(t *testing.T) {
 }
 
 func TestV1PlaybackControlPublishesTransportCommand(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"pause", "resume", "stop", "skip-media", "skip-track", "mute", "unmute"} {
 		t.Run(command, func(t *testing.T) {
 			srv, st := newTestServerWithStore(t)
@@ -516,6 +524,7 @@ func TestV1PlaybackControlPublishesTransportCommand(t *testing.T) {
 }
 
 func TestV1PlaybackControlAdminScopedKeyCanControlVisibleActiveSessions(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	future := time.Now().UTC().Add(time.Hour)
@@ -549,6 +558,7 @@ func TestV1PlaybackControlAdminScopedKeyCanControlVisibleActiveSessions(t *testi
 }
 
 func TestV1PlaybackControlAfterProfileSwitchTargetsCurrentProfileOnly(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	zeta, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
@@ -603,6 +613,7 @@ func TestV1PlaybackControlAfterProfileSwitchTargetsCurrentProfileOnly(t *testing
 }
 
 func TestV1PlaybackControlRejectsInvalidOrUnavailableTargets(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		seed func(t *testing.T, st *store.Store)
@@ -736,6 +747,7 @@ func (f *fakeBackupV1Store) BackupIngestStatus(ctx context.Context, profileID st
 }
 
 func TestV1BackupRequiresBackupScopeAndProfileBinding(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	srv.SetBackupIngestEncryptor(noopBackupEncryptor{})
 	srv.SetV1Store(&fakeBackupV1Store{Store: st})
@@ -760,6 +772,7 @@ func TestV1BackupRequiresBackupScopeAndProfileBinding(t *testing.T) {
 }
 
 func TestV1BackupOwnDataLibraryGateAndSecurePhase(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	fake := &fakeBackupV1Store{Store: st}
 	srv.SetV1Store(fake)
@@ -790,6 +803,7 @@ func TestV1BackupOwnDataLibraryGateAndSecurePhase(t *testing.T) {
 }
 
 func TestV1BackupStreamsUploadBodyIntoIngest(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	srv.SetBackupIngestEncryptor(noopBackupEncryptor{})
 	fake := &fakeBackupV1Store{Store: st}
@@ -809,6 +823,7 @@ func TestV1BackupStreamsUploadBodyIntoIngest(t *testing.T) {
 }
 
 func TestV1BackupIngestFailureIsGenericServerError(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	srv.SetBackupIngestEncryptor(noopBackupEncryptor{})
 	leakedPath := filepath.Join(t.TempDir(), "private", "ciphertext.partial")
@@ -830,6 +845,7 @@ func TestV1BackupIngestFailureIsGenericServerError(t *testing.T) {
 }
 
 func TestV1BackupMalformedMultipartIsBadRequest(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	srv.SetBackupIngestEncryptor(noopBackupEncryptor{})
 	srv.SetV1Store(&fakeBackupV1Store{Store: st})
@@ -843,6 +859,7 @@ func TestV1BackupMalformedMultipartIsBadRequest(t *testing.T) {
 }
 
 func TestV1BackupPausedAndImageDecodeFailuresAreExplicit(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	srv.SetBackupIngestEncryptor(noopBackupEncryptor{})
 	fake := &fakeBackupV1Store{
@@ -880,6 +897,7 @@ func TestV1BackupPausedAndImageDecodeFailuresAreExplicit(t *testing.T) {
 }
 
 func TestV1BackupImageSniffReplaysPrefixIntoIngest(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	srv.SetBackupIngestEncryptor(noopBackupEncryptor{})
 	fake := &fakeBackupV1Store{Store: st}
@@ -930,6 +948,7 @@ func (p *pacingReader) Read(buf []byte) (int, error) {
 // complete, because v1BackupMedia extends the connection's read deadline
 // before it reads the body.
 func TestV1BackupUploadOutlivesShortServerReadTimeout(t *testing.T) {
+	// Not parallel: it has a short network deadline.
 	srv, st := newTestServerWithStore(t)
 	srv.SetBackupIngestEncryptor(noopBackupEncryptor{})
 	fake := &fakeBackupV1Store{Store: st}
@@ -969,6 +988,7 @@ func TestV1BackupUploadOutlivesShortServerReadTimeout(t *testing.T) {
 // scan trigger route, reading its body no faster than the backup upload
 // above, must still be aborted by the server's short ReadTimeout.
 func TestV1BackupUploadDeadlineDoesNotWeakenOtherRoutesTimeout(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	scanRoot := t.TempDir()
 	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{scanRoot}); err != nil {
@@ -1106,6 +1126,7 @@ func sessionControlActivity(t *testing.T, st *store.Store) []store.ActivityEntry
 // operation declares the credentials its route contract accepts and, when it
 // accepts a scoped key, the scope its handler enforces.
 func TestOpenAPISpecMatchesRoutes(t *testing.T) {
+	t.Parallel()
 	specPath := filepath.Join("..", "..", "docs", "api", "openapi.json")
 	raw, err := os.ReadFile(specPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
@@ -1184,6 +1205,7 @@ func TestOpenAPISpecMatchesRoutes(t *testing.T) {
 // scoped key or an upload grant (minted from one) names the scope it requires,
 // and a device-only route names none.
 func TestV1RouteContractsDeclareCredentials(t *testing.T) {
+	t.Parallel()
 	for _, route := range v1RouteContracts {
 		if len(route.Credentials) == 0 {
 			t.Errorf("%s accepts no credential", route.OperationID)
@@ -1219,6 +1241,7 @@ func upperMethod(m string) string {
 // the year and duration the detail read returns, and omits a value the server
 // does not know.
 func TestV1LibraryMediaCarriesYearAndDuration(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	dated, err := st.CreateManualMedia(context.Background(), store.ManualMedia{
 		LibraryID: "library-local", Title: "Dated Media", Year: 1999,
@@ -1279,6 +1302,7 @@ func TestV1LibraryMediaCarriesYearAndDuration(t *testing.T) {
 // can see as the receiver's anchor set, so a receiver playing the hidden one
 // refuses the command and its id never travels.
 func TestV1PlaybackControlAnchorSetListsOnlyVisibleMedia(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	future := time.Now().UTC().Add(time.Hour)
@@ -1314,6 +1338,7 @@ func TestV1PlaybackControlAnchorSetListsOnlyVisibleMedia(t *testing.T) {
 // liveSessions, while /v1/playback-control still reaches a paused playback
 // through GrantedSessions.
 func TestV1SessionsExcludeIdlePlaybacksButControlReachesThem(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	srv, st := newTestServerWithStoreAt(t, dataDir)
 	ctx := context.Background()
@@ -1357,6 +1382,7 @@ func TestV1SessionsExcludeIdlePlaybacksButControlReachesThem(t *testing.T) {
 }
 
 func TestV1SessionsRevealSuppressesRestrictedMedia(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	future := time.Now().UTC().Add(time.Hour)
@@ -1505,6 +1531,7 @@ var (
 )
 
 func TestV1BackupUploadRequiresProfileBoundBackupScope(t *testing.T) {
+	t.Parallel()
 	srv, fake, profileKey := backupUploadServer(t)
 	body := []byte(`{"sha256":"` + strings.Repeat("a", 64) + `","size":20,"contentType":"video/mp4"}`)
 
@@ -1541,6 +1568,7 @@ func TestV1BackupUploadRequiresProfileBoundBackupScope(t *testing.T) {
 }
 
 func TestV1BackupUploadCreateResumeAndStatusHeaders(t *testing.T) {
+	t.Parallel()
 	srv, _, key := backupUploadServer(t)
 	body := []byte(`{"sha256":"` + strings.Repeat("a", 64) + `","size":20,"contentType":"video/mp4"}`)
 
@@ -1574,6 +1602,7 @@ func TestV1BackupUploadCreateResumeAndStatusHeaders(t *testing.T) {
 }
 
 func TestV1BackupUploadChunkRangeParsing(t *testing.T) {
+	t.Parallel()
 	sha := strings.Repeat("b", 64)
 	tests := []struct {
 		name          string
@@ -1639,6 +1668,7 @@ func TestV1BackupUploadChunkRangeParsing(t *testing.T) {
 }
 
 func TestV1BackupUploadErrorMapping(t *testing.T) {
+	t.Parallel()
 	sha := strings.Repeat("c", 64)
 	finalizeBody := []byte(`{"fileName":"clip.mp4"}`)
 	tests := []struct {
@@ -1696,6 +1726,7 @@ func TestV1BackupUploadErrorMapping(t *testing.T) {
 }
 
 func TestV1BackupUploadFinalizeGatesImagesAndCancelIsNoContent(t *testing.T) {
+	t.Parallel()
 	srv, fake, key := backupUploadServer(t)
 	fake.session.ContentType = "image/jpeg"
 	rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadFinalizePath, "", []byte(`{"fileName":"IMG_0001.jpg"}`), withUploadGrant(backupUploadGrant(t, srv, fake, key), nil))
@@ -1726,6 +1757,7 @@ func TestV1BackupUploadFinalizeGatesImagesAndCancelIsNoContent(t *testing.T) {
 // TestV1BackupUploadCreateRejectsImagesTheGateCannotDecode refuses an image
 // type finalize's gate would reject only after every byte was uploaded.
 func TestV1BackupUploadCreateRejectsImagesTheGateCannotDecode(t *testing.T) {
+	t.Parallel()
 	srv, fake, key := backupUploadServer(t)
 	for contentType, want := range map[string]int{
 		"image/heic":               http.StatusOK,

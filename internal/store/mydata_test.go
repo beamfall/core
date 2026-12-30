@@ -42,6 +42,7 @@ func seedEngagement(t *testing.T, st *Store, mediaID MediaID) {
 }
 
 func TestExportMyEngagementRevealFilters(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	st := openSeeded(t)
 	ctx := context.Background()
@@ -73,6 +74,7 @@ func TestExportMyEngagementRevealFilters(t *testing.T) {
 }
 
 func TestExportMyEngagementCarriesWatchlistAndRatings(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	st := openSeeded(t)
 	ctx := context.Background()
@@ -128,6 +130,7 @@ func TestExportMyEngagementCarriesWatchlistAndRatings(t *testing.T) {
 }
 
 func TestExportMyEngagementDisclosesSealedLibraryExclusions(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel feature:encrypted-library
 	st := openSeeded(t)
 	ctx := context.Background()
@@ -157,6 +160,7 @@ func TestExportMyEngagementDisclosesSealedLibraryExclusions(t *testing.T) {
 // carries a non-zero created_at_ms; a seeded (raw-inserted, pre-0069-shaped)
 // Profile reports 0, which the graph wire then omits. feature:my-data-panel
 func TestExportMyEngagementCarriesProfileCreatedAt(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -187,6 +191,7 @@ func TestExportMyEngagementCarriesProfileCreatedAt(t *testing.T) {
 }
 
 func TestDeleteMyEngagementHiddenIDFailsLikeUnknown(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	seedEngagement(t, st, "media-archive") // restricted
@@ -218,6 +223,7 @@ func TestDeleteMyEngagementHiddenIDFailsLikeUnknown(t *testing.T) {
 }
 
 func TestDeleteMyEngagementAllRemovesHiddenRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	seedEngagement(t, st, "media-alpha")
@@ -240,6 +246,7 @@ func TestDeleteMyEngagementAllRemovesHiddenRows(t *testing.T) {
 }
 
 func TestDeleteMyEngagementMediaHardDeletesAllTables(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	seedEngagement(t, st, "media-alpha")
@@ -267,6 +274,7 @@ func TestDeleteMyEngagementMediaHardDeletesAllTables(t *testing.T) {
 }
 
 func TestDeleteMyEngagementProfileIsolation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	// Two profiles each have engagement on the same visible Media.
@@ -296,6 +304,7 @@ func TestDeleteMyEngagementProfileIsolation(t *testing.T) {
 }
 
 func TestMyProfileSessionsListsOwnSessions(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	sessions, err := st.MyProfileSessions(ctx, "profile-default")
@@ -338,6 +347,7 @@ func TestMyProfileSessionsListsOwnSessions(t *testing.T) {
 }
 
 func TestMyStreamTokensShapeIdenticalForHiddenMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
@@ -372,6 +382,7 @@ func TestMyStreamTokensShapeIdenticalForHiddenMedia(t *testing.T) {
 }
 
 func TestMyStreamTokensDropsExpiredAndUpserts(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
@@ -423,6 +434,7 @@ func markerAuthor(t *testing.T, st *Store, id MarkerID) (string, bool) {
 // (Saved Filters) while DISOWNING — not deleting — the shared Collection and
 // Marker the Profile authored.
 func TestMyDataFullFootprint(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 14, 9, 0, 0, 0, time.UTC)
@@ -567,6 +579,7 @@ func TestMyDataFullFootprint(t *testing.T) {
 // Markers/Collections DISOWNED not deleted — while leaving every OTHER Profile's
 // data untouched. It is the MyDataDeleteAll path with the target parameterized.
 func TestDeleteProfileFootprintOperatorTarget(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 14, 9, 0, 0, 0, time.UTC)
@@ -718,6 +731,7 @@ func TestDeleteProfileFootprintOperatorTarget(t *testing.T) {
 // is a ValidationError, not a silent no-op — an operator-delete against a typo
 // must fail loudly.
 func TestDeleteProfileFootprintUnknownTargetRefused(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	if err := st.DeleteProfileFootprint(context.Background(), "profile-does-not-exist"); err == nil {
 		t.Fatal("DeleteProfileFootprint of unknown profile succeeded — want ValidationError")

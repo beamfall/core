@@ -25,6 +25,7 @@ func withModeration(t *testing.T, srv *Server) *moderation.Service {
 }
 
 func TestModerationReportRequiresSession(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	withModeration(t, srv)
 	req := newJSONRequest(http.MethodPost, "/api/moderation/report",
@@ -37,6 +38,7 @@ func TestModerationReportRequiresSession(t *testing.T) {
 }
 
 func TestModerationReportSucceedsForViewer(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	withModeration(t, srv)
 	req := newJSONRequest(http.MethodPost, "/api/moderation/report",
@@ -50,6 +52,7 @@ func TestModerationReportSucceedsForViewer(t *testing.T) {
 }
 
 func TestModerationBlockSucceedsAndPersistsForViewer(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	withModeration(t, srv)
 
@@ -82,6 +85,7 @@ func TestModerationBlockSucceedsAndPersistsForViewer(t *testing.T) {
 }
 
 func TestModerationContactIsPublic(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	withModeration(t, srv)
 	// No session header: contact is public.
@@ -101,6 +105,7 @@ func TestModerationContactIsPublic(t *testing.T) {
 }
 
 func TestModerationDegradesTo503WhenUnwired(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t) // no SetModeration
 	for _, tc := range []struct {
 		method, path, body string
@@ -126,6 +131,7 @@ func TestModerationDegradesTo503WhenUnwired(t *testing.T) {
 }
 
 func TestModerationReportRejectsEmptyTarget(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	withModeration(t, srv)
 	req := newJSONRequest(http.MethodPost, "/api/moderation/report",

@@ -90,6 +90,7 @@ func mustVisible(t *testing.T, handler *Handler, scope auth.Scope, id store.Libr
 }
 
 func TestTrashedLibrariesListsADeletedLibrary(t *testing.T) {
+	t.Parallel()
 	handler, st, observer := libraryTrashHandler(t)
 	ctx := context.Background()
 	scope := managerScope()
@@ -135,6 +136,7 @@ func TestTrashedLibrariesListsADeletedLibrary(t *testing.T) {
 }
 
 func TestTrashedLibrariesReportsCustodialLibraryAsNotPurgeable(t *testing.T) {
+	t.Parallel()
 	handler, st, _ := libraryTrashHandler(t)
 	ctx := context.Background()
 	if err := st.SetLibraryBacking(ctx, "library-local", true, false); err != nil {
@@ -157,6 +159,7 @@ func TestTrashedLibrariesReportsCustodialLibraryAsNotPurgeable(t *testing.T) {
 }
 
 func TestRestoreLibraryBringsItBackAuditsAndNotifies(t *testing.T) {
+	t.Parallel()
 	handler, st, observer := libraryTrashHandler(t)
 	ctx := context.Background()
 	scope := managerScope()
@@ -200,6 +203,7 @@ func TestRestoreLibraryBringsItBackAuditsAndNotifies(t *testing.T) {
 }
 
 func TestPurgeLibraryNeedsConfirmAndADeletedLibrary(t *testing.T) {
+	t.Parallel()
 	handler, st, observer := libraryTrashHandler(t)
 	ctx := context.Background()
 	scope := managerScope()
@@ -235,6 +239,7 @@ func TestPurgeLibraryNeedsConfirmAndADeletedLibrary(t *testing.T) {
 }
 
 func TestPurgeLibraryReportsWhatItRemovedAuditsAndNotifies(t *testing.T) {
+	t.Parallel()
 	handler, st, observer := libraryTrashHandler(t)
 	ctx := context.Background()
 	scope := managerScope()
@@ -278,6 +283,7 @@ func TestPurgeLibraryReportsWhatItRemovedAuditsAndNotifies(t *testing.T) {
 // revealed it: it is not listed, cannot be restored or purged, and its purge
 // record never names it to that scope.
 func TestLibraryTrashHonoursTheRevealGate(t *testing.T) {
+	t.Parallel()
 	handler, st, _ := libraryTrashHandler(t)
 	ctx := context.Background()
 	revealed := managerScope()

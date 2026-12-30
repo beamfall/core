@@ -17,6 +17,7 @@ import (
 //
 // feature:ambient-group-conductor
 func TestGroupSyncEventProfileGated(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	ctx := context.Background()
 	now := time.Unix(0, 0).UTC()
@@ -69,6 +70,7 @@ func TestGroupSyncEventProfileGated(t *testing.T) {
 //
 // feature:ambient-group-conductor
 func TestGroupSyncEventRevealFiltered(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	ctx := context.Background()
 

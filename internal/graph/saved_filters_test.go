@@ -22,6 +22,7 @@ import (
 // TestCreateSavedFilterRoundTrip verifies that createSavedFilter stores a named
 // filter and savedFilters returns it back for the owning profile.
 func TestCreateSavedFilterRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -52,6 +53,7 @@ func TestCreateSavedFilterRoundTrip(t *testing.T) {
 // TestDeleteSavedFilterRoundTrip verifies that deleteSavedFilter removes the
 // filter and subsequent savedFilters does not return it.
 func TestDeleteSavedFilterRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -98,6 +100,7 @@ func TestDeleteSavedFilterRoundTrip(t *testing.T) {
 // TestCreateSmartCollectionRoundTrip verifies that createSmartCollection (manager-
 // gated) stores a named collection with its source expression.
 func TestCreateSmartCollectionRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -128,6 +131,7 @@ func TestCreateSmartCollectionRoundTrip(t *testing.T) {
 // TestDeleteSmartCollectionRoundTrip verifies that deleteSmartCollection removes
 // the collection and returns the deleted row.
 func TestDeleteSmartCollectionRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -222,6 +226,7 @@ func TestDeleteSmartCollectionRoundTrip(t *testing.T) {
 }
 
 func TestUpdateSmartCollectionRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -260,6 +265,7 @@ func TestUpdateSmartCollectionRoundTrip(t *testing.T) {
 }
 
 func TestCollectionSubcollectionMembershipRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -319,6 +325,7 @@ func TestCollectionSubcollectionMembershipRoundTrip(t *testing.T) {
 // memberCount only to a revealed session; an unrevealed session sees an empty,
 // zero-count membership (no leak through counts, gaps, or ordering).
 func TestCollectionMembershipRevealFiltering(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -413,6 +420,7 @@ func TestCollectionMembershipRevealFiltering(t *testing.T) {
 }
 
 func TestCollectionMediaMutationsRejectHiddenCollectionBeforeWrite(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	if err := st.SetAdminPassword(ctx, "correct horse battery", time.Now().UTC()); err != nil {
@@ -496,6 +504,7 @@ func TestCollectionMediaMutationsRejectHiddenCollectionBeforeWrite(t *testing.T)
 }
 
 func TestUpdateReorderRemoveCollectionRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -586,6 +595,7 @@ func TestUpdateReorderRemoveCollectionRoundTrip(t *testing.T) {
 }
 
 func TestCollectionDeleteRestoreRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetAdminPassword(t.Context(), "correct horse battery", time.Now().UTC()); err != nil {
 		t.Fatal(err)

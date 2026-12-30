@@ -22,6 +22,7 @@ func testEntityEnrichment() EntityEnrichment {
 // Only enrichments an activated bundle can back reach the job: their kinds and
 // relations are declared, and they run on a declared scraper's endpoint.
 func TestActiveEntityEnrichmentsKeepsOnlyDeclaredEnrichments(t *testing.T) {
+	t.Parallel()
 	bundle := testHydrationBundle()
 	bundle.Scrapers = append(bundle.Scrapers, plugin.ScraperSpec{ID: "local", DisplayName: plugin.L("Local"), Kind: "http-json", Endpoint: "https://provider.test/api", SearchTemplate: "/search?q={query}", CandidatesPath: "hits", CandidateIDPath: "id", LookupTemplate: "/item/{id}"})
 	registry, err := plugin.NewRegistry([]plugin.Bundle{bundle})
@@ -62,6 +63,7 @@ func TestActiveEntityEnrichmentsKeepsOnlyDeclaredEnrichments(t *testing.T) {
 // enrich; one keyed on a field its kind does not declare never runs
 // (CORE-4265).
 func TestActiveKeyedEnrichersKeepsDeclaredEnrichers(t *testing.T) {
+	t.Parallel()
 	bundle := testHydrationBundle()
 	bundle.EntityKinds[0].Fields = []plugin.FieldSpec{
 		{Name: "musicbrainz-id", Type: "text", Label: plugin.L("MusicBrainz ID")},

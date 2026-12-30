@@ -30,6 +30,7 @@ func postScopedKeyGraph(t *testing.T, handler *Handler, body, key string) *httpt
 }
 
 func TestScopedKeyRefusedOnPrivateGraphQLSurface(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	now := time.Now().UTC()

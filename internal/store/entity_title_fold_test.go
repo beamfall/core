@@ -33,8 +33,9 @@ func TestEntityTitleFoldAppliesOnlyToSharedCatalogLibraries(t *testing.T) {
 // written past the Store, a rename, a trash and a restore — while a scoped
 // lookup lists only that scope's members.
 func TestLiveFoldEqualEntitiesKeepsItsIndexCurrent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{SeedDevelopmentData: true})
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,8 +116,9 @@ func TestLiveFoldEqualEntitiesKeepsItsIndexCurrent(t *testing.T) {
 // merge record: a title-fold merge commits with a row naming its batch and
 // Library until the entry is marked recorded, and a manual merge leaves none.
 func TestMergeTitleFoldVariantsOwesItsActivityEntry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{SeedDevelopmentData: true})
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,8 +165,9 @@ func TestMergeTitleFoldVariantsOwesItsActivityEntry(t *testing.T) {
 // added since, and a scoped lookup reads the scope's relations, so neither
 // rereads a Library's whole kind on each hydration.
 func TestLiveFoldEqualEntitiesQueriesSeekTheirIndexes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{})
+	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +206,7 @@ func TestLiveFoldEqualEntitiesQueriesSeekTheirIndexes(t *testing.T) {
 // hydration marker, other Media keep theirs, and the Library awaits a
 // backfill scan.
 func TestReopenMediaHydrationClearsOneMarkerAndQueuesABackfill(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, t.TempDir(), Options{SeedDevelopmentData: true})
 	if err != nil {

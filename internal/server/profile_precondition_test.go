@@ -30,6 +30,7 @@ func profileRequest(path, body, profile string) *http.Request {
 const setPosterSizePref = `{"query":"mutation { setClientPref(key: \"web.poster-size\", value: \"small\") { key value } }"}`
 
 func TestStaleProfileHeaderRefusesGraphQLWrite(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	// Another tab switched the shared session from profile-default to profile-managed.
@@ -80,6 +81,7 @@ func TestStaleProfileHeaderRefusesGraphQLWrite(t *testing.T) {
 }
 
 func TestProfileHeaderAbsentOrBlankIsNotChecked(t *testing.T) {
+	t.Parallel()
 	for name, header := range map[string]string{"absent": "", "blank": "  "} {
 		t.Run(name, func(t *testing.T) {
 			srv, st := newTestServerWithStore(t)
@@ -101,6 +103,7 @@ func TestProfileHeaderAbsentOrBlankIsNotChecked(t *testing.T) {
 }
 
 func TestStaleProfileHeaderRefusesRESTWriteBeforeHandler(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	// An empty body would be a 400 from the subtitle pin handler; the refusal
 	// comes first, so the handler never runs.
@@ -136,6 +139,7 @@ func TestStaleProfileHeaderRefusesRESTWriteBeforeHandler(t *testing.T) {
 // handler's own scope resolution, which answers with the same refusal rather
 // than a 401 that would send the tab to enrol again (CORE-2923).
 func TestStaleProfileHeaderAtHandlerScopeIsRefusedNotUnauthorized(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	if err := st.SetSessionProfile(context.Background(), "session-default", "profile-managed"); err != nil {
 		t.Fatalf("SetSessionProfile: %v", err)

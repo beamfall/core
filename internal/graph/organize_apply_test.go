@@ -19,6 +19,7 @@ import (
 // and graphPost (graph_bulkedit_test.go) — both package-visible; do not redefine.
 
 func TestOrganizeApplyMovesFileAndUndoRestoresOverGraphQL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
@@ -101,6 +102,7 @@ func TestOrganizeApplyMovesFileAndUndoRestoresOverGraphQL(t *testing.T) {
 }
 
 func TestBatchRenameManagedPathsAppliesAndUndoRestoresOverGraphQL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
@@ -176,6 +178,7 @@ func TestBatchRenameManagedPathsAppliesAndUndoRestoresOverGraphQL(t *testing.T) 
 // TestOrganizeApplyRequiresManagerRole asserts the manager gate (graph.go:1091):
 // a viewer session is rejected with the real error string and never touches disk.
 func TestOrganizeApplyRequiresManagerRole(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()

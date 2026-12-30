@@ -15,6 +15,7 @@ import (
 )
 
 func TestPrepareOperationRejectsFragmentCycleBelowReachableFragmentBudget(t *testing.T) {
+	t.Parallel()
 	query := `query { ...A } fragment A on Query { ...B } fragment B on Query { ...A }`
 
 	_, err := prepareOperation(request{Query: query})
@@ -24,6 +25,7 @@ func TestPrepareOperationRejectsFragmentCycleBelowReachableFragmentBudget(t *tes
 }
 
 func TestParseEntityFieldFiltersSupportsEveryScalarType(t *testing.T) {
+	t.Parallel()
 	date := time.Date(2024, 2, 3, 4, 5, 6, 0, time.UTC)
 	raw := []any{
 		map[string]any{"field": "label", "type": "text", "value": "alpha"},
@@ -50,6 +52,7 @@ func TestParseEntityFieldFiltersSupportsEveryScalarType(t *testing.T) {
 }
 
 func TestParseEntityFieldFiltersRejectsMalformedInput(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		raw  any
@@ -79,6 +82,7 @@ func TestParseEntityFieldFiltersRejectsMalformedInput(t *testing.T) {
 }
 
 func TestSourceItemsEntityFiltersMatchCursorRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	if err := st.RegisterEntityFieldIndexes(ctx, []store.EntityFieldIndex{
@@ -158,6 +162,7 @@ func TestSourceItemsEntityFiltersMatchCursorRead(t *testing.T) {
 }
 
 func TestSourceItemsEntityFiltersRejectMalformedValue(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{
 		"query":"query($kind: String!, $entityKind: String!, $filters: [EntityFieldFilter!]) { sourceItems(kind: $kind, entityKind: $entityKind, filters: $filters) { id } }",
 		"variables":{

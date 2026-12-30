@@ -16,6 +16,7 @@ import (
 // refresh re-runs the provider for the same candidate without overwriting a
 // locked field while unlocked fields take the provider's values again.
 func TestItemMetadataEditorLockSurvivesRefresh(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 

@@ -20,6 +20,7 @@ import (
 )
 
 func TestClassifyBackupError(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		err  error
 		want BackupFailureClass
@@ -42,7 +43,7 @@ func TestClassifyBackupError(t *testing.T) {
 func TestDatabaseBackupHandlerFullDestinationKeepsPriorBackups(t *testing.T) {
 	ctx := context.Background()
 	dest := t.TempDir()
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(ctx, dataDir, store.Options{SeedDevelopmentData: true, AllowedRoots: []string{dest}})
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +159,7 @@ func TestReportBackupOutcomeIntegrityFailureIsDistinct(t *testing.T) {
 }
 
 func TestBackupScheduleTriggerStaysInWindow(t *testing.T) {
+	t.Parallel()
 	for m := range backupJitterWindowMinutes {
 		tr := backupScheduleTrigger(func(int) int { return m })
 		start := tr.Hour*60 + tr.Minute
@@ -175,6 +177,7 @@ func TestBackupScheduleTriggerStaysInWindow(t *testing.T) {
 // duplicate on the next tick. (TestScheduledDatabaseBackupEnqueuesAndWrites-
 // ThroughWorker drives the enqueued Job through the real worker.)
 func TestScheduledBackupFiresUnderControlledClock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	service := schedulepkg.NewService(st)
@@ -260,6 +263,7 @@ func (corruptVerifySealer) VerifyEnvelopeStructure(io.Reader) error {
 // CORE-3516 #15: scheduled integrity failures preserve the created Backup Set
 // name in LastIntegrityFailure and backup.integrity_failed outbox events.
 func TestDatabaseBackupHandlerIntegrityFailureRecordsCreatedSetName(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	dataDir := t.TempDir()

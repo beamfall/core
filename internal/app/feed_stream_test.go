@@ -128,7 +128,7 @@ func TestPrivateFeedNotDownloadedEntryStreamsThroughProxyTee(t *testing.T) {
 	t.Cleanup(feedOrigin.Close)
 
 	ctx := t.Context()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(ctx, cfg, logger, nil)
 	if err != nil {
@@ -389,6 +389,7 @@ func (o *recordingOrigin) OpenOriginRangeAuth(_ context.Context, _, _, authHeade
 }
 
 func TestFeedStreamRegistrarSameSiteScopingAndMissingSecret(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
@@ -598,7 +599,7 @@ func TestRemovedSubscriptionRevokesUnexpiredProxyTokenAuth(t *testing.T) {
 	t.Cleanup(feedOrigin.Close)
 
 	ctx := t.Context()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(ctx, cfg, slog.New(slog.DiscardHandler), nil)
 	if err != nil {

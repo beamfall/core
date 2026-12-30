@@ -37,6 +37,7 @@ func identityFilePath(st *Store) string {
 }
 
 func TestLiveSourceIdentityDefeatsPublicEnumerationAndIsolatesScopes(t *testing.T) {
+	t.Parallel()
 	first := openLive(t)
 	knownProvider := sha256.Sum256([]byte("hdhomerun\x00" + "00000000" + "\x00" + "1"))
 	sameKey := hex.EncodeToString(knownProvider[:])[:20]
@@ -96,6 +97,7 @@ func TestLiveSourceIdentityDefeatsPublicEnumerationAndIsolatesScopes(t *testing.
 }
 
 func TestLiveSourceIdentityConcurrentFirstUseCommitsOneKey(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	const workers = 12
 	start := make(chan struct{})
@@ -135,6 +137,7 @@ func TestLiveSourceIdentityConcurrentFirstUseCommitsOneKey(t *testing.T) {
 }
 
 func TestAttachedRefusesLiveSourceIdentityLifecycle(t *testing.T) {
+	t.Parallel()
 	st := openAttached(t)
 	ctx := t.Context()
 	_, err := st.BeginLiveSourceIdentityRotation(ctx)
@@ -148,6 +151,7 @@ func TestAttachedRefusesLiveSourceIdentityLifecycle(t *testing.T) {
 }
 
 func TestLiveSourceIdentityCollisionsFailClosed(t *testing.T) {
+	t.Parallel()
 	t.Run("projected media id occupied", func(t *testing.T) {
 		st := openLive(t)
 		material, err := st.liveSourceIdentityMaterial(t.Context())
@@ -202,6 +206,7 @@ func TestLiveSourceIdentityCollisionsFailClosed(t *testing.T) {
 }
 
 func TestLiveSourceIdentityRefusesLegacyUnkeyedRows(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	const legacyID = MediaID("media-live-public-hash")
 	if _, err := st.catalogW.ExecContext(t.Context(), `
@@ -230,6 +235,7 @@ func TestLiveSourceIdentityRefusesLegacyUnkeyedRows(t *testing.T) {
 }
 
 func TestLiveSourceIdentityMaterialIsProtectedAndFailuresAreRedacted(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	const sourceKey = "enumerable-device-and-guide"
 	ingestLive(t, st, liveTestLibrary, oneLiveSource(sourceKey), nil)
@@ -394,6 +400,7 @@ func insecureIdentityFixtureMode() os.FileMode {
 }
 
 func TestLiveSourceIdentityRotationRollbackAndRetirementPreserveState(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
 	two := storedLiveSourceID(t, st, liveTestLibrary, "k2")
@@ -508,6 +515,7 @@ func TestLiveSourceIdentityRotationRollbackAndRetirementPreserveState(t *testing
 }
 
 func TestLiveSourceIdentityRotationIngestDualReadsPrevious(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	ingestLive(t, st, liveTestLibrary, oneLiveSource("dual-read"), nil)
 	want := storedLiveSourceID(t, st, liveTestLibrary, "dual-read")
@@ -526,6 +534,7 @@ func TestLiveSourceIdentityRotationIngestDualReadsPrevious(t *testing.T) {
 }
 
 func TestLiveSourceIdentityMigrationContinuesWhileRolledBack(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	sources := []livesource.Source{
 		{Key: "rollback-a", Number: "1", Locator: "a"},
@@ -551,6 +560,7 @@ func TestLiveSourceIdentityMigrationContinuesWhileRolledBack(t *testing.T) {
 }
 
 func TestLiveSourceIdentityRotationRecoversRetirementCrashWhileRolledBack(t *testing.T) {
+	t.Parallel()
 	st := openLive(t)
 	sources := []livesource.Source{
 		{Key: "crash-a", Number: "1", Locator: "a"},
@@ -599,8 +609,9 @@ func TestLiveSourceIdentityRotationRecoversRetirementCrashWhileRolledBack(t *tes
 }
 
 func TestLiveSourceIdentityBackupRestorePreservesProjectedID(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	backupDir := t.TempDir()
 	st, err := OpenOwner(ctx, dataDir, Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
 	if err != nil {

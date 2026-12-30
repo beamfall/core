@@ -21,6 +21,7 @@ func slideActionBody(groupID, action, item string) string {
 //
 // feature:ambient-group-conductor
 func TestGroupRemoteDrivesTheSlideTimeline(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	st := storetest.Open(t)
 	h := newConductorHandler(st, now)

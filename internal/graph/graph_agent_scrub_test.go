@@ -21,6 +21,7 @@ import (
 // of the seeded values may appear anywhere in the response. Removing any
 // scrubber in internal/redact turns this red.
 func TestDiagnosticsBundleScrubsSecretClasses(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	allowAgentAccess(t, handler)

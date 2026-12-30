@@ -14,6 +14,7 @@ import (
 // refused, never answered with a key holding the default read and refresh
 // scopes.
 func TestUndeclaredScopesArgumentRefusesCompatKeyMint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestMyEngagementLogHighCardinalityUsesBoundedChunks(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const profile ProfileID = "profile-default"

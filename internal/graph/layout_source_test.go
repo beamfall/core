@@ -16,6 +16,7 @@ import (
 )
 
 func TestLayoutResolverPassesSDKSortKeys(t *testing.T) {
+	t.Parallel()
 	h := &Handler{}
 	for _, sortKey := range sdk.GridSortKeys() {
 		options := h.layoutSourceOptions(gridSourceSettings{sort: manifest.SortKeySpec{SortKey: sortKey}})
@@ -26,6 +27,7 @@ func TestLayoutResolverPassesSDKSortKeys(t *testing.T) {
 }
 
 func TestLayoutSectionSourceOptions(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	progressChoices := []string{"any", "not-started", "in-progress", "finished"}

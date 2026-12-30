@@ -20,6 +20,7 @@ import (
 //
 // feature:metadata-export
 func TestMetadataExportAdminGatedAndRevealFiltered(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	if err := st.SetAdminPassword(ctx, "correct horse battery", time.Now().UTC()); err != nil {

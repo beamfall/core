@@ -7,6 +7,7 @@ import (
 
 // CORE-2320: recent catalog additions follow insertion order, not title order.
 func TestRecentlyAddedIgnoresAlphabeticalOrder(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	ids := make([]MediaID, 0, 2)
@@ -28,6 +29,7 @@ func TestRecentlyAddedIgnoresAlphabeticalOrder(t *testing.T) {
 
 // CORE-2320: different play counts and recency must produce different ordering.
 func TestRecentAndMostPlayedUseDifferentOrdering(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []MediaID{"media-alpha", "media-archive"} {

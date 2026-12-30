@@ -11,8 +11,9 @@ import (
 // Media are sought by id, so neither step reads every Entity or Media in the
 // visible Libraries.
 func TestEntityTreeMediaWalksOutFromTheRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{})
+	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

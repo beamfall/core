@@ -11,6 +11,7 @@ import (
 // continue-watching/resume projection, while direct playback is unaffected and
 // the real signals (watched-marking + history) still apply.
 func TestChannelContextExcludedFromResumeProjection(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -93,6 +94,7 @@ func TestChannelContextExcludedFromResumeProjection(t *testing.T) {
 // TestChannelGrazeKeepsDirectResume pins ADR-0214 B: a Media made resumable by
 // direct playback is not un-resumed by a partial Channel play.
 func TestChannelGrazeKeepsDirectResume(t *testing.T) {
+	t.Parallel()
 	const profile ProfileID = "profile-default"
 	direct := func(position int, at int64) PlaybackProgress {
 		return PlaybackProgress{PositionSeconds: position, DurationSeconds: 3600, EventTimeMS: at}

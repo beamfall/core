@@ -10,6 +10,7 @@ import (
 )
 
 func TestParseKnownProxiesFailsClosed(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"0.0.0.0/0", "10.0.0.0/7", "203.0.113.0/24", "::/0"} {
 		if _, err := ParseKnownProxies(value, false); err == nil {
 			t.Errorf("ParseKnownProxies(%q) accepted unsafe CIDR", value)
@@ -24,6 +25,7 @@ func TestParseKnownProxiesFailsClosed(t *testing.T) {
 }
 
 func TestKnownProxyResolutionTrustBoundary(t *testing.T) {
+	t.Parallel()
 	proxies, err := ParseKnownProxies("10.0.0.0/8", false)
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +69,7 @@ func TestKnownProxyResolutionTrustBoundary(t *testing.T) {
 }
 
 func TestResolvedRemoteClientIsNotLAN(t *testing.T) {
+	t.Parallel()
 	proxies, _ := ParseKnownProxies("10.0.0.0/8", false)
 	srv := &Server{knownProxies: proxies}
 	req := httptest.NewRequest(http.MethodGet, "http://server.test/health", nil)
@@ -88,6 +91,7 @@ func TestResolvedRemoteClientIsNotLAN(t *testing.T) {
 // through verbatim — the documented residual risk on requestIsLAN — and this
 // test pins that boundary rather than asserting it is safe.
 func TestForwardedForPrivateAddressBoundary(t *testing.T) {
+	t.Parallel()
 	proxies, _ := ParseKnownProxies("10.0.0.0/8", false)
 	srv := &Server{knownProxies: proxies}
 
@@ -112,6 +116,7 @@ func TestForwardedForPrivateAddressBoundary(t *testing.T) {
 }
 
 func TestForwardedProtoRequiresTrustedResolvedHop(t *testing.T) {
+	t.Parallel()
 	proxies, _ := ParseKnownProxies("10.0.0.0/8", false)
 	srv := &Server{knownProxies: proxies}
 	for _, remote := range []string{"203.0.113.8:4000", "10.0.0.2:4000"} {
@@ -130,6 +135,7 @@ func TestForwardedProtoRequiresTrustedResolvedHop(t *testing.T) {
 }
 
 func TestBaseURLStripsPrefixAndRewritesGeneratedURL(t *testing.T) {
+	t.Parallel()
 	base, err := parseBaseURL("https://proxy.example/beamfall/")
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +166,7 @@ func TestBaseURLStripsPrefixAndRewritesGeneratedURL(t *testing.T) {
 }
 
 func TestBaseURLCookiePathUsesPrefix(t *testing.T) {
+	t.Parallel()
 	base, _ := parseBaseURL("https://proxy.example/beamfall")
 	req := httptest.NewRequest(http.MethodGet, "http://server.test/", nil)
 	req = req.WithContext(contextWithBaseURL(req, base))
@@ -171,6 +178,7 @@ func TestBaseURLCookiePathUsesPrefix(t *testing.T) {
 }
 
 func TestWebAssetsUseConfiguredBasePath(t *testing.T) {
+	t.Parallel()
 	base, _ := parseBaseURL("https://proxy.example/beamfall")
 	for _, requestPath := range []string{"/web/", "/web/manifest.webmanifest", "/web/sw.js"} {
 		t.Run(requestPath, func(t *testing.T) {

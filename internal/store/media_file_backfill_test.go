@@ -217,6 +217,7 @@ func TestMediaFileBackfillCostIgnoresPartCount(t *testing.T) {
 // TestMediaLacksFieldMatchesLibraryListing holds the per-Media question to the
 // Library-wide one it stands in for during a scan.
 func TestMediaLacksFieldMatchesLibraryListing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	const libraryID LibraryID = "library-local"

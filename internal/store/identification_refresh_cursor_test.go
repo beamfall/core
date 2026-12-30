@@ -54,6 +54,7 @@ func TestLibraryJobCursorLivesOnEncryptedPlane(t *testing.T) {
 // A plaintext Library has no private plane: its jobs keep their cursor in
 // the checkpoint, and a plane cursor write is refused.
 func TestLibraryJobCursorPlaintextLibraryIsShared(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {

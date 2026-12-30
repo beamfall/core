@@ -8,6 +8,7 @@ import (
 )
 
 func TestOpenSQLiteWriterSetsWALDurabilityPolicy(t *testing.T) {
+	t.Parallel()
 	db, err := openSQLiteWriter(filepath.Join(t.TempDir(), "policy.db"))
 	if err != nil {
 		t.Fatalf("open writer: %v", err)
@@ -40,6 +41,7 @@ func TestOpenSQLiteWriterSetsWALDurabilityPolicy(t *testing.T) {
 }
 
 func TestStoreCloseCheckpointsWALAndTruncates(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := context.Background()
 	st, err := Open(ctx, dir, Options{})
@@ -62,6 +64,7 @@ func TestStoreCloseCheckpointsWALAndTruncates(t *testing.T) {
 }
 
 func TestOpenCleansInterruptedRestoreTempDirs(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	dataDir := filepath.Join(parent, "data")
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {

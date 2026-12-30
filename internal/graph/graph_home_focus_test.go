@@ -15,6 +15,7 @@ import (
 )
 
 func TestHomeFocusGraphRoundTrip(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandlerWithStore(storetest.Open(t))
 	const save = `mutation Save($modes: [HomeFocusModeInput!]!, $windows: [HomeFocusWindowInput!]!) {
 		saveHomeFocus(modes: $modes, windows: $windows) {
@@ -89,6 +90,7 @@ func TestHomeFocusGraphRoundTrip(t *testing.T) {
 }
 
 func TestHomeFocusLibrarySourceIsScoped(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	const query = `query FocusShelf($id: String!) { sourceItems(kind: "focus-library", value: $id) { id } }`
@@ -109,6 +111,7 @@ func TestHomeFocusLibrarySourceIsScoped(t *testing.T) {
 }
 
 func TestHomeMediaViewFiltersHomeSearchAndSeeAll(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	browse := []plugin.LayoutSpec{{ID: "browse", Role: "browse"}}

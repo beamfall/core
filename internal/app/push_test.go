@@ -28,6 +28,7 @@ func (r pushRecorder) Send(_ context.Context, token string, payload push.Payload
 }
 
 func TestSubscriptionNotificationsFanOutOnlyOpaqueEvent(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	for _, token := range []store.DevicePushToken{
@@ -60,6 +61,7 @@ func TestSubscriptionNotificationsFanOutOnlyOpaqueEvent(t *testing.T) {
 }
 
 func TestConfiguredPushRegistersCustomBackendHook(t *testing.T) {
+	t.Parallel()
 	recorder := make(pushRecorder, 2)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	secrets := secretFiles{dir: t.TempDir()}
@@ -92,6 +94,7 @@ func TestConfiguredPushRegistersCustomBackendHook(t *testing.T) {
 }
 
 func TestNewPushRegistrarNeedsABackend(t *testing.T) {
+	t.Parallel()
 	if newPushRegistrar(nil, true, push.NewDispatcher(nil)).Enabled() {
 		t.Fatal("registrar enabled with config on but no delivery backend")
 	}
@@ -105,6 +108,7 @@ func TestNewPushRegistrarNeedsABackend(t *testing.T) {
 }
 
 func TestDeviceMessageDelivery(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	recorder := make(pushRecorder, 2)
@@ -235,6 +239,7 @@ func TestDeviceMessageBoundedParallelDelivery(t *testing.T) {
 }
 
 func TestPartyNotificationRetryChecksLiveRecipient(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"invited", "ended", "accepted", "restarted", "wrong-invitee", "pending", "decided", "replaced", "wrong-host"} {
 		t.Run(change, func(t *testing.T) {
 			ctx := t.Context()

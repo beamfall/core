@@ -78,6 +78,7 @@ func runMappedImport(t *testing.T, handler *Handler, mappings string) (JobInfo, 
 }
 
 func TestRunImportSourceUserMappingsReachHandlerPerProfile(t *testing.T) {
+	t.Parallel()
 	handler, st := newMappingHandler(t)
 	ctx := t.Context()
 	profileA := createMappingProfile(t, st, "Mapped A")
@@ -166,6 +167,7 @@ func TestRunImportSourceUserMappingsReachHandlerPerProfile(t *testing.T) {
 }
 
 func TestRunImportSourceUserMappingsValidation(t *testing.T) {
+	t.Parallel()
 	handler, st := newMappingHandler(t)
 	valid := createMappingProfile(t, st, "Valid")
 	disabledID := createMappingProfile(t, st, "Disabled")
@@ -196,6 +198,7 @@ func TestRunImportSourceUserMappingsValidation(t *testing.T) {
 }
 
 func TestRunImportSourceUserMappingsRequireAdmin(t *testing.T) {
+	t.Parallel()
 	handler, st := newMappingHandler(t)
 	profile := createMappingProfile(t, st, "Target")
 	body := `{"query":"mutation R($pluginID:String!,$importerID:String!,$sourcePath:String!,$sourceUserMappings:[SourceUserMappingInput!]){ runImport(pluginID:$pluginID,importerID:$importerID,sourcePath:$sourcePath,sourceUserMappings:$sourceUserMappings){ id } }","variables":{"pluginID":"filmtv","importerID":"fixture","sourcePath":"/x","sourceUserMappings":[{"sourceUserID":"u","profileID":"` + string(profile) + `"}]}}`
@@ -206,6 +209,7 @@ func TestRunImportSourceUserMappingsRequireAdmin(t *testing.T) {
 }
 
 func TestMigrationDedupeKeyIncludesCanonicalMapping(t *testing.T) {
+	t.Parallel()
 	key := func(m map[string]string) string {
 		return migrationDedupeKey("filmtv", "fixture", "", "", "/x", []string{"watch-state"}, false, m)
 	}
@@ -232,6 +236,7 @@ func TestMigrationDedupeKeyIncludesCanonicalMapping(t *testing.T) {
 }
 
 func TestRunImportSourceUserMappingsDedupeThroughAPI(t *testing.T) {
+	t.Parallel()
 	handler, st := newMappingHandler(t)
 	p1 := string(createMappingProfile(t, st, "One"))
 	p2 := string(createMappingProfile(t, st, "Two"))

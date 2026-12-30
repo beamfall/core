@@ -16,6 +16,7 @@ func (stubLibrarySetupValidator) ValidateLibrarySetup(context.Context, string, s
 }
 
 func TestActiveLibrarySetupHooksKeepsActiveSetupHooksOnly(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testPathBundle()})
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)

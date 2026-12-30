@@ -30,7 +30,7 @@ type backupUploadFixture struct {
 
 func openBackupUploadFixture(t *testing.T, quota int64) *backupUploadFixture {
 	t.Helper()
-	f := &backupUploadFixture{t: t, ctx: context.Background(), dataDir: t.TempDir(), library: "library-local"}
+	f := &backupUploadFixture{t: t, ctx: context.Background(), dataDir: migratedDataDir(t), library: "library-local"}
 	f.open()
 	if err := f.st.SetLibraryBacking(f.ctx, f.library, true, true); err != nil {
 		t.Fatalf("SetLibraryBacking: %v", err)

@@ -13,6 +13,7 @@ func stringPtr(v string) *string { return &v }
 // (CORE-1678): each verb takes exactly its own arguments, bounds are enforced,
 // and the defaults (skip direction "next", subtitle track off) are applied.
 func TestValidateSessionControlArgs(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		command string
@@ -83,6 +84,7 @@ func TestValidateSessionControlArgs(t *testing.T) {
 // TestSessionControlCommandsSortedAndValid keeps the published vocabulary
 // list and the membership check in step.
 func TestSessionControlCommandsSortedAndValid(t *testing.T) {
+	t.Parallel()
 	commands := SessionControlCommands()
 	if len(commands) != 15 {
 		t.Fatalf("vocabulary size = %d, want 15: %v", len(commands), commands)
@@ -100,6 +102,7 @@ func TestSessionControlCommandsSortedAndValid(t *testing.T) {
 // TestNewSessionControlPayloadAnchorsPlayMedia proves a play-media command's
 // reveal anchor is the started Media, so SSE reveal filtering applies to it.
 func TestNewSessionControlPayloadAnchorsPlayMedia(t *testing.T) {
+	t.Parallel()
 	args := SessionControlArgs{MediaID: "media-alpha"}
 	if _, err := NewSessionControlPayload(SessionCommandPlayMedia, args, "device-a", "profile-default", "media-other"); err == nil {
 		t.Fatal("play-media with a mismatched anchor was accepted")
@@ -124,6 +127,7 @@ func TestNewSessionControlPayloadAnchorsPlayMedia(t *testing.T) {
 // set reaches the outbox row, and a play-media (which replaces the playback)
 // may not carry one.
 func TestSessionControlPayloadJSONCarriesAnchorSet(t *testing.T) {
+	t.Parallel()
 	raw, err := sessionControlPayloadJSON("session-default", SessionControlPayload{
 		Command:         SessionCommandPause,
 		ProfileID:       "profile-default",

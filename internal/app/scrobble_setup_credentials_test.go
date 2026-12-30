@@ -94,7 +94,8 @@ func setScrobbleSecret(t *testing.T, files secretSetter, ref, value string) {
 // store: both halves set activates the adapter through an origin-guarded
 // client, half a pair or an unscoped file alone leaves it dormant (CORE-4278).
 func TestScrobbleAdapterActivatesFromPluginSetupCredentials(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	st, err := store.Open(t.Context(), cfg.DataDir, store.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +151,8 @@ func TestScrobbleAdapterActivatesFromPluginSetupCredentials(t *testing.T) {
 // scrobble-adapters.json and its unscoped secret files keep working unchanged,
 // and an adapter it lists is not built a second time from the setup store.
 func TestScrobbleAdaptersFileStillWinsOverSetupCredentials(t *testing.T) {
-	cfg := testConfig(t)
+	t.Parallel()
+	cfg := migratedTestConfig(t)
 	st, err := store.Open(t.Context(), cfg.DataDir, store.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +179,7 @@ func TestScrobbleAdaptersFileStillWinsOverSetupCredentials(t *testing.T) {
 }
 
 func TestScrobbleSetupCredentialPairsAndClaims(t *testing.T) {
+	t.Parallel()
 	var calls []pairFactoryCall
 	hooks := []ScrobbleAdapterHook{
 		setupScrobbleHook(&calls),

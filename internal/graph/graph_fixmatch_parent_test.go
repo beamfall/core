@@ -28,6 +28,7 @@ const fixMatchParentMutation = `mutation($mediaID: String!, $parentKey: String, 
 // ordinal against the candidate's child listings before it looks anything
 // up, then keeps the parent with the stored ordinal.
 func TestFixMatchParentKeyIsCheckedAgainstTheChildListings(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.RequestURI() {
 		case "/api/v1/candidates/42/groups":
@@ -160,6 +161,7 @@ func TestFixMatchParentKeyIsCheckedAgainstTheChildListings(t *testing.T) {
 // Each apply-time parentKey refusal carries its own l10n key, so Assign can
 // say whether the release, the track or the source is at fault (CORE-4143).
 func TestFixMatchParentRefusalsCarryTheirOwnKeys(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error

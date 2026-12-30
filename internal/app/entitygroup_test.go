@@ -12,6 +12,7 @@ import (
 // group rule survives only for an active plugin whose kind declares the field
 // as text.
 func TestActiveEntityGroupRulesKeepsOnlyDeclaredTextFields(t *testing.T) {
+	t.Parallel()
 	registry, err := plugin.NewRegistry([]plugin.Bundle{testHydrationBundle()})
 	if err != nil {
 		t.Fatal(err)

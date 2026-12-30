@@ -13,6 +13,7 @@ import (
 // kind pointing at an Entity by title. Trashed rows and rows from another
 // Library are never offered.
 func TestEntityArtworkSourceReads(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	server := LibraryFilter{Revealed: true, AllLibraries: true}

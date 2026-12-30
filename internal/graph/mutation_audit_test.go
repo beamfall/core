@@ -10,6 +10,7 @@ import (
 )
 
 func TestMutationRequestHasDurableAuditEnvelope(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	data, errs := post(t, h,
@@ -40,6 +41,7 @@ func TestMutationRequestHasDurableAuditEnvelope(t *testing.T) {
 }
 
 func TestMutationFinishedAuditFailureLeavesTruthfulResponseAndDurableAttempt(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	h.mutationAuditAppend = func(ctx context.Context, entry store.ActivityEntry) error {
@@ -73,6 +75,7 @@ func TestMutationFinishedAuditFailureLeavesTruthfulResponseAndDurableAttempt(t *
 }
 
 func TestMutationRequestAuditClassifiesResolverFailure(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	_, errs := post(t, h,
@@ -100,6 +103,7 @@ func TestMutationRequestAuditClassifiesResolverFailure(t *testing.T) {
 }
 
 func TestMutationRequestAuditClassifiesAdminRefusal(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	_, errs := post(t, h,

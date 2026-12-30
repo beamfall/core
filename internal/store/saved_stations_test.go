@@ -11,6 +11,7 @@ import (
 // (seed/rules/tuning) and NEVER a generated track order, and round-trips
 // per-Profile per-Library.
 func TestSavedStationCRUDStoresInputsNotOrder(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := openSeeded(t)
 	ctx := context.Background()
@@ -74,6 +75,7 @@ func TestSavedStationCRUDStoresInputsNotOrder(t *testing.T) {
 
 // TestSavedStationValidation pins required-field rejection.
 func TestSavedStationValidation(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := openSeeded(t)
 	ctx := context.Background()

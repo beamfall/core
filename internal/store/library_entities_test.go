@@ -69,6 +69,7 @@ func libraryEntityIDs(items []LibraryEntity) []MediaID {
 // and distinct Media counted through the child kinds, and parents in relation
 // order.
 func TestLibraryEntitiesListsKindWithCounts(t *testing.T) {
+	t.Parallel()
 	st, lib, _, _ := libraryEntitiesFixture(t)
 	ctx := context.Background()
 	query := LibraryEntitiesQuery{
@@ -258,6 +259,7 @@ func TestLibraryEntitiesBrowseSources(t *testing.T) {
 // filter lists nothing, trashed Entities and Media drop out of the listing and
 // the counts, and the certification ceiling hides Media from the count.
 func TestLibraryEntitiesVisibility(t *testing.T) {
+	t.Parallel()
 	st, lib, hidden, media := libraryEntitiesFixture(t)
 	ctx := context.Background()
 	query := LibraryEntitiesQuery{LibraryID: lib.ID, Kinds: []string{"box"}, Kind: "box", ChildKinds: []string{"lid"}}
@@ -321,6 +323,7 @@ func TestLibraryEntitiesVisibility(t *testing.T) {
 // TestLibraryEntitiesUnknownKind pins that an unlisted kind lists nothing but
 // still reports the requested kinds' totals.
 func TestLibraryEntitiesUnknownKind(t *testing.T) {
+	t.Parallel()
 	st, lib, _, _ := libraryEntitiesFixture(t)
 	got, err := st.LibraryEntities(context.Background(), LibraryFilter{AllLibraries: true}, LibraryEntitiesQuery{
 		LibraryID: lib.ID, Kinds: []string{"box"}, Kind: "nothing",
@@ -337,6 +340,7 @@ func TestLibraryEntitiesUnknownKind(t *testing.T) {
 // the class its linked Media share (CORE-2362) and stays empty when they mix
 // or when it links none.
 func TestAnnotateMediaClassEntityTakesSharedClass(t *testing.T) {
+	t.Parallel()
 	st, lib, _, media := libraryEntitiesFixture(t)
 	ctx := context.Background()
 	video, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
@@ -372,6 +376,7 @@ func TestAnnotateMediaClassEntityTakesSharedClass(t *testing.T) {
 // album frames its card square like its neighbours. Its own Media, when it has
 // any, still decide alone, and linked Media that mix classes leave it empty.
 func TestAnnotateMediaClassEntityFallsBackToLinkedEntities(t *testing.T) {
+	t.Parallel()
 	st, lib, _, _ := libraryEntitiesFixture(t)
 	ctx := context.Background()
 	video, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
@@ -417,6 +422,7 @@ func TestAnnotateMediaClassEntityFallsBackToLinkedEntities(t *testing.T) {
 // linking to each Media item, in relation sort order then title, without
 // trashed Entities.
 func TestMediaEntityLinksOrderAndVisibility(t *testing.T) {
+	t.Parallel()
 	st, lib, _, media := libraryEntitiesFixture(t)
 	ctx := context.Background()
 	upsertRelatedEntity(t, st, "entity-person-b", lib.ID, "maker", "Bea")
@@ -458,6 +464,7 @@ func TestMediaEntityLinksOrderAndVisibility(t *testing.T) {
 // TestRelatedEntityGroupsNaturalTitleOrder pins that Entities without a
 // relation sort order follow natural title order (CORE-2362).
 func TestRelatedEntityGroupsNaturalTitleOrder(t *testing.T) {
+	t.Parallel()
 	st, lib, _ := relatedFixture(t)
 	ctx := context.Background()
 	upsertRelatedEntity(t, st, "entity-rack", lib.ID, "rack", "Rack")
@@ -476,6 +483,7 @@ func TestRelatedEntityGroupsNaturalTitleOrder(t *testing.T) {
 }
 
 func TestNaturalCompare(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		a, b string
 		want int
@@ -496,6 +504,7 @@ func TestNaturalCompare(t *testing.T) {
 // TestReadEntityCardDetailsHonorsLibraryFilter pins that card credits are read
 // only from Libraries the caller can see (CORE-2768 review).
 func TestReadEntityCardDetailsHonorsLibraryFilter(t *testing.T) {
+	t.Parallel()
 	st, lib, _, _ := libraryEntitiesFixture(t)
 	ctx := context.Background()
 	upsertRelatedEntity(t, st, "entity-person-a", lib.ID, "maker", "Abe")

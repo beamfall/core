@@ -174,6 +174,7 @@ func TestDeferArtworkActionRetriesWithBackoffThenGivesUp(t *testing.T) {
 }
 
 func TestArtworkRetryBackoffIsCapped(t *testing.T) {
+	t.Parallel()
 	if got := artworkRetryBackoff(1); got != artworkRetryBaseBackoff {
 		t.Fatalf("first backoff = %v", got)
 	}

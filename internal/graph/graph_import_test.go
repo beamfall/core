@@ -22,6 +22,7 @@ import (
 // token through the graph mutation. The native realm never sends a path to
 // importManagedFile — only the opaque token.
 func TestImportManagedFileOverGraphQLImportsViaServerToken(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -92,6 +93,7 @@ func TestImportManagedFileOverGraphQLImportsViaServerToken(t *testing.T) {
 // registerImportSource, so the store rejects it ("unknown import token"). The JS
 // realm cannot inject a path; only a server-minted token imports.
 func TestImportManagedFileOverGraphQLRefusesRawJSPath(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -125,6 +127,7 @@ func TestImportManagedFileOverGraphQLRefusesRawJSPath(t *testing.T) {
 // manager session WITHOUT an open admin window is refused, so a non-bearer caller
 // can neither register a source nor import.
 func TestImportTransportRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	// No openManagerAdminSession — scope.Admin is false.

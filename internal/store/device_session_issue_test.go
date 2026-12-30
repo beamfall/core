@@ -37,6 +37,7 @@ func issueReq(deviceID DeviceID, newID, replaces SessionID, enter ProfileID, pin
 }
 
 func TestIssueDeviceSessionRecoveryKeepsProfileAndFixesSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	enrollIssueDevice(t, st, "device-phone", "session-phone", "profile-default")
@@ -96,6 +97,7 @@ func TestIssueDeviceSessionRecoveryKeepsProfileAndFixesSession(t *testing.T) {
 }
 
 func TestFixedSessionCannotBeMoved(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	enrollIssueDevice(t, st, "device-phone", "session-phone", "profile-default")
@@ -129,6 +131,7 @@ func TestFixedSessionCannotBeMoved(t *testing.T) {
 }
 
 func TestIssueDeviceSessionEnterChecksReplacesBeforePIN(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	enrollIssueDevice(t, st, "device-phone", "session-a1", "profile-default")
@@ -168,6 +171,7 @@ func TestIssueDeviceSessionEnterChecksReplacesBeforePIN(t *testing.T) {
 }
 
 func TestIssueDeviceSessionDelayedSwitchAfterReturnIsRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	all := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -200,6 +204,7 @@ func TestIssueDeviceSessionDelayedSwitchAfterReturnIsRefused(t *testing.T) {
 }
 
 func TestDeletedProfileIDIsRetired(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	doomed, err := st.CreateProfile(ctx, "Doomed", ProfileAdult, LibraryFilter{Revealed: true, AllLibraries: true})
@@ -259,6 +264,7 @@ func TestDeletedProfileIDIsRetired(t *testing.T) {
 }
 
 func TestIssueDeviceSessionRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	// Unknown device, wrong secret, and a secret rotated before the issue.
@@ -299,6 +305,7 @@ func TestIssueDeviceSessionRefusals(t *testing.T) {
 }
 
 func TestIssueDeviceSessionBoundDeviceWithoutSessionEnrolsAgain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	player, err := st.CreateProfile(ctx, "Player", ProfilePlayer, LibraryFilter{Revealed: true, AllLibraries: true})
@@ -318,6 +325,7 @@ func TestIssueDeviceSessionBoundDeviceWithoutSessionEnrolsAgain(t *testing.T) {
 }
 
 func TestIssueDeviceSessionPINLaneIsAtomicAndAfterReplaces(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	enrollIssueDevice(t, st, "device-phone", "session-a1", "profile-default")
@@ -380,6 +388,7 @@ func TestIssueDeviceSessionPINLaneIsAtomicAndAfterReplaces(t *testing.T) {
 }
 
 func TestRenewDeviceSessionKeepsFixedFlag(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	enrollIssueDevice(t, st, "device-phone", "session-1", "profile-default")
@@ -409,6 +418,7 @@ func TestRenewDeviceSessionKeepsFixedFlag(t *testing.T) {
 // non-test store statement that updates auth_session.profile_id must be
 // setSessionProfileSQL, which never matches a fixed session.
 func TestOnlyOneStatementChangesASessionProfile(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -442,6 +452,7 @@ func TestOnlyOneStatementChangesASessionProfile(t *testing.T) {
 // screen registered under the old session is dropped, so the Device's new
 // session is not held to that party.
 func TestIssueDeviceSessionDropsReplacedSessionPartyScreen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	enrollIssueDevice(t, st, "device-phone", "session-phone", "profile-default")

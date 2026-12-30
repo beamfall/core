@@ -18,6 +18,7 @@ import (
 // through the HTTP handler.
 
 func TestBulkEditPreviewAndApplyOverGraphQL(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	if err := st.SetMediaFields(t.Context(), "media-alpha", []store.MediaField{
@@ -103,6 +104,7 @@ func TestBulkEditPreviewAndApplyOverGraphQL(t *testing.T) {
 }
 
 func TestBulkEditRequiresManagerRole(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := graphPost(t, handler, authorizeViewer,
 		`{"query":"mutation($mediaIDs:[String!]!,$fields:[FieldInput!]!){ bulkEditApply(mediaIDs:$mediaIDs, fields:$fields){ batchID } }","variables":{"mediaIDs":["media-alpha"],"fields":[{"name":"genre","type":"text","value":"x"}]}}`)
@@ -180,6 +182,7 @@ func TestBulkEditPublicPathRejectsEncryptedMedia(t *testing.T) {
 }
 
 func TestBulkEditApplyRejectsMissingArgs(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := graphPost(t, handler, authorizeManager,
 		`{"query":"mutation { bulkEditApply(mediaIDs:[], fields:[]){ batchID } }"}`)
@@ -209,6 +212,7 @@ func graphPost(t *testing.T, handler *Handler, authorize func(*http.Request), bo
 // TestParseBulkEditFieldsReadsFlagText: the API returns a flag value as text, and
 // the item editor saves that text back, so "true" must not be stored as false.
 func TestParseBulkEditFieldsReadsFlagText(t *testing.T) {
+	t.Parallel()
 	parse := func(value any) ([]store.MediaField, error) {
 		return parseBulkEditFields(request{Variables: map[string]any{
 			"fields": []any{map[string]any{"name": "compilation", "type": "flag", "value": value}},

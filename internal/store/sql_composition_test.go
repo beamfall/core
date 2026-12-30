@@ -13,6 +13,7 @@ import (
 const sqlProbe = `x'); DROP TABLE media; --`
 
 func TestCertificationFilterSQLNeverInlinesValues(t *testing.T) {
+	t.Parallel()
 	constraints := []CertificationConstraint{{
 		PluginID:     sqlProbe,
 		Allowed:      []string{sqlProbe, "PG"},
@@ -37,6 +38,7 @@ func TestCertificationFilterSQLNeverInlinesValues(t *testing.T) {
 }
 
 func TestMediaFieldFilterSQLNeverInlinesValues(t *testing.T) {
+	t.Parallel()
 	clause, args, err := mediaFieldFilterSQL(map[string]any{
 		sqlProbe:  sqlProbe,
 		"flag":    true,
@@ -55,6 +57,7 @@ func TestMediaFieldFilterSQLNeverInlinesValues(t *testing.T) {
 }
 
 func TestEntityRelationFilterSQLNeverInlinesValues(t *testing.T) {
+	t.Parallel()
 	for _, liveOnly := range []bool{false, true} {
 		clause, args := entityRelationFilterSQL(&EntityFilter{Kind: sqlProbe, Name: sqlProbe}, []LibraryID{LibraryID(sqlProbe)}, liveOnly)
 		if strings.Contains(clause, sqlProbe) || strings.Contains(clause, "DROP") {
@@ -67,6 +70,7 @@ func TestEntityRelationFilterSQLNeverInlinesValues(t *testing.T) {
 }
 
 func TestDimensionPredicateNeverInlinesValues(t *testing.T) {
+	t.Parallel()
 	profile := LibraryHealthProfile{Plugin: true, Searchable: true, AutoIdentify: true, LocalIdentityField: sqlProbe}
 	for _, dim := range []HealthDimension{HealthUnmatched, HealthBroken, HealthScrapeFailure, HealthDuplicate, HealthNoScraper} {
 		got, args := dimensionPredicate(profile, dim)

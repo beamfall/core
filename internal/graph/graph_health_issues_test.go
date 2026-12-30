@@ -11,6 +11,7 @@ import (
 )
 
 func TestLibraryHealthIssuesAdminPagination(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	lib, err := st.CreateLibrary(ctx, "Health issues", false, "issue-plugin", "profile-default")
@@ -59,6 +60,7 @@ func TestLibraryHealthIssuesAdminPagination(t *testing.T) {
 }
 
 func TestLibraryHealthIssuesRefusalLookup(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	target, err := st.QueueUnmatchedRecord(ctx, store.UnmatchedRecord{

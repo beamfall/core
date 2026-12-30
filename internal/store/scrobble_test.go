@@ -11,6 +11,7 @@ import (
 // (the credential lives in the secure store, invariant #5 — this row only ever
 // holds the ref).
 func TestScrobbleLinkRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -72,6 +73,7 @@ func TestScrobbleLinkRoundTrip(t *testing.T) {
 // Restricted seed Library (library-archive) confirms an adult Library is not
 // eligible without an explicit row.
 func TestScrobbleEligibilityDefaultsOff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {

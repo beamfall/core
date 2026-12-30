@@ -11,6 +11,7 @@ import (
 // in a path separator, so the missing pass must not double it: the files under
 // such a root go missing like the files under any other root.
 func TestMarkMissingMediaFilesNotSeenSinceFilesystemRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	library := createRetentionLibrary(t, st, "Root library")

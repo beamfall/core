@@ -47,7 +47,7 @@ func TestFeedPreviewPlaysWithoutSubscription(t *testing.T) {
 	}))
 	t.Cleanup(origin.Close)
 
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(t.Context(), cfg, nil, nil)
 	if err != nil {
@@ -184,6 +184,7 @@ func TestFeedPreviewPlaysWithoutSubscription(t *testing.T) {
 
 // TestFeedPreviewRefusesPrivateAddress runs with the production egress guard.
 func TestFeedPreviewRefusesPrivateAddress(t *testing.T) {
+	t.Parallel()
 	var hit bool
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hit = true
@@ -191,7 +192,7 @@ func TestFeedPreviewRefusesPrivateAddress(t *testing.T) {
 	}))
 	t.Cleanup(origin.Close)
 
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(t.Context(), cfg, nil, nil)
 	if err != nil {
@@ -246,7 +247,7 @@ func TestFeedPreviewAdmissionReuseAndRetire(t *testing.T) {
 	}))
 	t.Cleanup(origin.Close)
 
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(t.Context(), cfg, nil, nil)
 	if err != nil {
@@ -304,6 +305,7 @@ func TestFeedPreviewAdmissionReuseAndRetire(t *testing.T) {
 }
 
 func TestFeedPreviewRateLimit(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	p := &feedPreviewer{now: func() time.Time { return now }, streams: map[store.MediaID]previewStreamEntry{}, starts: map[string][]time.Time{}}
 	for i := 0; i < previewRateMax; i++ {

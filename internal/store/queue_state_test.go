@@ -25,6 +25,7 @@ func testQueueWriteAuthorization(profile ProfileID, filter LibraryFilter) QueueW
 }
 
 func TestAttachedRefusesPlayQueueStateAuthoring(t *testing.T) {
+	t.Parallel()
 	st := openAttached(t)
 	ctx := t.Context()
 	const profile = "profile-default"
@@ -69,6 +70,7 @@ func TestPlayQueueEditReservesEncryptedVisibility(t *testing.T) {
 }
 
 func TestPlayQueueMigrationPreservesExistingRows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "events.db")
 	backupDir := t.TempDir()
@@ -146,6 +148,7 @@ func TestPlayQueueMigrationPreservesExistingRows(t *testing.T) {
 }
 
 func TestPlayQueueStateSurvivesStoreRestartAndPrivacyDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dataDir := migratedDataDir(t)
 	opts := Options{SeedDevelopmentData: true}
@@ -212,6 +215,7 @@ func TestPlayQueueStateSurvivesStoreRestartAndPrivacyDeletion(t *testing.T) {
 }
 
 func TestPlayQueueConcurrentBatchesStayIntact(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}
@@ -258,6 +262,7 @@ func TestPlayQueueConcurrentBatchesStayIntact(t *testing.T) {
 }
 
 func TestPlayQueueBatchReturnsWriteSnapshotWithoutEventsReader(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}
@@ -291,6 +296,7 @@ func TestPlayQueueBatchReturnsWriteSnapshotWithoutEventsReader(t *testing.T) {
 }
 
 func TestPlayQueueBatchRollsBackPartialInsert(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}

@@ -142,6 +142,7 @@ func uploadArtworkRequest(t *testing.T, mediaID, slot, filename string, fileBody
 // multipart upload during create-Media lands through to the slot a normal GET
 // artwork request serves — not just a 200 from the upload route.
 func TestUploadArtworkStoresAndServesTheSlot(t *testing.T) {
+	t.Parallel()
 	srv, st := newArtworkUploadTestServer(t)
 	mediaID := createArtworkUploadMedia(t, st, "Artwork Upload Success")
 	png := pngArtwork(t, 32, 24)
@@ -175,6 +176,7 @@ func TestUploadArtworkStoresAndServesTheSlot(t *testing.T) {
 // preview renders and pinning it again restores its bytes, with no candidate
 // fetcher wired, so neither path can dereference the synthetic upload URL.
 func TestUploadedArtworkCandidateRepinsAndPreviewsWithoutFetch(t *testing.T) {
+	t.Parallel()
 	srv, st := newArtworkUploadTestServer(t)
 	mediaID := createArtworkUploadMedia(t, st, "Artwork Upload Repin")
 	first := pngArtwork(t, 32, 24)
@@ -263,6 +265,7 @@ func artworkUploadGraphQL(t *testing.T, srv *Server, body string, out any) {
 // generic ContentJSON POST wrapper is deliberately bypassed for this route
 // (it isn't JSON), so uploadArtwork's own CSRF check is the only gate.
 func TestUploadArtworkRequiresCSRFHeader(t *testing.T) {
+	t.Parallel()
 	srv, _ := newArtworkUploadTestServer(t)
 	req := uploadArtworkRequest(t, "media-alpha", artwork.SlotPoster, "poster.png", pngArtwork(t, 8, 8), "image/png")
 	authorizeManager(req)
@@ -277,6 +280,7 @@ func TestUploadArtworkRequiresCSRFHeader(t *testing.T) {
 // roleSession|roleManager gate: a plain viewer session is rejected the same
 // way moderationScope rejects a non-manager caller.
 func TestUploadArtworkRequiresManagerRole(t *testing.T) {
+	t.Parallel()
 	srv, _ := newArtworkUploadTestServer(t)
 	req := uploadArtworkRequest(t, "media-alpha", artwork.SlotPoster, "poster.png", pngArtwork(t, 8, 8), "image/png")
 	authorizeViewer(req)
@@ -291,6 +295,7 @@ func TestUploadArtworkRequiresManagerRole(t *testing.T) {
 // A managed profile on a manager device keeps the manager role but may not
 // edit artwork (CORE-2905).
 func TestUploadArtworkRefusesManagedProfile(t *testing.T) {
+	t.Parallel()
 	srv, st := newArtworkUploadTestServer(t)
 	ctx := context.Background()
 	child, err := st.CreateProfile(ctx, "Kid", store.ProfileManaged, store.LibraryFilter{AllLibraries: true})
@@ -314,6 +319,7 @@ func TestUploadArtworkRefusesManagedProfile(t *testing.T) {
 // non-image acceptance criterion: bytes that don't sniff as a real image
 // (image.DecodeConfig) are rejected before anything reaches storage.
 func TestUploadArtworkRejectsNonImagePayload(t *testing.T) {
+	t.Parallel()
 	srv, _ := newArtworkUploadTestServer(t)
 	req := uploadArtworkRequest(t, "media-alpha", artwork.SlotPoster, "poster.txt", []byte("not an image"), "text/plain")
 	authorizeManager(req)
@@ -326,6 +332,7 @@ func TestUploadArtworkRejectsNonImagePayload(t *testing.T) {
 }
 
 func TestUploadArtworkRejectsIncompletePNGAndRegisteredGIF(t *testing.T) {
+	t.Parallel()
 	srv, _ := newArtworkUploadTestServer(t)
 	encoded := pngArtwork(t, 8, 8)
 	tests := []struct {
@@ -368,6 +375,7 @@ func TestUploadArtworkRejectsIncompletePNGAndRegisteredGIF(t *testing.T) {
 }
 
 func TestUploadArtworkIdenticalRequestRetryKeepsOneCandidate(t *testing.T) {
+	t.Parallel()
 	srv, st := newArtworkUploadTestServer(t)
 	mediaID := createArtworkUploadMedia(t, st, "Artwork Upload Identical Retry")
 	body, contentType := artworkMultipartBody(
@@ -393,6 +401,7 @@ func TestUploadArtworkIdenticalRequestRetryKeepsOneCandidate(t *testing.T) {
 }
 
 func TestUploadArtworkLostResponseRetryKeepsOneCandidate(t *testing.T) {
+	t.Parallel()
 	srv, st := newArtworkUploadTestServer(t)
 	mediaID := createArtworkUploadMedia(t, st, "Artwork Upload Lost Response")
 	png := pngArtwork(t, 14, 11)
@@ -421,6 +430,7 @@ func TestUploadArtworkLostResponseRetryKeepsOneCandidate(t *testing.T) {
 // acceptance criterion: a body past maxArtworkSlotUploadBody is rejected by
 // http.MaxBytesReader before ParseMultipartForm decodes it.
 func TestUploadArtworkRejectsOversizedBody(t *testing.T) {
+	t.Parallel()
 	srv, _ := newArtworkUploadTestServer(t)
 	oversized := bytes.Repeat([]byte("x"), maxArtworkSlotUploadBody+1)
 	req := uploadArtworkRequest(t, "media-alpha", artwork.SlotPoster, "poster.png", oversized, "image/png")
@@ -436,6 +446,7 @@ func TestUploadArtworkRejectsOversizedBody(t *testing.T) {
 // TestUploadArtworkRejectsUnknownSlot covers the mediaID/slot validation gate
 // shared with graph.Handler.PrepareUploadedArtwork (artwork.ValidSlot).
 func TestUploadArtworkRejectsUnknownSlot(t *testing.T) {
+	t.Parallel()
 	srv, _ := newArtworkUploadTestServer(t)
 	req := uploadArtworkRequest(t, "media-alpha", "not-a-real-slot", "poster.png", pngArtwork(t, 8, 8), "image/png")
 	authorizeManager(req)
@@ -501,6 +512,7 @@ func (a *slotChangedArtworkApply) ApplyArtworkCandidate(context.Context, store.A
 // store refuses because the slot moved during normalization answers 409 with
 // a retry message, not a generic 500.
 func TestUploadArtworkSlotChangedIsRetryableConflict(t *testing.T) {
+	t.Parallel()
 	srv, st := newArtworkUploadTestServer(t)
 	id := createArtworkUploadMedia(t, st, "Slot Changed Artwork")
 	apply := &slotChangedArtworkApply{}
@@ -519,6 +531,7 @@ func TestUploadArtworkSlotChangedIsRetryableConflict(t *testing.T) {
 // header declares more pixels than the unmatched-artwork route's 40 MP ceiling
 // is refused from the header alone, before any full decode (CORE-0731).
 func TestUploadArtworkPixelCapMatchesUnmatchedArtworkRoute(t *testing.T) {
+	t.Parallel()
 	if maxArtworkImagePixels != maxArtworkPixels {
 		t.Fatalf("upload pixel cap = %d, unmatched-artwork cap = %d", maxArtworkImagePixels, maxArtworkPixels)
 	}

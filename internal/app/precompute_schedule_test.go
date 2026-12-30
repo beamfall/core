@@ -18,6 +18,7 @@ import (
 // disabled, and once the operator enables it a run queues that Library's
 // precompute jobs.
 func TestLibraryPrecomputeScheduleShipsDisabledAndRunsOnceEnabled(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	path := filepath.Join(t.TempDir(), "source.bin")
@@ -80,6 +81,7 @@ func TestLibraryPrecomputeScheduleShipsDisabledAndRunsOnceEnabled(t *testing.T) 
 // run plans against the effective budget, so when free disk has shrunk it to
 // nothing the run queues no jobs although the configured cap has room.
 func TestLibraryPrecomputeSchedulePlansAgainstEffectiveBudget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	path := filepath.Join(t.TempDir(), "source.bin")
@@ -118,6 +120,7 @@ func TestLibraryPrecomputeSchedulePlansAgainstEffectiveBudget(t *testing.T) {
 }
 
 func TestLibraryPrecomputeScheduleNeedsACacheBudget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	service := schedulepkg.NewService(st)

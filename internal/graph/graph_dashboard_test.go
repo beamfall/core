@@ -25,6 +25,7 @@ func (f fixedHostMetrics) Samples() []hostmetrics.Sample { return f }
 
 // feature:live-sessions
 func TestLiveSessionsReportPlayMethodReasonAndBitrate(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	handler.playbackObserver = fixedObserver{
@@ -63,6 +64,7 @@ func TestLiveSessionsReportPlayMethodReasonAndBitrate(t *testing.T) {
 
 // feature:host-metrics
 func TestHostMetricsIsAdminGatedAndListsSamplesOldestFirst(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	at := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
@@ -100,6 +102,7 @@ func TestHostMetricsIsAdminGatedAndListsSamplesOldestFirst(t *testing.T) {
 
 // feature:play-history
 func TestPlayHistoryAndStatsOverGraph(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	// Each profile plays for a minute: a report dated a minute ago, then one

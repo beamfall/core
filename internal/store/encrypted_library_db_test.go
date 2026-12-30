@@ -206,6 +206,7 @@ func assertEncryptedDBTempDir(t *testing.T, db *sql.DB, want string) {
 }
 
 func TestEncryptedLibraryDBLifecycleDisabledKeepsThirdDBUnreachable(t *testing.T) {
+	t.Parallel()
 	st, err := Open(context.Background(), migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -218,6 +219,7 @@ func TestEncryptedLibraryDBLifecycleDisabledKeepsThirdDBUnreachable(t *testing.T
 }
 
 func TestEncryptedLibraryPlaintextLibraryControlPlaneColumnsFrozen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -704,6 +706,7 @@ func TestEncryptedLibraryEntitiesForMediaReadsTheLibraryPlane(t *testing.T) {
 }
 
 func TestEncryptedLibraryEntityRelationIndexesUpgradeFromV4(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "encrypted.db")
 	db, err := openSQLite(dbPath)
@@ -1109,6 +1112,7 @@ func TestEncryptedLibraryCrossLibraryRelationsRejected(t *testing.T) {
 }
 
 func TestPlaintextCrossLibraryMediaRelationStillAllowed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
 	if err != nil {
@@ -1640,6 +1644,7 @@ func TestEncryptedLibraryUnsealPurgesOrphanedPlaintextDerivative(t *testing.T) {
 }
 
 func TestWipeOrRemoveFileWipesAndRemoves(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "plaintext.db")
 	if err := os.WriteFile(path, []byte("secret-bytes"), 0o600); err != nil {
@@ -1654,6 +1659,7 @@ func TestWipeOrRemoveFileWipesAndRemoves(t *testing.T) {
 }
 
 func TestWipeOrRemoveFileSurfacesOpenErrorButStillRemoves(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("running as root: permission bits do not block opens")
 	}
@@ -1698,7 +1704,7 @@ func TestHelperEncryptedWALCrash(t *testing.T) {
 // frames before sealing so an abrupt crash leaves no evacuated rows behind.
 func TestEncryptedLibraryQuarantineRepairCheckpointsUnclosedWAL(t *testing.T) {
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	libraryID := LibraryID("library-crash-wal")
 	workingDir := filepath.Join(dataDir, "db", "encrypted-library-working", string(libraryID))
 	if err := os.MkdirAll(workingDir, 0o700); err != nil {

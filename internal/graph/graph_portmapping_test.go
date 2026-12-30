@@ -66,6 +66,7 @@ func portMappingRequest(enabled string) string {
 // TestPortMappingMutationsAdminGated proves both CORE-1969 mutations sit
 // behind the Admin-Session gate like the rest of remote access.
 func TestPortMappingMutationsAdminGated(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	handler.SetPortMapping(&stubPortMapping{})
 	for _, body := range []string{
@@ -82,6 +83,7 @@ func TestPortMappingMutationsAdminGated(t *testing.T) {
 // TestPortMappingUnavailableWithoutController proves a server without the
 // seam refuses the toggle and persists nothing.
 func TestPortMappingUnavailableWithoutController(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -107,6 +109,7 @@ func TestPortMappingUnavailableWithoutController(t *testing.T) {
 // persists the opt-in, drives the controller, runs one self-test, writes an
 // audit row, and returns the mapped port, external address and verdicts.
 func TestSetRemoteAccessPortMappingPersistsAppliesAndAudits(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -166,6 +169,7 @@ func TestSetRemoteAccessPortMappingPersistsAppliesAndAudits(t *testing.T) {
 // TestSetRemoteAccessPortMappingRequiresEnabled proves the variable is
 // mandatory.
 func TestSetRemoteAccessPortMappingRequiresEnabled(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -179,6 +183,7 @@ func TestSetRemoteAccessPortMappingRequiresEnabled(t *testing.T) {
 // TestCheckRemoteAccessReachability proves the on-demand self-test runs once
 // and its report shows on the remoteAccess read afterwards.
 func TestCheckRemoteAccessReachability(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)

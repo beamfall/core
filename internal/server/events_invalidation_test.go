@@ -118,6 +118,7 @@ func TestSourceEndInvalidatesOtherSessionsContinueWatching(t *testing.T) {
 // reveal-filtered. This is load-bearing: without the explicit branch the
 // eventPermitted catch-all would deliver every non-Media aggregate to everyone.
 func TestInvalidationEventProfileGated(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	ctx := context.Background()
 	now := time.Unix(0, 0).UTC()

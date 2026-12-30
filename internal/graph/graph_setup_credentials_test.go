@@ -184,6 +184,7 @@ func secretValue(name, value string) map[string]any {
 }
 
 func TestLibraryTypesReportSetupCredentialsWithoutValues(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	f.secrets.values[setupCredRef("dial-key")] = setupCredStored
 	body, resp := rawGraph(t, f.h, authorizeManager,
@@ -232,6 +233,7 @@ func TestLibraryTypesReportSetupCredentialsWithoutValues(t *testing.T) {
 }
 
 func TestCreateLibraryRefusesRequiredServerCredentialWithNothingStored(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	before := countLibraries(t, f.st)
 	_, msg := f.create(t, "dials", nil)
@@ -247,6 +249,7 @@ func TestCreateLibraryRefusesRequiredServerCredentialWithNothingStored(t *testin
 }
 
 func TestCreateLibraryStoresEnteredServerCredentials(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	_, msg := f.create(t, "dials", []map[string]any{secretValue("key", setupCredEntered), secretValue("secret", setupCredEntered+"-s")})
 	if msg != "" {
@@ -276,6 +279,7 @@ func TestCreateLibraryStoresEnteredServerCredentials(t *testing.T) {
 }
 
 func TestCreateLibraryBlankServerCredentialKeepsStoredValueForValidator(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	f.secrets.values[setupCredRef("dial-key")] = setupCredStored
 	f.secrets.values[setupCredRef("dial-secret")] = setupCredStored + "-s"
@@ -301,6 +305,7 @@ func TestCreateLibraryBlankServerCredentialKeepsStoredValueForValidator(t *testi
 }
 
 func TestCreateLibraryServerCredentialPairIsSetTogether(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	f.secrets.values[setupCredRef("dial-key")] = setupCredStored
 	f.secrets.values[setupCredRef("dial-secret")] = setupCredStored + "-s"
@@ -314,6 +319,7 @@ func TestCreateLibraryServerCredentialPairIsSetTogether(t *testing.T) {
 }
 
 func TestCreateLibraryOptionalServerCredentialIsSkipped(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	_, msg := f.create(t, "tunes", []map[string]any{{"name": "mode", "value": "private"}})
 	if msg != "" {
@@ -328,6 +334,7 @@ func TestCreateLibraryOptionalServerCredentialIsSkipped(t *testing.T) {
 }
 
 func TestCreateLibraryHiddenServerCredentialIsNotFilledFromStore(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	f.secrets.values[setupCredRef("dial-token")] = setupCredStored
 	if _, msg := f.create(t, "tunes", nil); msg != "" {
@@ -339,6 +346,7 @@ func TestCreateLibraryHiddenServerCredentialIsNotFilledFromStore(t *testing.T) {
 }
 
 func TestCreateLibraryPluginValidatorRefusalStoresNothing(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	f.validator.refuse = []sdk.LibrarySetupRefusal{{Field: "key", Index: -1, Code: "invalid"}}
 	before := countLibraries(t, f.st)
@@ -355,6 +363,7 @@ func TestCreateLibraryPluginValidatorRefusalStoresNothing(t *testing.T) {
 }
 
 func TestCreateLibraryServerCredentialWithoutStoreRefuses(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	f.h.SetScraperCredentialStore(nil)
 	if _, msg := f.create(t, "dials", []map[string]any{secretValue("key", setupCredEntered), secretValue("secret", setupCredEntered)}); msg != "scraper credentials are unavailable on this server" {
@@ -366,6 +375,7 @@ func TestCreateLibraryServerCredentialWithoutStoreRefuses(t *testing.T) {
 }
 
 func TestCreateLibraryLibraryScopeCredentialStaysRefused(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	if _, msg := f.create(t, "tunes", []map[string]any{secretValue("pin", setupCredEntered)}); msg != "library setup refused: pin: rejected" {
 		t.Fatalf("error = %q", msg)
@@ -373,6 +383,7 @@ func TestCreateLibraryLibraryScopeCredentialStaysRefused(t *testing.T) {
 }
 
 func TestSetScraperCredentialAcceptsSetupServerRef(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	body := fmt.Sprintf(`{"query":"mutation($authRef:String!,$secret:String!){ setScraperCredential(authRef:$authRef, secret:$secret) { authRef credentialConfigured scraperIDs } }","variables":{"authRef":%q,"secret":%q}}`,
 		setupCredRef("dial-secret"), setupCredEntered)
@@ -401,6 +412,7 @@ func TestSetScraperCredentialAcceptsSetupServerRef(t *testing.T) {
 }
 
 func TestConsoleConfigReportsClientAuthAndSignupURL(t *testing.T) {
+	t.Parallel()
 	f := newSetupCredentialFixture(t)
 	f.secrets.values[setupCredRef("dial-personal")] = setupCredStored
 	body, resp := rawGraph(t, f.h, authorizeManager,

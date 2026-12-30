@@ -29,6 +29,7 @@ func (introStubDetector) Detect(context.Context, store.Media, string) ([]skipdet
 // CORE-3080: turning detection on for an already scanned Library queues the
 // existing skip-detect sweep at once, so markers appear without a rescan.
 func TestEnablingSkipDetectionQueuesSweepAndProducesMarkers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	path := filepath.Join(t.TempDir(), "episode.mkv")

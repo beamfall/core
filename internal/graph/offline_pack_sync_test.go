@@ -48,6 +48,7 @@ func registerOfflinePackSyncDevice(t *testing.T, svc *offlinepack.Service, devic
 // the first one's job is mid-build. Each response must carry the pack its own
 // job built, sealed to its own Device (CORE-3117).
 func TestSynchronousOfflinePackOverlappingDevicesGetTheirOwnPack(t *testing.T) {
+	t.Parallel()
 	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
 	registerOfflinePackSyncDevice(t, svc, "device-phone")
 	var (
@@ -85,6 +86,7 @@ func TestSynchronousOfflinePackOverlappingDevicesGetTheirOwnPack(t *testing.T) {
 // the same target. The failed request must report the failure, not hand back
 // the other Device's pack.
 func TestSynchronousOfflinePackFailedJobNeverBorrowsAnotherPack(t *testing.T) {
+	t.Parallel()
 	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
 	registerOfflinePackSyncDevice(t, svc, "device-phone")
 	var (
@@ -135,6 +137,7 @@ func (r *idleSignalRunner) RunOne(ctx context.Context, classes []store.JobClass,
 // request from the same Device while its job is building on another worker.
 // The repeat waits for that job and returns its pack: one job, one pack.
 func TestSynchronousOfflinePackRepeatFromOneDeviceJoinsTheRunningJob(t *testing.T) {
+	t.Parallel()
 	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
 	runner := &idleSignalRunner{JobRunner: registry, idle: make(chan struct{})}
 	handler.SetJobRunner(runner)
@@ -171,6 +174,7 @@ func TestSynchronousOfflinePackRepeatFromOneDeviceJoinsTheRunningJob(t *testing.
 // TestOfflinePackSyncDedupeKeySeparatesWhatChangesThePack pins the inputs
 // whose packs differ: no two of them may join one synchronous job.
 func TestOfflinePackSyncDedupeKeySeparatesWhatChangesThePack(t *testing.T) {
+	t.Parallel()
 	scope := offlinePackSyncScope("device-tv")
 	base := offlinepack.BuildPackRequest{TargetKind: "media", TargetRef: "media-alpha", DevicePublicKey: []byte{1}}
 	otherKey, versioned, parts, otherTarget := base, base, base, base
@@ -286,6 +290,7 @@ func TestSynchronousOfflinePackReadsItsOwnResultAfterALaterPackSealed(t *testing
 // request while its job is building on another worker. The wait returns the
 // context error at once rather than polling until the job ends.
 func TestSynchronousOfflinePackWaitStopsWhenTheRequestIsCancelled(t *testing.T) {
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
 	runner := &idleSignalRunner{JobRunner: registry, idle: make(chan struct{})}
 	handler.SetJobRunner(runner)
@@ -328,6 +333,7 @@ func TestSynchronousOfflinePackWaitStopsWhenTheRequestIsCancelled(t *testing.T) 
 // The returned pack is bound to the hybrid key's thumbprint, so the binding
 // check must compare against that, not the P-256 KID (CORE-4781).
 func TestSynchronousOfflinePackHandsBackAHybridPack(t *testing.T) {
+	t.Parallel()
 	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
 	registry.Register(offlinepack.BuildJobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
 		return jobs.Result{}, svc.RunBuildJob(ctx, st, job)

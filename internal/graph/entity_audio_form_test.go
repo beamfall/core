@@ -18,6 +18,7 @@ import (
 // member is a catalogued Subscription entry, "long-form" when the Library's
 // plugin resumes Media, and no hint otherwise.
 func TestEntityQueryAudioForm(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	resumes := true
 	kinds := func(prefix string) []plugin.EntityKind {

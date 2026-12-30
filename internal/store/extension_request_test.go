@@ -17,6 +17,7 @@ func extStore(t *testing.T) (*Store, context.Context) {
 // lifecycle: a new request is pending with the 5-minute expiry stamped, and a
 // read before expiry reports it pending.
 func TestExtensionRequestCreateAndRead(t *testing.T) {
+	t.Parallel()
 	st, ctx := extStore(t)
 	now := time.Date(2026, time.June, 15, 10, 0, 0, 0, time.UTC)
 	req, err := st.CreateExtensionRequest(ctx, ExtensionRequestInput{
@@ -50,6 +51,7 @@ func TestExtensionRequestCreateAndRead(t *testing.T) {
 // TestExtensionRequestApproveDeny covers approve (a grant window is set) and a
 // separate deny (no grant).
 func TestExtensionRequestApproveDeny(t *testing.T) {
+	t.Parallel()
 	st, ctx := extStore(t)
 	now := time.Date(2026, time.June, 15, 10, 0, 0, 0, time.UTC)
 
@@ -97,6 +99,7 @@ func TestExtensionRequestApproveDeny(t *testing.T) {
 // to a resolved request gets ErrExtensionAlreadyResolved, never overwriting the
 // first decision.
 func TestExtensionRequestFirstResponderWins(t *testing.T) {
+	t.Parallel()
 	st, ctx := extStore(t)
 	now := time.Date(2026, time.June, 15, 10, 0, 0, 0, time.UTC)
 	req, err := st.CreateExtensionRequest(ctx, ExtensionRequestInput{
@@ -126,6 +129,7 @@ func TestExtensionRequestFirstResponderWins(t *testing.T) {
 }
 
 func TestExtensionRequestApprovalNonce(t *testing.T) {
+	t.Parallel()
 	st, ctx := extStore(t)
 	now := time.Date(2026, time.June, 15, 10, 0, 0, 0, time.UTC)
 	req, err := st.CreateExtensionRequest(ctx, ExtensionRequestInput{
@@ -155,6 +159,7 @@ func TestExtensionRequestApprovalNonce(t *testing.T) {
 // TestExtensionRequestExpiry is acceptance (c): a pending request older than 5
 // minutes cannot be approved, and reads as expired.
 func TestExtensionRequestExpiry(t *testing.T) {
+	t.Parallel()
 	st, ctx := extStore(t)
 	now := time.Date(2026, time.June, 15, 10, 0, 0, 0, time.UTC)
 	req, err := st.CreateExtensionRequest(ctx, ExtensionRequestInput{
@@ -190,6 +195,7 @@ func TestExtensionRequestExpiry(t *testing.T) {
 // TestExtensionPreauthorization covers the §2.4 toggle and the once-per-session
 // guard the auto-approve path uses.
 func TestExtensionPreauthorization(t *testing.T) {
+	t.Parallel()
 	st, ctx := extStore(t)
 	now := time.Date(2026, time.June, 15, 10, 0, 0, 0, time.UTC)
 

@@ -9,6 +9,7 @@ import (
 )
 
 func TestPlayerProfileEngagementWritersRefusePlayerProfile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	all := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -69,6 +70,7 @@ func TestPlayerProfileEngagementWritersRefusePlayerProfile(t *testing.T) {
 }
 
 func TestPlayerCommandedOriginatorResumeAndGrantLifecycle(t *testing.T) {
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	ctx := context.Background()
 	st := openSeeded(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)

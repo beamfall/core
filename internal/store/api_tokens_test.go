@@ -11,6 +11,7 @@ import (
 )
 
 func TestAPITokenCreateVerifyRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
@@ -39,6 +40,7 @@ func TestAPITokenCreateVerifyRoundTrip(t *testing.T) {
 }
 
 func TestAPITokenVerifyRejectsBadTokens(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
@@ -68,6 +70,7 @@ func TestAPITokenVerifyRejectsBadTokens(t *testing.T) {
 }
 
 func TestAPITokenRevokeIsImmediateAndListed(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
@@ -96,6 +99,7 @@ func TestAPITokenRevokeIsImmediateAndListed(t *testing.T) {
 }
 
 func TestAPITokenActivityAttribution(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
@@ -122,6 +126,7 @@ func TestAPITokenActivityAttribution(t *testing.T) {
 // minted with, a plain CreateAPIToken mints a cli token, and an unknown tier is
 // refused before anything is written.
 func TestAPITokenAccessRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
@@ -160,6 +165,7 @@ func TestAPITokenAccessRoundTrip(t *testing.T) {
 // TestAPITokenExpiry (CORE-4044): an agent token needs an expiry of at most 90
 // days, other tiers may omit one, and a token stops verifying at its expiry.
 func TestAPITokenExpiry(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)

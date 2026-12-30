@@ -74,6 +74,7 @@ func mydataReadEngagement(t *testing.T, handler *Handler, authorize func(*http.R
 }
 
 func TestMyEngagementExportQueueStateMatchesVisiblePlayQueue(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t)
 	var state PlayQueueInfo
 	write := func(field, args string) {
@@ -159,6 +160,7 @@ func TestMyEngagementExportQueueStateMatchesVisiblePlayQueue(t *testing.T) {
 // restricted media-archive (seeded via the revealed session on the same
 // Profile) — that play is hidden from the relocked Summary.
 func TestMyDataSummaryAggregatesOwnVisibleData(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	handler := newTestHandler(t)
 	mydataSeedEngagement(t, handler, authorizeViewer)
@@ -205,6 +207,7 @@ func TestMyDataSummaryAggregatesOwnVisibleData(t *testing.T) {
 // local events; pagination splits them; a Library filter narrows them; naming
 // the hidden Library yields nothing.
 func TestMyEngagementLogPaginatesFiltersAndRevealFilters(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	handler := newTestHandler(t)
 	mydataSeedEngagement(t, handler, authorizeViewer)
@@ -280,6 +283,7 @@ func TestMyEngagementLogPaginatesFiltersAndRevealFilters(t *testing.T) {
 // a scope:"all" delete by reading engagement back to empty, and confirms a
 // second delete is a successful no-op (idempotent destructive op).
 func TestDeleteMyEngagementAllRemovesOwnData(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	handler := newTestHandler(t)
 	mydataSeedEngagement(t, handler, authorizeViewer)
@@ -336,6 +340,7 @@ func TestDeleteMyEngagementAllRemovesOwnData(t *testing.T) {
 }
 
 func TestMyDataReportsSealedLibraryExclusions(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel feature:encrypted-library
 	handler := newTestHandler(t)
 	mydataSeedEngagement(t, handler, authorizeViewer)
@@ -387,6 +392,7 @@ func TestMyDataReportsSealedLibraryExclusions(t *testing.T) {
 // are both seeded via the revealed session (which shares profile-default), then
 // only media-alpha is deleted; the revealed export still shows media-archive.
 func TestDeleteMyEngagementMediaRemovesOnlyThatItem(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	handler := newTestHandler(t)
 	// Seed both a visible and a restricted item under profile-default; the
@@ -459,6 +465,7 @@ func TestDeleteMyEngagementMediaRemovesOnlyThatItem(t *testing.T) {
 // revealed session (same profile-default), then a delete is attempted from the
 // relocked viewer session.
 func TestDeleteMyEngagementHiddenMediaFailsLikeUnknown(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	handler := newTestHandler(t)
 	if _, errs := post(t, handler,
@@ -499,6 +506,7 @@ func TestDeleteMyEngagementHiddenMediaFailsLikeUnknown(t *testing.T) {
 // also confirms a correct PIN on a clean lane still succeeds (the throttle does
 // not break the happy path).
 func TestDeleteMyEngagementThrottlesWrongPIN(t *testing.T) {
+	// Not parallel: the lockout runs on the wall clock.
 	// feature:my-data-panel
 	wrongPINDelete := `{"query":"mutation D($scope: String!, $pin: String){ deleteMyEngagement(scope: $scope, pin: $pin){ scope } }","variables":{"scope":"all","pin":"0000"}}`
 	rightPINDelete := `{"query":"mutation D($scope: String!, $pin: String){ deleteMyEngagement(scope: $scope, pin: $pin){ scope } }","variables":{"scope":"all","pin":"1234"}}`
@@ -544,6 +552,7 @@ func TestDeleteMyEngagementThrottlesWrongPIN(t *testing.T) {
 // op is NOT manager-gated (a plain viewer session may delete its own data; a
 // managed Profile likewise owns and deletes only its own).
 func TestDeleteMyEngagementIsProfileScopedNotManagerGated(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	handler := newTestHandler(t)
 	// Seed the SAME visible Media for two distinct Profiles: profile-default
@@ -589,6 +598,7 @@ func TestDeleteMyEngagementIsProfileScopedNotManagerGated(t *testing.T) {
 // profile with no reveal PIN (managed kind) has nothing to confirm against and
 // deletes without one (documented fall-through, see deleteMyEngagement).
 func TestDeleteMyEngagementRequiresRevealPIN(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	handler := newTestHandler(t)
 	mydataSeedEngagement(t, handler, authorizeViewer)
@@ -641,6 +651,7 @@ func TestDeleteMyEngagementRequiresRevealPIN(t *testing.T) {
 // (managed kind) has nothing to confirm against and exports without one (documented
 // fall-through, parallel to deleteMyEngagement).
 func TestMyEngagementExportRequiresRevealPIN(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	handler := newTestHandler(t)
 	mydataSeedEngagement(t, handler, authorizeViewer)
@@ -696,6 +707,7 @@ func TestMyEngagementExportRequiresRevealPIN(t *testing.T) {
 // Profiles still export engagement-only data because they hold no recovery
 // material.
 func TestMyEngagementExportRejectsPINlessAdult(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -763,6 +775,7 @@ func authorizeManagedSession(req *http.Request) {
 // Saved Filters are gone, its server-global SmartCollection is DISOWNED (not
 // deleted), and a DIFFERENT Profile's identical data is untouched.
 func TestOperatorDeleteProfileDataAdminDeletesManagedFootprint(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -835,6 +848,7 @@ func TestOperatorDeleteProfileDataAdminDeletesManagedFootprint(t *testing.T) {
 // gate: a non-admin caller (a plain manager session with no Admin Session open)
 // is refused. An un-admin-gated operator-delete is a security hole.
 func TestOperatorDeleteProfileDataRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -856,6 +870,7 @@ func TestOperatorDeleteProfileDataRequiresAdminSession(t *testing.T) {
 // "any Profile" operator-delete contract: the Admin-Session Console path can
 // target an adult Profile too.
 func TestOperatorDeleteProfileDataCanDeleteAdultTarget(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -895,6 +910,7 @@ func assertRefusalReason(t *testing.T, errs []graphError, want ErrorReason) {
 // filter: a queueClear while sealed leaves the hidden entry in place, and the
 // same entry ID returns once the Library is unsealed (CORE-1630).
 func TestSealedLibraryHidesLegacyQueueEntriesWithoutDeletingThem(t *testing.T) {
+	t.Parallel()
 	// feature:my-data-panel feature:encrypted-library
 	handler := newTestHandler(t)
 	mydataSeedEngagement(t, handler, authorizeViewer)

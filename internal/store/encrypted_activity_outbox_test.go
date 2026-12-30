@@ -118,6 +118,7 @@ func TestEncryptedLibraryUnsealedPurgeKeepsDeferredPinAudit(t *testing.T) {
 // will not decode or validate is set aside, and activity reads still succeed
 // and publish the healthy rows (CORE-3791).
 func TestActivityReadQuarantinesAMalformedOutboxRow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {

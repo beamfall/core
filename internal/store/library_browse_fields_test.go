@@ -11,6 +11,7 @@ import (
 // title; a blank value trails its key in both directions, items with no value
 // at all trail by title, and letters index the first key's valued items.
 func TestLibraryBrowseSortsByDeclaredMediaFields(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ctx := context.Background()
 	tx, err := st.catalogW.BeginTx(ctx, nil)

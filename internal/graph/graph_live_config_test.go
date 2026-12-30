@@ -101,6 +101,7 @@ func liveSourceVars(libraryID store.LibraryID, playlistURL string, extra map[str
 // manager stores a live Library's source, the values reach only the store
 // seam, and the response, status read and errors never carry them.
 func TestSetLiveSourceConfigStoresAndNeverEchoes(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	lib, err := st.CreateLibrary(ctx, "Live", false, liveTestPluginID, "profile-default")
@@ -167,6 +168,7 @@ func TestSetLiveSourceConfigStoresAndNeverEchoes(t *testing.T) {
 }
 
 func TestSetLiveSourceConfigValidation(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	live, err := st.CreateLibrary(ctx, "Live", false, liveTestPluginID, "profile-default")
@@ -226,6 +228,7 @@ func TestSetLiveSourceConfigValidation(t *testing.T) {
 }
 
 func TestLiveSourceConfigUnavailableWithoutStore(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	lib, err := st.CreateLibrary(context.Background(), "Live", false, liveTestPluginID, "profile-default")
 	if err != nil {
@@ -242,6 +245,7 @@ func TestLiveSourceConfigUnavailableWithoutStore(t *testing.T) {
 // TestLiveSourceLibraryTakesNoRoots: a live-source Library is created without
 // folders, and folders are refused on create and on later edits.
 func TestLiveSourceLibraryTakesNoRoots(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newLiveSourceTestHandler(t, st, &fakeLiveSourceConfigs{})
 	openManagerAdminSession(t, st)
@@ -273,6 +277,7 @@ func TestLiveSourceLibraryTakesNoRoots(t *testing.T) {
 }
 
 func TestAgentTokensCannotReplaceALiveSource(t *testing.T) {
+	t.Parallel()
 	if !agentTokenDenied["setlivesourceconfig"] {
 		t.Fatal("setLiveSourceConfig must stay Admin Session only: it overwrites credentials that cannot be read back")
 	}

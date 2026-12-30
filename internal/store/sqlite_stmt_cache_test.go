@@ -108,6 +108,7 @@ func wantStrings(t *testing.T, got []string, want ...string) {
 }
 
 func TestStmtCacheReusesRepeatedSQL(t *testing.T) {
+	t.Parallel()
 	f := newStmtCacheFixture(t)
 	const q = `SELECT v FROM t WHERE id = ?`
 	wantStrings(t, f.strings(q, 1), "v1")
@@ -143,6 +144,7 @@ func TestStmtCacheReusesRepeatedSQL(t *testing.T) {
 }
 
 func TestStmtCacheSkipsOtherSQL(t *testing.T) {
+	t.Parallel()
 	f := newStmtCacheFixture(t)
 	for _, q := range []string{
 		`PRAGMA user_version`,
@@ -178,6 +180,7 @@ func TestStmtCacheSkipsOtherSQL(t *testing.T) {
 }
 
 func TestStmtCacheIsBounded(t *testing.T) {
+	t.Parallel()
 	f := newStmtCacheFixture(t)
 	const hot = `SELECT v FROM t WHERE id = ?`
 	f.strings(hot, 1)
@@ -219,6 +222,7 @@ func TestStmtCacheIsBounded(t *testing.T) {
 }
 
 func TestStmtCacheBoundsGeneratedLists(t *testing.T) {
+	t.Parallel()
 	f := newStmtCacheFixture(t)
 	const hot = `SELECT v FROM t WHERE id = ?`
 	for i := range 200 {
@@ -249,6 +253,7 @@ func TestStmtCacheBoundsGeneratedLists(t *testing.T) {
 }
 
 func TestStmtCacheLongSQLEvictsSeveralShort(t *testing.T) {
+	t.Parallel()
 	f := newStmtCacheFixture(t)
 	padded := func(i, length int) string {
 		q := fmt.Sprintf(`SELECT v || %d FROM t WHERE id = ?`, i)
@@ -275,6 +280,7 @@ func TestStmtCacheLongSQLEvictsSeveralShort(t *testing.T) {
 }
 
 func TestStmtCacheLeavesOpenRowsAlone(t *testing.T) {
+	t.Parallel()
 	f := newStmtCacheFixture(t)
 	const q = `SELECT v FROM t WHERE id >= ? ORDER BY id`
 	f.strings(q, 1)
@@ -328,6 +334,7 @@ func TestStmtCacheLeavesOpenRowsAlone(t *testing.T) {
 
 // A cache whose statements all have open rows keeps no more, and evicts none.
 func TestStmtCacheFullOfOpenRows(t *testing.T) {
+	t.Parallel()
 	f := newStmtCacheFixture(t)
 	f.conn().stmts.size = 1
 	const q = `SELECT v FROM t ORDER BY id`
@@ -356,6 +363,7 @@ func TestStmtCacheFullOfOpenRows(t *testing.T) {
 }
 
 func TestStmtCacheFollowsSchemaChanges(t *testing.T) {
+	t.Parallel()
 	f := newStmtCacheFixture(t)
 	const all = `SELECT * FROM t WHERE id = 1`
 	columns := func() []string {
@@ -428,6 +436,7 @@ func TestStmtCacheFollowsSchemaChanges(t *testing.T) {
 }
 
 func TestStmtCacheErrorsMatchUncached(t *testing.T) {
+	t.Parallel()
 	f := newStmtCacheFixture(t)
 	const ins = `INSERT INTO t(v) VALUES (?)`
 	f.exec(ins, "a")
@@ -560,6 +569,7 @@ func TestStmtCacheCancellation(t *testing.T) {
 }
 
 func TestStmtCacheClosesWithConnection(t *testing.T) {
+	t.Parallel()
 	f := newStmtCacheFixture(t)
 	const q = `SELECT v FROM t WHERE id = ?`
 	f.strings(q, 1)
@@ -618,6 +628,7 @@ func TestStmtCacheClosesWithConnection(t *testing.T) {
 // TestStmtCacheReportsCorruption: corruption met by a kept statement latches
 // the store's health, and a kept write is refused afterwards.
 func TestStmtCacheReportsCorruption(t *testing.T) {
+	t.Parallel()
 	f := newStmtCacheFixture(t)
 	f.exec(`CREATE TABLE big (id INTEGER PRIMARY KEY, v TEXT)`)
 	const ins = `INSERT INTO big(v) VALUES (?)`
@@ -695,6 +706,7 @@ func TestStmtCacheReportsCorruption(t *testing.T) {
 // TestStmtCacheReportsCorruptionWhilePreparing: corruption met while preparing
 // a statement to keep latches health and refuses later writes.
 func TestStmtCacheReportsCorruptionWhilePreparing(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "corrupt.db")
 	seed, err := sql.Open("sqlite", sqliteDSN(path, nil, ""))
 	if err != nil {

@@ -12,8 +12,9 @@ import (
 // round, a Library's every source-kind Entity is walked for each listed
 // Entity, which took a 1,200-artist browse to seconds (CORE-2887).
 func TestEntityBrowseSourceSQLSeeksRelationsByEntity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := Open(ctx, t.TempDir(), Options{})
+	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 // Profiles (ADR-0240 D1, D4, D7, CORE-3314): owner only, Player Profiles only,
 // each with its walk-up setting and controllers list.
 func TestPlayerProfilesOwnerListing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -51,6 +52,7 @@ func TestPlayerProfilesOwnerListing(t *testing.T) {
 // so a diagnostics or agent token cannot enumerate displays, their controllers
 // or their walk-up setting (ADR-0240 D4, D7, CORE-3314).
 func TestPlayerProfilesRefusesAPITokens(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	allowAgentAccess(t, h)

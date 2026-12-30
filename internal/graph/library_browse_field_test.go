@@ -15,6 +15,7 @@ import (
 // is refused rather than answered in title order, and the text filter also
 // reads the plugin's Searchable text fields.
 func TestLibraryItemsFieldSortNeedsADeclaredSortableTextField(t *testing.T) {
+	t.Parallel()
 	bundle := plugin.Bundle{MediaFields: []plugin.FieldSpec{
 		{Name: "artist", Type: "text", Searchable: true, Sortable: true},
 		{Name: "disc", Type: "text", Searchable: true},
@@ -60,6 +61,7 @@ func TestLibraryItemsFieldSortNeedsADeclaredSortableTextField(t *testing.T) {
 // describes a Library's plugin, so a Library the caller cannot see, whether
 // hidden or unknown, answers an empty page rather than a sort error.
 func TestLibraryItemsFieldSortOnAnUnseenLibraryAnswersEmpty(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandlerWithStore(storetest.Open(t))
 	scope := auth.Scope{ProfileID: "profile-default", LibraryIDs: []store.LibraryID{"library-local"}}
 	for _, sort := range []string{"field:artist", "field:ghost"} {
@@ -80,6 +82,7 @@ func TestLibraryItemsFieldSortOnAnUnseenLibraryAnswersEmpty(t *testing.T) {
 // Media fields that are not Sensitive, a malformed, blank or oversized filter
 // is refused rather than dropped, and repeated facet fields are reported once.
 func TestLibraryItemsFieldFiltersNeedADeclaredFilterableTextField(t *testing.T) {
+	t.Parallel()
 	bundle := plugin.Bundle{MediaFields: []plugin.FieldSpec{
 		{Name: "class", Type: "text", Filterable: true},
 		{Name: "singers", Type: "text", Filterable: true},

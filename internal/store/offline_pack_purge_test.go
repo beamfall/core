@@ -16,6 +16,7 @@ import (
 // but before the pack is written refuses the pack instead of sealing items
 // that name removed Media.
 func TestOfflinePackSealRacingCatalogPurgeLeavesNoPack(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	var library LibraryID

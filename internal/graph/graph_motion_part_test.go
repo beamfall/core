@@ -15,6 +15,7 @@ import (
 // selector key (default Version, ordinal 1), so a viewer offers hold-to-play;
 // an unpaired still omits it.
 func TestMediaReadNamesStillMotionPart(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	root := t.TempDir()

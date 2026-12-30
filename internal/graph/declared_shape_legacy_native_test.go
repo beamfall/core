@@ -203,6 +203,7 @@ const appleExperienceManifestSupplementDocument = `query ExperienceManifestSuppl
 // pluginSurfaceQuery documents bind cursor, which core never declared or read.
 // The request runs and the resolver sees every declared argument.
 func TestLegacyNativePluginSurfaceQueryCursorIsIgnored(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, document string }{
 		{"apple-ui", applePluginSurfaceQueryDocument},
 		{"android-ui", androidPluginSurfaceQueryDocument},
@@ -227,6 +228,7 @@ func TestLegacyNativePluginSurfaceQueryCursorIsIgnored(t *testing.T) {
 // selects navigationManifest.layouts.sections.filters { id }, which a section
 // filter never declared. The request runs; libraries needs an Admin session.
 func TestLegacyNativeSectionFilterIDIsIgnored(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -243,6 +245,7 @@ func TestLegacyNativeSectionFilterIDIsIgnored(t *testing.T) {
 // named argument or field; another undeclared name on the same field or
 // path is still refused.
 func TestLegacyNativeAllowancesStayNarrow(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	handler.SetPluginSurfaceService(&fakePluginSurfaceService{})
 	for _, tc := range []struct{ name, query, want string }{

@@ -19,6 +19,7 @@ import (
 )
 
 func TestConversionCapabilityBlocksRetry(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -61,6 +62,7 @@ func TestConversionCapabilityBlocksRetry(t *testing.T) {
 }
 
 func TestRenameCapabilityBlocksSingleAndBatchMutations(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -144,6 +146,7 @@ func assertCapabilityDisabled(t *testing.T, errs []graphError, message string) {
 // the Workflow-capability toggle is Admin-Session-gated, audited
 // + attributed, and the flip is reflected in the next capabilityStates read.
 func TestSetCapabilityEnabledTogglesAndAudits(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	ctx := t.Context()
@@ -211,6 +214,7 @@ func TestSetCapabilityEnabledTogglesAndAudits(t *testing.T) {
 // unknown capability id is a client error — probe caps are auto-detected, never
 // operator-flipped, so the override table stays clean.
 func TestSetCapabilityEnabledRejectsProbeAndUnknown(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	openManagerAdminSession(t, st)
@@ -272,6 +276,7 @@ func enabledOf(states []CapabilityStateInfo, id string) bool {
 }
 
 func TestClientContractRenderingProfileWireProjection(t *testing.T) {
+	t.Parallel()
 	got, err := json.Marshal(ClientContractWireProjection{RenderingProfile: RenderingCapabilityProfile{
 		VocabularyVersion: "1.0.0",
 		Capabilities:      []string{"layout-browse", "section-grid"},
@@ -289,6 +294,7 @@ func TestClientContractRenderingProfileWireProjection(t *testing.T) {
 // the running server through the wired hook, and a refused flip does not
 // (CAPSTATE-REFRESH-ON-FLIP-1).
 func TestSetCapabilityEnabledRepublishes(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
 	calls := 0

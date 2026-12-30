@@ -157,7 +157,7 @@ func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 	}}
 	bundle := testBundle(pluginID)
 	bundle.FeatureEligibility = append(bundle.FeatureEligibility, plugin.FeatureLiveSource)
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(t.Context(), cfg, logger, []plugin.Bundle{bundle}, Hooks{
 		LiveSourceProviders: map[string]LiveSourceProviderFactory{
@@ -315,10 +315,11 @@ func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 // advertises live-read-v1 and liveLibraries lists nothing, even for a
 // Library with a normalized lineup (CORE-4128).
 func TestLiveReadWithoutProviderIsNotAdvertised(t *testing.T) {
+	t.Parallel()
 	const pluginID = "live-provider-absent"
 	bundle := testBundle(pluginID)
 	bundle.FeatureEligibility = append(bundle.FeatureEligibility, plugin.FeatureLiveSource)
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	cfg.SeedDevelopmentData = true
 	beamfall, err := New(t.Context(), cfg, slog.New(slog.DiscardHandler), []plugin.Bundle{bundle}, Hooks{})
 	if err != nil {
@@ -432,6 +433,7 @@ func newLiveRegistrarFixture(t *testing.T, restricted bool, resolve func(context
 }
 
 func TestLiveReadV1HiddenLibraryAndLockedChildNeverResolve(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		restricted bool
@@ -494,6 +496,7 @@ func TestLiveReadV1HiddenLibraryAndLockedChildNeverResolve(t *testing.T) {
 }
 
 func TestLiveReadV1UnknownSourceIsProviderNeutral(t *testing.T) {
+	t.Parallel()
 	const secret = "provider-locator-origin-secret.example"
 	f := newLiveRegistrarFixture(t, false, func(context.Context, string) (plugin.LiveOrigin, error) {
 		return plugin.LiveOrigin{}, errors.New(secret)
@@ -508,6 +511,7 @@ func TestLiveReadV1UnknownSourceIsProviderNeutral(t *testing.T) {
 }
 
 func TestLiveReadV1CancellationReachesProvider(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{})
 	f := newLiveRegistrarFixture(t, false, func(ctx context.Context, _ string) (plugin.LiveOrigin, error) {
 		close(entered)

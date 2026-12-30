@@ -47,6 +47,7 @@ func containsSourceItem(items []SourceItem, id MediaID) bool {
 }
 
 func TestCertificationCeilingHoldsOnEveryStoreRead(t *testing.T) {
+	t.Parallel()
 	st, libraryID, ids := certificationPathSeed(t)
 	ctx := context.Background()
 	low, high := ids["low"], ids["high"]

@@ -16,6 +16,7 @@ import (
 // leaves out items its layout's shelves render and backfills from its own
 // Source, so a title in both most-played and continue-watching renders once.
 func TestHeroSectionSkipsShelfItems(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	bundle := plugin.Bundle{

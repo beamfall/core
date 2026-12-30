@@ -14,6 +14,7 @@ import (
 // TestNavOverrideRequiresManagerRole confirms that viewer-role sessions are
 // rejected by the manager-gate on all five nav-override fields.
 func TestNavOverrideRequiresManagerRole(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	for _, q := range []string{
 		`{"query":"{ navOverride { hiddenNodeIDs } }"}`,
@@ -40,6 +41,7 @@ func TestNavOverrideRequiresManagerRole(t *testing.T) {
 // TestNavOverrideRoundTrip exercises the set → read → reset round-trip via
 // the graph resolvers (store-backed with the conformance seed DB).
 func TestNavOverrideRoundTrip(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 
 	// Set partial override. Variables must use the exact names the resolver reads
@@ -142,6 +144,7 @@ func TestNavOverrideRoundTrip(t *testing.T) {
 // TestNavOverrideHistoryAndRestore confirms that set records history and
 // restoreNavOverride brings back the prior value.
 func TestNavOverrideHistoryAndRestore(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 
 	// Set first override. Variables map is read directly by name — inline GQL
@@ -226,6 +229,7 @@ func TestNavOverrideHistoryAndRestore(t *testing.T) {
 // TestNavOverrideAppliedToManifest confirms that a hidden node and a theme
 // accent color override are reflected in the manifest document served to clients.
 func TestNavOverrideAppliedToManifest(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	ctx := context.Background()
 	_ = ctx // used implicitly through the HTTP handler
@@ -278,6 +282,7 @@ func TestNavOverrideAppliedToManifest(t *testing.T) {
 // TestRestoreNavOverrideInvalidID confirms a useful error when the history
 // entry ID does not exist.
 func TestRestoreNavOverrideInvalidID(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	body := `{"query":"mutation { restoreNavOverride(historyID: 99999) { hiddenNodeIDs } }"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))

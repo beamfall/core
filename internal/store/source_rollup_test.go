@@ -10,6 +10,7 @@ import (
 // no season stays itself, and both sort together by title (CORE-2424). The
 // same query without the roll-up still lists the episodes.
 func TestSourceItemsContainerRollUpListsShowsNotEpisodes(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -173,6 +174,7 @@ func TestSourceItemsContainerRollUpListsShowsNotEpisodes(t *testing.T) {
 // while a single-track audio container (1 item in catalog) and loose items
 // stay individual media items.
 func TestSourceItemsDirectContainerRollUpMultiVsSingleItem(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 

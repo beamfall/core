@@ -142,6 +142,7 @@ func newEncryptedDirectPlayFixtureWith(t *testing.T, legacy bool, plaintext []by
 // could seek. A 206 with the exact requested plaintext slice can only be
 // produced through the streaming branch.
 func TestEncryptedLibraryDirectPlayServesRangeThroughProductionAdapter(t *testing.T) {
+	t.Parallel()
 	checkEncryptedDirectPlayRange(t, newEncryptedDirectPlayFixture(t, false))
 }
 
@@ -165,6 +166,7 @@ func checkEncryptedDirectPlayRange(t *testing.T, fixture encryptedDirectPlayFixt
 }
 
 func TestEncryptedLibraryDirectPlayKeepsOpenedCiphertextAfterPathReplacement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		legacy bool
@@ -264,6 +266,7 @@ const atRestV2ChunkSize = 64 << 10
 // mis-indexes frames, drops a chunk tail, or miscounts the final frame's length
 // returns the wrong bytes or the wrong Content-Range here.
 func TestEncryptedLibraryDirectPlayRangesCrossChunkBoundaries(t *testing.T) {
+	t.Parallel()
 	plaintext := make([]byte, 2*atRestV2ChunkSize+1000)
 	for i := range plaintext {
 		plaintext[i] = byte(i*7 + i/251)
@@ -307,6 +310,7 @@ func TestEncryptedLibraryDirectPlayRangesCrossChunkBoundaries(t *testing.T) {
 // Last-Modified from the opened file, as a plaintext one does, so a client
 // revalidating with If-Modified-Since gets 304 instead of the object again.
 func TestEncryptedLibraryDirectPlayRevalidatesWithLastModified(t *testing.T) {
+	t.Parallel()
 	fixture := newEncryptedDirectPlayFixture(t, false)
 	// Move the file's date away from the catalog row's, so the header can only
 	// match if it is read from the opened file.
@@ -342,6 +346,7 @@ func TestEncryptedLibraryDirectPlayRevalidatesWithLastModified(t *testing.T) {
 // reader too, so the whole-object buffering fallback is unreachable from the
 // direct-play path for media bytes.
 func TestEncryptedLibraryDirectPlayServesWholeObjectThroughProductionAdapter(t *testing.T) {
+	t.Parallel()
 	fixture := newEncryptedDirectPlayFixture(t, false)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/media/direct/"+fixture.token, nil)
@@ -364,6 +369,7 @@ func TestEncryptedLibraryDirectPlayServesWholeObjectThroughProductionAdapter(t *
 // arm bound to the same fail-closed object identity the buffered arm already
 // had: ciphertext presented under another object's identity must not open.
 func TestEncryptedByteAdapterRejectsWrongObjectIdentityOnOpen(t *testing.T) {
+	t.Parallel()
 	const libraryID = store.LibraryID("library-local")
 	manager := libencrypt.NewManagerWithParams(memSecretStore{}, libencrypt.TestArgon2Params)
 	if _, err := manager.Provision(string(libraryID), libencrypt.UnsealModeAuto, ""); err != nil {

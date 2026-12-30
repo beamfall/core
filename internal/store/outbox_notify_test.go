@@ -10,6 +10,7 @@ import (
 // outbox row wakes a waiting reader (CORE-1158): the autocommit rows, the
 // batched Media rows and the transactions that carry a job or audit row.
 func TestEventOutboxChangedSignalsEveryWritePath(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Unix(100, 0).UTC()
 	st := openSeeded(t)
@@ -80,6 +81,7 @@ func TestEventOutboxChangedSignalsEveryWritePath(t *testing.T) {
 // TestEventOutboxChangedStaysQuietOnFailedWrite proves a write that commits
 // nothing does not wake readers.
 func TestEventOutboxChangedStaysQuietOnFailedWrite(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	changed := st.EventOutboxChanged()
 	if err := st.AppendJobEvent(context.Background(), "job-missing", "progress", []byte("{not json"), time.Unix(100, 0).UTC()); err == nil {

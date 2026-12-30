@@ -35,6 +35,7 @@ func (o *fakeWatchedObserver) count() int {
 // and a repeated finished-report does NOT re-fire it (so a service is never
 // double-scrobbled by repeated position reports past the threshold).
 func TestReportPlaybackFiresWatchedObserverOnceOnTransition(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	obs := &fakeWatchedObserver{}
 	h.SetWatchedObserver(obs)
@@ -99,6 +100,7 @@ const scrobbleToken = "SECRET-OAUTH-TOKEN-do-not-leak-7f3a" // #nosec G101 -- te
 // the secure store under the deterministic ref and records a NON-SECRET link
 // row; the mutation echoes the link back with no token (invariant #5).
 func TestScrobbleLinkSecretGoesToSecureStoreNotDB(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	secrets := newFakeSecretStore()
 	h.SetSubscriptionSecrets(secrets)
@@ -131,6 +133,7 @@ func TestScrobbleLinkSecretGoesToSecureStoreNotDB(t *testing.T) {
 // Profile's My-Data export lists the connection (service + label) but contains
 // NO token anywhere in the marshaled archive.
 func TestScrobbleExportCarriesNoToken(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	secrets := newFakeSecretStore()
 	h.SetSubscriptionSecrets(secrets)
@@ -171,6 +174,7 @@ func TestScrobbleExportCarriesNoToken(t *testing.T) {
 // TestUnlinkScrobbleClearsSecretAndRow: unlinking clears the secure-store
 // credential and removes the link, so neither outlives the unlink.
 func TestUnlinkScrobbleClearsSecretAndRow(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	secrets := newFakeSecretStore()
 	h.SetSubscriptionSecrets(secrets)
@@ -223,6 +227,7 @@ func (f fakeStatusSource) Adapters() []ScrobbleAdapterInfo       { return f.adap
 // TestScrobbleLinksReadReturnsOwnLinksNoToken: scrobbleLinks returns the session
 // Profile's OWN links without any token.
 func TestScrobbleLinksReadReturnsOwnLinksNoToken(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	h.SetSubscriptionSecrets(newFakeSecretStore())
 	link := `{"query":"mutation { linkScrobble { linked } }","variables":{"service":"lastfm","credential":"` + scrobbleToken + `","accountLabel":"alice"}}`
@@ -246,6 +251,7 @@ func TestScrobbleLinksReadReturnsOwnLinksNoToken(t *testing.T) {
 // TestScrobbleEligibilityReadReflectsToggle: scrobbleEligibility lists per-
 // visible-Library eligibility, reflecting an operator toggle.
 func TestScrobbleEligibilityReadReflectsToggle(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	if err := st.SetScrobbleLibraryEligibility(t.Context(), "library-local", true); err != nil {
@@ -275,6 +281,7 @@ func TestScrobbleEligibilityReadReflectsToggle(t *testing.T) {
 // gated (cross-Profile diagnostics); with an Admin Session it returns the wired
 // dead-letter/skip/adapter feeds.
 func TestScrobbleStatusRequiresAdminAndReturnsFeeds(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	h.SetScrobbleStatusSource(fakeStatusSource{
@@ -310,6 +317,7 @@ func TestScrobbleStatusRequiresAdminAndReturnsFeeds(t *testing.T) {
 // TestScrobbleStatusEmptyWhenSourceNil: with no status source wired (plugin off),
 // the admin read returns empty feeds, never an error.
 func TestScrobbleStatusEmptyWhenSourceNil(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -343,6 +351,7 @@ func (r *recordingMetadataResolver) ResolveOutboundAudioMetadata(_ context.Conte
 // resolver, so a video scrobble carries no audio enrichment (MUSIC-7: resolution
 // is audio-only).
 func TestOutboundMetadataResolverNotInvokedForVideo(t *testing.T) {
+	t.Parallel()
 	h := newTestHandlerWithStore(storetest.Open(t))
 	obs := &fakeWatchedObserver{}
 	h.SetWatchedObserver(obs)
@@ -367,6 +376,7 @@ func TestOutboundMetadataResolverNotInvokedForVideo(t *testing.T) {
 // TestSetScrobbleEligibilityRequiresAdmin: the eligibility toggle is admin-gated
 // (operator decision); a non-admin manager session is refused.
 func TestSetScrobbleEligibilityRequiresAdmin(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 

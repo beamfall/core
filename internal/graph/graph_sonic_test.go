@@ -49,6 +49,7 @@ func similarIDs(t *testing.T, h *Handler, id store.MediaID) []string {
 }
 
 func TestSimilarMediaRanksBySonicVector(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	fx := seedSonicFixture(t, st)
@@ -69,6 +70,7 @@ func TestSimilarMediaRanksBySonicVector(t *testing.T) {
 }
 
 func TestSimilarMediaEmptyWithoutVectors(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	fx := seedMusicFixture(t, st)
@@ -78,6 +80,7 @@ func TestSimilarMediaEmptyWithoutVectors(t *testing.T) {
 }
 
 func TestSimilarMediaUnknownMediaErrors(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	_, errs := post(t, h, `{"query":"query { similarMedia(mediaID:\"media-missing\") { id } }"}`, authorizeViewer)
@@ -87,6 +90,7 @@ func TestSimilarMediaUnknownMediaErrors(t *testing.T) {
 }
 
 func TestSonicAnalysisToggle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const setQuery = `mutation($libraryID:String!, $enabled:Boolean!) { setSonicAnalysisEnabled(libraryID:$libraryID, enabled:$enabled) { libraryID enabled available } }`
 	set := func(h *Handler, library string, enabled bool) (map[string]json.RawMessage, []graphError) {
@@ -175,6 +179,7 @@ func TestSonicAnalysisToggle(t *testing.T) {
 }
 
 func TestStationSonicSeedKeepsSimilarityOrder(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	fx := seedSonicFixture(t, st)
@@ -207,6 +212,7 @@ func TestStationSonicSeedKeepsSimilarityOrder(t *testing.T) {
 }
 
 func TestSimilarMediaLimitAppliesAfterMuteSuppression(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	fx := seedSonicFixture(t, st)
@@ -222,6 +228,7 @@ func TestSimilarMediaLimitAppliesAfterMuteSuppression(t *testing.T) {
 }
 
 func TestSonicAnalysisToggleRejectsNonBoolean(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
@@ -244,6 +251,7 @@ func TestSonicAnalysisToggleRejectsNonBoolean(t *testing.T) {
 }
 
 func TestStationSonicSeedStaysFirstUnderTuning(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
 	fx := seedSonicFixture(t, st)

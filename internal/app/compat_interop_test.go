@@ -11,6 +11,7 @@ import (
 )
 
 func TestCompatInteropFlattensBundleDeclaration(t *testing.T) {
+	t.Parallel()
 	bundle := testBundle("interop-fixture")
 	bundle.MediaFields = append(bundle.MediaFields, plugin.FieldSpec{Name: "class", Type: "text"})
 	bundle.EntityKinds = []plugin.EntityKind{
@@ -65,6 +66,7 @@ func TestCompatInteropFlattensBundleDeclaration(t *testing.T) {
 // availability reads the same scraper-to-scheme mapping the compatibility
 // catalog does, keyed by scheme, for every bundle.
 func TestProviderSchemeScrapersInvertsScraperSchemes(t *testing.T) {
+	t.Parallel()
 	first := testBundle("first")
 	first.Scrapers = []plugin.ScraperSpec{
 		{ID: "by-id", DisplayName: plugin.L("By ID"), Kind: "http-json", Endpoint: "https://example.invalid",

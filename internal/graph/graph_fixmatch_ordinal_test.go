@@ -68,6 +68,7 @@ func newOrdinalTestService(engine *ordinalTestEngine, bundles identify.Bundles, 
 }
 
 func TestFixMatchOperatorOrdinalFollowsMedia(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	engine := &ordinalTestEngine{}
 	service := newOrdinalTestService(engine, handler.plugins, st)
@@ -200,6 +201,7 @@ func TestFixMatchOperatorOrdinalFollowsMedia(t *testing.T) {
 }
 
 func TestFixMatchOperatorOrdinalKeepClearAndFailure(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	engine := &ordinalTestEngine{}
 	handler.SetIdentify(newOrdinalTestService(engine, handler.plugins, st))
@@ -318,6 +320,7 @@ func TestFixMatchOperatorOrdinalKeepClearAndFailure(t *testing.T) {
 }
 
 func TestFixMatchOperatorOrdinalValidationAndAccess(t *testing.T) {
+	t.Parallel()
 	handler, _ := newIdentifyTestHandler(t)
 	for _, tc := range []struct {
 		field string
@@ -358,6 +361,7 @@ func TestFixMatchOperatorOrdinalValidationAndAccess(t *testing.T) {
 // rescan keeps it, the caller must manage the Library, and a missing ordinal is
 // refused.
 func TestSetMediaOrdinalWithoutCandidateSurvivesRescan(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	handler.SetIdentify(newOrdinalTestService(&ordinalTestEngine{}, handler.plugins, st))
 	ctx := t.Context()

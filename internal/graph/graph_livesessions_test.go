@@ -12,6 +12,7 @@ import (
 )
 
 func TestActiveSessionIDsByDevicePartitionsAndDeduplicatesRegardlessOfOrder(t *testing.T) {
+	t.Parallel()
 	first := []store.ActiveSession{
 		{DeviceID: "device-a", SessionID: "session-1"},
 		{DeviceID: "device-b", SessionID: "session-3"},
@@ -37,6 +38,7 @@ func TestActiveSessionIDsByDevicePartitionsAndDeduplicatesRegardlessOfOrder(t *t
 }
 
 func TestManagedLiveSessionsAdultSeesManagedOnly(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 

@@ -20,6 +20,7 @@ func requireValidationError(t *testing.T, what string, err error) {
 // ValidationError and leave the stored job, its events and the outbox as they
 // were, while an empty document is still stored as "{}".
 func TestJobAndOutboxRejectMalformedJSON(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {

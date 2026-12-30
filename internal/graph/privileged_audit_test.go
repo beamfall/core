@@ -30,6 +30,7 @@ func (r *recordingAudit) RecordAudit(_ context.Context, record observability.Aud
 }
 
 func TestPrivilegedGraphQLOperationAuditsSuccess(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	h := newTestHandlerWithStore(st)
@@ -71,6 +72,7 @@ func TestPrivilegedGraphQLAuditIgnoresOperatorLogLevel(t *testing.T) {
 }
 
 func TestPrivilegedGraphQLOperationAuditsRefusal(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t)
 	audit := &recordingAudit{}
 	h.SetAuditRecorder(audit)
@@ -83,6 +85,7 @@ func TestPrivilegedGraphQLOperationAuditsRefusal(t *testing.T) {
 }
 
 func TestPrivilegedGraphQLBatchAuditsEachOutcome(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	h := newTestHandlerWithStore(st)
@@ -105,6 +108,7 @@ func TestPrivilegedGraphQLBatchAuditsEachOutcome(t *testing.T) {
 }
 
 func TestPrivilegedGraphQLReadFailsClosedWhenAuditUnavailable(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	h := newTestHandlerWithStore(st)
@@ -121,6 +125,7 @@ func TestPrivilegedGraphQLReadFailsClosedWhenAuditUnavailable(t *testing.T) {
 }
 
 func TestPrivilegedGraphQLMutationDoesNotRunWhenAttemptAuditUnavailable(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	h := newTestHandlerWithStore(st)
@@ -137,6 +142,7 @@ func TestPrivilegedGraphQLMutationDoesNotRunWhenAttemptAuditUnavailable(t *testi
 }
 
 func TestPrivilegedGraphQLMutationFinalAuditFailurePreservesCommittedResponse(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	h := newTestHandlerWithStore(st)
@@ -184,6 +190,7 @@ func TestPrivilegedGraphQLMutationFinalAuditFailurePreservesCommittedResponse(t 
 }
 
 func TestPrivilegedGraphQLMutationBatchAuditsResolvedOutcomes(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	h := newTestHandlerWithStore(st)
@@ -217,6 +224,7 @@ func TestPrivilegedGraphQLMutationBatchAuditsResolvedOutcomes(t *testing.T) {
 }
 
 func TestPrivilegedGraphQLAuditMapsBearerCredentialActors(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	tokenInfo, token, err := st.CreateAPIToken(t.Context(), "audit-token", time.Now().UTC())
 	if err != nil {

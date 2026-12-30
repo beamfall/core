@@ -45,6 +45,7 @@ func bundleHasKind(reg *plugin.Registry, id plugin.ID, kind string) bool {
 // absent from the live registry (its Entity Kinds never load), while a bundle
 // with no override stays active.
 func TestPluginDeactivationEnforcedAtBoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bundles := []plugin.Bundle{
 		testBundleWithKind(testPathPluginID, "navigator"),
@@ -94,6 +95,7 @@ func TestPluginDeactivationEnforcedAtBoot(t *testing.T) {
 // TestPluginActivationDefaultsActiveAtBoot proves the first-boot default: with no
 // override row (empty plugin_activation table), every declared bundle loads.
 func TestPluginActivationDefaultsActiveAtBoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testConfig(t)
 	bundles := []plugin.Bundle{
@@ -115,6 +117,7 @@ func TestPluginActivationDefaultsActiveAtBoot(t *testing.T) {
 }
 
 func TestPluginStandingDerivedAtBoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testConfig(t)
 	bundle := testBundleWithKind(testPathPluginID, "navigator")
@@ -140,6 +143,7 @@ func TestPluginStandingDerivedAtBoot(t *testing.T) {
 }
 
 func TestStagedPluginInventoryAppliesAtBoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testConfig(t)
 	base := testBundle(testPathPluginID)
@@ -162,6 +166,7 @@ func TestStagedPluginInventoryAppliesAtBoot(t *testing.T) {
 }
 
 func TestCorruptStagedPluginInventoryRetainsLastGoodAtBoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testConfig(t)
 	base := testBundle(testPathPluginID)
@@ -186,8 +191,9 @@ func TestCorruptStagedPluginInventoryRetainsLastGoodAtBoot(t *testing.T) {
 }
 
 func TestStagedBundleCannotActivateCompiledFeedHook(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	cfg := testConfig(t)
+	cfg := migratedTestConfig(t)
 	base := testBundle(testPathPluginID)
 	dynamic := testBundle("dynamic")
 	dynamic.Scrapers = []plugin.ScraperSpec{{ID: "local", DisplayName: plugin.L("Local"), Kind: "exif"}}
@@ -213,6 +219,7 @@ func TestStagedBundleCannotActivateCompiledFeedHook(t *testing.T) {
 }
 
 func TestPluginInventoryCannotReachExecutableOrLegacyAuthorizationPaths(t *testing.T) {
+	t.Parallel()
 	appSource, err := os.ReadFile("app.go") // #nosec G304 -- fixed package-relative source path.
 	if err != nil {
 		t.Fatal(err)
@@ -298,6 +305,7 @@ func stageTestBundleIn(t *testing.T, inventory *plugin.Inventory, bundle plugin.
 // SDK range. Core still starts, leaves that plugin unloaded and keeps its
 // record (CORE-2837).
 func TestSDKIncompatibleLastGoodPluginDoesNotBlockBoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testConfig(t)
 	base := testBundle(testPathPluginID)
@@ -329,6 +337,7 @@ func TestSDKIncompatibleLastGoodPluginDoesNotBlockBoot(t *testing.T) {
 // A compatible version staged for an SDK-incompatible last-good plugin applies
 // at boot and replaces it (CORE-2837).
 func TestCompatibleStagedReplacementForIncompatiblePluginAppliesAtBoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testConfig(t)
 	base := testBundle(testPathPluginID)
@@ -352,6 +361,7 @@ func TestCompatibleStagedReplacementForIncompatiblePluginAppliesAtBoot(t *testin
 // SDK incompatibility does not soften integrity checks: a tampered
 // incompatible last-good entry still stops boot.
 func TestTamperedIncompatibleLastGoodPluginFailsBoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testConfig(t)
 	base := testBundle(testPathPluginID)
@@ -428,6 +438,7 @@ func writeTestInventory(t *testing.T, path string, state testInventoryState) {
 // Hot reload must report every plugin that went live, including declarative
 // ones (skins) that have no WASM runtime to sync (CORE-3972).
 func TestHotReloadReportsDeclarativePlugins(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "inventory")
 	base := testBundle(testPathPluginID)

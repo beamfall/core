@@ -18,6 +18,7 @@ import (
 // artwork-sweep is refused the one slot. Within a bounded number of minutes
 // the catch-up's claim must be refused and artwork-sweep must run.
 func TestGovernedSweepHandsBudgetSlotToWaitingKind(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	now := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
 	clock := func() time.Time {

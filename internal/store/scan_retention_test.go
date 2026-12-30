@@ -6,6 +6,7 @@ import (
 )
 
 func TestLibraryHasUndeclaredMediaIgnoresTrash(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	library := createRetentionLibrary(t, st, "Scan retention")

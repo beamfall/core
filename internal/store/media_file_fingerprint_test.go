@@ -7,6 +7,7 @@ import (
 )
 
 func TestMediaFileMatchesFingerprintVerifiesLegacyHash(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "legacy.mkv")
 	if err := os.WriteFile(path, []byte("legacy bytes"), 0o600); err != nil {

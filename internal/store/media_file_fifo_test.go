@@ -49,6 +49,7 @@ func TestMediaFileFingerprintsRejectFIFO(t *testing.T) {
 }
 
 func TestMediaFileFingerprintsSymlinkOutsideParent(t *testing.T) {
+	t.Parallel()
 	target := filepath.Join(t.TempDir(), "media.bin")
 	if err := os.WriteFile(target, []byte("media content"), 0o600); err != nil {
 		t.Fatal(err)
@@ -77,6 +78,7 @@ func TestMediaFileFingerprintsSymlinkOutsideParent(t *testing.T) {
 }
 
 func TestMediaFileOpenersLeaveBlockingReads(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "media.bin")
 	if err := os.WriteFile(path, []byte("media content"), 0o600); err != nil {
 		t.Fatal(err)

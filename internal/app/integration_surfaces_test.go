@@ -22,6 +22,7 @@ func surfaceWorker(st *store.Store, id string, specs ...plugin.ViewerSurfaceSpec
 }
 
 func TestIntegrationManagerPluginSurfacesFiltersAndSorts(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 
@@ -94,6 +95,7 @@ func TestIntegrationManagerPluginSurfacesFiltersAndSorts(t *testing.T) {
 }
 
 func TestIntegrationManagerSurfaceAuthorization(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	specs := []plugin.ViewerSurfaceSpec{

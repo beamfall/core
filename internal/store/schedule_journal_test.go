@@ -8,6 +8,7 @@ import (
 )
 
 func TestScheduleOccurrenceJournalPublishesEachMemberExactlyOnce(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -95,6 +96,7 @@ func TestScheduleOccurrenceJournalPublishesEachMemberExactlyOnce(t *testing.T) {
 }
 
 func TestScheduleOccurrenceJournalSurvivesReopen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	st, err := Open(ctx, dataDir, Options{})
@@ -148,6 +150,7 @@ func TestScheduleOccurrenceJournalSurvivesReopen(t *testing.T) {
 }
 
 func TestScheduleOccurrenceMemberAdoptsActiveDedupeJob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -185,6 +188,7 @@ func TestScheduleOccurrenceMemberAdoptsActiveDedupeJob(t *testing.T) {
 }
 
 func TestCompleteScheduleOccurrencePrunesOlderCompletedOccurrences(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {
@@ -219,6 +223,7 @@ func TestCompleteScheduleOccurrencePrunesOlderCompletedOccurrences(t *testing.T)
 }
 
 func TestMarkScheduleCompletedIsMonotonic(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {

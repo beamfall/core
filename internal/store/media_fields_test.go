@@ -8,6 +8,7 @@ import (
 )
 
 func TestSetMediaFieldsRoundTripsAllFieldTypes(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	when := time.Date(2020, 7, 4, 12, 0, 0, 0, time.UTC)
@@ -72,6 +73,7 @@ func TestSetMediaFieldsRoundTripsAllFieldTypes(t *testing.T) {
 }
 
 func TestSetMediaFieldsValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	cases := []struct {
@@ -99,6 +101,7 @@ func TestSetMediaFieldsValidation(t *testing.T) {
 }
 
 func TestUpsertMediaFieldsPreservesUnnamedFields(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.SetMediaFields(ctx, "media-alpha", []MediaField{
@@ -145,6 +148,7 @@ func TestUpsertMediaFieldsPreservesUnnamedFields(t *testing.T) {
 }
 
 func TestUpsertMediaFieldsValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	cases := []struct {
@@ -172,6 +176,7 @@ func TestUpsertMediaFieldsValidation(t *testing.T) {
 }
 
 func TestMediaFieldProvenanceTracksWinningSource(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	field := MediaField{Name: "sequence", Type: EntityFieldNumber, Number: 1}
@@ -201,6 +206,7 @@ func TestMediaFieldProvenanceTracksWinningSource(t *testing.T) {
 }
 
 func TestInsertMediaFieldsIfAbsentNeverClobbersIdentified(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -259,6 +265,7 @@ func TestInsertMediaFieldsIfAbsentNeverClobbersIdentified(t *testing.T) {
 }
 
 func TestInsertMediaFieldsIfAbsentValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	cases := []struct {
@@ -285,6 +292,7 @@ func TestInsertMediaFieldsIfAbsentValidation(t *testing.T) {
 }
 
 func TestMediaFieldsRevealFiltering(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	// media-archive lives in the restricted library-archive (dev seed).
@@ -317,6 +325,7 @@ func TestMediaFieldsRevealFiltering(t *testing.T) {
 // file, and asserts the backfill stale-set query returns exactly the unmarked
 // audio Media — never the marked one and never the wrong class.
 func TestMediaLackingFieldInLibraryReturnsOnlyUnmarked(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	lib, err := st.CreateLibrary(ctx, "Music", false, "music", "profile-default")

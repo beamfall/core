@@ -27,6 +27,7 @@ func (p tuningProvider) Resolve(_ context.Context, locator string) (sdk.LiveOrig
 }
 
 func TestLiveTuneResolverAsksTheLibraryPluginAtTuneTime(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := storetest.Open(t)
 	live := testBundle("live-plugin")

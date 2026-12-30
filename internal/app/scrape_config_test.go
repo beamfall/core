@@ -28,6 +28,7 @@ func (f fixedBundles) Bundle(id plugin.ID) (plugin.Bundle, bool) {
 // {config.<name>} reads the saved value, else the field's declared default, the
 // same effective value the Console shows.
 func TestScrapeConfigFallsBackToDeclaredDefaults(t *testing.T) {
+	t.Parallel()
 	bundles := fixedBundles{"fixture-plugin": {ConfigFields: []plugin.ConfigFieldSpec{
 		{Name: "metadata-language", Type: "text", Default: "eng"},
 		{Name: "region", Type: "text", Default: "north"},

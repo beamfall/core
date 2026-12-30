@@ -19,6 +19,7 @@ import (
 // artist relation and the item's stored artwork serve URL, and an item with
 // neither gets the zero value.
 func TestNextItemDescriptionReadsArtistAndArtworkFromTheCatalog(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID:           "tunes",

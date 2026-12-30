@@ -14,6 +14,7 @@ import (
 // artist/album relations and entity MBID fields to build the richer outbound
 // metadata, via generic store reads (no hardcoded Music slugs in core).
 func TestScrobbleMetadataResolverFillsArtistAlbumFromRelations(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const mediaID = store.MediaID("media-alpha") // a seeded Media in library-local
@@ -61,6 +62,7 @@ func TestScrobbleMetadataResolverFillsArtistAlbumFromRelations(t *testing.T) {
 // TestScrobbleMetadataResolverDegradesWithoutRelations: a Media with no artist/
 // album relations resolves to the zero value (degrade-when-absent, ADR-0098).
 func TestScrobbleMetadataResolverDegradesWithoutRelations(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	resolver := newScrobbleMetadataResolver(st, nil)
 	md := resolver.ResolveOutboundAudioMetadata(context.Background(), "media-alpha")
@@ -73,6 +75,7 @@ func TestScrobbleMetadataResolverDegradesWithoutRelations(t *testing.T) {
 // field, no album), the resolver returns just the display name and leaves the
 // other fields empty — each field degrades independently.
 func TestScrobbleMetadataResolverArtistOnly(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.UpsertEntity(ctx, store.Entity{

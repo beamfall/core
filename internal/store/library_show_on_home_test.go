@@ -20,6 +20,7 @@ func homeSourceIDs(t *testing.T, st *Store, filter LibraryFilter, query SourceQu
 }
 
 func TestLibraryShowOnHomeDefaultsOnAndPersists(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -61,6 +62,7 @@ func TestLibraryShowOnHomeDefaultsOnAndPersists(t *testing.T) {
 }
 
 func TestSourceItemsHomeSkipsLibrariesHiddenFromHome(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{Revealed: true, AllLibraries: true}

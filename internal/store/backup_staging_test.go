@@ -26,7 +26,7 @@ func (s inspectingSealer) SealDirectory(ctx context.Context, sourceDir, envelope
 
 func openStagingTestStore(t *testing.T, dest string) (*Store, string) {
 	t.Helper()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	st, err := Open(context.Background(), dataDir, Options{SeedDevelopmentData: true, AllowedRoots: []string{dest}})
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +56,7 @@ func treeFiles(t *testing.T, root string) []string {
 }
 
 func TestBackupNeverStagesPlaintextOnDestination(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st, dataDir := openStagingTestStore(t, dest)
@@ -96,6 +97,7 @@ func TestBackupNeverStagesPlaintextOnDestination(t *testing.T) {
 }
 
 func TestBackupPublishesOnlyCiphertextAndCleansStaging(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st, dataDir := openStagingTestStore(t, dest)
@@ -137,6 +139,7 @@ func plantStaging(t *testing.T, dir string) string {
 }
 
 func TestLeftoverBackupStagingIsRemovedByBackupPruneAndStartup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name  string
@@ -186,6 +189,7 @@ func TestLeftoverBackupStagingIsRemovedByBackupPruneAndStartup(t *testing.T) {
 }
 
 func TestBackupStagingSweepNeverFollowsSymlinks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dest := t.TempDir()
 	st, dataDir := openStagingTestStore(t, dest)
@@ -220,6 +224,7 @@ func TestBackupStagingSweepNeverFollowsSymlinks(t *testing.T) {
 }
 
 func TestBackupRefusesDestinationInsideStaging(t *testing.T) {
+	t.Parallel()
 	st, dataDir := openStagingTestStore(t, t.TempDir())
 	_, err := st.Backup(context.Background(), filepath.Join(dataDir, backupStagingDirName, "sets"))
 	var validation ValidationError
@@ -229,6 +234,7 @@ func TestBackupRefusesDestinationInsideStaging(t *testing.T) {
 }
 
 func TestClearBackupStagingReportsUndeletablePlaintext(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}

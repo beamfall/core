@@ -11,6 +11,7 @@ import (
 )
 
 func TestTagsGraphManagerCRUDRestoreAndActivity(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -99,6 +100,7 @@ func TestTagsGraphManagerCRUDRestoreAndActivity(t *testing.T) {
 }
 
 func TestTagsGraphAssignmentBulkAndReveal(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := t.Context()
 	first, err := st.CreateTag(ctx, "First", "", time.Now().UTC())
@@ -164,6 +166,7 @@ func TestTagsGraphAssignmentBulkAndReveal(t *testing.T) {
 }
 
 func TestTagsGraphRestrictedAssignmentWorksWhenManagerRevealed(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.EnrollDevice(t.Context(),
 		store.Device{ID: "device-mgr2", Name: "Manager 2", Role: store.DeviceRoleManager, SecretHash: store.HashDeviceSecret("mgr2-secret")},

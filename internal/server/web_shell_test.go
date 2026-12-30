@@ -11,6 +11,7 @@ import (
 // hashes a newer server no longer serves, so both must carry a Cache-Control
 // header that keeps the browser from reusing a previous build's copy.
 func TestWebShellCacheControl(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		path string
 		want string

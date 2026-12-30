@@ -18,6 +18,7 @@ import (
 // TestOfflinePackEstimateQuery answers the estimate through the GraphQL
 // surface for the caller's visible Media only, and writes nothing (CORE-4173).
 func TestOfflinePackEstimateQuery(t *testing.T) {
+	t.Parallel()
 	handler, st := newOfflinePackHandler(t)
 	body := `{"query":"query { offlinePackEstimate { targetKind itemCount durationSeconds qualities { quality bytes kbps videoKbps audioKbps willTranscode } } }","variables":{"targetKind":"media","targetRef":"media-alpha,media-archive"}}`
 	data, errs := post(t, handler, body, authorizeViewer)
@@ -54,6 +55,7 @@ func TestOfflinePackEstimateQuery(t *testing.T) {
 }
 
 func TestOfflinePackEstimateRefusesUnknownAndEmptyTargets(t *testing.T) {
+	t.Parallel()
 	handler, _ := newOfflinePackHandler(t)
 	for _, tc := range []struct{ vars, want string }{
 		{`{"targetKind":"nope","targetRef":"x"}`, "unknown offline pack target kind"},
@@ -71,6 +73,7 @@ func TestOfflinePackEstimateRefusesUnknownAndEmptyTargets(t *testing.T) {
 // TestOfflinePackEstimateNeedsASession: the estimate reads the caller's
 // visible Media, so a request without a session is refused before any read.
 func TestOfflinePackEstimateNeedsASession(t *testing.T) {
+	t.Parallel()
 	handler, _ := newOfflinePackHandler(t)
 	body := `{"query":"query { offlinePackEstimate { itemCount } }","variables":{"targetKind":"media","targetRef":"media-alpha"}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(body))
@@ -126,6 +129,7 @@ func estimateSeason(t *testing.T, handler *Handler, ref string) (OfflinePackEsti
 // the episodes a build would pack, in item count, duration and every
 // quality's bytes (CORE-4173).
 func TestOfflinePackEstimateSeasonExcludesUnavailableEpisode(t *testing.T) {
+	t.Parallel()
 	handler, st, _, svc := newOfflinePackHandlerWith(t, nil)
 	svc.SetQualityKbps(func(quality string) (offlinepack.QualityRate, bool) {
 		return offlinepack.QualityRate{VideoKbps: 872, AudioKbps: 128}, quality != offlinepack.QualityOriginal
@@ -165,6 +169,7 @@ func TestOfflinePackEstimateSeasonExcludesUnavailableEpisode(t *testing.T) {
 // Library gets no estimate for a target held in it, and that Library's items
 // never count toward a visible target's totals (CORE-4173).
 func TestOfflinePackEstimateScopesToVisibleLibraries(t *testing.T) {
+	t.Parallel()
 	handler, st, _, svc := newOfflinePackHandlerWith(t, nil)
 	svc.SetQualityKbps(func(quality string) (offlinepack.QualityRate, bool) {
 		return offlinepack.QualityRate{VideoKbps: 872, AudioKbps: 128}, quality != offlinepack.QualityOriginal

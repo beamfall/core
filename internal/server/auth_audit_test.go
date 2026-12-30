@@ -172,6 +172,7 @@ func TestScopeRefusalIsRecordedOnlyWhenTheResponseRefuses(t *testing.T) {
 }
 
 func TestAuthRefusalMetricsReportEveryReason(t *testing.T) {
+	t.Parallel()
 	var metrics authRefusalMetrics
 	var body strings.Builder
 	metrics.writePrometheus(&body)

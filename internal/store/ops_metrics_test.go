@@ -11,6 +11,7 @@ import (
 // TestReadyOnMigratedStore: a freshly opened, migrated, seeded store is ready
 // (both databases reachable + migrations applied). After Close it is not.
 func TestReadyOnMigratedStore(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.Ready(context.Background()); err != nil {
 		t.Fatalf("Ready on migrated store = %v, want nil", err)
@@ -26,6 +27,7 @@ func TestReadyOnMigratedStore(t *testing.T) {
 // TestLibraryMediaTotalCountsNonTrashed: the development seed has exactly two
 // Media (media-alpha, media-archive), both non-trashed.
 func TestLibraryMediaTotalCountsNonTrashed(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	total, err := st.LibraryMediaTotal(context.Background())
 	if err != nil {
@@ -40,6 +42,7 @@ func TestLibraryMediaTotalCountsNonTrashed(t *testing.T) {
 // is zero; recording two media tokens for one session and one for another yields
 // two distinct active sessions; an expired token does not count.
 func TestActiveSessionCountCountsDistinctLiveSessions(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	now := time.Unix(1_000_000, 0).UTC()

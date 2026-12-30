@@ -116,6 +116,7 @@ func enrichOpenSeed(t *testing.T) *store.Store {
 }
 
 func TestIndexAllPopulatesAndSemanticSearchFinds(t *testing.T) {
+	t.Parallel()
 	st := enrichOpenSeed(t)
 	ctx := context.Background()
 	revealed := store.LibraryFilter{Revealed: true, AllLibraries: true}
@@ -163,6 +164,7 @@ func TestIndexAllPopulatesAndSemanticSearchFinds(t *testing.T) {
 }
 
 func TestDisabledProviderWritesNoEmbeddings(t *testing.T) {
+	t.Parallel()
 	st := enrichOpenSeed(t)
 	ctx := context.Background()
 
@@ -215,6 +217,7 @@ func TestDisabledProviderWritesNoEmbeddings(t *testing.T) {
 }
 
 func TestRevealContractHoldsAfterIndexing(t *testing.T) {
+	t.Parallel()
 	st := enrichOpenSeed(t)
 	ctx := context.Background()
 

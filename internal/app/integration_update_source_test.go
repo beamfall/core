@@ -16,6 +16,7 @@ import (
 //
 // io:egress-integration-update-source
 func TestIntegrationUpdateSourceDownload(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/plugin":

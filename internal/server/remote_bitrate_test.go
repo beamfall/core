@@ -19,6 +19,7 @@ import (
 // marks a request remote from its connection, so the admin's remote cap binds
 // a public-address request and leaves a LAN request alone.
 func TestPlaybackInfoRemoteBitrateCap(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "remote-cap.bin")

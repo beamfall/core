@@ -14,6 +14,7 @@ import (
 )
 
 func TestPluginSurfacesAdminOnlyRequiresAdminSessionOnManager(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetProfileOwner(t.Context(), "profile-default"); err != nil {
 		t.Fatal(err)
@@ -127,6 +128,7 @@ func TestPluginSurfacesAdminOnlyRequiresAdminSessionOnManager(t *testing.T) {
 }
 
 func TestManagedProfileBlockedFromDestructiveMutationsAndCrossProfileActivityLog(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	if err := st.SetProfileOwner(t.Context(), "profile-default"); err != nil {
 		t.Fatal(err)

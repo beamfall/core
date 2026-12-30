@@ -14,6 +14,7 @@ func deviceMessage() SendNotificationRequest {
 }
 
 func TestDeviceMessageAudience(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	req := deviceMessage()
@@ -57,6 +58,7 @@ func TestDeviceMessageAudience(t *testing.T) {
 }
 
 func TestDeviceMessageAuthorization(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	for _, change := range []func(*SendNotificationRequest){
@@ -90,6 +92,7 @@ func TestDeviceMessageAuthorization(t *testing.T) {
 }
 
 func TestDeviceMessageRetryLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := migratedDataDir(t)
 	open := func() *Store {
@@ -168,6 +171,7 @@ func TestDeviceMessageRetryLifecycle(t *testing.T) {
 }
 
 func TestDeviceMessageRefreshesDestinationBeforeRetry(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"revoked", "switched", "read", "expired", "missing-expiry", "refreshed"} {
 		t.Run(change, func(t *testing.T) {
 			st := openSeeded(t)
@@ -230,6 +234,7 @@ func TestDeviceMessageRefreshesDestinationBeforeRetry(t *testing.T) {
 }
 
 func TestDeviceMessageExpiryDrainsBacklog(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Now()
@@ -258,6 +263,7 @@ func TestDeviceMessageExpiryDrainsBacklog(t *testing.T) {
 }
 
 func TestDeviceMessageReplayAfterDestinationSwitch(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	req := deviceMessage()

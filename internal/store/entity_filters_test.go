@@ -37,6 +37,7 @@ func gadgetEntity(id EntityID, title, color, material string) Entity {
 // on the SAME typed side table is added. entityFilterJoins must give filter i
 // its own alias fN so two Text filters compose instead of colliding.
 func TestEntityFilterJoinsGivesEachFilterADeterministicAlias(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	registerGadgetTwoTextFilters(t, st)
 	filters := []EntityField{
@@ -80,6 +81,7 @@ func TestEntityFilterJoinsGivesEachFilterADeterministicAlias(t *testing.T) {
 // than colliding or silently matching only the last-joined predicate) and
 // that the filtered keyset walk stays stable across pages.
 func TestEntitiesByKindCursorFilteredNarrowsAndStaysStable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	registerGadgetTwoTextFilters(t, st)
@@ -153,6 +155,7 @@ func TestEntitiesByKindCursorFilteredNarrowsAndStaysStable(t *testing.T) {
 // unregistered/non-Filterable/mistyped field errors instead of silently
 // returning an unfiltered page.
 func TestEntitiesByKindCursorFilteredRejectsInvalidFilter(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	registerGadgetTwoTextFilters(t, st)
@@ -173,6 +176,7 @@ func TestEntitiesByKindCursorFilteredRejectsInvalidFilter(t *testing.T) {
 }
 
 func TestEntityFiltersRejectWrongKindSideRow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openSeeded(t)
 	if err := st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{{

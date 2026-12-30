@@ -7,6 +7,7 @@ import (
 )
 
 func TestNotificationServiceRechecksGrant(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	if err := st.SetSessionAdminUntil(ctx, "session-manager", time.Now().Add(time.Hour)); err != nil {
@@ -57,6 +58,7 @@ func TestNotificationServiceRechecksGrant(t *testing.T) {
 }
 
 func TestNotificationServiceExpiry(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	if err := st.SetSessionAdminUntil(ctx, "session-manager", time.Now().Add(time.Hour)); err != nil {
@@ -82,6 +84,7 @@ func TestNotificationServiceExpiry(t *testing.T) {
 }
 
 func TestNotificationServiceRechecksManager(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]string{
 		"role lost":      "UPDATE device SET role='viewer' WHERE id='device-mac'",
 		"locked":         "UPDATE auth_session SET admin_until_ms=NULL WHERE id='session-manager'",

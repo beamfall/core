@@ -11,6 +11,7 @@ import (
 // kind with the default (off) posture stays out of entity search entirely —
 // not even its title matches.
 func TestFullTextSearchableGatesSearch(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -41,6 +42,7 @@ func TestFullTextSearchableGatesSearch(t *testing.T) {
 // AFTER an instance was upserted folds that instance into search — the
 // resync-on-register path — and clearing the opt-in removes it again.
 func TestFullTextSearchableOptInResyncsExisting(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -69,6 +71,7 @@ func TestFullTextSearchableOptInResyncsExisting(t *testing.T) {
 // instances of a "gc" kind are collected, orphaned instances of a "retain"
 // (default) kind are kept.
 func TestOrphanPolicyGCGatesPurge(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -107,6 +110,7 @@ func TestOrphanPolicyGCGatesPurge(t *testing.T) {
 // TestPurgeOrphanEntitiesNoGCKinds pins that with no kind opted into gc the
 // sweep is a no-op — the default is "retain" for every kind.
 func TestPurgeOrphanEntitiesNoGCKinds(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.UpsertEntity(ctx, Entity{
@@ -131,6 +135,7 @@ func TestPurgeOrphanEntitiesNoGCKinds(t *testing.T) {
 // row inserted BEFORE the current position between pages never shifts the walk
 // (no skips, no repeats) — the property offset paging cannot guarantee.
 func TestEntitiesByKindCursorStablePagination(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -202,6 +207,7 @@ func TestEntitiesByKindCursorStablePagination(t *testing.T) {
 // two agree when nothing is changing, so cursor paging is a drop-in for offset
 // paging, only stabler under concurrent writes.
 func TestEntitiesByKindCursorMatchesOffsetPage(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -252,6 +258,7 @@ func TestEntitiesByKindCursorMatchesOffsetPage(t *testing.T) {
 // an error, not a silent full-scan — a caller must round-trip a store-minted
 // cursor.
 func TestEntitiesByKindCursorRejectsGarbageCursor(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if _, err := st.EntitiesByKindCursor(ctx, "library-local", "widget", LibraryFilter{AllLibraries: true}, "!!!not-base64!!!", 10); err == nil {

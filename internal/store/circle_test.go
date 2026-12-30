@@ -8,8 +8,9 @@ import (
 )
 
 func TestCircleShadowPrincipalLifecycleAndDurableRevocation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	st, err := Open(ctx, dataDir, Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 )
 
 func TestNewLowersActivatedMediaFieldSearchPolicies(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true

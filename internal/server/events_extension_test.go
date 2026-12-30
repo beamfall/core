@@ -17,6 +17,7 @@ import (
 // Profile-gated and NOT reveal-filtered — the same eventPermitted path the SSE
 // stream delivers through, isolated to the decision function.
 func TestExtensionEventProfileGated(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	ctx := context.Background()
 	now := time.Unix(0, 0).UTC()

@@ -7,6 +7,7 @@ import (
 )
 
 func TestNewRegistersPluginEntityKindPolicies(t *testing.T) {
+	t.Parallel()
 	bundle := testBundle("chapters")
 	bundle.EntityKinds = []plugin.EntityKind{
 		{

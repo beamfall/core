@@ -15,6 +15,7 @@ import (
 // and ResolveUnmatchedRecord stamps resolution idempotently and drops the row
 // from the pending inbox.
 func TestUnmatchedRecordRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	opsFilter := LibraryFilter{AllLibraries: true, Revealed: true}
@@ -105,6 +106,7 @@ func TestUnmatchedRecordRoundTrip(t *testing.T) {
 }
 
 func TestCreateManualMediaFromUnmatchedSerializesConflictingRequests(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	recordID, err := st.QueueUnmatchedRecord(ctx, UnmatchedRecord{
@@ -215,6 +217,7 @@ func TestCreateManualMediaFromUnmatchedSerializesConflictingRequests(t *testing.
 // to an all-Libraries scope, and a Library-scoped record obeys the reveal/Library
 // filter like every other operator surface.
 func TestUnmatchedRecordLibraryVisibility(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -266,6 +269,7 @@ func TestUnmatchedRecordLibraryVisibility(t *testing.T) {
 }
 
 func TestImportUnmatchedRecordRunIsolationAndAssociation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}

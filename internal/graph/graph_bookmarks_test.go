@@ -14,6 +14,7 @@ import (
 // the wire: another Profile cannot list, edit or delete the bookmark, and a
 // foreign id answers exactly like an unknown one.
 func TestBookmarksAreScopedToTheCallersProfile(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -72,6 +73,7 @@ func TestBookmarksAreScopedToTheCallersProfile(t *testing.T) {
 }
 
 func TestMediaShareLinksExposeOnlyPublicLinks(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	ctx := t.Context()
@@ -140,6 +142,7 @@ func TestMediaShareLinksExposeOnlyPublicLinks(t *testing.T) {
 // TestShareLinksFromRefusesPrivateFeeds covers the AuthRef path the wire test
 // cannot seed without a secure store.
 func TestShareLinksFromRefusesPrivateFeeds(t *testing.T) {
+	t.Parallel()
 	got := shareLinksFrom(store.MediaShareSource{
 		FeedEntry: true, PrivateFeed: true,
 		FeedURL: "https://feeds.example.com/private.xml", EnclosureURL: "https://cdn.example.com/a.mp3",

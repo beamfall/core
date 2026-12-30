@@ -32,6 +32,7 @@ func fakeLANEnv() *lanAutoJoinEnv {
 }
 
 func TestLANAutoJoinOrigin(t *testing.T) {
+	t.Parallel()
 	env := *fakeLANEnv()
 	cases := []struct {
 		name   string
@@ -77,6 +78,7 @@ func TestLANAutoJoinOrigin(t *testing.T) {
 }
 
 func TestParseDefaultGateways(t *testing.T) {
+	t.Parallel()
 	v4 := "Iface\tDestination\tGateway\tFlags\nen0\t00000000\t0101A8C0\t0003\nen0\t0001A8C0\t00000000\t0001\n"
 	if got := parseIPv4DefaultGateways(strings.NewReader(v4)); len(got) != 1 || got[0] != netip.MustParseAddr("192.168.1.1") {
 		t.Fatalf("IPv4 gateways = %v", got)
@@ -92,6 +94,7 @@ func TestParseDefaultGateways(t *testing.T) {
 // LAN Viewer needs approval until opt-in, while a spoofed forwarded address
 // and a manager request wait for an admin.
 func TestDevicePairingLANViewerAutoJoinOverHTTP(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	srv.lanAutoJoinEnv = fakeLANEnv()
 	ctx := context.Background()

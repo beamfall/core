@@ -32,6 +32,7 @@ func ownTrackPreferenceBody(t *testing.T, query string, variables map[string]any
 // through updateProfile, and another device's session for that Profile reads
 // them back from currentSession.
 func TestNonAdminSessionWritesOwnTrackPreferences(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -146,6 +147,7 @@ func TestNonAdminSessionWritesOwnTrackPreferences(t *testing.T) {
 // every other Profile's preferences stay refused, and a refused write changes
 // nothing.
 func TestNonAdminSessionCannotWriteOtherProfileFields(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	profileIDs := []store.ProfileID{"profile-default", "profile-managed"}
@@ -256,6 +258,7 @@ func assertOwnWriteLibraryIDs(t *testing.T, handler *Handler, authorize func(*ht
 // Admin Session switches Profile, the updateProfile audit record names the
 // Profile the write ran as, not the one the request arrived with.
 func TestOwnTrackPreferenceAuditNamesProfileAfterSwitch(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	openManagerAdminSession(t, st)
 	handler := newTestHandlerWithStore(st)
@@ -283,6 +286,7 @@ func TestOwnTrackPreferenceAuditNamesProfileAfterSwitch(t *testing.T) {
 // names every updateProfile argument but profileID, so an argument added
 // later cannot slip past it unclassified (CORE-1937).
 func TestOwnTrackPreferenceWriteClassifiesEveryArgument(t *testing.T) {
+	t.Parallel()
 	var want []string
 	for _, arg := range fieldArgumentRegistry["updateprofile"] {
 		if arg.Name != "profileID" {

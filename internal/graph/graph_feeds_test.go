@@ -153,6 +153,7 @@ const followFeedMutation = `mutation Follow($feedURL: String!, $libraryID: Strin
 }`
 
 func TestFollowFeedGatesProbesAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 
 	_, resp := rawGraph(t, fx.handler, authorizeManagedProfile, followFeedMutation,
@@ -193,6 +194,7 @@ func TestFollowFeedGatesProbesAndIsIdempotent(t *testing.T) {
 }
 
 func TestFollowFeedRejectsManagedProfileOnManagerDevice(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	scope := auth.Scope{DeviceRole: store.DeviceRoleManager, Profile: store.ProfileManaged}
 	_, err := fx.handler.followFeed(t.Context(), scope, request{})
@@ -202,6 +204,7 @@ func TestFollowFeedRejectsManagedProfileOnManagerDevice(t *testing.T) {
 }
 
 func TestFollowFeedPicksTheSingleFeedLibraryOrAsks(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	_, resp := rawGraph(t, fx.handler, authorizeViewer, followFeedMutation, map[string]any{"feedURL": secretFeedURL})
 	wantGraphError(t, resp, ErrorCodeInvalid, "libraryID is required")
@@ -219,6 +222,7 @@ func TestFollowFeedPicksTheSingleFeedLibraryOrAsks(t *testing.T) {
 }
 
 func TestFollowFeedNeverEchoesTheFeedURL(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	fx.prober.err = errors.New("lookup failed for " + secretFeedURL)
 	body, resp := rawGraph(t, fx.handler, authorizeViewer, followFeedMutation,
@@ -241,6 +245,7 @@ func TestFollowFeedNeverEchoesTheFeedURL(t *testing.T) {
 }
 
 func TestFollowFeedEverythingNeedsConfirmation(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	_, resp := rawGraph(t, fx.handler, authorizeViewer, followFeedMutation,
 		map[string]any{"feedURL": secretFeedURL, "libraryID": "library-local", "downloadPolicy": "everything"})
@@ -264,6 +269,7 @@ func followTestFeed(t *testing.T, fx feedFixture) SubscriptionInfo {
 }
 
 func TestRefreshSubscriptionRejectsManagedProfileAndAllowsManager(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	sub := followTestFeed(t, fx)
 	const refresh = `mutation R($id: String!) { refreshSubscription(id: $id) { id healthStatus } }`
@@ -282,6 +288,7 @@ func TestRefreshSubscriptionRejectsManagedProfileAndAllowsManager(t *testing.T) 
 }
 
 func TestSetSubscriptionDownloadPolicyIsManagerGatedAndConfirmsEverything(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	sub := followTestFeed(t, fx)
 	id := store.SubscriptionID(sub.ID)
@@ -324,6 +331,7 @@ func TestSetSubscriptionDownloadPolicyIsManagerGatedAndConfirmsEverything(t *tes
 // A download a scan marked missing keeps its persisted downloaded state, but
 // the entry reports what plays: no live file, so not downloaded (CORE-3044).
 func TestSubscriptionEntryWithMissingFileIsNotDownloaded(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	sub := followTestFeed(t, fx)
 	id := store.SubscriptionID(sub.ID)
@@ -351,6 +359,7 @@ func TestSubscriptionEntryWithMissingFileIsNotDownloaded(t *testing.T) {
 }
 
 func TestSubscriptionEntriesAndCountsNeverCarryEnclosureURLs(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	sub := followTestFeed(t, fx)
 	id := store.SubscriptionID(sub.ID)
@@ -411,6 +420,7 @@ func TestSubscriptionEntriesAndCountsNeverCarryEnclosureURLs(t *testing.T) {
 }
 
 func TestSubscriptionEntriesUseLibraryMediaVisibility(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	fx.handler.feedCatalogue = nil
 	ctx := t.Context()
@@ -455,6 +465,7 @@ func TestSubscriptionEntriesUseLibraryMediaVisibility(t *testing.T) {
 }
 
 func TestSanitizeFeedFolder(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"Daily News!":      "Daily News",
 		"  ../..//etc  ":   "etc",
@@ -475,6 +486,7 @@ func TestSanitizeFeedFolder(t *testing.T) {
 // redundant separator, and that a Library root that is a filesystem root does
 // not produce a doubled separator.
 func TestFollowRootJoinsAndDeduplicatesFolders(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	ctx := context.Background()
 	if _, _, err := fx.st.GetOrCreateSubscription(ctx, store.Subscription{
@@ -505,6 +517,7 @@ func TestFollowRootJoinsAndDeduplicatesFolders(t *testing.T) {
 // A Library with no folders gets the server's default download folder when a
 // feed is followed into it (CORE-4017), and still refuses without one.
 func TestFollowRootAssignsServerFolderToRootlessLibrary(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	ctx := context.Background()
 	if err := fx.st.SetLibraryRoots(ctx, "library-local", nil); err != nil {

@@ -29,6 +29,7 @@ func controlRendererSessionVars(t *testing.T, handler *Handler, vars map[string]
 }
 
 func TestControlRendererSessionApplyReplayConflictAndProfileSessionsRevision(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	recordActive(t, st, "session-default", "profile-default", "device-tv", "media-direct", "media-alpha", false)
@@ -142,6 +143,7 @@ func TestControlRendererSessionApplyReplayConflictAndProfileSessionsRevision(t *
 }
 
 func TestControlRendererSessionAuthorizationGates(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -279,6 +281,7 @@ func TestControlRendererSessionAuthorizationGates(t *testing.T) {
 }
 
 func TestControlRendererSessionConflictSnapshotIsRevealFiltered(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	now := time.Now().UTC()
@@ -347,6 +350,7 @@ func TestControlRendererSessionConflictSnapshotIsRevealFiltered(t *testing.T) {
 }
 
 func TestControlRendererSessionValidationErrors(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	recordActive(t, st, "session-default", "profile-default", "device-tv", "media-direct", "media-alpha", false)

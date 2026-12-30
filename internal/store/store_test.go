@@ -39,6 +39,7 @@ func mustSourceItems(t *testing.T, st *Store, filter LibraryFilter, query Source
 }
 
 func TestLibrariesHideRestrictedByDefault(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	libraries := mustLibraries(t, store, LibraryFilter{
@@ -51,6 +52,7 @@ func TestLibrariesHideRestrictedByDefault(t *testing.T) {
 }
 
 func TestLibrariesIncludeRestrictedWhenRevealed(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	libraries := mustLibraries(t, store, LibraryFilter{
@@ -64,6 +66,7 @@ func TestLibrariesIncludeRestrictedWhenRevealed(t *testing.T) {
 }
 
 func TestLibrariesHonorProfileAccess(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	libraries := mustLibraries(t, store, LibraryFilter{
@@ -77,6 +80,7 @@ func TestLibrariesHonorProfileAccess(t *testing.T) {
 }
 
 func TestMediaRequiresVisibleLibrary(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	if _, err := store.Media(context.Background(), "media-archive", LibraryFilter{
@@ -98,6 +102,7 @@ func TestMediaRequiresVisibleLibrary(t *testing.T) {
 }
 
 func TestPrimaryMediaFileRequiresVisibleMedia(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	path := filepath.Join(t.TempDir(), "media.bin")
 	if err := os.WriteFile(path, []byte("beamfall bytes"), 0o600); err != nil {
@@ -135,6 +140,7 @@ func TestPrimaryMediaFileRequiresVisibleMedia(t *testing.T) {
 }
 
 func TestSourceItemsHydratesVisibleMedia(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	items := mustSourceItems(t, store, LibraryFilter{
@@ -153,6 +159,7 @@ func TestSourceItemsHydratesVisibleMedia(t *testing.T) {
 }
 
 func TestSourceItemsAllItemsQuerySearchesDescriptionAndTextMetadata(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 
@@ -186,6 +193,7 @@ func TestSourceItemsAllItemsQuerySearchesDescriptionAndTextMetadata(t *testing.T
 }
 
 func TestSourceItemsIncludeRestrictedOnlyWhenRevealed(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	items := mustSourceItems(t, store, LibraryFilter{
@@ -199,6 +207,7 @@ func TestSourceItemsIncludeRestrictedOnlyWhenRevealed(t *testing.T) {
 }
 
 func TestSourceItemsUnknownSourceReturnsEmptyList(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	items := mustSourceItems(t, store, LibraryFilter{
@@ -212,6 +221,7 @@ func TestSourceItemsUnknownSourceReturnsEmptyList(t *testing.T) {
 }
 
 func TestDirectorySourceReturnsNoCatalogMedia(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	items := mustSourceItems(t, store, LibraryFilter{
@@ -238,6 +248,7 @@ func openDemo(t *testing.T) *Store {
 }
 
 func TestRandomSourceIsDeterministicPerSeed(t *testing.T) {
+	t.Parallel()
 	store := openDemo(t)
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-demo-open"}}
 
@@ -266,6 +277,7 @@ func TestRandomSourceIsDeterministicPerSeed(t *testing.T) {
 }
 
 func TestRandomSourceDifferentSeedsDiffer(t *testing.T) {
+	t.Parallel()
 	store := openDemo(t)
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-demo-open"}}
 
@@ -282,6 +294,7 @@ func TestRandomSourceDifferentSeedsDiffer(t *testing.T) {
 }
 
 func TestRandomSourceAppliesRevealFilter(t *testing.T) {
+	t.Parallel()
 	store := openDemo(t)
 	// library-demo-guarded is restricted; its Media must never surface unless
 	// the filter is Revealed — the same Reveal contract every Source obeys.
@@ -320,6 +333,7 @@ func sameMediaSet(a, b []MediaID) bool {
 }
 
 func TestMediaIDsAfterKeysetPaginates(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 
@@ -382,6 +396,7 @@ func TestMediaIDsAfterKeysetPaginates(t *testing.T) {
 }
 
 func TestMediaFileLastSeenIndexMigrates(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	var found bool
@@ -412,6 +427,7 @@ func TestMediaFileLastSeenIndexMigrates(t *testing.T) {
 }
 
 func TestForEachMediaFileForLibraryStopsOnYieldError(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	if _, _, err := store.ImportMediaFile(ctx, ImportMediaFile{
@@ -440,6 +456,7 @@ func TestForEachMediaFileForLibraryStopsOnYieldError(t *testing.T) {
 }
 
 func TestImportMediaFileUsesContentFingerprintForIdentity(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	first, firstFile, err := store.ImportMediaFile(context.Background(), ImportMediaFile{
@@ -487,6 +504,7 @@ func TestImportMediaFileUsesContentFingerprintForIdentity(t *testing.T) {
 }
 
 func TestImportMediaFileKeepsClassOnProbelessRescan(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -539,6 +557,7 @@ func TestImportMediaFileKeepsClassOnProbelessRescan(t *testing.T) {
 }
 
 func TestImportMediaFilePersistsStreamInventory(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -658,6 +677,7 @@ func TestImportMediaFilePersistsStreamInventory(t *testing.T) {
 }
 
 func TestImportMediaFileCreatesDifferentMediaForDifferentContent(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	first, _, err := store.ImportMediaFile(context.Background(), ImportMediaFile{
@@ -691,6 +711,7 @@ func TestImportMediaFileCreatesDifferentMediaForDifferentContent(t *testing.T) {
 // TestImportMediaFileReplacedPathKeepsMediaUnderNewBytes: new bytes at a
 // cataloged path keep the Media, whose primary file now carries them (CORE-0369).
 func TestImportMediaFileReplacedPathKeepsMediaUnderNewBytes(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	first, _, err := store.ImportMediaFile(context.Background(), ImportMediaFile{
@@ -732,6 +753,7 @@ func TestImportMediaFileReplacedPathKeepsMediaUnderNewBytes(t *testing.T) {
 }
 
 func TestImportMediaFilePersistsContentIdentityAcrossReopen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	st, err := Open(ctx, dir, Options{SeedDevelopmentData: true})
@@ -782,6 +804,7 @@ func TestImportMediaFilePersistsContentIdentityAcrossReopen(t *testing.T) {
 }
 
 func TestSetPrimaryMediaFileUpdatesReadableFilePath(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	path := filepath.Join(t.TempDir(), "media.bin")
 	if err := os.WriteFile(path, []byte("beamfall bytes"), 0o600); err != nil {
@@ -803,6 +826,7 @@ func TestSetPrimaryMediaFileUpdatesReadableFilePath(t *testing.T) {
 }
 
 func TestRevokeDevice(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	if err := store.RevokeDevice(context.Background(), "device-tv"); err != nil {
@@ -818,6 +842,7 @@ func TestRevokeDevice(t *testing.T) {
 }
 
 func TestSetSessionProfileClearsAdminWindow(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	until := time.Now().Add(time.Hour).UTC()
@@ -842,6 +867,7 @@ func TestSetSessionProfileClearsAdminWindow(t *testing.T) {
 }
 
 func TestSetAdminPasswordClearsAdminWindows(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	if err := store.SetSessionAdminUntil(ctx, "session-manager", time.Now().Add(time.Hour).UTC()); err != nil {
@@ -862,6 +888,7 @@ func TestSetAdminPasswordClearsAdminWindows(t *testing.T) {
 }
 
 func TestEnrollDeviceCreatesSession(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	err := store.EnrollDevice(
 		context.Background(),
@@ -895,6 +922,7 @@ func TestEnrollDeviceCreatesSession(t *testing.T) {
 }
 
 func TestEnrollDeviceStoresDistributionClass(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	err := store.EnrollDevice(
 		context.Background(),
@@ -914,6 +942,7 @@ func TestEnrollDeviceStoresDistributionClass(t *testing.T) {
 }
 
 func TestVerifyDeviceSecret(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	device, err := store.VerifyDeviceSecret(context.Background(), "device-tv", "dev-tv-secret")
@@ -932,6 +961,7 @@ func TestVerifyDeviceSecret(t *testing.T) {
 }
 
 func TestSetDeviceRole(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 
@@ -948,6 +978,7 @@ func TestSetDeviceRole(t *testing.T) {
 }
 
 func TestSetDeviceRoleDemotionClearsAdminWindows(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	if err := store.SetSessionAdminUntil(ctx, "session-manager", time.Now().Add(time.Hour).UTC()); err != nil {
@@ -968,6 +999,7 @@ func TestSetDeviceRoleDemotionClearsAdminWindows(t *testing.T) {
 }
 
 func TestEnrollDeviceRejectsDuplicateDevice(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	err := store.EnrollDevice(
@@ -982,6 +1014,7 @@ func TestEnrollDeviceRejectsDuplicateDevice(t *testing.T) {
 }
 
 func TestEnrollDeviceRejectsDuplicateSession(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	err := store.EnrollDevice(
@@ -996,6 +1029,7 @@ func TestEnrollDeviceRejectsDuplicateSession(t *testing.T) {
 }
 
 func TestEnrollDeviceRejectsMissingSecretHash(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	err := store.EnrollDevice(
@@ -1010,6 +1044,7 @@ func TestEnrollDeviceRejectsMissingSecretHash(t *testing.T) {
 }
 
 func TestEnrollDeviceRejectsSessionDeviceMismatch(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	err := store.EnrollDevice(
@@ -1024,6 +1059,7 @@ func TestEnrollDeviceRejectsSessionDeviceMismatch(t *testing.T) {
 }
 
 func TestEnrollDeviceRejectsUnknownProfile(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 
 	err := store.EnrollDevice(
@@ -1038,6 +1074,7 @@ func TestEnrollDeviceRejectsUnknownProfile(t *testing.T) {
 }
 
 func TestClosedStoreReturnsErrClosed(t *testing.T) {
+	t.Parallel()
 	st, err := Open(context.Background(), migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1068,6 +1105,7 @@ func TestClosedStoreReturnsErrClosed(t *testing.T) {
 }
 
 func TestTwoStoreInstancesShareStateWithoutReopen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	first, err := Open(ctx, dir, Options{SeedDevelopmentData: true})
@@ -1187,6 +1225,7 @@ func itemIDsByPrefix(items []SourceItem, prefix string) []MediaID {
 }
 
 func TestCreateProfileGrantsByKind(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	revealed := LibraryFilter{Revealed: true, AllLibraries: true}
 
@@ -1234,6 +1273,7 @@ func TestCreateProfileGrantsByKind(t *testing.T) {
 }
 
 func TestSourceItemsLibraryScopingAndPagination(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -1272,6 +1312,7 @@ func TestSourceItemsLibraryScopingAndPagination(t *testing.T) {
 }
 
 func TestSourceItemsOnThisDayUsesPriorYearCaptureDateAndReveal(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	today := time.Date(2026, time.June, 16, 12, 0, 0, 0, time.UTC)
@@ -1312,6 +1353,7 @@ func TestSourceItemsOnThisDayUsesPriorYearCaptureDateAndReveal(t *testing.T) {
 }
 
 func TestSourceItemsOnThisDayUsesServerLocalCalendarDate(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	serverZone := time.FixedZone("server-local", -4*60*60)
@@ -1347,6 +1389,7 @@ func TestSourceItemsOnThisDayUsesServerLocalCalendarDate(t *testing.T) {
 // field values, AND-combined, with reveal filtering unchanged: a restricted
 // item that matches the filter still hides until reveal.
 func TestSourceItemsFieldFiltersEquality(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	phase := func(value string) []MediaField {
@@ -1416,6 +1459,7 @@ func TestSourceItemsFieldFiltersEquality(t *testing.T) {
 }
 
 func TestSourceItemsFieldFiltersTypedComparisons(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 	released := time.Date(2020, 7, 4, 12, 0, 0, 0, time.UTC)
@@ -1469,6 +1513,7 @@ func TestSourceItemsFieldFiltersTypedComparisons(t *testing.T) {
 // an error; an entity in a hidden Library behaves exactly like a missing one
 // (hidden == missing), and the Media-side reveal funnel still applies.
 func TestSourceItemsEntityFilter(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 
@@ -1554,6 +1599,7 @@ func TestSourceItemsEntityFilter(t *testing.T) {
 // MediaLibrary is the unfiltered server-internal media→Library lookup the
 // identification entity-hydration write path scopes Entities with.
 func TestMediaLibraryResolvesUnfiltered(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -1575,6 +1621,7 @@ func TestMediaLibraryResolvesUnfiltered(t *testing.T) {
 // MediaClass is the unfiltered server-internal media→class lookup the migration
 // import handler uses after the match chain has resolved authority.
 func TestMediaClassResolvesUnfiltered(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -1601,6 +1648,7 @@ func TestMediaClassResolvesUnfiltered(t *testing.T) {
 }
 
 func TestImportMediaFileStoresFingerprintHashes(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	ctx := context.Background()
 
@@ -1658,6 +1706,7 @@ func TestImportMediaFileStoresFingerprintHashes(t *testing.T) {
 }
 
 func TestMediaFingerprintsUnknownMedia(t *testing.T) {
+	t.Parallel()
 	store := openSeeded(t)
 	if _, err := store.MediaFingerprints(context.Background(), "media-nope"); err == nil {
 		t.Fatal("MediaFingerprints on unknown media returned nil error")
@@ -1665,6 +1714,7 @@ func TestMediaFingerprintsUnknownMedia(t *testing.T) {
 }
 
 func TestLibraryPreviewClipsToggle(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -1742,6 +1792,7 @@ func countRows(t *testing.T, st *Store, table string) int {
 // the admin password written inside setup rolls back with an injected Session
 // failure, and a completed setup keeps the new Session's Admin window.
 func TestBootstrapOwnerRollsBackAdminPasswordWithEnrollFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, t.TempDir(), Options{})
 	if err != nil {
@@ -1788,6 +1839,7 @@ func TestBootstrapOwnerRollsBackAdminPasswordWithEnrollFailure(t *testing.T) {
 // failure into first-run setup: no Profile, owner, Device or Session may
 // survive it, and a restarted store must still need, and then complete, setup.
 func TestBootstrapOwnerRollsBackInjectedEnrollFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	st, err := Open(ctx, dir, Options{})
@@ -1860,6 +1912,7 @@ func TestBootstrapOwnerRollsBackInjectedEnrollFailure(t *testing.T) {
 // non-atomic setup: the Profile it wrote is reused as the owner instead of a
 // second one being created.
 func TestBootstrapOwnerReusesPartialOwner(t *testing.T) {
+	t.Parallel()
 	open := LibraryFilter{Revealed: true, AllLibraries: true}
 	t.Run("designated owner without device", func(t *testing.T) {
 		ctx := context.Background()

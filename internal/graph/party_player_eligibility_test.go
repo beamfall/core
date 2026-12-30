@@ -36,6 +36,7 @@ func (f *fakePartyTerminator) DetachPlayback(_ store.SessionID, mediaID store.Me
 }
 
 func TestPartyStageBindingTwoRegistrationsAndNonLeakingRefusal(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	h := newPartyEligibleHandler(t, st, dataDir)
@@ -93,6 +94,7 @@ func TestPartyStageBindingTwoRegistrationsAndNonLeakingRefusal(t *testing.T) {
 }
 
 func TestPartyScreenLeadRefusesWhenAccessScheduleCloses(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	h := newPartyEligibleHandler(t, st, dataDir)
@@ -144,6 +146,7 @@ func TestPartyScreenLeadRefusesWhenAccessScheduleCloses(t *testing.T) {
 }
 
 func TestPartyStageEligibilityPerScreenAndRelockSwitchProfile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
@@ -296,6 +299,7 @@ func TestPartyStageEligibilityPerScreenAndRelockSwitchProfile(t *testing.T) {
 }
 
 func TestPartyPlayerDisplayJoinLeadInPartyD4AndRelease(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
@@ -532,6 +536,7 @@ func TestPartyPlayerDisplayJoinLeadInPartyD4AndRelease(t *testing.T) {
 }
 
 func TestPartyStageAndD4RejectGuestTokens(t *testing.T) {
+	t.Parallel()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	h := newPartyEligibleHandler(t, st, dataDir)

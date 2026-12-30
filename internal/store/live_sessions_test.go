@@ -11,6 +11,7 @@ import (
 // My Data's stream-token list; a late progress report does not revive it, and
 // only a new grant does.
 func TestEndPlaybackKeepsMyDataTokens(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -91,6 +92,7 @@ func TestEndPlaybackKeepsMyDataTokens(t *testing.T) {
 // names the Profile whose grant was active last, and a progress report touches
 // only the reporting Profile's grants.
 func TestActiveSessionsFollowLatestProfile(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -142,6 +144,7 @@ func TestActiveSessionsFollowLatestProfile(t *testing.T) {
 // ActiveSessions and ActiveSessionCount apply the same LiveSessionActivityWindow
 // (and reject legacy 0-activity rows), while My Data keeps unexpired tokens.
 func TestActiveSessionsAndCountApplyActivityWindow(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)

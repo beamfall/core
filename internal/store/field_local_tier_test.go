@@ -15,6 +15,7 @@ import (
 // the field back to the scan tier, so the next identification fills it; a
 // manual edit keeps its lock through both.
 func TestLocalTierLocksUntilReleased(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
@@ -91,6 +92,7 @@ func TestLocalTierLocksUntilReleased(t *testing.T) {
 // field the previous parse wrote and the new parse omits drops to the scan
 // tier with its value, so it stops reading as locked.
 func TestApplyLocalMetadataDropsFieldsTheSidecarNoLongerStates(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.ApplyLocalMetadata(ctx, "media-alpha", LocalMetadata{
@@ -122,6 +124,7 @@ func TestApplyLocalMetadataDropsFieldsTheSidecarNoLongerStates(t *testing.T) {
 // over while an operator can, and a release hands the rows to an unowned
 // writer without deleting them.
 func TestApplyLocalMetadataOwnsOnlyLocalRelationRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []EntityID{"entity-a", "entity-b", "entity-manual"} {
@@ -189,6 +192,7 @@ func TestApplyLocalMetadataOwnsOnlyLocalRelationRows(t *testing.T) {
 // lists it again, so a later edit that drops it removes it. A released row
 // the restored sidecar does not list, and a scraper row, stay unowned.
 func TestRestoredSidecarReclaimsReleasedRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []EntityID{"entity-a", "entity-b", "entity-c"} {
@@ -232,6 +236,7 @@ func TestRestoredSidecarReclaimsReleasedRows(t *testing.T) {
 // the row its released predecessor left, while a scraper's holder keeps the
 // relation from the sidecar.
 func TestRestoredSidecarReplacesReleasedSingleRow(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []EntityID{"entity-a", "entity-b", "entity-c"} {
@@ -307,6 +312,7 @@ func TestRestoredSidecarReplacesReleasedSingleRow(t *testing.T) {
 // drops its legacy identified mark with its lock, so a scan import replaces
 // the value again; a field the sidecar did not write keeps its mark.
 func TestReleaseClearsIdentifiedMarks(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	imported := ImportMediaFile{
@@ -374,6 +380,7 @@ func identifiedMarks(t *testing.T, st *Store, id MediaID) string {
 // of the previous parse and the new writes share one transaction, so a
 // rejected apply leaves the fields locked and the old signature recorded.
 func TestApplyLocalMetadataFailureKeepsPreviousState(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.ApplyLocalMetadata(ctx, "media-alpha", LocalMetadata{
@@ -401,6 +408,7 @@ func TestApplyLocalMetadataFailureKeepsPreviousState(t *testing.T) {
 // TestApplyLocalMetadataSignatureIgnoresLocks (CORE-0361): the signature is
 // bookkeeping, so a lock an operator put on it does not stop it advancing.
 func TestApplyLocalMetadataSignatureIgnoresLocks(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.ApplyLocalMetadata(ctx, "media-alpha", LocalMetadata{SignatureField: "sidecar-signature", Signature: "sig-1"}); err != nil {
@@ -497,6 +505,7 @@ func assertLocalTier(t *testing.T, st *Store, id MediaID, wantTitle, wantTagline
 // TestSourceRankValuesMatchGo keeps the inline SQL rank table in lockstep with
 // metadataSourceRank, local tier included.
 func TestSourceRankValuesMatchGo(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	rows, err := st.catalogR.QueryContext(context.Background(), sourceRankValues())
 	if err != nil {

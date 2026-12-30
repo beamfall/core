@@ -30,6 +30,7 @@ func seedLockedCeilingFixture(t *testing.T) (*Handler, *store.Store, stationRela
 // File paths and fingerprints are not handed to a profile for a title its
 // locked ceiling refuses to play (CORE-4554).
 func TestMediaFilesAndTracksRefuseOverCeilingItemInLockedMode(t *testing.T) {
+	t.Parallel()
 	h, _, fx, locked := seedLockedCeilingFixture(t)
 	ctx := context.Background()
 	req := func(id store.MediaID) request { return request{Variables: map[string]any{"mediaID": string(id)}} }
@@ -51,6 +52,7 @@ func TestMediaFilesAndTracksRefuseOverCeilingItemInLockedMode(t *testing.T) {
 // A play-media command is refused for an over-ceiling title in locked mode,
 // though browse still lists it (CORE-4554 part 2).
 func TestSessionControlPlayMediaRefusesOverCeilingItemInLockedMode(t *testing.T) {
+	t.Parallel()
 	h, st, fx, locked := seedLockedCeilingFixture(t)
 	ctx := context.Background()
 	recordActive(t, st, "session-default", "profile-default", "device-tv", "media-direct", fx.trackA, false)
@@ -67,6 +69,7 @@ func TestSessionControlPlayMediaRefusesOverCeilingItemInLockedMode(t *testing.T)
 // A locked ceiling hides over-ceiling podcast episodes from a subscription's
 // entry list, which carries no locked flag (CORE-4554).
 func TestSubscriptionEntriesHideOverCeilingEpisodeInLockedMode(t *testing.T) {
+	t.Parallel()
 	fx := newFeedFixture(t)
 	fx.handler.feedCatalogue = nil
 	ctx := t.Context()
@@ -103,6 +106,7 @@ func TestSubscriptionEntriesHideOverCeilingEpisodeInLockedMode(t *testing.T) {
 // Entity relations list an over-ceiling Media but must flag it locked, as
 // browse cards do (CORE-4554).
 func TestEntityRelationsFlagOverCeilingMediaLocked(t *testing.T) {
+	t.Parallel()
 	h, st, fx, locked := seedLockedCeilingFixture(t)
 	if err := st.UpsertEntityRelation(context.Background(), store.EntityRelation{FromEntityID: fx.genreID, Name: "classifies", ToMediaID: fx.trackB}); err != nil {
 		t.Fatal(err)

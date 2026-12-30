@@ -10,6 +10,7 @@ import (
 )
 
 func TestSubscriptionRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
@@ -76,6 +77,7 @@ func TestSubscriptionRoundTrip(t *testing.T) {
 }
 
 func TestSubscriptionRetentionTrashDisabledRequiresConfirmation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, TrashDisabled: true})
 	if err != nil {
@@ -93,6 +95,7 @@ func TestSubscriptionRetentionTrashDisabledRequiresConfirmation(t *testing.T) {
 }
 
 func TestAddSubscriptionValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -136,6 +139,7 @@ func TestAddSubscriptionValidation(t *testing.T) {
 }
 
 func TestAddSubscriptionDefaultsRootFromFirstLibraryRoot(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	base := t.TempDir()
@@ -166,6 +170,7 @@ func TestAddSubscriptionDefaultsRootFromFirstLibraryRoot(t *testing.T) {
 }
 
 func TestAddSubscriptionExplicitRootWins(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	libraryRoot := filepath.Join(t.TempDir(), "library")
@@ -187,6 +192,7 @@ func TestAddSubscriptionExplicitRootWins(t *testing.T) {
 }
 
 func TestGetOrCreateSubscriptionIdempotent(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 17, 12, 0, 0, 0, time.UTC)
@@ -233,6 +239,7 @@ func TestGetOrCreateSubscriptionIdempotent(t *testing.T) {
 }
 
 func TestSubscriptionPollBookkeeping(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
@@ -305,6 +312,7 @@ func TestSubscriptionPollBookkeeping(t *testing.T) {
 }
 
 func TestItemStateImportReplaysAfterSeenEntryReconciliation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC)
@@ -381,6 +389,7 @@ func TestItemStateImportReplaysAfterSeenEntryReconciliation(t *testing.T) {
 }
 
 func TestItemStateImportDoesNotUseGUIDOnlyMatchAcrossFeeds(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 18, 12, 30, 0, 0, time.UTC)
@@ -417,6 +426,7 @@ func TestItemStateImportDoesNotUseGUIDOnlyMatchAcrossFeeds(t *testing.T) {
 }
 
 func TestMIG3DRejectsArchivedGUIDOnlyFeedIdentityBackfill(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 18, 13, 0, 0, 0, time.UTC)
@@ -477,6 +487,7 @@ func TestMIG3DRejectsArchivedGUIDOnlyFeedIdentityBackfill(t *testing.T) {
 }
 
 func TestAssociateSubscriptionEntryMediaRejectsUnsafeTargets(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 18, 13, 30, 0, 0, time.UTC)
@@ -527,6 +538,7 @@ func TestAssociateSubscriptionEntryMediaRejectsUnsafeTargets(t *testing.T) {
 }
 
 func TestSubscriptionRetentionUsesFeedScopedSeenPath(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 18, 14, 0, 0, 0, time.UTC)
@@ -597,6 +609,7 @@ func TestSubscriptionRetentionUsesFeedScopedSeenPath(t *testing.T) {
 }
 
 func TestMediaExternalIDsRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -631,6 +644,7 @@ func TestMediaExternalIDsRoundTrip(t *testing.T) {
 }
 
 func TestMediaExternalIDValidation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	cases := []struct {
@@ -651,6 +665,7 @@ func TestMediaExternalIDValidation(t *testing.T) {
 }
 
 func TestSubscriptionFollowAdultOnlyAndExistingTarget(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	sub, err := st.AddSubscription(ctx, Subscription{
@@ -691,6 +706,7 @@ func TestSubscriptionFollowAdultOnlyAndExistingTarget(t *testing.T) {
 }
 
 func TestSubscriptionRetentionPolicyRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	sub, err := st.AddSubscription(ctx, Subscription{
@@ -729,6 +745,7 @@ func TestSubscriptionRetentionPolicyRoundTrip(t *testing.T) {
 }
 
 func TestSubscriptionTitleRejectsURLs(t *testing.T) {
+	t.Parallel()
 	const feedURL = "https://feeds.example.test/private/feed.xml?token=test-only-token"
 	long := strings.Repeat("é", maxSubscriptionTitleRunes+10)
 	for title, want := range map[string]string{
@@ -774,6 +791,7 @@ func TestSubscriptionTitleRejectsURLs(t *testing.T) {
 }
 
 func TestFillSubscriptionTitleOnlyFillsEmptyTitles(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
@@ -817,6 +835,7 @@ func TestFillSubscriptionTitleOnlyFillsEmptyTitles(t *testing.T) {
 }
 
 func TestRemoveSubscriptionDeletesPollStateAtomically(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
@@ -850,6 +869,7 @@ func TestRemoveSubscriptionDeletesPollStateAtomically(t *testing.T) {
 }
 
 func TestRecordSubscriptionPollSuccessWithStateHandlesConcurrentRefresh(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	t0 := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
@@ -893,6 +913,7 @@ func TestRecordSubscriptionPollSuccessWithStateHandlesConcurrentRefresh(t *testi
 // Removing a Subscription trashes, recoverably, the Media of entries it never
 // downloaded, which could only stream through it; downloads stay (CORE-3045).
 func TestRemoveSubscriptionTrashesFilelessEntryMedia(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openSeeded(t)
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)

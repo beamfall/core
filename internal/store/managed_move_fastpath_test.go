@@ -15,6 +15,7 @@ import (
 // repoints, so the next scan's fast-path lookup misses and the file is
 // re-derived from its new path instead of skipped as unchanged.
 func TestManagedMovesInvalidateScanFastPath(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())

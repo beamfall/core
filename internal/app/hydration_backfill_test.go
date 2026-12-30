@@ -10,6 +10,7 @@ import (
 	"github.com/beamfall/core/internal/graph"
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // rootlessStore reports every Library without roots, the way a Library whose
@@ -32,6 +33,7 @@ func (sealedMediaStore) MediaLackingFieldInLibrary(context.Context, store.Librar
 // sealed at start is checked once an operator unseals it, and only when the
 // unseal succeeds.
 func TestHydrationBackfillRunsAfterRuntimeUnseal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	inner := &unsealRecorder{}
 	runs := 0
@@ -68,8 +70,9 @@ func (r *unsealRecorder) UnsealEncryptedLibraryDB(context.Context, store.Library
 // the check only once the scan is queued. A Library whose Media all carry
 // the marker is recorded without a scan.
 func TestHydrationBackfillQueuesScanForMediaImportedBeforeTheMapper(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}

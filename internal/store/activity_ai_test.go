@@ -7,6 +7,7 @@ import (
 )
 
 func TestDetectionRunLinkAndStaleTransitionGuards(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	first := detectionRunFixture("run-link-a", "media-alpha", detectionIdentityFixture("link-a"))
@@ -55,6 +56,7 @@ func TestDetectionRunLinkAndStaleTransitionGuards(t *testing.T) {
 }
 
 func TestDetectionRunUpdateGuardsPreserveManualPromotion(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	run := detectionRunFixture("run-update-guard", "media-alpha", detectionIdentityFixture("update"))

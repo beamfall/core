@@ -86,6 +86,7 @@ func collectSSE(t *testing.T, srv *Server, authorize func(*http.Request)) string
 }
 
 func TestEventStreamRequiresSession(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/events", nil)
 	rec := httptest.NewRecorder()
@@ -426,6 +427,7 @@ func (w *singleWriteCounterRecorder) Write(p []byte) (int, error) {
 }
 
 func TestWriteSSEEventFramesInSingleWriteWithPooledBuffer(t *testing.T) {
+	t.Parallel()
 	rec := &singleWriteCounterRecorder{ResponseRecorder: httptest.NewRecorder()}
 	occurred := time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC)
 	event := store.OutboxEvent{

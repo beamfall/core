@@ -128,6 +128,7 @@ func commitScan(t *testing.T, handler *Handler, token string) scanPreviewRespons
 // planned counts and a bounded list, a single-use token and an audit id that
 // names a real activity row, and no job or catalog write.
 func TestScanPreviewPlansWithoutWriting(t *testing.T) {
+	t.Parallel()
 	root, st, handler := seedScanPreviewLibrary(t)
 	added := writeSettledScanFile(t, root, "clip-three.mp4")
 	before, err := scan.LibraryStateDigest(context.Background(), st, "library-local", []string{root})
@@ -169,6 +170,7 @@ func TestScanPreviewPlansWithoutWriting(t *testing.T) {
 // audits the commit against the preview's audit id, and refuses the same
 // token a second time.
 func TestCommitScanPreviewRunsOnceForAValidToken(t *testing.T) {
+	t.Parallel()
 	_, st, handler := seedScanPreviewLibrary(t)
 	preview := previewScan(t, handler)
 
@@ -196,6 +198,7 @@ func TestCommitScanPreviewRunsOnceForAValidToken(t *testing.T) {
 // changed after the preview (a scan refreshed the catalog, or its roots
 // changed) and a token past its expiry, and enqueues nothing for any of them.
 func TestCommitScanPreviewRefusesStaleTokens(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		change  func(t *testing.T, root string, st *store.Store, handler *Handler)
@@ -239,6 +242,7 @@ func TestCommitScanPreviewRefusesStaleTokens(t *testing.T) {
 // TestCommitScanPreviewRefusesUnknownToken does not distinguish a forged
 // token from one it never issued.
 func TestCommitScanPreviewRefusesUnknownToken(t *testing.T) {
+	t.Parallel()
 	_, _, handler := seedScanPreviewLibrary(t)
 	resp := commitScan(t, handler, strings.Repeat("0", 64))
 	if len(resp.Errors) == 0 || resp.Errors[0].Message != "unknown scan preview token" {
@@ -249,6 +253,7 @@ func TestCommitScanPreviewRefusesUnknownToken(t *testing.T) {
 // TestScanPreviewRequiresAdminSession keeps the preview behind the same
 // Admin Session gate as scanLibrary.
 func TestScanPreviewRequiresAdminSession(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	resp := postScanPreviewGraph(t, handler, scanPreviewQuery, map[string]any{"libraryID": "library-local"})
 	if len(resp.Errors) == 0 || resp.Errors[0].Message != "admin session required" {

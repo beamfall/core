@@ -10,6 +10,7 @@ import (
 )
 
 func TestInteractiveSearchResolversRejectOversizedQueries(t *testing.T) {
+	t.Parallel()
 	handler := newTestHandler(t)
 	feedCalled := false
 	handler.SetFeedSearcher(feedSearchFunc(func(context.Context, string) ([]FeedSearchResult, error) {

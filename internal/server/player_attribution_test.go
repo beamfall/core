@@ -18,6 +18,7 @@ import (
 )
 
 func TestServerV1PlayerAttributionEndToEnd(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	srv, st := newTestServerWithStore(t)
 	tokens := streamtoken.NewService([]byte("test-token-key"), time.Now)

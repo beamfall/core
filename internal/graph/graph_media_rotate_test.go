@@ -47,6 +47,7 @@ func rotateMediaRequest(t *testing.T, handler *Handler, authorize func(*http.Req
 // reaches the rotator, a viewer's and an out-of-range turn never do, and an
 // unknown Media answers as unknown.
 func TestRotateMediaIsManagerGatedAndBounded(t *testing.T) {
+	t.Parallel()
 	handler, st := newIdentifyTestHandler(t)
 	rotator := &recordingRotator{}
 	handler.SetArtwork(rotator)

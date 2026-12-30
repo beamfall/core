@@ -20,6 +20,7 @@ import (
 // client-routed deep link both serve the SPA shell (index.html);
 // BrowserRouter resolves the route on the client.
 func TestWebServesReactShell(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	for _, path := range []string{
 		"/web/",
@@ -48,6 +49,7 @@ func TestWebServesReactShell(t *testing.T) {
 }
 
 func TestWebRouteBoundaries(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 
 	root := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -135,6 +137,7 @@ func TestWebRouteBoundaries(t *testing.T) {
 }
 
 func TestWebManifestServesManifestContentType(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/web/manifest.webmanifest", nil)
 	rec := httptest.NewRecorder()
@@ -152,6 +155,7 @@ func TestWebManifestServesManifestContentType(t *testing.T) {
 }
 
 func TestWebEnrollSetsCookiesAndCookieAuthRoundTrip(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	cookies, body := enrollWebBrowser(t, srv)
 
@@ -200,6 +204,7 @@ func TestWebEnrollSetsCookiesAndCookieAuthRoundTrip(t *testing.T) {
 // direct-TLS request still gets Secure. HttpOnly and SameSite=Strict are
 // unconditional in both cases.
 func TestWebCredentialCookieSecureTracksTLS(t *testing.T) {
+	t.Parallel()
 	cookieFor := func(r *http.Request) *http.Cookie {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -237,6 +242,7 @@ func TestWebCredentialCookieSecureTracksTLS(t *testing.T) {
 }
 
 func TestWebSetupRejectsPublicPlainHTTPBeforeConsumingToken(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	srv.pairing.SetBootstrapToken("first-run-token")
 	body := bytes.NewReader([]byte(`{"token":"first-run-token","deviceName":"Browser"}`))
@@ -254,6 +260,7 @@ func TestWebSetupRejectsPublicPlainHTTPBeforeConsumingToken(t *testing.T) {
 }
 
 func TestWebEnrollRequiresCSRFHeader(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := newJSONRequest(http.MethodPost, "/api/web/enroll", bytes.NewReader([]byte(`{"code":"ABCDEFGH","deviceName":"Web Browser"}`)))
 	rec := httptest.NewRecorder()
@@ -264,6 +271,7 @@ func TestWebEnrollRequiresCSRFHeader(t *testing.T) {
 }
 
 func TestCookieAuthenticatedMutationRequiresCSRFHeader(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	cookies, _ := enrollWebBrowser(t, srv)
 	body := []byte(`{"mediaID":"media-alpha","capabilityProfile":{"client":"beamfall-web","containers":["mp4"],"directCodecs":["h264","hevc"]}}`)
@@ -353,6 +361,7 @@ func promoteWebBrowser(t *testing.T, srv *Server, cookies []*http.Cookie, code s
 }
 
 func TestWebPromoteUpgradesBrowserToManager(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	cookies, _ := enrollWebBrowser(t, srv)
 
@@ -421,6 +430,7 @@ func TestWebPromoteUpgradesBrowserToManager(t *testing.T) {
 }
 
 func TestWebPromoteRejectsViewerRoleCode(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	cookies, _ := enrollWebBrowser(t, srv)
 	code := mintPairingCode(t, srv, "viewer")
@@ -446,6 +456,7 @@ func TestWebPromoteRejectsViewerRoleCode(t *testing.T) {
 }
 
 func TestWebPromoteRejectsUnknownCode(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	cookies, _ := enrollWebBrowser(t, srv)
 
@@ -456,6 +467,7 @@ func TestWebPromoteRejectsUnknownCode(t *testing.T) {
 }
 
 func TestWebPromoteRequiresCSRFHeader(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	cookies, _ := enrollWebBrowser(t, srv)
 
@@ -471,6 +483,7 @@ func TestWebPromoteRequiresCSRFHeader(t *testing.T) {
 }
 
 func TestWebPromoteRequiresEnrolledSession(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	code := mintPairingCode(t, srv, "manager")
 
@@ -514,6 +527,7 @@ func replayCookies(srv *Server, cookies []*http.Cookie) int {
 }
 
 func TestWebLogoutClearsCredentialCookies(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 
 	req := newJSONRequest(http.MethodPost, "/api/web/logout", nil)
@@ -544,6 +558,7 @@ func TestWebLogoutClearsCredentialCookies(t *testing.T) {
 // Logout is a session mutation, so it must authenticate: an anonymous caller
 // has no session to revoke and must not receive a success.
 func TestWebLogoutRequiresSession(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	rec := logoutWebBrowser(srv, nil)
 	if rec.Code != http.StatusUnauthorized {
@@ -557,6 +572,7 @@ func TestWebLogoutRequiresSession(t *testing.T) {
 // survives, and the revoked session's outstanding Stream-Token ledger activity
 // is terminated with it.
 func TestWebLogoutRevokesCallingSessionServerSide(t *testing.T) {
+	t.Parallel()
 	srv, st := newTestServerWithStore(t)
 	cookiesA, bodyA := enrollWebBrowser(t, srv)
 	cookiesB, _ := enrollWebBrowser(t, srv)
@@ -629,6 +645,7 @@ type revokerlessJobStats struct{ JobStatsProvider }
 // the credential is still alive server-side, and pretending otherwise would
 // leave the user believing a captured credential is dead.
 func TestWebLogoutFailedRevocationFailsClosed(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	cookies, _ := enrollWebBrowser(t, srv)
 	wired := srv.jobStats

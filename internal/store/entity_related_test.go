@@ -56,6 +56,7 @@ func groupIDs(groups []RelatedEntityGroup) map[string][]MediaID {
 // Entities it points at and the Entities pointing at it, grouped by kind in
 // kind-name order, each Entity once, never itself, and never a Media row.
 func TestRelatedEntityGroupsBothDirections(t *testing.T) {
+	t.Parallel()
 	st, lib, _ := relatedFixture(t)
 	ctx := context.Background()
 	server := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -126,6 +127,7 @@ func TestRelatedEntityGroupsBothDirections(t *testing.T) {
 // child group and a parent group, with an Entity linked both ways listed once
 // as a parent.
 func TestRelatedEntityGroupsDirectionThreeLevels(t *testing.T) {
+	t.Parallel()
 	st, lib, _ := relatedFixture(t)
 	ctx := context.Background()
 	server := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -189,6 +191,7 @@ func TestRelatedEntityGroupsDirectionThreeLevels(t *testing.T) {
 // TestRelatedEntityGroupsHonorVisibility pins the Reveal funnel: trashed
 // related Entities and Entities in Libraries the filter hides are omitted.
 func TestRelatedEntityGroupsHonorVisibility(t *testing.T) {
+	t.Parallel()
 	st, lib, hidden := relatedFixture(t)
 	ctx := context.Background()
 	server := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -232,6 +235,7 @@ func TestRelatedEntityGroupsHonorVisibility(t *testing.T) {
 // TestRelatedEntityGroupsHiddenContextEntity pins that the context Entity
 // must itself be visible: a hidden one errors like a missing one.
 func TestRelatedEntityGroupsHiddenContextEntity(t *testing.T) {
+	t.Parallel()
 	st, lib, hidden := relatedFixture(t)
 	ctx := context.Background()
 	upsertRelatedEntity(t, st, "entity-locked", hidden.ID, "maker", "Locked")
@@ -249,6 +253,7 @@ func TestRelatedEntityGroupsHiddenContextEntity(t *testing.T) {
 // TestRelatedEntityGroupsOrderBySortOrderThenTitle pins in-group ordering:
 // relation rows with a sort order first in that order, then by title.
 func TestRelatedEntityGroupsOrderBySortOrderThenTitle(t *testing.T) {
+	t.Parallel()
 	st, lib, _ := relatedFixture(t)
 	ctx := context.Background()
 	upsertRelatedEntity(t, st, "entity-shelf", lib.ID, "rack", "Rack")
@@ -303,6 +308,7 @@ func TestRelatedEntityGroupsReadsTheEncryptedLibraryPlane(t *testing.T) {
 }
 
 func TestRelatedEntityGroupsDeriveValuesFromCurrentVisibleMedia(t *testing.T) {
+	t.Parallel()
 	st, lib, hidden := relatedFixture(t)
 	ctx := t.Context()
 	upsertRelatedEntity(t, st, "maker", lib.ID, "maker", "Maker")
@@ -368,6 +374,7 @@ func TestRelatedEntityGroupsDeriveValuesFromCurrentVisibleMedia(t *testing.T) {
 }
 
 func TestRelatedEntityYearsExceedSQLiteVariableLimit(t *testing.T) {
+	t.Parallel()
 	st, lib, _ := relatedFixture(t)
 	ctx := t.Context()
 	upsertRelatedEntity(t, st, "dated-entity", lib.ID, "box", "Dated")
@@ -398,6 +405,7 @@ func TestRelatedEntityYearsExceedSQLiteVariableLimit(t *testing.T) {
 }
 
 func TestHydrationTagCandidatesReuseOnlyPerMediaLegacyValues(t *testing.T) {
+	t.Parallel()
 	st, lib, _ := relatedFixture(t)
 	ctx := t.Context()
 	entity := Entity{ID: "box", LibraryID: lib.ID, Kind: "box", Title: "Box",

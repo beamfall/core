@@ -14,6 +14,7 @@ import (
 )
 
 func TestAudioMediaNeverStoresResumePosition(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	progress := PlaybackProgress{
 		ProfileID:       "profile-default",
@@ -61,6 +62,7 @@ func TestAudioMediaNeverStoresResumePosition(t *testing.T) {
 // resume regression (offline device flushes stale progress over a newer
 // position from another device).
 func TestPlaybackEventTimeGuardsPositionAgainstStaleReplay(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	policy := ResumePolicy{Class: MediaClassVideo}
@@ -132,6 +134,7 @@ func TestPlaybackEventTimeGuardsPositionAgainstStaleReplay(t *testing.T) {
 // listened to from an offline pack syncs its progress back late, and that
 // replay must not clobber a newer position another device already reported.
 func TestOfflineAudiobookProgressKeepsNewerPosition(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	resume := true
@@ -164,6 +167,7 @@ func TestOfflineAudiobookProgressKeepsNewerPosition(t *testing.T) {
 }
 
 func TestResumeOverrideMakesAudioResumable(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	progress := PlaybackProgress{
 		ProfileID:       "profile-default",
@@ -215,6 +219,7 @@ func TestResumeOverrideMakesAudioResumable(t *testing.T) {
 // and a distinguishable provenance, while the recency key (updated_at_ms) stays
 // "now" so the years-old import never masquerades as a fresh play.
 func TestBackdatedImportEngagementKeepsHistoricalTimestampAndProvenance(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -262,6 +267,7 @@ func TestBackdatedImportEngagementKeepsHistoricalTimestampAndProvenance(t *testi
 // dates the play when it happened, so Recently Played keeps yesterday's play
 // first and a date range does not pick the import up as played today.
 func TestImportedWatchStateIsLastPlayedWhenItHappened(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -294,6 +300,7 @@ func TestImportedWatchStateIsLastPlayedWhenItHappened(t *testing.T) {
 }
 
 func TestImportedWatchStateCarriesSourcePlayCount(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -353,6 +360,7 @@ func TestImportedWatchStateCarriesSourcePlayCount(t *testing.T) {
 // columns: provenance reads back empty and occurred_at stays zero (the column
 // is NULL), so existing callers and the recency shelves behave exactly as before.
 func TestNativeEngagementInsertUnchangedByProvenanceReservation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -392,6 +400,7 @@ func TestNativeEngagementInsertUnchangedByProvenanceReservation(t *testing.T) {
 // provenance, the recency key (updated_at_ms) stays "now" (not backdated), and
 // no resume position / watched flag is written (a play event, not a resume).
 func TestApplyImportedPlaysAdditiveCountAndForwardLastPlayed(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -455,6 +464,7 @@ func TestApplyImportedPlaysAdditiveCountAndForwardLastPlayed(t *testing.T) {
 }
 
 func TestAudioPlayedAtEightyPercentCountsPlay(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 
 	// 96/120 = 80%: audio counts a play; the same report leaves video unwatched (95% threshold).
@@ -510,6 +520,7 @@ func TestAudioPlayedAtEightyPercentCountsPlay(t *testing.T) {
 }
 
 func TestPlayedSourceKinds(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
 	finish := PlaybackProgress{ProfileID: "profile-default", MediaID: "media-alpha", PositionSeconds: 120, DurationSeconds: 120}
@@ -568,6 +579,7 @@ func TestPlayedSourceKinds(t *testing.T) {
 }
 
 func TestListeningStatsProfileVisibilityAndEntityRollups(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	openLib, err := st.CreateLibrary(ctx, "Open Music", false, "", "profile-default")
@@ -677,6 +689,7 @@ func TestListeningStatsProfileVisibilityAndEntityRollups(t *testing.T) {
 // (started past the resume floor, not finished, not zero) progress on, and
 // reveal-filters restricted Media exactly like continue-watching.
 func TestResumeProgressInProgressBand(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -727,6 +740,7 @@ func TestResumeProgressInProgressBand(t *testing.T) {
 // watched predicate: the Source exposes only any/no boolean bands over the
 // Profile-scoped playback projection, never which Profile watched.
 func TestWatchedByAnyProfileSourcePredicate(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -768,6 +782,7 @@ func TestWatchedByAnyProfileSourcePredicate(t *testing.T) {
 }
 
 func TestPlayQueueRenumbersAndMovesWithinProfile(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
@@ -807,6 +822,7 @@ func TestPlayQueueRenumbersAndMovesWithinProfile(t *testing.T) {
 }
 
 func TestPlayQueueIsPerProfileAndRevealFilteredWithoutMutation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}
@@ -830,6 +846,7 @@ func TestPlayQueueIsPerProfileAndRevealFilteredWithoutMutation(t *testing.T) {
 }
 
 func TestPlayQueueAddValidatesMediaVisibility(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	err := queueAddFixture(context.Background(), st, "profile-default", "media-archive", nil, LibraryFilter{
 		AllowedIDs: []LibraryID{"library-local", "library-archive"},
@@ -841,6 +858,7 @@ func TestPlayQueueAddValidatesMediaVisibility(t *testing.T) {
 }
 
 func TestPlayQueueMutationsCannotTouchHiddenEntries(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}
@@ -879,6 +897,7 @@ func TestPlayQueueMutationsCannotTouchHiddenEntries(t *testing.T) {
 }
 
 func TestPlayQueuePositionsCountVisibleEntries(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}
@@ -910,6 +929,7 @@ func TestPlayQueuePositionsCountVisibleEntries(t *testing.T) {
 }
 
 func TestPlayQueueWritesStayBehindQueueAPI(t *testing.T) {
+	t.Parallel()
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("runtime.Caller failed")
@@ -946,6 +966,7 @@ func TestPlayQueueWritesStayBehindQueueAPI(t *testing.T) {
 }
 
 func TestMediaFavoriteRequiresVisibleMediaAndPreservesHiddenRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	revealed := LibraryFilter{AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true}
@@ -1094,6 +1115,7 @@ func nextUp(t *testing.T, st *Store, filter LibraryFilter, profile ProfileID) []
 }
 
 func TestNextUpFollowsPlayNextOrder(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllLibraries: true}
 	ids := nextUpFixture(t, st, "entity-season", "s1-")
@@ -1131,6 +1153,7 @@ func TestNextUpFollowsPlayNextOrder(t *testing.T) {
 // offers both, and an unknown value yields nothing. A container of mixed
 // classes contributes to each shelf only through its own class.
 func TestNextUpFiltersByMediaClass(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -1203,6 +1226,7 @@ func TestNextUpFiltersByMediaClass(t *testing.T) {
 // (CORE-3331): more recent tracks than one nextUpRowLimit page must not push
 // an older episode out of Up Next.
 func TestNextUpClassScanSurvivesOtherClassPlays(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -1260,6 +1284,7 @@ func TestNextUpClassScanSurvivesOtherClassPlays(t *testing.T) {
 // series orders books by sequence×1000, so book 4.5 sits between 4 and 5,
 // and finishing books 1 and 2 surfaces book 3 (CORE-3013).
 func TestNextUpFollowsSeriesSequence(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -1299,6 +1324,7 @@ func TestNextUpFollowsSeriesSequence(t *testing.T) {
 }
 
 func TestNextUpYieldsNothingWhileFrontierIsResumable(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllLibraries: true}
 	ids := nextUpFixture(t, st, "entity-season", "s1-")
@@ -1330,6 +1356,7 @@ func TestNextUpYieldsNothingWhileFrontierIsResumable(t *testing.T) {
 }
 
 func TestNextUpCountsCompletionsOutsideTheEngagementWindow(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllLibraries: true}
 	ids := nextUpFixture(t, st, "entity-season", "s1-")
@@ -1352,6 +1379,7 @@ func TestNextUpCountsCompletionsOutsideTheEngagementWindow(t *testing.T) {
 }
 
 func TestNextUpCrossesIntoTheNextOrderedSibling(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -1388,6 +1416,7 @@ func TestNextUpCrossesIntoTheNextOrderedSibling(t *testing.T) {
 }
 
 func TestNextUpIgnoresOrderedRelationsOfNonContainerKinds(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -1453,6 +1482,7 @@ func TestNextUpIgnoresOrderedRelationsOfNonContainerKinds(t *testing.T) {
 }
 
 func TestNextUpSkipsContainerWithAnyResumableChild(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	filter := LibraryFilter{AllLibraries: true}
 	ids := nextUpFixture(t, st, "entity-season", "s1-")
@@ -1491,6 +1521,7 @@ func nextUpParent(t *testing.T, st *Store, parent EntityID, parts ...EntityID) {
 }
 
 func TestNextUpChecksTheParentsDirectChildrenForResumable(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -1538,6 +1569,7 @@ func TestNextUpChecksTheParentsDirectChildrenForResumable(t *testing.T) {
 }
 
 func TestNextUpMatchesContinueWatchingOnIncompleteSources(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -1566,6 +1598,7 @@ func TestNextUpMatchesContinueWatchingOnIncompleteSources(t *testing.T) {
 }
 
 func TestNextUpDoesNotGroupUnderATrashedParent(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -1587,6 +1620,7 @@ func TestNextUpDoesNotGroupUnderATrashedParent(t *testing.T) {
 }
 
 func TestNextUpWalksEveryLevelUpFromContinueWatching(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -1618,6 +1652,7 @@ func TestNextUpWalksEveryLevelUpFromContinueWatching(t *testing.T) {
 }
 
 func TestNextUpIgnoresAParentHiddenUnderTheFilter(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -1652,6 +1687,7 @@ func TestNextUpIgnoresAParentHiddenUnderTheFilter(t *testing.T) {
 }
 
 func TestNextUpHandlesAVeryLargeGroup(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -1728,6 +1764,7 @@ func TestNextUpOrdersContainersByEngagementRecency(t *testing.T) {
 }
 
 func TestNextUpIgnoresUnorderedContainers(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	// A category-style fan-out entity relates to seeded media without
@@ -1760,6 +1797,7 @@ func TestNextUpIgnoresUnorderedContainers(t *testing.T) {
 }
 
 func TestNextUpRevealAndProfileIsolation(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	ids := nextUpFixture(t, st, "entity-season", "s1-")
@@ -1822,6 +1860,7 @@ func TestNextUpRevealAndProfileIsolation(t *testing.T) {
 }
 
 func TestNextUpReturnsMediaForEntityErrors(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	ids := nextUpFixture(t, st, "entity-season", "s1-")
@@ -1843,6 +1882,7 @@ func TestNextUpReturnsMediaForEntityErrors(t *testing.T) {
 // watch-state upsert and the scrobble play-count apply — and reads back the
 // run id, importer id, and match method that resolved identity.
 func TestImportProvenanceColumnsWrittenAndReadBack(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -1891,6 +1931,7 @@ func TestImportProvenanceColumnsWrittenAndReadBack(t *testing.T) {
 // native rows stay byte-for-byte pre-MIGREV-7 and are distinguishable from
 // imported rows.
 func TestNativeEngagementLeavesImportProvenanceColumnsEmpty(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
@@ -1914,6 +1955,7 @@ func TestNativeEngagementLeavesImportProvenanceColumnsEmpty(t *testing.T) {
 // columns stay intact, so a per-run audit / skip-explanation attributes the row
 // to the run that actually applied it.
 func TestNoOpScrobbleRerunPreservesAppliedRunProvenance(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	t1 := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)
@@ -1964,6 +2006,7 @@ func TestNoOpScrobbleRerunPreservesAppliedRunProvenance(t *testing.T) {
 // or repeat. The hidden rows outnumber one filter chunk so the fill crosses
 // chunk boundaries.
 func TestEngagementShelvesFillPagesAfterFiltering(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	const profile = ProfileID("profile-shelf-fill")
@@ -2060,6 +2103,7 @@ func mediaIDStrings(ids []MediaID) []string {
 }
 
 func TestNextUpHoldsAGroupWithAPausedUnorderedChild(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
@@ -2100,6 +2144,7 @@ func TestNextUpHoldsAGroupWithAPausedUnorderedChild(t *testing.T) {
 }
 
 func TestResumableAudioFinishesOnRemainingTime(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	library, err := st.CreateLibrary(ctx, "Long form", false, "", "profile-default")
@@ -2149,6 +2194,7 @@ func TestResumableAudioFinishesOnRemainingTime(t *testing.T) {
 }
 
 func TestAudioProgressCompletionByTimeline(t *testing.T) {
+	t.Parallel()
 	type check struct {
 		position int
 		played   bool
@@ -2261,6 +2307,7 @@ func TestAudioProgressCompletionByTimeline(t *testing.T) {
 }
 
 func TestListeningPeriodStartFollowsTheClockItIsGiven(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2031, time.March, 5, 12, 0, 0, 0, time.UTC)
 	got, label := listeningPeriodStart("year", now)
 	if want := timeToMillis(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)); got != want || label != "2031" {

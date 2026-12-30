@@ -37,6 +37,7 @@ func setupPartyPlayerFixture(t *testing.T, st *Store, now time.Time) (Profile, D
 }
 
 func TestPartyStageSessionBindingAndTwoRegistrations(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	view := startTestParty(t, st, false)
@@ -84,6 +85,7 @@ func TestPartyStageSessionBindingAndTwoRegistrations(t *testing.T) {
 }
 
 func TestPartyStageAndPlaybackGrantRequireRecentScreenHeartbeat(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -196,6 +198,7 @@ func TestPartyStageAndPlaybackGrantRequireRecentScreenHeartbeat(t *testing.T) {
 }
 
 func TestPartyStageETAsRequireVisibleTimingSources(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -245,6 +248,7 @@ func TestPartyStageETAsRequireVisibleTimingSources(t *testing.T) {
 }
 
 func TestPartyStageReleaseTriggersAndD4InParty(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -340,6 +344,7 @@ func TestPartyStageReleaseTriggersAndD4InParty(t *testing.T) {
 }
 
 func TestRelockAndSwitchProfileClearPlaybackGrants(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	now := time.Now().UTC()

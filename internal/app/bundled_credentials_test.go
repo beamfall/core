@@ -23,6 +23,7 @@ import (
 // clearing that secret restores the default, and a broken owner secret stays
 // an error rather than being masked (CORE-1129).
 func TestBundledCredentialsFallBackOnlyWithoutOwnerSecret(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	creds := withBundledCredentials(secretFiles{dir: dir}, "project-key=bundled-value")
 
@@ -60,6 +61,7 @@ func TestBundledCredentialsFallBackOnlyWithoutOwnerSecret(t *testing.T) {
 // back to the built-in key, survives a restart, and is lifted only by saving
 // a new owner key. Disabling an unbundled ref just clears the owner's secret.
 func TestDisablingBundledCredentialStopsTheScraper(t *testing.T) {
+	t.Parallel()
 	var _ graph.ScraperCredentialDisabler = bundledSecrets{}
 
 	var requests atomic.Int32
@@ -160,6 +162,7 @@ func TestDisablingBundledCredentialStopsTheScraper(t *testing.T) {
 // always leave either the owner's key or the opt-out marker, so the scraper
 // never falls back to the built-in key the owner just disabled.
 func TestConcurrentSaveAndDisableNeverReenableBundledKey(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	creds := withBundledCredentials(secretFiles{dir: dir}, "project-key=bundled-value")
 	for i := 0; i < 200; i++ {
@@ -199,6 +202,7 @@ func TestConcurrentSaveAndDisableNeverReenableBundledKey(t *testing.T) {
 // TestParseBundledCredentials keeps well-formed pairs and drops blank,
 // malformed and path-like entries.
 func TestParseBundledCredentials(t *testing.T) {
+	t.Parallel()
 	got := parseBundledCredentials(" a = one ,b=two=2,,noequals,c=,=x,../d=no,e/f=no,.g=no")
 	want := map[string]string{"a": "one", "b": "two=2"}
 	if len(got) != len(want) {

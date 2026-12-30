@@ -139,6 +139,7 @@ func documentPublisher(st documentStore, fetcher *fakeDocumentFetcher) *subscrip
 }
 
 func TestPollRepairsLegacyDocumentsAfterRestartWithValidators(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const etag = `"unchanged"`
 	const lastModified = "Mon, 02 Jan 2006 15:04:05 GMT"
@@ -231,6 +232,7 @@ func publishDocumentFeed(t *testing.T, p *subscriptionDocuments, feed string) er
 }
 
 func TestPublishDocumentsStoresChaptersTranscriptAndNotes(t *testing.T) {
+	t.Parallel()
 	st := newFakeDocumentStore(
 		store.SubscriptionEntry{GUID: "a", MediaID: "m-a", PublishedAt: time.Unix(200, 0)},
 		store.SubscriptionEntry{GUID: "b", MediaID: "m-b", PublishedAt: time.Unix(100, 0)},
@@ -275,6 +277,7 @@ func TestPublishDocumentsStoresChaptersTranscriptAndNotes(t *testing.T) {
 }
 
 func TestPublishDocumentsFailureModes(t *testing.T) {
+	t.Parallel()
 	st := newFakeDocumentStore(store.SubscriptionEntry{GUID: "a", MediaID: "m-a"})
 	fetcher := &fakeDocumentFetcher{
 		bodies: map[string]string{"https://cdn.example/a.json": string(make([]byte, maxChaptersDocumentBytes+1))},
@@ -301,6 +304,7 @@ func TestPublishDocumentsFailureModes(t *testing.T) {
 }
 
 func TestPublishDocumentsBudgetAndNoDeclaration(t *testing.T) {
+	t.Parallel()
 	var entries []store.SubscriptionEntry
 	feed := `<rss xmlns:p="urn:test"><channel><title>F</title>`
 	fetcher := &fakeDocumentFetcher{bodies: map[string]string{}}
@@ -353,6 +357,7 @@ func (f *fakeDocumentStore) UpsertMediaFieldsWithSource(_ context.Context, id st
 // TestPublishDocumentsPersistsFeedItemMediaFields is the CORE-3860 regression:
 // the rss scraper's media.* item mappings land on each episode's Media.
 func TestPublishDocumentsPersistsFeedItemMediaFields(t *testing.T) {
+	t.Parallel()
 	const feed = `<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Feed</title>
 <item><guid>a</guid><title>A</title><pubDate>Mon, 02 Jan 2006 15:04:05 GMT</pubDate>
   <itunes:duration>01:02:03</itunes:duration><itunes:season>2</itunes:season><itunes:episode>4</itunes:episode></item>

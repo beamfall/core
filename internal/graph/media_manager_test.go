@@ -14,6 +14,7 @@ import (
 )
 
 func TestMediaManagerGraphQLRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())

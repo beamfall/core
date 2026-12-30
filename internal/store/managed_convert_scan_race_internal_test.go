@@ -37,6 +37,7 @@ func liveRowsAt(t *testing.T, st *Store, path string) []MediaFile {
 }
 
 func TestConvertScanInWindowSkipsAndManagedAdmissionCatalogs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fx := newInternalConvertFixture(t)
 	lease := fx.claimLease(t, "worker-a")
@@ -76,6 +77,7 @@ func TestConvertScanInWindowSkipsAndManagedAdmissionCatalogs(t *testing.T) {
 }
 
 func TestConvertScanInWindowCannotBypassDuplicateRefusal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fx := newInternalConvertFixture(t)
 	// internalConverter writes "converted:" + the source bytes, so these are

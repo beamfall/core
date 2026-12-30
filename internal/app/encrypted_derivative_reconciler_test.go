@@ -55,7 +55,7 @@ func TestEncryptedLibraryUnsealPurgesUploadedArtworkPreviews(t *testing.T) {
 				t.Skip("root can remove files from a read-only directory")
 			}
 			ctx := t.Context()
-			dataDir := t.TempDir()
+			dataDir := storetest.MigratedDataDir(t)
 			st, err := store.Open(ctx, dataDir, store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
 			if err != nil {
 				t.Fatal(err)
@@ -190,6 +190,7 @@ func TestEncryptedLibraryUnsealPurgesUploadedArtworkPreviews(t *testing.T) {
 }
 
 func TestEncryptLibraryPurgesArtworkCandidatePreviews(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
@@ -251,6 +252,7 @@ func TestEncryptLibraryPurgesArtworkCandidatePreviews(t *testing.T) {
 }
 
 func TestEncryptLibraryFinishesCommittedArtworkBeforeBackingChange(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
@@ -370,6 +372,7 @@ func TestEncryptLibraryWaitsForDeferredLegacyUploadRepair(t *testing.T) {
 // removed. Path construction reuses each service's own helper where exported so
 // the test binds to the same layout the writers use.
 func TestEncryptedDerivativeReconcilerPurgesEveryClass(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	precomputeRoot := filepath.Join(dataDir, "playback-cache")
 
@@ -412,6 +415,7 @@ func TestEncryptedDerivativeReconcilerPurgesEveryClass(t *testing.T) {
 // stays Sealed. The failure is induced by pointing the precompute cache root at a
 // regular file, so PurgePrecomputedRenditionsForMedia's os.ReadDir errors.
 func TestEncryptedDerivativeReconcilerFailsClosedOnPurgeError(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 
 	badCacheRoot := filepath.Join(dataDir, "not-a-dir")
@@ -447,6 +451,7 @@ func TestEncryptedDerivativeReconcilerFailsClosedOnPurgeError(t *testing.T) {
 // the dir is gone. A non-session sibling under the root is left untouched to prove
 // the sweep is scoped to session-<N> dirs.
 func TestEncryptedDerivativeReconcilerPurgesOrphanedTranscodeDirs(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	sessions := sessiontest.New(t, nil, dataDir, nil)
 	transcodeRoot := filepath.Join(dataDir, "transcode")
@@ -473,7 +478,7 @@ func TestEncryptedDerivativeReconcilerPurgesOrphanedTranscodeDirs(t *testing.T) 
 }
 
 func TestEncryptedDerivativeReconcilerFailsClosedOnTranscodeSweepError(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := storetest.MigratedDataDir(t)
 	st, err := store.Open(t.Context(), dataDir, store.Options{EnableEncryptedLibraryDBLifecycle: true})
 	if err != nil {
 		t.Fatal(err)
@@ -565,6 +570,7 @@ func TestEncryptedDerivativeReconcilerFailsClosedOnTranscodeSweepError(t *testin
 // The purge helpers must be safe no-ops when the derivative roots are empty (the
 // common case: a healthy Encrypted Library has no plaintext derivative to purge).
 func TestEncryptedDerivativeReconcilerNoOpWhenNothingPresent(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	artworkSvc := artwork.NewService(nil, nil, dataDir)
 	assetSvc := genassets.NewService(nil, nil, dataDir)
@@ -584,6 +590,7 @@ func TestEncryptedDerivativeReconcilerNoOpWhenNothingPresent(t *testing.T) {
 // it. The cache directory is computed the way mediahttp lays it out
 // (subtitles/encrypted/<hex of the first 16 bytes of sha256(library ID)>).
 func TestEncryptedDerivativeReconcilerKeepsCiphertextSubtitles(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	artworkSvc := artwork.NewService(nil, nil, dataDir)
 	assetSvc := genassets.NewService(nil, nil, dataDir)
@@ -622,6 +629,7 @@ func TestEncryptedDerivativeReconcilerKeepsCiphertextSubtitles(t *testing.T) {
 // reconcile to the encrypted precompute tree: a generation of libencrypt
 // objects survives and a generation holding a plaintext segment is removed.
 func TestEncryptedDerivativeReconcilerSweepsEncryptedPrecompute(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	cacheRoot := filepath.Join(dataDir, "playback-cache")
 	libraryID := store.LibraryID("library-enc")
@@ -661,6 +669,7 @@ func (ids encryptedLibraryIDs) EncryptedLibraryIDs(context.Context) ([]store.Lib
 // without a warning, while purging a Library never reconciled since the
 // ledger existed logs that its ciphertext may remain.
 func TestEncryptedAssetPurgeTrustsLedgerOnlyAfterUnsealReconcile(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	assetSvc := genassets.NewService(nil, nil, dataDir)
 	reconciler := newEncryptedDerivativeReconciler(nil, assetSvc, nil, nil, filepath.Join(dataDir, "playback-cache"))

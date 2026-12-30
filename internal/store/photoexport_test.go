@@ -12,8 +12,9 @@ import (
 // real Custodial Library plane, returning every file of a multi-file Media plus
 // its fields and generic Entity memberships (album membership).
 func TestExportItemPlaneAwareCustodialLibrary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := migratedDataDir(t)
 	st, err := Open(ctx, dir, Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)

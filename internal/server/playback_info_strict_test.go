@@ -71,6 +71,7 @@ func decodeErrorBody(t *testing.T, rec *httptest.ResponseRecorder) string {
 }
 
 func TestPlaybackInfoRefusesUnknownKeysAndNamesField(t *testing.T) {
+	t.Parallel()
 	srv, mediaID := newStrictTestHDRMedia(t)
 
 	cases := []struct {
@@ -115,6 +116,7 @@ func TestPlaybackInfoRefusesUnknownKeysAndNamesField(t *testing.T) {
 }
 
 func TestPlaybackInfoHDRFormatsGatedAndLegacyAbsent(t *testing.T) {
+	t.Parallel()
 	srv, mediaID := newStrictTestHDRMedia(t)
 
 	// Valid capabilityProfile.hdrFormats=["hdr10"] succeeds and gates HDR10+ off direct-play.
@@ -147,6 +149,7 @@ func TestPlaybackInfoHDRFormatsGatedAndLegacyAbsent(t *testing.T) {
 }
 
 func TestPlaybackInfoStrictDecodePreservesMalformedAndOversizedHandling(t *testing.T) {
+	t.Parallel()
 	srv, _ := newStrictTestHDRMedia(t)
 
 	malformed := postPlaybackInfoRaw(t, srv, `{"mediaID":`)

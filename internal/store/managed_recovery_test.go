@@ -9,6 +9,7 @@ import (
 )
 
 func TestManagedRecoveryPaths(t *testing.T) {
+	t.Parallel()
 	s := &Store{dataDir: t.TempDir()}
 	digest := strings.Repeat("ab", 32)
 	fp := "sha256:" + digest
@@ -42,6 +43,7 @@ func TestManagedRecoveryPaths(t *testing.T) {
 }
 
 func TestManagedRecoveryAtomic(t *testing.T) {
+	t.Parallel()
 	s := &Store{dataDir: t.TempDir()}
 	db, err := openSQLiteWriter(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 // (ADR-0192 §6) are webhook-only: the SSE catch-all would otherwise deliver a
 // non-Media aggregate to every session.
 func TestBackupEventNeverReachesSSE(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServerWithStore(t)
 	event := store.OutboxEvent{
 		Kind:          store.BackupEventFailed,

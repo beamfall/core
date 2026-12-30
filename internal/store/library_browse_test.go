@@ -18,6 +18,7 @@ func mustLibraryBrowse(t *testing.T, st *Store, query LibraryBrowseQuery) Librar
 }
 
 func TestLibraryBrowseCountsSortsAndPages(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	all := mustLibraryBrowse(t, st, LibraryBrowseQuery{})
 	if all.Total < 8 || len(all.Items) != all.Total {
@@ -67,6 +68,7 @@ func TestLibraryBrowseCountsSortsAndPages(t *testing.T) {
 }
 
 func TestLibraryBrowseFiltersAndFacets(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ids := func(result LibraryBrowseResult) []MediaID {
 		out := make([]MediaID, len(result.Items))
@@ -165,6 +167,7 @@ func TestLibraryBrowseFiltersAndFacets(t *testing.T) {
 // the whole Library (not a page), combined with the other filters, while the
 // facets still describe the unfiltered Library.
 func TestLibraryBrowseNarrowsByTitleText(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	all := mustLibraryBrowse(t, st, LibraryBrowseQuery{})
 	ids := func(result LibraryBrowseResult) []MediaID {
@@ -198,6 +201,7 @@ func TestLibraryBrowseNarrowsByTitleText(t *testing.T) {
 }
 
 func TestLibraryBrowseEntityFacetsOnlyNameVisibleItems(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ctx := context.Background()
 	profile := ProfileID("profile-demo-default")
@@ -220,6 +224,7 @@ func TestLibraryBrowseEntityFacetsOnlyNameVisibleItems(t *testing.T) {
 }
 
 func TestLibraryBrowseEntityFacetsSkipTrashedEntities(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ctx := context.Background()
 	var comedy EntityID
@@ -247,6 +252,7 @@ func TestLibraryBrowseEntityFacetsSkipTrashedEntities(t *testing.T) {
 }
 
 func TestLibraryBrowseHidesItemsWhoseFilesAreAllMissing(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ctx := context.Background()
 	before := mustLibraryBrowse(t, st, LibraryBrowseQuery{})
@@ -370,6 +376,7 @@ func TestLibraryBrowseReadsAnOpenEncryptedLibrary(t *testing.T) {
 }
 
 func TestLibraryBrowseSortsAndFiltersByOwnRating(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ctx := context.Background()
 	profile := ProfileID("profile-demo-default")
@@ -415,6 +422,7 @@ func TestLibraryBrowseSortsAndFiltersByOwnRating(t *testing.T) {
 }
 
 func TestTopEntityTitlesKeepsTheMostUsedInTitleOrder(t *testing.T) {
+	t.Parallel()
 	counts := map[string]int{"Warner": 9, "acme": 1, "Zeta": 4, "Beta": 4, "Gamma": 1}
 	if got := topEntityTitles(counts, 3); !slices.Equal(got, []string{"Beta", "Warner", "Zeta"}) {
 		t.Fatalf("top 3 = %v, want the three most used, ties by title, in title order", got)
@@ -429,6 +437,7 @@ func TestTopEntityTitlesKeepsTheMostUsedInTitleOrder(t *testing.T) {
 // compose with the other filters by AND, and oversize or unknown values are
 // refused.
 func TestLibraryBrowseMultiValueFilters(t *testing.T) {
+	t.Parallel()
 	st := openDemo(t)
 	ids := func(result LibraryBrowseResult) []MediaID {
 		out := make([]MediaID, len(result.Items))

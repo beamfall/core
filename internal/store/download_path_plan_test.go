@@ -9,6 +9,7 @@ import (
 // imported file on the partial path index: any other plan reads the Library's
 // Media or its feed entries for every file.
 func TestDownloadPathLookupsSeekTheirEntry(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	for _, lookup := range []struct {
 		name, query string

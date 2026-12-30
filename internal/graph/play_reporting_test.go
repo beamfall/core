@@ -31,6 +31,7 @@ func reportMinute(t *testing.T, handler *Handler, scope auth.Scope, media store.
 
 // feature:play-history
 func TestPlayReportingRecordsDeviceAndScopesViewers(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	handler.playbackObserver = fixedObserver{"session-default": {Method: "transcode"}}
@@ -136,6 +137,7 @@ func TestPlayReportingRecordsDeviceAndScopesViewers(t *testing.T) {
 
 // feature:play-history
 func TestPlayReportingKeepsTheMethodWhateverTheClientClock(t *testing.T) {
+	t.Parallel()
 	// Codex CORE-1703 r1: the method is the decision held for the session
 	// when the server receives a report. A client clock two minutes slow
 	// never turns a direct play into an unknown one.
@@ -162,6 +164,7 @@ func TestPlayReportingKeepsTheMethodWhateverTheClientClock(t *testing.T) {
 
 // feature:play-history
 func TestReportPlaybackRecordsPausedAndPlaybackID(t *testing.T) {
+	t.Parallel()
 	// The web player says whether it was paused, so play history credits
 	// nothing after a paused report, and names the play each report belongs
 	// to by its playback ID (CORE-1703 r3). A report without one records

@@ -36,6 +36,7 @@ func allActivity(t *testing.T, st *store.Store) []store.ActivityEntry {
 }
 
 func TestGraphMutationsWriteActivityEntries(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 
@@ -116,6 +117,7 @@ func decodeActivityLog(t *testing.T, rec *httptest.ResponseRecorder) activityLog
 }
 
 func TestActivityLogQueryRevealFilterAndScopes(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	// A revealed manager session (the seed has none).
@@ -178,6 +180,7 @@ func TestActivityLogQueryRevealFilterAndScopes(t *testing.T) {
 }
 
 func TestActivityLogQueryPaging(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	for range 3 {
@@ -196,6 +199,7 @@ func TestActivityLogQueryPaging(t *testing.T) {
 }
 
 func TestActivityLogQueryExposesScopedAPIKeyAttribution(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	if err := st.AppendActivity(context.Background(), store.ActivityEntry{

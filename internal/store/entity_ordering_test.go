@@ -8,6 +8,7 @@ import (
 )
 
 func TestRelatedEntitiesUsesDeclaredOrdinalWithoutRelationSortOrder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		registerField bool
@@ -90,6 +91,7 @@ func TestRelatedEntitiesUsesDeclaredOrdinalWithoutRelationSortOrder(t *testing.T
 // order and every existing row's attributes, and appends a new row past the
 // last visible one.
 func TestPlaceEntityRelationRenumbersAroundHiddenRows(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	other, err := st.CreateLibrary(ctx, "Other", false, "", "profile-default")
@@ -194,6 +196,7 @@ func TestPlaceEntityRelationRenumbersAroundHiddenRows(t *testing.T) {
 // earlier one committed. Whichever lands last decides the position, and the
 // numbers stay dense and unique.
 func TestPlaceEntityRelationConcurrentPlacementsApplyInSequence(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	for _, id := range []EntityID{"group", "v1", "v2", "new"} {

@@ -64,6 +64,7 @@ func boolLit(b bool) string {
 // sets two mutes (one Entity, one descendants-Tag), lists both back newest-first,
 // clears one, and the list shrinks to the survivor.
 func TestSetClearListMutesForActingProfile(t *testing.T) {
+	t.Parallel()
 	// feature:per-profile-mute
 	handler := newTestHandler(t)
 
@@ -127,6 +128,7 @@ func TestSetClearListMutesForActingProfile(t *testing.T) {
 // profile id — so this test demonstrates the two Profiles never observe or
 // mutate each other's mutes.
 func TestMutesAreProfileScoped(t *testing.T) {
+	t.Parallel()
 	// feature:per-profile-mute
 	handler := newTestHandler(t)
 
@@ -170,6 +172,7 @@ func TestMutesAreProfileScoped(t *testing.T) {
 // My-Data export, and (d) clearAllMutes removes them — the export reflects the
 // reset.
 func TestMyDataExportIncludesMutesAndClearAll(t *testing.T) {
+	t.Parallel()
 	// feature:per-profile-mute
 	handler := newTestHandler(t)
 
@@ -225,6 +228,7 @@ func readExportMutes(t *testing.T, handler *Handler, authorize func(*http.Reques
 // + §2.7 badge). It boots the real seeded store + HTTP handler and asserts the
 // JSON `muted` field the tvOS/Android search cards consume.
 func TestSearchBadgesMutedItemsOnWire(t *testing.T) {
+	t.Parallel()
 	// feature:per-profile-mute
 	ctx := context.Background()
 	st := storetest.Open(t)
@@ -305,6 +309,7 @@ func TestSearchBadgesMutedItemsOnWire(t *testing.T) {
 // hides a single Media item with kind "media", and every Mute write tells the
 // Profile's other sessions to refetch.
 func TestSetMuteMediaKindHidesOneItemAndInvalidates(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 

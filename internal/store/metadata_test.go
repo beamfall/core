@@ -11,6 +11,7 @@ import (
 func ptr[T any](v T) *T { return &v }
 
 func TestUpdateMediaMetadataAppliesOnlyNonNilFields(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}
@@ -44,6 +45,7 @@ func TestUpdateMediaMetadataAppliesOnlyNonNilFields(t *testing.T) {
 }
 
 func TestUpdateMediaMetadataValidation(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 
@@ -65,6 +67,7 @@ func TestUpdateMediaMetadataValidation(t *testing.T) {
 // mutated_by = operator by default (the dominant explicit-identification path)
 // and that a caller may override it to a specific MutationSource.
 func TestMutationProvenanceStamped(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}
@@ -100,6 +103,7 @@ func TestMutationProvenanceStamped(t *testing.T) {
 }
 
 func TestAIMetadataDoesNotOverwriteLockedOrAuthoredFields(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}
@@ -129,6 +133,7 @@ func TestAIMetadataDoesNotOverwriteLockedOrAuthoredFields(t *testing.T) {
 }
 
 func TestADR0072ScalarOverwriteMatrixForImportParserEnrichmentAndUserLocks(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}
@@ -254,6 +259,7 @@ func TestADR0072ScalarOverwriteMatrixForImportParserEnrichmentAndUserLocks(t *te
 // The 0006 FTS trigger fires on title UPDATEs, so an identified title is
 // immediately searchable; summaries are deliberately outside FTS (0011).
 func TestUpdateMediaMetadataTitleStaysSearchable(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	filter := store.LibraryFilter{AllLibraries: true}

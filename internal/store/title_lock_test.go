@@ -8,6 +8,7 @@ import (
 )
 
 func TestIdentifiedTitleSurvivesReimport(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	imported := ImportMediaFile{
@@ -68,6 +69,7 @@ func TestIdentifiedTitleSurvivesReimport(t *testing.T) {
 }
 
 func TestIdentifiedSummaryAndYearSurviveReimport(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	imported := ImportMediaFile{
@@ -124,6 +126,7 @@ func TestIdentifiedSummaryAndYearSurviveReimport(t *testing.T) {
 // title/year empty-never-clobbers shape — a re-scan without metadata preserves
 // the prior import/edit rather than blanking it.
 func TestImportedSummarySurvivesEmptyReimport(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	withSummary := ImportMediaFile{
@@ -174,6 +177,7 @@ func TestImportedSummarySurvivesEmptyReimport(t *testing.T) {
 }
 
 func TestMetadataLocksArePerField(t *testing.T) {
+	t.Parallel()
 	// feature:field-locks
 	st := openSeeded(t)
 	ctx := context.Background()
@@ -222,6 +226,7 @@ func TestMetadataLocksArePerField(t *testing.T) {
 }
 
 func TestSummaryYearIdentifiedMigrationDefaultsExistingRowsToUnlocked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := openSQLite(dbPath)

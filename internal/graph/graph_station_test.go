@@ -143,6 +143,7 @@ func defaultScope() auth.Scope {
 // TestStationGeneratorSeedTypes pins that each seed kind collects the right
 // music candidates (ADR-0098 §Stations: Track/Artist/Album/Genre/Collection).
 func TestStationGeneratorSeedTypes(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -173,6 +174,7 @@ func TestStationGeneratorSeedTypes(t *testing.T) {
 // constraint (the MED plan-review finding): a mixed Collection seed never admits
 // non-music Media into candidates.
 func TestStationCollectionSeedExcludesNonMusic(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -200,6 +202,7 @@ func TestStationCollectionSeedExcludesNonMusic(t *testing.T) {
 // collection). With the only music Library Sealed, generation yields an empty
 // window and a generic scarcity note that names no Library.
 func TestStationSealedSuppression(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -226,6 +229,7 @@ func TestStationSealedSuppression(t *testing.T) {
 // TestStationDebugReproducibility pins debug reproducibility: the same rank seed
 // yields the same order; a different seed may reorder.
 func TestStationDebugReproducibility(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -252,6 +256,7 @@ func TestStationDebugReproducibility(t *testing.T) {
 // a window into the queue; replacing a non-empty visible queue needs
 // confirmReplace; stationSave persists inputs; stationDelete removes them.
 func TestStationMutationsWireUp(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -312,6 +317,7 @@ func TestStationMutationsWireUp(t *testing.T) {
 // are ranking-only — they reorder the post-filter set but can never admit an
 // item the hard filter rejected. trackA=1990, trackB=2020 in the fixture.
 func TestStationHardFilterBeforeRankingAndTuningRankingOnly(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -462,6 +468,7 @@ func seedStationRelatedFixture(t *testing.T, st *store.Store) stationRelatedFixt
 // seed leads its window and reaches another artist's track through a shared
 // category, explained by that category; Media sharing nothing stay out.
 func TestStationExpandsToRelatedMedia(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -496,6 +503,7 @@ func TestStationExpandsToRelatedMedia(t *testing.T) {
 // TestStationEntitySeedExplainsAndLocalizes pins the generic entity seed kind
 // and localized explanations.
 func TestStationEntitySeedExplainsAndLocalizes(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -519,6 +527,7 @@ func TestStationEntitySeedExplainsAndLocalizes(t *testing.T) {
 // and anyEntityIDs filter before ranking, and an entity rule finds that
 // Entity's Media even when the seed never linked it.
 func TestStationDecadeAndEntityRules(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -579,6 +588,7 @@ func importStationTracks(t *testing.T, st *store.Store, fx musicFixture, entityI
 // Review finding P1: a Station never picks an item the Profile's
 // certification ceiling locks, but does pick one the Profile was granted.
 func TestStationHonoursLockedAndGranted(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -607,6 +617,7 @@ func TestStationHonoursLockedAndGranted(t *testing.T) {
 // Review finding P1: expansion honours the Profile's Mutes, as the related-media
 // read does.
 func TestStationExpansionLeavesOutMutedMedia(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -637,6 +648,7 @@ func TestStationExpansionLeavesOutMutedMedia(t *testing.T) {
 // Review finding P2: a decade rule filters an Entity's Media before sampling, so
 // the one matching track among hundreds is always found.
 func TestStationDecadeFiltersBeforeSampling(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -661,6 +673,7 @@ func TestStationDecadeFiltersBeforeSampling(t *testing.T) {
 // Review finding P2: with excludeQueued, each top-up leaves out what is already
 // queued before sampling, so repeated generations reach past the first window.
 func TestStationExcludeQueuedReachesPastFirstWindow(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -700,6 +713,7 @@ func TestStationExcludeQueuedReachesPastFirstWindow(t *testing.T) {
 // Review rounds 2 and 3, P2: the Entity read carries each Media's length, so
 // length rules filter related Media while reading without dropping a match.
 func TestStationLengthRulesKeepExpandedMedia(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -727,6 +741,7 @@ func TestStationLengthRulesKeepExpandedMedia(t *testing.T) {
 // Review round 2, P2: the read cap counts matching Media, so an Entity with
 // more than the cap of non-matching Media still yields its one match.
 func TestStationEntityReadFiltersBeforeTheCap(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -750,6 +765,7 @@ func TestStationEntityReadFiltersBeforeTheCap(t *testing.T) {
 // Review round 2, P2: a large Collection seed samples from its unqueued
 // members, so a top-up reaches every member not yet queued.
 func TestStationCollectionSeedSamplesUnqueued(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -795,6 +811,7 @@ func TestStationCollectionSeedSamplesUnqueued(t *testing.T) {
 // kind resolves an Entity id the way "artist" does, so a client can start a
 // Station without naming a plugin kind (CORE-2769).
 func TestStationEntitySeedMatchesArtistSeed(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)
@@ -822,6 +839,7 @@ func TestStationEntitySeedMatchesArtistSeed(t *testing.T) {
 // sealed-free filter is rebuilt from the scope's Libraries, so it must carry the
 // viewer through: a private Collection is visible only to its owner.
 func TestStationCollectionSeedHonoursPrivateOwner(t *testing.T) {
+	t.Parallel()
 	// feature:music-stations
 	st := storetest.Open(t)
 	h := newStationTestHandler(t, st)

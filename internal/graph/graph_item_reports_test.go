@@ -58,6 +58,7 @@ func itemReportInbox(t *testing.T, handler *Handler, authorize func(*http.Reques
 // it. The reporter is told about the comment and the resolve only.
 // feature:item-problem-reports
 func TestItemReportLifecycleNotifiesReporter(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -120,6 +121,7 @@ func TestItemReportLifecycleNotifiesReporter(t *testing.T) {
 // reveal-filtered too.
 // feature:item-problem-reports
 func TestItemReportReadsAreRecipientGatedAndRevealFiltered(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
@@ -159,6 +161,7 @@ func TestItemReportReadsAreRecipientGatedAndRevealFiltered(t *testing.T) {
 
 // feature:item-problem-reports
 func TestItemReportRefusals(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 

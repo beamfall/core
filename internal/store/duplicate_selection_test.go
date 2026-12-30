@@ -85,6 +85,7 @@ func installCountingCatalogReader(t *testing.T, st *Store) {
 }
 
 func TestSelectedDuplicateClustersBoundsInput(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ids := make([]MediaID, maxSelectedDuplicateIDs+1)
 	for i := range ids {

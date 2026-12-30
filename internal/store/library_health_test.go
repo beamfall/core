@@ -44,6 +44,7 @@ func setHealthLibraryPlugin(t *testing.T, st *Store, libraryID LibraryID, plugin
 // feature:unmatched-queue
 // feature:dedupe-review
 func TestLibraryHealthFiveDimensions(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -232,6 +233,7 @@ func TestLibraryHealthFiveDimensions(t *testing.T) {
 }
 
 func TestHealthDuplicateGroupsDeduplicatesMultipartMedia(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
@@ -292,6 +294,7 @@ func TestHealthDuplicateGroupsDeduplicatesMultipartMedia(t *testing.T) {
 // decode_broken = 1 counts and lists as broken, exactly like a file-gone item,
 // and clearing the flag removes it.
 func TestLibraryHealthBrokenIncludesDecodeBroken(t *testing.T) {
+	t.Parallel()
 	// feature:decode-verify feature:library-health
 	st := openSeeded(t)
 	ctx := context.Background()
@@ -362,6 +365,7 @@ func TestLibraryHealthBrokenIncludesDecodeBroken(t *testing.T) {
 // invisible to an unrevealed caller — the dashboard obeys the Reveal contract
 // like every other read path, and never becomes an existence oracle.
 func TestLibraryHealthRevealFiltered(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -414,6 +418,7 @@ func TestLibraryHealthRevealFiltered(t *testing.T) {
 //
 // feature:library-health
 func TestLibraryHealthCacheRefreshAndRead(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}

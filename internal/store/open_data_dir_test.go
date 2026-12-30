@@ -44,6 +44,7 @@ func TestOpenResolvesRelativeDataDir(t *testing.T) {
 // TestOpenRequireExistingRefusesAndCreatesNothing covers CORE-1599: offline
 // commands pointed at a wrong path must not silently create a new server.
 func TestOpenRequireExistingRefusesAndCreatesNothing(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	for _, dataDir := range []string{
 		filepath.Join(parent, "typo"),
@@ -66,6 +67,7 @@ func TestOpenRequireExistingRefusesAndCreatesNothing(t *testing.T) {
 // TestOpenFreshDataDirLogsOneMigrationLine covers CORE-1603: a fresh install
 // used to log one INFO line per migration, burying the first-run setup URL.
 func TestOpenFreshDataDirLogsOneMigrationLine(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	st, err := Open(context.Background(), t.TempDir(), Options{Logger: logger})
@@ -90,6 +92,7 @@ func TestOpenFreshDataDirLogsOneMigrationLine(t *testing.T) {
 // schema_migrations table alone does not make a Beamfall catalog: it must
 // record the first catalog migration with the checksum the migrator records.
 func TestOpenRequireExistingRefusesForeignCatalog(t *testing.T) {
+	t.Parallel()
 	foreignBytes := sqliteFixture(t, `CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('hello')`)
 	foreignLedger := sqliteFixture(t, `CREATE TABLE schema_migrations (version INTEGER); INSERT INTO schema_migrations VALUES (1), (2)`)
 	wrongChecksum := sqliteFixture(t, `
@@ -175,6 +178,7 @@ func sqliteFixture(t *testing.T, sqlText string) []byte {
 // probe must leave the directory listing and every byte unchanged, whether the
 // database is closed or another process holds it open with data in its WAL.
 func TestOpenRequireExistingRefusesForeignWALDatabase(t *testing.T) {
+	t.Parallel()
 	for _, holdOpen := range []bool{false, true} {
 		t.Run(fmt.Sprintf("held open %v", holdOpen), func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -253,6 +257,7 @@ func holdInOtherProcess(t *testing.T, kind, path string) (release func()) {
 // TestHelperHoldDatabase is the child process of holdInOtherProcess; it does
 // nothing in a normal test run.
 func TestHelperHoldDatabase(t *testing.T) {
+	t.Parallel()
 	kind, path, ok := strings.Cut(os.Getenv(holdDatabaseEnv), ":")
 	switch {
 	case !ok:
@@ -283,6 +288,7 @@ func TestHelperHoldDatabase(t *testing.T) {
 // WAL until a checkpoint, and an offline command run beside it must still
 // recognise the catalog without changing any of its files.
 func TestRequireExistingAcceptsCatalogOfRunningServer(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	release := holdInOtherProcess(t, "store", dataDir)
 	defer release()
@@ -305,6 +311,7 @@ func TestRequireExistingAcceptsCatalogOfRunningServer(t *testing.T) {
 // catalog. The db directory is read-only, so any attempt fails the probe, and
 // a Beamfall catalog whose ledger is only in a -wal must still be recognised.
 func TestRequireExistingProbeNeverWritesBesideCatalog(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"store", "wal"} {
 		files := heldDatabaseFiles(t, kind)
 		for _, sidecars := range [][]string{nil, {"-wal"}, {"-shm"}, {"-wal", "-shm"}} {

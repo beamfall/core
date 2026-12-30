@@ -10,6 +10,7 @@ import (
 // CORE-2583 restores the resumable new-Media catch-up requirement: a purge
 // between the scan watermark and import must not hide the new Media.
 func TestMediaInsertionWatermarkSurvivesPurge(t *testing.T) {
+	t.Parallel()
 	for _, captureAfterPurge := range []bool{false, true} {
 		t.Run(fmt.Sprintf("capture-after-purge-%v", captureAfterPurge), func(t *testing.T) {
 			st := openSeeded(t)
@@ -69,6 +70,7 @@ func TestMediaInsertionWatermarkSurvivesPurge(t *testing.T) {
 }
 
 func TestMediaInsertSeqWatermarkAndPagination(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	floor, err := st.MaxMediaInsertSeq(ctx)
@@ -139,6 +141,7 @@ func TestMediaInsertSeqWatermarkAndPagination(t *testing.T) {
 }
 
 func TestMediaInsertSeqEmptyCatalog(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{})
 	if err != nil {

@@ -63,6 +63,7 @@ func serveArtworkUpload(srv *Server, req *http.Request) *httptest.ResponseRecord
 }
 
 func TestCreateMediaArtworkUploadRejectsMalformedRequests(t *testing.T) {
+	t.Parallel()
 	srv, _, _, _ := newArtworkUploadServer(t)
 	jpeg := jpegArtwork(t)
 	tests := []struct {
@@ -173,6 +174,7 @@ func TestCreateMediaArtworkUploadRejectsMalformedRequests(t *testing.T) {
 }
 
 func TestCreateMediaArtworkUploadUnavailableWithoutCreator(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(t)
 	req := artworkMultipartRequest(t, "record-1", jpegArtwork(t), "poster.jpg")
 	authorizeManager(req)
@@ -183,6 +185,7 @@ func TestCreateMediaArtworkUploadUnavailableWithoutCreator(t *testing.T) {
 }
 
 func TestCreateMediaArtworkUploadConflictAuditsError(t *testing.T) {
+	t.Parallel()
 	srv, _, _, _ := newArtworkUploadServer(t)
 	creator := &recordingArtworkCreator{createErr: store.ErrUnmatchedCreateConflict}
 	srv.unmatchedArtwork = creator
@@ -203,6 +206,7 @@ func TestCreateMediaArtworkUploadConflictAuditsError(t *testing.T) {
 }
 
 func TestOptionalArtworkYear(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]int{"": 0, "  ": 0, " 1994 ": 1994, "0": 0} {
 		got, err := optionalArtworkYear(raw)
 		if err != nil || got != want {

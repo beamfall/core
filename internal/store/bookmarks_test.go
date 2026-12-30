@@ -13,6 +13,7 @@ import (
 var bookmarkFilter = LibraryFilter{Revealed: true, AllLibraries: true}
 
 func TestBookmarkCRUD(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	t0 := time.UnixMilli(1_800_000_000_000)
@@ -77,6 +78,7 @@ func TestBookmarkCRUD(t *testing.T) {
 // TestBookmarksAreProfileScoped proves one Profile can neither read nor change
 // another's bookmark, and that a foreign id reads exactly like an unknown one.
 func TestBookmarksAreProfileScoped(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	other, err := st.CreateProfile(ctx, "Other", ProfileAdult, bookmarkFilter)
@@ -115,6 +117,7 @@ func TestBookmarksAreProfileScoped(t *testing.T) {
 }
 
 func TestBookmarksFollowTheParentalCeiling(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	_, ids := seedCertifiedLibrary(t, st, "filmtv", false, "low", "high")
@@ -151,6 +154,7 @@ func TestBookmarksFollowTheParentalCeiling(t *testing.T) {
 }
 
 func TestBookmarkCaps(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	var invalid ValidationError
@@ -206,6 +210,7 @@ func TestBookmarkCaps(t *testing.T) {
 }
 
 func TestBookmarksExportAndDeleteWithMyData(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	other, err := st.CreateProfile(ctx, "Other", ProfileAdult, bookmarkFilter)
@@ -251,6 +256,7 @@ func TestBookmarksExportAndDeleteWithMyData(t *testing.T) {
 }
 
 func TestPruneOrphanedEngagementRowsDropsOrphanBookmarks(t *testing.T) {
+	t.Parallel()
 	st := openSeeded(t)
 	ctx := context.Background()
 	if _, err := st.CreateBookmark(ctx, "profile-default", "media-alpha", 1, "", bookmarkFilter, time.Now()); err != nil {
