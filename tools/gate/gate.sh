@@ -53,6 +53,13 @@ configure_sandbox_go() {
 
 configure_sandbox_go
 
+# On Linux, give every Go test binary the later steps start a private RAM temp folder, so SQLite's
+# flush on every commit costs nothing (CORE-5292). GOFLAGS is unchanged on other systems.
+go_tests_in_ram_tmp() {
+  GOFLAGS="$(script/ram-tmp-exec.sh --goflags)"
+  export GOFLAGS
+}
+
 # Every top-level gate job owns one process group. Nested wrappers inherit that
 # group, keeping the complete descendant tree visible to the coordinator's
 # cleanup trap without creating process groups known only to subshells.
@@ -1327,6 +1334,7 @@ run_support_orchestration_tests() {
         'script/clean-checkout-canary_test.sh' \
         'tools/gate/race_prove_test.sh' \
         'script/gate-affected_test.sh' \
+        'script/ram-tmp-exec_test.sh' \
         'python3 script/gate_disk_space_test.py' \
         'tools/gate/web_runner_test.sh' \
         'script/check-quarantine_test.sh' \
@@ -1896,6 +1904,8 @@ wait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_scenario_ledger"
 # Run the tagged lane first: capability-manifest-check has just warmed that
 # build graph. Sequencing prevents the tagged and coverage compilers from
 # peaking together and lets both reuse the persistent Go build cache.
+# Not earlier: `make lint` picks portable paths only while GOFLAGS is empty.
+go_tests_in_ram_tmp
 run_step "go test -tags beamfall_appstore conformance capabilities graph" go test -tags beamfall_appstore -count=1 ./internal/conformance ./internal/capabilities ./internal/graph
 run_scoped_step "ADR-0122 cross-repo wire conformance" contract make crossrepo-conformance
 run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json
