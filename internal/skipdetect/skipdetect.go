@@ -1443,7 +1443,7 @@ func ceilDiv(a, b int) int {
 
 // Explicit title sequences occur at both ends. Require a complete label
 // and a bounded interval on the appropriate side of the timeline. A
-// sentence mentioning titles is not an instruction to skip the scene.
+// sentence mentioning titles is not an instruction to skip the content.
 func chapterSegment(chapter ffmpeg.Chapter, duration int) string {
 	if kind := kindFromChapterTitle(chapter.Title); kind != "" {
 		return kind
