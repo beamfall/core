@@ -6,5 +6,5 @@
 
 ## Verification
 
-- [ ] 2.1 Validate this change and run the focused Web player and conformance selectors after coordinator admission.
-- [ ] 2.2 Archive the change and complete the required integration review and gate.
+- [x] 2.1 Validate this change and run the focused Web player and conformance selectors after coordinator admission.
+- [x] 2.2 Archive the change and complete the required integration review and gate.
