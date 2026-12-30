@@ -505,7 +505,7 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 }
 
 func TestAppWiresJellyfinCompatToggle(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	for _, tc := range []struct {
 		name    string
 		enabled bool
@@ -722,7 +722,7 @@ func TestClearingConsoleScratchAlreadyAtDefaultNeedsNoRestart(t *testing.T) {
 }
 
 func TestAppCompatIdentityAndRefreshSurviveRestart(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	ctx := t.Context()
 	cfg := testConfig(t)
 	cfg.ServerName = "Integration Test Server"
@@ -809,7 +809,7 @@ func TestAppCompatIdentityAndRefreshSurviveRestart(t *testing.T) {
 }
 
 func TestCompatRefreshQueuesEligibleRoots(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	for _, tc := range []struct {
 		name     string
 		allowed  int
@@ -3080,7 +3080,7 @@ func TestRemoteAccessProviderOmitsDirectEndpointUntilTLSActive(t *testing.T) {
 }
 
 func TestRunDirectHTTPSServesTLSHealth(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	const domain = "home.example.com"
 	cfg := migratedTestConfig(t)
 	cfg.Addr = "127.0.0.1:0"
@@ -3142,7 +3142,7 @@ func TestRunDirectHTTPSServesTLSHealth(t *testing.T) {
 // captures at LAN enrollment), proving the overlay endpoint is no longer a dead
 // https endpoint and that the captured pin is the served identity.
 func TestRunSelfSignedServesBothSchemesAndPinMatches(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	cfg := migratedTestConfig(t)
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false // LAN-only: no direct HTTPS, no ACME
@@ -3700,7 +3700,7 @@ func spkiPinOfPEM(t *testing.T, pemBytes []byte) string {
 // hands back the identity the server actually serves, closing the pin loop
 // end-to-end.
 func TestLANEnrollmentPinCaptureAndPinnedReconnect(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	const reviewKey = "review-demo-key-123456"
 	cfg := config.Default()
 	cfg.Addr = "127.0.0.1:0"

@@ -71,7 +71,7 @@ func verifyPhoneAdminSession(t *testing.T, srv *Server) {
 }
 
 func TestDevicePairingPhoneApprovalNeedsAFreshAdminSession(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	if err := st.SetAdminPassword(ctx, phoneAdminPassword, time.Unix(0, 0).UTC()); err != nil {
@@ -104,7 +104,7 @@ func TestDevicePairingPhoneApprovalNeedsAFreshAdminSession(t *testing.T) {
 }
 
 func TestDevicePairingPhoneDenyAfterStepUp(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	srv, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	if err := st.SetAdminPassword(ctx, phoneAdminPassword, time.Unix(0, 0).UTC()); err != nil {

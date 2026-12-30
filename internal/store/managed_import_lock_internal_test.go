@@ -18,7 +18,7 @@ import (
 // writer without sleeping. Before the fix the admission re-acquired s.mu
 // through ImportMediaFile and the import never returned.
 func TestImportManagedFileCatalogAdmissionUnderPendingWriter(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	ctx := context.Background()
 	fx := newManagedScanRaceFixture(t)
 	token := fx.token(t, "pending.mkv", "pending-writer-bytes")

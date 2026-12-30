@@ -734,7 +734,7 @@ func checkWorkerProbe(t *testing.T, m *integrationManager) {
 // seam through the Host API, then exits). This exercises the live path the intent
 // audit flagged, end to end.
 func TestBuildIntegrationManagerVerifiesAndRuns(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "fixture"
@@ -846,7 +846,7 @@ func (fakeFileMutationRequester) RequestFileMutation(context.Context, string, in
 }
 
 func TestBuildIntegrationManagerInstallsHardeningShim(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "fixture"
@@ -896,7 +896,7 @@ func TestBuildIntegrationManagerInstallsHardeningShim(t *testing.T) {
 // key + detached signature at the launch path, then launched (the PLUG-1-SIGNKEY
 // install/launch wiring — the prior fail-closed refusal is gone).
 func TestBuildIntegrationManagerVerifiesSigningKeyAndRuns(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	st := storetest.Open(t)
 	ctx := context.Background()
 	const pluginID = "fixture"

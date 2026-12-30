@@ -90,7 +90,7 @@ func TestVerifyProfileEntryPINAcceptsPrePolicyPIN(t *testing.T) {
 }
 
 func TestProfileEntryPINIsSaltedAndIndependentFromReveal(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	st := openSeeded(t)
 	ctx := context.Background()
 	all := LibraryFilter{Revealed: true, AllLibraries: true}

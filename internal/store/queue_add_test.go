@@ -392,7 +392,7 @@ func TestQueueAddRechecksManagedDeadlineBeforeWrite(t *testing.T) {
 }
 
 func TestQueueAddKeepsSessionReadersUnblocked(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	st := openSeeded(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

@@ -110,7 +110,7 @@ func TestStallSamplerMarksFailedServerRead(t *testing.T) {
 }
 
 func TestStallSamplerOffRecordsNothing(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	rec := stalldiag.NewRecorder(stallRecorderConfig(config.StallDiagnosisConfig{Enabled: false, Interval: 15 * time.Second, Retention: time.Hour}))
 	s := &stallSampler{recorder: rec, sessions: &fakeStallSessions{}, now: time.Now}
 	done := make(chan struct{})

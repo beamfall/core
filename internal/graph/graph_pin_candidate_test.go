@@ -124,7 +124,7 @@ func runBounded(ctx context.Context, change func(context.Context) error) error {
 // while it normalizes is refused and leaves files and catalog unchanged
 // (CORE-2794, CORE-3748).
 func TestRefusedArtworkPinPreservesImageAndMarkers(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	for _, operation := range []string{"candidate", "upload", "multipart"} {
 		for changeName, change := range artworkScopeChanges {
 			t.Run(operation+"/"+changeName, func(t *testing.T) {
@@ -345,7 +345,7 @@ func TestPinArtworkCandidateRejectsLibraryMoveBeforeImport(t *testing.T) {
 // prepared apply carries the caller's write scope, so a device revoked in
 // between is refused at commit and nothing is published (CORE-2794).
 func TestUploadedArtworkRefusesRevokedWriteScopeAtCommit(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	handler, st := newIdentifyTestHandler(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

@@ -42,7 +42,7 @@ func TestOpenSQLiteWriterSetsWALDurabilityPolicy(t *testing.T) {
 
 func TestStoreCloseCheckpointsWALAndTruncates(t *testing.T) {
 	t.Parallel()
-	dir := migratedDataDir(t)
+	dir := t.TempDir()
 	ctx := context.Background()
 	st, err := Open(ctx, dir, Options{})
 	if err != nil {

@@ -195,7 +195,7 @@ func newAdminSignInServer(t *testing.T, password string) (*Server, *store.Store)
 const lanHost = "192.168.4.10:8800"
 
 func TestWebAdminSignInFromLANEnrollsManager(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	srv, st := newAdminSignInServer(t, "correct horse")
 	rec := postAdminSignIn(srv, "192.168.4.20:51000", lanHost, `{"password":"correct horse","deviceName":"Laptop"}`)
 	if rec.Code != http.StatusCreated {
@@ -219,7 +219,7 @@ func TestWebAdminSignInFromLANEnrollsManager(t *testing.T) {
 }
 
 func TestWebAdminSignInOpensAdminSessionForConsoleAndOperations(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	srv, st := newAdminSignInServer(t, "correct horse")
 	rec := postAdminSignIn(srv, "192.168.4.20:51000", lanHost, `{"password":"correct horse","deviceName":"Laptop"}`)
 	if rec.Code != http.StatusCreated {
@@ -294,7 +294,7 @@ func TestWebAdminSignInOpensAdminSessionForConsoleAndOperations(t *testing.T) {
 }
 
 func TestWebAdminSignInRefusals(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	tests := []struct {
 		name     string
 		password string // stored admin password; empty means none set

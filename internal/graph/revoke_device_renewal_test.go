@@ -24,7 +24,7 @@ import (
 )
 
 func TestRevokeDeviceAbortsTranscodeAfterSessionRenewal(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	ctx := t.Context()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
@@ -136,7 +136,7 @@ func TestRevokeDeviceAbortsTranscodeAfterSessionRenewal(t *testing.T) {
 }
 
 func TestRevokeAllDevicesRetriesSessionOnlyTranscodeAfterLookupFailure(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	ctx := t.Context()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)

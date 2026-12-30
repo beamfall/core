@@ -49,7 +49,7 @@ func (e *failingEmbedder) EmbedQuery(ctx context.Context, query string) ([]float
 // feature:auto-tag-review
 // feature:ai-indexing-optout
 func TestEnrichmentPanelAdminGated(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.SetAdminPassword(ctx, "correct horse battery", time.Now().UTC()); err != nil {

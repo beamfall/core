@@ -64,7 +64,7 @@ func TestShutdownSequenceStopsClaimsBeforeCancelJoinCheckpointAndStoreClose(t *t
 }
 
 func TestRunShutdownCancelsBlockingJobAtDrainBound(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	beamfall := newShutdownTestApp(t)
 	bound := make(chan time.Time, 1)
 	armed := make(chan time.Duration, 1)
@@ -105,7 +105,7 @@ func TestRunShutdownCancelsBlockingJobAtDrainBound(t *testing.T) {
 }
 
 func TestRunShutdownLetsFastJobDrainWithoutCancellation(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	beamfall := newShutdownTestApp(t)
 	bound := make(chan time.Time)
 	armed := make(chan time.Duration, 1)
@@ -143,7 +143,7 @@ func TestRunShutdownLetsFastJobDrainWithoutCancellation(t *testing.T) {
 }
 
 func TestRunShutdownRepeatedlyJoinsWorkers(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	for range 3 {
 		beamfall := newShutdownTestApp(t)
 		cancel, runDone := startShutdownTestApp(t, beamfall)
@@ -521,7 +521,7 @@ func TestShutdownSequencePreservesJoinCheckpointAndCloseFaultsTogether(t *testin
 // outlast any graceful window. drainHTTPServer must close it outright at the
 // bound rather than leave the connection and its handler goroutine alive.
 func TestDrainHTTPServerClosesLiveConnectionsAtTheBound(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	requestArrived := make(chan struct{})
 	releaseHandler := make(chan struct{})
 	t.Cleanup(func() { close(releaseHandler) })
@@ -618,7 +618,7 @@ func TestDrainHTTPServerJoinsServeGoroutineOnTheGracefulPath(t *testing.T) {
 // and the store's close. A second Run once panicked on the latch; it must be
 // refused instead, both while the first is live and after it returned.
 func TestRunRefusesASecondStart(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	beamfall := newShutdownTestApp(t)
 	cancel, runDone := startShutdownTestApp(t, beamfall)
 	if err := beamfall.Run(context.Background()); !errors.Is(err, errAlreadyRun) {
@@ -685,7 +685,7 @@ func TestRunRecordsMigrationBootOnlyAfterListenerBinds(t *testing.T) {
 // Close after Run is the in-process harness pattern; it must stay quiet rather
 // than re-report a resource it no longer owns.
 func TestCloseAfterRunStaysQuiet(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	beamfall := newShutdownTestApp(t)
 	cancel, runDone := startShutdownTestApp(t, beamfall)
 	cancel()
@@ -696,7 +696,7 @@ func TestCloseAfterRunStaysQuiet(t *testing.T) {
 }
 
 func TestRunReportsScratchCleanupError(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	if os.Geteuid() == 0 {
 		t.Skip("the fixture needs directory permissions to prevent unlink")
 	}
@@ -969,7 +969,7 @@ func TestAddrReturnsEmptyPromptlyAfterListenFailure(t *testing.T) {
 // CORE-0559: a checkpoint that never returns must not hang Close; the store
 // still closes and the timeout is reported.
 func TestCloseBoundedReturnsWithinBoundWhenCheckpointHangs(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	storeClosed := false

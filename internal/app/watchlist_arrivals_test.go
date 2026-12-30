@@ -7,7 +7,7 @@ import (
 )
 
 func TestRunWatchlistArrivalsTicksUntilCancelled(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	ctx, cancel := context.WithCancel(t.Context())
 	passes := make(chan struct{}, 8)
 	done := make(chan struct{})

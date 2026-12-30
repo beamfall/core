@@ -100,7 +100,7 @@ func (b *blockingTerminator) DetachPlayback(store.SessionID, store.MediaID) (int
 // but waits for the encoder after releasing it, so a slow encoder cannot stall
 // a Profile switch on any session (CORE-2923).
 func TestEndPlaybackTeardownDoesNotHoldTheProfileBinding(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
 	term := &blockingTerminator{waiting: make(chan struct{}), release: make(chan struct{})}

@@ -108,7 +108,7 @@ func TestEventStreamDeliversPlayerSessionControlToControllersWithD6Redaction(t *
 }
 
 func TestEventStreamKeepaliveTouchesPlayerDisplayPresenceAndLastSeen(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	ctx := context.Background()
 	srv, st := newTestServerWithStore(t)
 	srv.eventStreams.keepalive = 40 * time.Millisecond

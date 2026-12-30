@@ -237,7 +237,7 @@ func (f *blockingFile) Read(p []byte) (int, error) {
 // A browser's parallel first requests after a restart must not queue behind
 // one another: while one asset's compression is in flight, another completes.
 func TestWebAssetGzipCompressesAssetsConcurrently(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	bfs := &blockingReadFS{FS: webCacheFS(), name: "assets/index-Ab3dEf9_.js", entered: make(chan struct{}), release: make(chan struct{})}
 	h := webAppHandlerFS(bfs, nil)
 	hdr := map[string]string{"Accept-Encoding": "gzip"}

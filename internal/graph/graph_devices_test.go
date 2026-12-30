@@ -207,7 +207,7 @@ func TestRevokeAllDevicesRevokesOthersNotSelf(t *testing.T) {
 }
 
 func TestRevokeAllDevicesResolvesSessionsAfterEachRevoke(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	ctx := t.Context()
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)

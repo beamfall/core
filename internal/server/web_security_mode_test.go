@@ -61,7 +61,7 @@ func TestWebSetupRejectsUnknownSecurityMode(t *testing.T) {
 }
 
 func TestWebAdminSignInStrictModeRefusesUniformly(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	srv, st := newAdminSignInServer(t, "correct horse")
 	if _, err := st.SetSignInSecurityMode(context.Background(), store.SignInSecurityStrict, time.Unix(0, 0).UTC()); err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func postSignInSecurity(srv *Server, body string, authorize func(*http.Request))
 }
 
 func TestWebSignInSecuritySwitchWithPassword(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	srv, st := newAdminSignInServer(t, "correct horse")
 	rec := postSignInSecurity(srv, `{"mode":"strict","adminPassword":"correct horse"}`, authorizeManager)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"securityMode":"strict"`) {
@@ -129,7 +129,7 @@ func TestWebSignInSecuritySwitchWithPassword(t *testing.T) {
 }
 
 func TestWebSignInSecuritySwitchRefusals(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	tests := []struct {
 		name      string
 		body      string

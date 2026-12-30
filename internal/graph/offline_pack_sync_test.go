@@ -290,7 +290,7 @@ func TestSynchronousOfflinePackReadsItsOwnResultAfterALaterPackSealed(t *testing
 // request while its job is building on another worker. The wait returns the
 // context error at once rather than polling until the job ends.
 func TestSynchronousOfflinePackWaitStopsWhenTheRequestIsCancelled(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
 	runner := &idleSignalRunner{JobRunner: registry, idle: make(chan struct{})}
 	handler.SetJobRunner(runner)

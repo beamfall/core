@@ -42,7 +42,7 @@ func activityCount(t *testing.T, st *store.Store, action string) int {
 }
 
 func TestNativeAdminSignInEnrollsManagerDevice(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	srv, st := newAdminSignInServer(t, "correct horse")
 	rec := postNativeAdminSignIn(srv, "192.168.4.20:51000", lanHost, `{"password":"correct horse","deviceName":"Living Room TV","distributionClass":"appStore"}`)
 	if rec.Code != http.StatusCreated {
@@ -76,7 +76,7 @@ func TestNativeAdminSignInEnrollsManagerDevice(t *testing.T) {
 }
 
 func TestNativeAdminSignInRefusals(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	tests := []struct {
 		name     string
 		password string // stored admin password; empty means none set
@@ -160,7 +160,7 @@ func TestNativeAdminSignInSharesWebLockout(t *testing.T) {
 // free of the device secret and the SPKI pin now that the shared sign-in
 // returns both for native clients.
 func TestWebAdminSignInStillWithholdsDeviceSecret(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	srv, _ := newAdminSignInServer(t, "correct horse")
 	rec := postAdminSignIn(srv, "192.168.4.20:51000", lanHost, `{"password":"correct horse","deviceName":"Laptop"}`)
 	if rec.Code != http.StatusCreated {

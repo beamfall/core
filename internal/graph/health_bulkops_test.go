@@ -138,7 +138,7 @@ func bulkOpsImport(t *testing.T, st *store.Store, libraryID, title, path, finger
 // feature:library-health
 // feature:unmatched-queue
 func TestBulkRescanUnmatchedAdminGatedEnqueuesAndIsIdempotent(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	storetest.SetLibraryPlugin(t, dataDir, "library-local", "health-plugin")
@@ -236,7 +236,7 @@ func TestBulkRescanUnmatchedAdminGatedEnqueuesAndIsIdempotent(t *testing.T) {
 //
 // feature:library-health
 func TestBulkTrashBrokenAdminGatedTrashesAndIsIdempotent(t *testing.T) {
-	t.Parallel()
+	// Not parallel: admin password checks share two process-wide slots.
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.SetAdminPassword(ctx, "correct horse battery", time.Now().UTC()); err != nil {

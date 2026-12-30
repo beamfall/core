@@ -23,7 +23,7 @@ import (
 )
 
 func TestGovernedSweepYieldsToScanAndResumes(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	g := governor.New()
@@ -108,7 +108,7 @@ func TestGovernedGenerationIsNotCancelledByScan(t *testing.T) {
 }
 
 func TestQueuedScanPreemptsSweepHoldingOnlyWorker(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	ctx := context.Background()
 	st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{})
 	if err != nil {
