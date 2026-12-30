@@ -429,7 +429,7 @@ func (s *Service) dropStaleChapterSegments(ctx context.Context, id store.MediaID
 // chapters name (chapterKinds) keeps the chapter's segment: the container states
 // it, while a fingerprint is a guess, and each kind holds one detected row.
 func (s *Service) fingerprintSiblings(ctx context.Context, media store.Media, path string, chapterKinds map[string]bool) error {
-	result, err := s.analyzeFingerprints(ctx, media, path)
+	result, err := s.analyzeFingerprints(ctx, media, path, !chapterKinds["intro"])
 	if err != nil {
 		return err
 	}
@@ -445,7 +445,7 @@ type fingerprintResult struct {
 	hasIntro, hasCredits, hasRecap bool
 }
 
-func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, path string) (fingerprintResult, error) {
+func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, path string, allowLateIntro bool) (fingerprintResult, error) {
 	var result fingerprintResult
 	siblings, err := s.store.OrderedSiblingMedia(ctx, media.ID)
 	if err != nil {
@@ -488,6 +488,12 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 	}
 
 	result.intro, result.hasIntro = bestIntro.segment(0)
+	if allowLateIntro && !result.hasIntro && len(siblings) >= 2 && media.DurationSeconds >= 2*extendedHeadSeconds {
+		result.intro, result.hasIntro, err = s.lateOpening(ctx, spectral, path, siblings, limits.intro)
+		if err != nil {
+			return result, err
+		}
+	}
 	result.credits, result.hasCredits = bestCredits.segment(creditsOffset(media.DurationSeconds))
 	prior, err := s.store.PriorOrderedSiblingMedia(ctx, media.ID)
 	if err != nil {
@@ -529,6 +535,62 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 	}
 	result.recap, result.hasRecap = recap, true
 	return result, nil
+}
+
+// A cold open can push the theme beyond the initial three minutes. Only
+// expand on a miss, using the same cached prefix across sibling comparisons.
+const extendedHeadSeconds = 420
+
+func (s *Service) lateOpening(ctx context.Context, spectral spectralFingerprinter, path string, siblings []store.MediaID, limits runLimits) (segment, bool, error) {
+	self, err := s.spectralHead(ctx, spectral, path, extendedHeadSeconds)
+	if err != nil {
+		return segment{}, false, err
+	}
+	const maxPeers = 4
+	var candidates []sharedRun
+	var readErr error
+	seen := map[string]bool{path: true}
+	// OrderedSiblingMedia already gives distinct, stably sorted IDs.
+	for _, id := range siblings[:min(len(siblings), maxPeers)] {
+		if err := ctx.Err(); err != nil {
+			return segment{}, false, err
+		}
+		file, err := s.store.PrimaryMediaFile(ctx, id, serverFilter)
+		if err != nil {
+			readErr = err
+			continue
+		}
+		if file.Path == "" || seen[file.Path] {
+			continue
+		}
+		seen[file.Path] = true
+		peer, err := s.spectralHead(ctx, spectral, file.Path, extendedHeadSeconds)
+		if err != nil {
+			readErr = err
+			continue
+		}
+		run := spectralSharedRun(self, peer, limits)
+		end := run.startWindow + run.windows
+		if !run.trusted() || !run.plausible(limits) || end <= fingerprintHeadWindows || end >= len(self)/spectralFramesPerWindow {
+			continue
+		}
+		for _, prior := range candidates {
+			// Allow a window of encoder drift. Use the intersection so
+			// neither comparison can extend a skip into adjacent dialogue.
+			start := max(prior.startWindow, run.startWindow)
+			priorEnd := prior.startWindow + prior.windows
+			if start-min(prior.startWindow, run.startWindow) > 1 || max(end, priorEnd)-min(end, priorEnd) > 1 {
+				continue
+			}
+			stop := min(end, priorEnd)
+			if stop-start >= minSharedWindows {
+				return segment{float64(start), float64(stop), min(prior.confidence(), run.confidence())}, true, ctx.Err()
+			}
+		}
+		candidates = append(candidates, run)
+	}
+	// A failed comparison is not evidence that a prior opening disappeared.
+	return segment{}, false, errors.Join(ctx.Err(), readErr)
 }
 
 // siblingSignatures reads one signature type for the sibling intro and credits

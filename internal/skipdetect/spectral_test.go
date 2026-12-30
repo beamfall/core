@@ -733,3 +733,26 @@ func TestSpectralPredecessorPreservedAcrossSlice(t *testing.T) {
 		t.Fatal("lost predecessor rejected valid held-chord clip")
 	}
 }
+
+func TestLateOpeningNeedsTwoIndependentMatches(t *testing.T) {
+	for _, start := range []int{163, 286} {
+		theme := noise(52, 35)
+		a := spectralSibling{"late-a", 1800, join(noise(53, float64(start)), theme, noise(54, float64(1765-start)))}
+		b := spectralSibling{"late-b", 1800, join(noise(55, 240), theme, noise(56, 1525))}
+		c := spectralSibling{"late-c", 1800, join(noise(57, 210), jitter(58, theme), noise(59, 1555))}
+		other := spectralSibling{"unrelated", 1800, noise(60, 1800)}
+		wantNoSegment(t, detectSpectral(t, 0, a, b, other), "intro")
+		wantSegment(t, detectSpectral(t, 0, a, b, c), "intro", float64(start), float64(start+35))
+	}
+}
+
+func TestLateOpeningRejectsUncertainBoundaries(t *testing.T) {
+	theme := noise(73, 48)
+	a := spectralSibling{"main", 1800, join(noise(71, 286), theme, noise(72, 1466))}
+	b := spectralSibling{"second", 1800, join(noise(74, 220), theme, noise(75, 1532))}
+	c := spectralSibling{"shorter", 1800, join(noise(76, 265), theme[:30*spectralFramesPerWindow], noise(77, 1505))}
+	wantNoSegment(t, detectSpectral(t, 0, a, b, c), "intro")
+	c.frames = join(noise(78, 200), theme, noise(79, 1552))
+	a.frames = join(noise(80, 390), theme, noise(81, 1362))
+	wantNoSegment(t, detectSpectral(t, 0, a, b, c), "intro")
+}
