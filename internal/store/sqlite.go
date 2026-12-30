@@ -2425,6 +2425,10 @@ func eachVisibleMedia(ctx context.Context, readers mediaReaders, ids []MediaID, 
 	return nil
 }
 
+// ErrNoPrimaryMediaFile indicates a successful lookup with no available
+// primary file. Callers may skip the item without masking storage errors.
+var ErrNoPrimaryMediaFile = errors.New("media file not found")
+
 func (s *Store) primaryMediaFileSQL(ctx context.Context, id MediaID) (MediaFile, error) {
 	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
 	if err != nil {
@@ -2450,7 +2454,7 @@ func primaryMediaFileSQL(ctx context.Context, db *sql.DB, id MediaID) (MediaFile
 		LIMIT 1
 	`, id).Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &lastSeen, &file.SizeBytes, &mtimeMS)
 	if errors.Is(err, sql.ErrNoRows) {
-		return MediaFile{}, errors.New("media file not found")
+		return MediaFile{}, ErrNoPrimaryMediaFile
 	}
 	if err != nil {
 		return MediaFile{}, err

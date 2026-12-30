@@ -178,7 +178,11 @@ describe("useUpNext onAutoAdvance", () => {
     const onAdvance = vi.fn();
     const onAutoAdvance = vi.fn();
     const next = nextItem("2");
-    const view = renderHook(() => useUpNext({ videoRef: ref, next, onAdvance, onAutoAdvance }));
+    const view = renderHook(
+      ({ mediaID }) =>
+        useUpNext({ videoRef: ref, mediaID, next, autoplay: true, onAdvance, onAutoAdvance }),
+      { initialProps: { mediaID: "first" } },
+    );
 
     act(() => video.emit("timeupdate", 90));
     act(() => view.result.current.advance());
@@ -187,7 +191,12 @@ describe("useUpNext onAutoAdvance", () => {
 
     act(() => video.emit("timeupdate", 91));
     act(() => vi.advanceTimersByTime(10_000));
-    expect(onAutoAdvance).toHaveBeenCalledWith(next);
+    expect(onAdvance).toHaveBeenCalledTimes(1);
+
+    view.rerender({ mediaID: "second" });
+    act(() => video.emit("timeupdate", 91));
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(onAutoAdvance).toHaveBeenCalledExactlyOnceWith(next);
   });
 });
 
