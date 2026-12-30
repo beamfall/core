@@ -43,6 +43,16 @@ for tool in unshare setpriv mount; do
   command -v "$tool" >/dev/null 2>&1 || on_disk "$tool is not installed" "$@"
 done
 free=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)
+# A container or service can have less left than the host: its cgroup's limit, or a parent's, minus
+# what is in use and cannot be reclaimed (cgroup v2).
+group=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
+while [ "${#group}" -ge 14 ]; do
+  left=$(awk 'FILENAME ~ /max$/ { max = $1 } FILENAME ~ /current$/ { used = $1 } $1 == "inactive_file" { used -= $2 }
+    END { if (max ~ /^[0-9]+$/) { left = int((max - used) / 1048576); print (left > 0 ? left : 0) } }' \
+    "$group/memory.max" "$group/memory.current" "$group/memory.stat" 2>/dev/null)
+  if [ -n "$left" ] && [ "$left" -lt "${free:-0}" ]; then free=$left; fi
+  group=${group%/*}
+done
 [ "${free:-0}" -ge "$min_free" ] || on_disk "${free:-unknown} MiB of memory available, need $min_free" "$@"
 
 # One empty mount point per user, shared by every run because each mounts over it privately. The

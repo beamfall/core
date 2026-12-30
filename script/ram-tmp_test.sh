@@ -64,11 +64,17 @@ status=0
 RAM_TMP_SIZE_MIB=0 "$wrapper" "$bin" 2> /dev/null || status=$?
 equal "unlimited size refused" 2 "$status"
 # A PATH without the mount tools.
-for tool in bash env awk id mkdir touch cat dirname basename uname; do
+for tool in bash env id uname; do
   ln -s "$(command -v "$tool")" "$TMP/linux/$tool"
 done
 fallback "unshare is not installed" PATH="$TMP/linux"
 fallback "of memory available" RAM_TMP_MIN_FREE_MIB=999999999
+# A cgroup limit below the host's free memory counts too. Needs a systemd user session to set one.
+if systemd-run --user --scope -q -p MemoryMax=256M true 2> /dev/null; then
+  RAM_TMP_MIN_FREE_MIB=257 systemd-run --user --scope -q -p MemoryMax=256M "$wrapper" "$bin" > /dev/null 2> "$TMP/note"
+  grep -Eq 'temp files on disk: (2[0-9]{2}|1?[0-9]{1,2}) MiB of memory available, need 257' "$TMP/note" ||
+    fail "cgroup limit ignored: $(cat "$TMP/note")"
+fi
 # The other cases must not depend on how much memory this host has free.
 export RAM_TMP_MIN_FREE_MIB=1 RAM_TMP_SIZE_MIB=16
 mkdir "$TMP/refuse"
