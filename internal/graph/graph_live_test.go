@@ -68,7 +68,7 @@ func liveGraphScope(libraryID string) auth.Scope {
 }
 
 func TestLiveSourcePageContinuesAndRevalidates(t *testing.T) {
-	t.Parallel()
+	// Not parallel: live page work has a wall-clock limit that a loaded machine can miss.
 	// feature:live-source-seam
 	_, h, libraryID := newLiveGraphFixture(t)
 	vars := map[string]any{"libraryID": libraryID, "at": liveGraphNow.Format(time.RFC3339), "limit": 1}
@@ -97,7 +97,7 @@ func TestLiveSourcePageContinuesAndRevalidates(t *testing.T) {
 }
 
 func TestLiveSourcePageCursorFailsClosed(t *testing.T) {
-	t.Parallel()
+	// Not parallel: live page work has a wall-clock limit that a loaded machine can miss.
 	// feature:live-source-seam
 	st, h, libraryID := newLiveGraphFixture(t)
 	vars := map[string]any{"libraryID": libraryID, "at": liveGraphNow.Format(time.RFC3339), "limit": 1}
@@ -227,7 +227,7 @@ func TestLiveScopeHashCanonicalizesPolicySlices(t *testing.T) {
 }
 
 func TestLivePageAccumulationCapsFailClosed(t *testing.T) {
-	t.Parallel()
+	// Not parallel: live page work has a wall-clock limit that a loaded machine can miss.
 	st, h, libraryID := newLiveGraphFixture(t)
 	scope := liveGraphScope(libraryID)
 	generation, visible, err := st.LiveLineupGeneration(t.Context(), scope.LibraryFilter(), store.LibraryID(libraryID))
@@ -260,7 +260,7 @@ func TestLivePageAccumulationCapsFailClosed(t *testing.T) {
 }
 
 func TestLiveSchedulePageScopesVisibleSourcesAndContinues(t *testing.T) {
-	t.Parallel()
+	// Not parallel: live page work has a wall-clock limit that a loaded machine can miss.
 	// feature:live-source-seam
 	_, h, libraryID := newLiveGraphFixture(t)
 	var lineup liveSourcePageWire
@@ -314,7 +314,7 @@ func TestLiveSchedulePageScopesVisibleSourcesAndContinues(t *testing.T) {
 }
 
 func TestLiveScheduleCursorAndVersionFailClosedAcrossScopeAndPrune(t *testing.T) {
-	t.Parallel()
+	// Not parallel: live page work has a wall-clock limit that a loaded machine can miss.
 	st, h, libraryID := newLiveGraphFixture(t)
 	vars := map[string]any{
 		"libraryID": libraryID, "from": "2026-11-30T10:00:00Z", "to": "2026-11-30T16:00:00Z", "limit": 1,
@@ -375,7 +375,7 @@ func TestLiveScheduleCursorAndVersionFailClosedAcrossScopeAndPrune(t *testing.T)
 }
 
 func TestLiveSourcePageByteBudgetContinues(t *testing.T) {
-	t.Parallel()
+	// Not parallel: live page work has a wall-clock limit that a loaded machine can miss.
 	st, h, libraryID := newLiveGraphFixture(t)
 	sources := make([]livesource.Source, liveSourcePageMaxLimit)
 	for i := range sources {
@@ -412,7 +412,7 @@ func (r cancellingArtworkRegistrar) Register(string) string {
 }
 
 func TestLiveSourcePageStopsWhenMappingIsCancelled(t *testing.T) {
-	t.Parallel()
+	// Not parallel: live page work has a wall-clock limit that a loaded machine can miss.
 	st, h, libraryID := newLiveGraphFixture(t)
 	sources := []livesource.Source{
 		{Key: "one", Number: "1", Title: "One", Locator: "tuner/1", ArtworkRef: "https://images.invalid/one"},

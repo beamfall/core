@@ -796,7 +796,7 @@ func TestWASMEventQueuePerSubscriberTimeout(t *testing.T) {
 }
 
 func TestWASMEventDispatcherEnforcesApprovedEventGrantScope(t *testing.T) {
-	t.Parallel()
+	// Not parallel: a plugin event call has a wall-clock limit that a loaded machine can miss.
 	ctx := context.Background()
 	st := storetest.Open(t)
 	libA, err := st.CreateLibrary(ctx, "Lib A", false, "demo", "profile-default")

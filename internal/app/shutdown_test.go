@@ -586,7 +586,7 @@ func assertShutdownBodyEnded(t *testing.T, body io.Reader) {
 }
 
 func TestDrainHTTPServerJoinsServeGoroutineOnTheGracefulPath(t *testing.T) {
-	t.Parallel()
+	// Not parallel: its shutdown bounds run on the wall clock.
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.NewServeMux()}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

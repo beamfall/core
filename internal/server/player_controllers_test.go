@@ -338,7 +338,7 @@ func serveStreamForWithAuth(
 }
 
 func TestServeStreamForWithAuthWaitsForFlushBeforeCallback(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it has a wall-clock limit that a loaded machine can miss.
 	t.Run("does not run callback when handler exits before flush", func(t *testing.T) {
 		callbackCalled := false
 		err := runStreamForWithAuth(

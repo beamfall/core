@@ -1393,7 +1393,7 @@ func main() {
 }
 
 func TestWASMBridgeBatchParserScorerAndCustomMetadata(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the plugin parser has a wall-clock limit that a loaded machine can miss.
 	ctx := t.Context()
 	wasmBytes := compileBridgeGuestWASM(t)
 
