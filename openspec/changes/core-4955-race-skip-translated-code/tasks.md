@@ -1,0 +1,4 @@
+- [x] 1. Apply one set of build flags to every race command in `script/race-test.sh`
+- [x] 2. Make `race-prove` use them and require a race caught through the database driver
+- [x] 3. Cover the flags in `script/race-test_test.sh` and `tools/gate/race_prove_test.sh`
+- [ ] 4. Record before and after times on CORE-4955
