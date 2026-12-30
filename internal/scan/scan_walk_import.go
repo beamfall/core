@@ -317,6 +317,13 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// parser fields, or a Media without a duration) refreshes them.
 	if task.probe.succeeded {
 		applyProbeFacts(&imported, task.probe.value)
+		if task.damagedText && imported.Class != store.MediaClassImage && !probeOwnsInventory(task.probe) {
+			// Tags or a duration settle text, not the stream inventory. A read
+			// that saw no stream must not replace the stored stream and font
+			// inventory with empty lists; one that saw streams still does,
+			// including when it saw fewer than before.
+			imported.Streams, imported.FontAttachments = nil, nil
+		}
 		if s.owesHydration(stored.MediaID) {
 			imported.TagHydrationMarker = s.tagHydrationMarker
 		}
@@ -792,6 +799,12 @@ func applyProbeFacts(imported *store.ImportMediaFile, probe ffmpeg.Probe) {
 	imported.VideoHeightHint = probe.VideoHeight
 	imported.Streams = streamsFromProbe(probe.Streams)
 	imported.FontAttachments = fontsFromProbe(probe.FontAttachments)
+}
+
+// probeOwnsInventory reports whether a probe saw a stream, the evidence that
+// lets it replace a stored stream and font inventory (tags alone do not).
+func probeOwnsInventory(probe probeOutcome) bool {
+	return probe.hasVideo || probe.hasAudio || len(probe.value.Streams) > 0
 }
 
 // hydrateUnchanged hydrates an unchanged file again when a backfill scan owes

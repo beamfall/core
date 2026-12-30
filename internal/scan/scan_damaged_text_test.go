@@ -768,6 +768,120 @@ func TestRescanDurationOnlyProbeKeepsDamagedTitle(t *testing.T) {
 	}
 }
 
+// TestRescanDurationOnlyRepairKeepsStreamInventory: a damaged-text repair
+// read that saw only a duration settles nothing, so it must not replace the
+// stored stream and font inventory with empty lists. A read that saw a stream
+// or a tag still replaces the inventory (CORE-5044).
+func TestRescanDurationOnlyRepairKeepsStreamInventory(t *testing.T) {
+	const bad, good = "J\uFFFDrgens", "Jürgens"
+	ctx := context.Background()
+	root := t.TempDir()
+	writeScanFile(t, root, "1.mp3", []byte("1"))
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Songs", false, "test.directoryartist", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := func(artist string, subtitleCodec string) ffmpeg.Probe {
+		return ffmpeg.Probe{
+			AudioCodec: "mp3", DurationSeconds: 60, Tags: map[string]string{"artist": artist},
+			Streams: []ffmpeg.ProbeStream{
+				{Index: 0, Type: "audio", Codec: "mp3"},
+				{Index: 1, Type: "subtitle", Codec: subtitleCodec},
+			},
+			FontAttachments: []ffmpeg.FontAttachment{{Filename: "a.ttf", MimeType: "font/ttf"}},
+		}
+	}
+	prober := &settableProber{}
+	parsers := map[string]FilenameParser{"test.directoryartist": artistTagParser{}}
+	var fingerprint string
+	for _, step := range []struct {
+		name        string
+		probe       ffmpeg.Probe
+		wantStreams []string
+	}{
+		{"damaged", full(bad, "subrip"), []string{"mp3", "subrip"}},
+		{"duration only", ffmpeg.Probe{DurationSeconds: 60}, []string{"mp3", "subrip"}},
+		{"repaired", full(good, "ass"), []string{"mp3", "ass"}},
+	} {
+		prober.value = step.probe
+		result, err := Scan(ctx, st, prober, nil, parsers, nil, nil, Request{LibraryID: library.ID, Root: root})
+		if err != nil || len(result.Files) != 1 {
+			t.Fatalf("%s scan = %+v, err = %v", step.name, result, err)
+		}
+		fingerprint = result.Files[0].ContentFingerprint
+		streams, err := st.MediaFileStreams(ctx, fingerprint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, stream := range streams {
+			got = append(got, stream.Codec)
+		}
+		if strings.Join(got, ",") != strings.Join(step.wantStreams, ",") {
+			t.Errorf("%s: streams = %v, want %v", step.name, got, step.wantStreams)
+		}
+	}
+}
+
+// TestRescanTagsOnlyRepairKeepsInventoryAndStreamsReplaceIt: a repair read
+// that saw tags but no stream repairs the text and leaves the stored
+// inventory, while one that saw fewer streams still removes the rest.
+func TestRescanTagsOnlyRepairKeepsInventoryAndStreamsReplaceIt(t *testing.T) {
+	tags := func(artist string) map[string]string { return map[string]string{"artist": artist} }
+	both := []ffmpeg.ProbeStream{{Index: 0, Type: "audio", Codec: "mp3"}, {Index: 1, Type: "subtitle", Codec: "subrip"}}
+	for _, tc := range []struct {
+		name        string
+		repair      ffmpeg.Probe
+		wantStreams string
+	}{
+		{"tags only", ffmpeg.Probe{DurationSeconds: 60, Tags: tags("Jürgens")}, "mp3,subrip"},
+		{"fewer streams", ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 60, Tags: tags("Jürgens"), Streams: both[:1]}, "mp3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			writeScanFile(t, root, "1.mp3", []byte("1"))
+			st := storetest.Open(t)
+			library, err := st.CreateLibrary(ctx, "Songs", false, "test.directoryartist", "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			prober := &settableProber{}
+			parsers := map[string]FilenameParser{"test.directoryartist": artistTagParser{}}
+			for _, step := range []struct {
+				probe       ffmpeg.Probe
+				title       string
+				wantStreams string
+			}{
+				{ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 60, Tags: tags("J\uFFFDrgens"), Streams: both}, "J\uFFFDrgens", "mp3,subrip"},
+				{tc.repair, "Jürgens", tc.wantStreams},
+			} {
+				prober.value = step.probe
+				result, err := Scan(ctx, st, prober, nil, parsers, nil, nil, Request{LibraryID: library.ID, Root: root})
+				if err != nil || len(result.Files) != 1 {
+					t.Fatalf("scan = %+v, err = %v", result, err)
+				}
+				media, err := st.Media(ctx, result.Files[0].MediaID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				streams, err := st.MediaFileStreams(ctx, result.Files[0].ContentFingerprint)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, stream := range streams {
+					got = append(got, stream.Codec)
+				}
+				if media.Title != step.title || strings.Join(got, ",") != step.wantStreams {
+					t.Errorf("title = %q streams = %v, want %q %q", media.Title, got, step.title, step.wantStreams)
+				}
+			}
+		})
+	}
+}
+
 // numberedAlbumParser makes each folder one multi-part item titled by its
 // artist tag, or by the folder when the file has none. A file's part number
 // is the digits in its name.
