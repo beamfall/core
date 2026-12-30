@@ -862,7 +862,6 @@ run_step() { printf '%s\\n' "$1" >>"$GATE_DISPATCH_LOG"; }
 run_scoped_step() { printf '%s\\n' "$1" >>"$GATE_DISPATCH_LOG"; }
 start_parallel_step() { local slot="$1"; shift; printf '%s\\n' "$1" >>"$GATE_DISPATCH_LOG"; printf -v "$slot" '%s' 0; }
 wait_parallel() { :; }
-go_tests_in_ram_tmp() { :; }
 gate_full_rss_start() { :; }
 gate_full_rss_stop() { :; }
 run_cert_demo_tests() { printf 'certification demo server test\\n' >>"$GATE_DISPATCH_LOG"; }

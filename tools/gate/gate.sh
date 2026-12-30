@@ -53,24 +53,6 @@ configure_sandbox_go() {
 
 configure_sandbox_go
 
-# On Linux, give every Go test binary started between `on` and `off` a private RAM temp folder, so
-# SQLite's flush on every commit costs nothing (CORE-5292). Only the Go test steps get it: GOFLAGS is
-# part of the step reuse key, so the other steps would stop sharing passes with a preflight. GOFLAGS
-# does not change on other systems.
-go_tests_in_ram_tmp() { # go_tests_in_ram_tmp on|off
-  local flags
-  if [ "$1" = on ]; then
-    flags="$(script/ram-tmp-exec.sh --goflags)" || return
-    [ "$flags" != "$(go env GOFLAGS)" ] || return 0
-    GOFLAGS_BEFORE_RAM_TMP="${GOFLAGS-unset}"
-    export GOFLAGS="$flags"
-  elif [ -n "${GOFLAGS_BEFORE_RAM_TMP+set}" ]; then
-    GOFLAGS="$GOFLAGS_BEFORE_RAM_TMP"
-    [ "$GOFLAGS" != unset ] || unset GOFLAGS
-    unset GOFLAGS_BEFORE_RAM_TMP
-  fi
-}
-
 # Every top-level gate job owns one process group. Nested wrappers inherit that
 # group, keeping the complete descendant tree visible to the coordinator's
 # cleanup trap without creating process groups known only to subshells.
@@ -1345,7 +1327,7 @@ run_support_orchestration_tests() {
         'script/clean-checkout-canary_test.sh' \
         'tools/gate/race_prove_test.sh' \
         'script/gate-affected_test.sh' \
-        'script/ram-tmp-exec_test.sh' \
+        'script/ram-tmp_test.sh' \
         'python3 script/gate_disk_space_test.py' \
         'tools/gate/web_runner_test.sh' \
         'script/check-quarantine_test.sh' \
@@ -1915,11 +1897,11 @@ wait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_scenario_ledger"
 # Run the tagged lane first: capability-manifest-check has just warmed that
 # build graph. Sequencing prevents the tagged and coverage compilers from
 # peaking together and lets both reuse the persistent Go build cache.
-# Not earlier: `make lint` picks portable paths only while GOFLAGS is empty.
-go_tests_in_ram_tmp on
-run_step "go test -tags beamfall_appstore conformance capabilities graph" go test -tags beamfall_appstore -count=1 ./internal/conformance ./internal/capabilities ./internal/graph
+# script/ram-tmp.sh puts the tests' temp files in RAM on Linux, where SQLite's flush on every
+# commit is most of their time (CORE-5292).
+run_step "go test -tags beamfall_appstore conformance capabilities graph" script/ram-tmp.sh go test -tags beamfall_appstore -count=1 ./internal/conformance ./internal/capabilities ./internal/graph
 run_scoped_step "ADR-0122 cross-repo wire conformance" contract make crossrepo-conformance
-run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testing/coverage-floor.json
+run_step "go test + line-coverage ratchet" script/ram-tmp.sh go run ./cmd/covratchet -floor testing/coverage-floor.json
 
 # Real-encoder wall-clock SLOs run only after mandatory parallel work drains;
 # coverage still exercises the deterministic budget classification above.
@@ -1927,7 +1909,7 @@ run_step "playback transcode latency budgets" env BEAMFALL_PERF=1 BEAMFALL_PERF_
 run_docker_step "pinned FFmpeg tone-map conformance" tonemap make ffmpeg-tonemap-conforming
 # CORE-4769: the Live TV Dev fixtures compile only under beamfall_dev_live, so
 # the coverage pass above never runs their tests.
-run_step "Live TV Dev tagged tests" go test -tags beamfall_dev_live -count=1 ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview|LiveReadV1)'
+run_step "Live TV Dev tagged tests" script/ram-tmp.sh go test -tags beamfall_dev_live -count=1 ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview|LiveReadV1)'
 
 # The script-scoped orchestration suites are process-heavy. Keep them in the
 # serial tail: overlapping roadmap fixtures with race-short previously made
@@ -1947,8 +1929,7 @@ run_step "Live TV Dev tagged tests" go test -tags beamfall_dev_live -count=1 ./i
 # distinguished from a detector that silently is not running.
 run_step "race-prove" make race-prove
 configure_race_short_scope
-run_step "race-short" make race-short
-go_tests_in_ram_tmp off
+run_step "race-short" script/ram-tmp.sh make race-short
 
 # ADR-0121 §5 (TEST-CORE-4): E2E smoke — io-ops ledger completeness check.
 # Runs `cmd/ioe2e check`: cross-references every exported *ffmpeg.Runner method,

@@ -31,8 +31,8 @@ and, for behaviour changes, [OpenSpec](#spec-driven-changes-openspec).
 ## Build and test
 
 - `go build ./...` and `go test ./...` — use the Go toolchain required by `go.mod` with `GOWORK=off`; no `replace` directives.
-- On Linux, `GOFLAGS="$(script/ram-tmp-exec.sh --goflags)" go test ...` gives each test binary a
-  private RAM temp folder, so SQLite's flushes cost nothing. `make test` and the gate already do.
+- On Linux, `script/ram-tmp.sh go test ...` puts the tests' temp files in RAM, so SQLite's flushes
+  cost nothing. `make test` and the gate already do.
 - `make web-build` — builds the embedded web UI (run `npm --prefix internal/web/app ci` first).
 - `make gate` — the full local gate (gofmt, vet, build, tests including architecture, vocabulary and
   golden checks, plus web lint, build and tests). Run it from a checkout with the sibling client

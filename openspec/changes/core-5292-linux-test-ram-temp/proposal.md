@@ -10,10 +10,11 @@ their data away, so the flushes buy nothing there.
 
 ## What Changes
 
-- `script/ram-tmp-exec.sh` runs a Go test binary with its temp folder on a private tmpfs. Go starts
-  it through `go test -exec`, set in `GOFLAGS`.
-- On Linux the full gate's Go test steps and `make test` use it. Other runs can opt in through
-  `GOFLAGS`.
+- `script/ram-tmp.sh COMMAND...` runs a command with its temp folder on a private tmpfs. It goes
+  around the whole `go` command: a `go test -exec` wrapper would turn Go's test cache off, which
+  `make test` and the coverage step rely on.
+- On Linux the full gate's App Store, coverage, Live TV Dev and `race-short` steps and `make test`
+  use it. Other runs can opt in with the same prefix.
 - Tests fall back to the disk when the mount is not possible or memory is low.
 
 ## Impact

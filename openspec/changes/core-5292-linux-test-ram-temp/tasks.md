@@ -1,3 +1,3 @@
-- [x] Add `script/ram-tmp-exec.sh` and its selftest
+- [x] Add `script/ram-tmp.sh` and its selftest
 - [x] Use it for the full gate's Go test steps and `make test`
 - [ ] Compare the whole suite and a `-race` run in RAM and on disk; record times and peak memory

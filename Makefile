@@ -352,8 +352,8 @@ build:
 		go build -ldflags="-X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=$$build_date" ./...
 
 test:
-	GOFLAGS="$$(script/ram-tmp-exec.sh --goflags)" go test ./...
-	GOFLAGS="$$(script/ram-tmp-exec.sh --goflags)" go test -tags beamfall_dev_live -count=1 ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview|LiveReadV1)'
+	script/ram-tmp.sh go test ./...
+	script/ram-tmp.sh go test -tags beamfall_dev_live -count=1 ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview|LiveReadV1)'
 
 # ADR-0121: run all fuzz target seed corpora deterministically in the gate.
 fuzz:
