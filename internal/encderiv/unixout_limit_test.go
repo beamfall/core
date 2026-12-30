@@ -56,9 +56,9 @@ func TestUploadedPublishLimitHoldsConfirmedSegments(t *testing.T) {
 	f.waitPublished(t, liveInitName)
 	f.waitPublished(t, segmentName(0))
 	f.waitPublished(t, segmentName(1))
-	waitUntil(t, "seg00003 staged", func() bool { return f.staged(t, segmentName(3)) })
-	if !f.staged(t, segmentName(2)) {
-		t.Fatal("confirmed seg00002 past the limit is not staged")
+	// Each segment has its own receiver, so a later one can be staged first.
+	for _, i := range []int{2, 3} {
+		waitUntil(t, segmentName(i)+" staged", func() bool { return f.staged(t, segmentName(i)) })
 	}
 	f.assertUnpublished(t, segmentName(2), segmentName(3))
 
