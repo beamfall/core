@@ -1,0 +1,3 @@
+- [ ] Resolve direct playback in the viewer scope and test cancellation, ordering and exclusions.
+- [ ] Stop stalled preview encoders, preserving active work and atomic publication. Test cleanup and retry.
+- [ ] Verify both changes on isolated inputs and run the combined gate.
