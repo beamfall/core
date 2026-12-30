@@ -1325,11 +1325,13 @@ func TestTitleSequencesUseAuthoredPosition(t *testing.T) {
 	}
 }
 
-func TestTitleSequenceCannotDisplaceExplicitCredits(t *testing.T) {
+func TestTitleSequenceCannotDisplaceExplicitCues(t *testing.T) {
 	st := storetest.Open(t)
 	media, path := seedVideo(t, st, "library-local", "titles", 1800)
 	enable(t, st, "library-local")
 	det := &fakeDetector{chaptersByPath: map[string][]ffmpeg.Chapter{path: {
+		{StartSeconds: 0, EndSeconds: 10, Title: "Title Sequence"},
+		{StartSeconds: 30, EndSeconds: 70, Title: "Opening Credits"},
 		{StartSeconds: 980, EndSeconds: 997, Title: "Title Sequence"},
 		{StartSeconds: 1710, EndSeconds: 1799, Title: "End Credits"},
 	}}}
@@ -1341,6 +1343,10 @@ func TestTitleSequenceCannotDisplaceExplicitCredits(t *testing.T) {
 		m, ok := segmentOfKind(markersOf(t, st, media.ID), "credits")
 		if !ok || m.Method != MethodChapterImport || m.Confidence != chapterImportConfidence || m.StartSeconds != 1710 || m.EndSeconds == nil || *m.EndSeconds != 1799 {
 			t.Fatalf("expected explicit end credits, got %+v", m)
+		}
+		m, ok = segmentOfKind(markersOf(t, st, media.ID), "intro")
+		if !ok || m.StartSeconds != 30 || m.EndSeconds == nil || *m.EndSeconds != 70 {
+			t.Fatalf("expected explicit opening credits, got %+v", m)
 		}
 	}
 }

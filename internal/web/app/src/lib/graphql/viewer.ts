@@ -389,6 +389,33 @@ export async function fetchMetadataCredits(signal?: AbortSignal): Promise<Metada
   return data.metadataCredits ?? [];
 }
 
+const MEMBER_ORDER_QUERY =
+  "query MemberOrder($entityID: String!, $relation: String, $limit: Int, $offset: Int) { entityRelations(entityID: $entityID, relation: $relation, limit: $limit, offset: $offset) { sortOrder media { id } } }";
+
+type MemberOrder = { sortOrder?: number | null; media?: { id: string } | null };
+
+/** Read only viewer-visible relation positions, up to the expected card count plus one. */
+export async function fetchMemberOrder(
+  entityID: string,
+  relation: string,
+  count: number,
+  signal: AbortSignal,
+): Promise<MemberOrder[]> {
+  const rows: MemberOrder[] = [];
+  while (rows.length <= count) {
+    const limit = Math.min(200, count + 1 - rows.length);
+    const data = await graphql<{ entityRelations: MemberOrder[] | null }>(
+      MEMBER_ORDER_QUERY,
+      { entityID, relation, limit, offset: rows.length },
+      signal,
+    );
+    const page = data.entityRelations ?? [];
+    rows.push(...page);
+    if (page.length < limit) break;
+  }
+  return rows;
+}
+
 const MEDIA_FOR_ENTITY_QUERY =
   "query MediaForEntity($entityID: String!, $rollUp: Boolean) { mediaForEntity(entityID: $entityID, rollUp: $rollUp) { id kind title summary locked libraryID artwork { poster dominantColor } artworkSlots mediaClass year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds container { id title artwork { poster dominantColor } } engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 

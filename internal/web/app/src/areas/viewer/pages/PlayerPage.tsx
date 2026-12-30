@@ -11,6 +11,7 @@ import {
   fetchClientPrefs,
   fetchMedia,
   fetchMediaForEntity,
+  fetchMemberOrder,
   fetchPlaybackAdjustmentRanges,
   fetchPrePlayQueue,
   setClientPref,
@@ -227,26 +228,31 @@ function hostTitleSelectionEpoch(): number | undefined {
 // list has a single, strictly ordered video context. Never jump a locked row.
 async function directVideoQueue(media: GenericMediaInfo, signal: AbortSignal) {
   if (media.mediaClass !== "video" || media.playsAlone || media.locked) return;
-  const containers = new Set(
-    media.credits?.filter((c) => c.archetype === "container").map((c) => c.entityID),
-  );
-  const [id] = containers;
-  if (!id || containers.size !== 1) return;
-  const items = await fetchMediaForEntity(id, signal);
+  const containers = media.credits?.filter((c) => c.archetype === "container");
+  if (containers?.length !== 1) return;
+  const { entityID, relation } = containers[0];
+  if (!entityID || !relation) return;
+  const items = await fetchMediaForEntity(entityID, signal);
   if (items.length < 2 || items.length > MAX_QUEUE || listsPlaysAlone(items)) return;
   const at = items.findIndex((item) => item.id === media.id);
   if (at < 0 || items[at].locked) return;
-  let previous = -1;
-  for (const item of items) {
+  // Card index is optional metadata. Require the actual relation positions
+  // to agree with the entire visible list, including any locked boundaries.
+  const rows = await fetchMemberOrder(entityID, relation, items.length, signal);
+  if (rows.length !== items.length) return;
+  let previous = -Infinity;
+  for (const [i, item] of items.entries()) {
+    const { media: member, sortOrder } = rows[i];
     if (
       item.kind !== "media" ||
       item.mediaClass !== "video" ||
-      item.index == null ||
-      !Number.isSafeInteger(item.index) ||
-      item.index <= previous
+      member?.id !== item.id ||
+      sortOrder == null ||
+      !Number.isSafeInteger(sortOrder) ||
+      sortOrder <= previous
     )
       return;
-    previous = item.index;
+    previous = sortOrder;
   }
   let start = at;
   let end = at + 1;
