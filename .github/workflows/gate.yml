@@ -30,8 +30,9 @@ env:
   GATE_HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
   GOLANGCI_LINT_VERSION: v2.15.0
   GOVULNCHECK_VERSION: v1.7.0
-  CORVINT_VERSION: v1.0.0-rc.3
-  CORVINT_SHA256: 2739936c081d8f9650566cdcee9331db56d4ccf7d17b58a788800f54f4521974
+  CORVINT_VERSION: v1.0.0-rc.5
+  CORVINT_SHA256: e55b8e9897cd53e8c23e74dd9dfd30f202972242b1bae407a87959bc2116036c
+  CORVINT_BINARY_SHA256: 6479e9d6780c31b37afe11383d51e2ca04572c64a0e6d096a400faa7bf3acffd
 
 jobs:
   gate:
@@ -72,6 +73,9 @@ jobs:
           echo "${CORVINT_SHA256}  ${archive}" | sha256sum --check --strict
           tar -xzf "$archive" -C "$extract" "corvint_linux_amd64/corvint"
           install -m 0755 "$extract/corvint_linux_amd64/corvint" "${HOME}/go/bin/corvint"
+      - name: verify installed or cached corvint
+        run: |
+          echo "${CORVINT_BINARY_SHA256}  ${HOME}/go/bin/corvint" | sha256sum --check --strict
       - name: Save gate tool binaries
         if: steps.tools-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -205,6 +209,10 @@ jobs:
           echo "${CORVINT_SHA256}  ${archive}" | sha256sum --check --strict
           tar -xzf "$archive" -C "$extract" "corvint_linux_amd64/corvint"
           install -m 0755 "$extract/corvint_linux_amd64/corvint" "${HOME}/go/bin/corvint"
+      - name: verify installed or cached corvint
+        if: needs.gate.outputs.use_corvint == '1'
+        run: |
+          echo "${CORVINT_BINARY_SHA256}  ${HOME}/go/bin/corvint" | sha256sum --check --strict
       - name: add gate tools to PATH
         run: echo "${HOME}/go/bin" >> "$GITHUB_PATH"
       - name: resolve race diff scope
@@ -296,6 +304,10 @@ jobs:
           echo "${CORVINT_SHA256}  ${archive}" | sha256sum --check --strict
           tar -xzf "$archive" -C "$extract" "corvint_linux_amd64/corvint"
           install -m 0755 "$extract/corvint_linux_amd64/corvint" "${HOME}/go/bin/corvint"
+      - name: verify installed or cached corvint
+        if: needs.gate.outputs.use_corvint == '1'
+        run: |
+          echo "${CORVINT_BINARY_SHA256}  ${HOME}/go/bin/corvint" | sha256sum --check --strict
       - name: add gate tools to PATH
         run: echo "${HOME}/go/bin" >> "$GITHUB_PATH"
       - name: resolve race diff scope
