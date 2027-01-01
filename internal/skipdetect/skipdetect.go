@@ -1394,24 +1394,15 @@ func spectralWindowDistance(self, sibling []uint32, i, j int) (int, windowVerdic
 	var total, agree, held, disagree int
 	for k := range spectralFramesPerWindow {
 		a, b := self[i+k], sibling[j+k]
-		silentA, silentB := a == ffmpeg.SpectralSilentFrame, b == ffmpeg.SpectralSilentFrame
-		var dist int
-		switch {
-		case silentA && silentB:
-			continue
-		case silentA || silentB:
-			dist = spectralChanceBits
-		case spectralFrameDetailed(a) && spectralFrameDetailed(b):
-			dist = bits.OnesCount32(a ^ b)
-			if dist > spectralFrameMatchBits {
-				dist = spectralChanceBits
-			}
-		case a != b:
-			dist = spectralChanceBits
-		}
-		if dist == spectralChanceBits {
+		// Most offsets pair unrelated frames. A large distance always
+		// disagrees, so only classify detail for close, unequal frames.
+		dist := bits.OnesCount32(a ^ b)
+		if dist > spectralFrameMatchBits || (a != b && (!spectralFrameDetailed(a) || !spectralFrameDetailed(b))) {
 			disagree++
-			total += dist
+			total += spectralChanceBits
+			continue
+		}
+		if a == ffmpeg.SpectralSilentFrame { // only shared silence can reach here
 			continue
 		}
 		// A frame with no predecessor shows no change, so it counts as held.

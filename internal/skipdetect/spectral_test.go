@@ -821,3 +821,52 @@ func TestLateOpeningDecodeErrorKeepsIntroAndSavesCredits(t *testing.T) {
 	wantSegment(t, markers, "intro", 220, 250)
 	wantSegment(t, markers, "credits", 1740, 1800)
 }
+
+func BenchmarkSpectralSharedRun(b *testing.B) {
+	for _, tc := range []struct {
+		name    string
+		seconds int
+		start   int
+		limits  runLimits
+	}{
+		{"intro", fingerprintHeadWindows, 30, runLimits{durationSeconds: 1800, maxWindows: maxIntroWindows}},
+		{"credits", fingerprintTailWindows, 155, runLimits{durationSeconds: 1800, offsetSeconds: 1800 - fingerprintTailWindows, closing: true}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			self, sibling := noise(1, float64(tc.seconds)), noise(2, float64(tc.seconds))
+			start := tc.start * spectralFramesPerWindow
+			end := start + 60*spectralFramesPerWindow
+			copy(sibling[start+3:], jitter(3, self[start:end]))
+			for b.Loop() {
+				run := spectralSharedRun(self, sibling, tc.limits)
+				if run.startWindow != tc.start || run.windows != 60 {
+					b.Fatalf("unexpected shared run: %+v", run)
+				}
+			}
+		})
+	}
+}
+
+func TestSpectralWindowDistanceBoundaries(t *testing.T) {
+	const detailed uint32 = 0xaaaaaaaa
+	for _, tc := range []struct {
+		name     string
+		a, b     uint32
+		distance int
+		verdict  windowVerdict
+	}{
+		{"shared silence", 0, 0, 0, windowIncomparable},
+		{"silent self", 0, 1, spectralChanceBits, windowDiverges},
+		{"silent sibling", 1, 0, spectralChanceBits, windowDiverges},
+		{"low detail", 7, 15, spectralChanceBits, windowDiverges},
+		{"at limit", detailed, detailed ^ 0x3ff, 10, windowSustains},
+		{"above limit", detailed, detailed ^ 0x7ff, spectralChanceBits, windowDiverges},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, v := spectralWindowDistance(constFrames(tc.a, 1), constFrames(tc.b, 1), 0, 0)
+			if d != tc.distance*spectralFramesPerWindow || v != tc.verdict {
+				t.Fatalf("got distance %d verdict %v, want %d and %v", d, v, tc.distance*spectralFramesPerWindow, tc.verdict)
+			}
+		})
+	}
+}
